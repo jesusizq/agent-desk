@@ -17,6 +17,18 @@ export const REVIEW_REASON_MAX = 300;
 export const REVIEW_NOTE_MAX = 4096;
 
 /**
+ * The page counter's text as done and total: "12/97", "12 of 97", "12 de 97"; undefined when it says neither.
+ * @param {string} counter @returns {ReviewProgress | undefined}
+ */
+export function parseProgress(counter) {
+  const m = /(\d{1,7})\s*(?:\/|of|de)\s*(\d{1,7})/i.exec(counter);
+  if (!m) return undefined;
+  const done = Number(m[1]);
+  const total = Number(m[2]);
+  return total >= 1 && total <= 1_000_000 && done <= total ? { done, total } : undefined;
+}
+
+/**
  * The line a review's send hands over: built from the review's validated fields only, never from
  * what its page wrote. `to`: delivered to the session that published it, or copied for another one.
  * @param {Pick<Review, "id" | "title">} review @param {number} round @param {ReviewProgress | undefined} progress

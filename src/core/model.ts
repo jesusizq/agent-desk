@@ -716,15 +716,6 @@ export function stateBytes(data: Record<string, string>): number {
   return Buffer.byteLength(JSON.stringify(data));
 }
 
-/** The page counter's text as done and total: "12/97", "12 of 97", "12 de 97"; undefined when it says neither. */
-export function parseProgress(counter: string): ReviewProgress | undefined {
-  const m = /(\d{1,7})\s*(?:\/|of|de)\s*(\d{1,7})/i.exec(counter);
-  if (!m) return undefined;
-  const done = Number(m[1]);
-  const total = Number(m[2]);
-  return total >= 1 && total <= 1_000_000 && done <= total ? { done, total } : undefined;
-}
-
 export const REVIEW_STATUSES = ["open", "sent, not read", "read", "answered in the terminal", "closed"] as const;
 
 /** Its latest round was opened on the desk by `at` (`openedAt` is set at the first opening of each round). */

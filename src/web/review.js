@@ -10,7 +10,7 @@ import { localLink, projectMark, shortUrl, toast } from "./pieces.js";
 import { DeskError, getJson, OfflineError, post, postJson, refresh, run, unlockEnded } from "./server.js";
 import { data, ID, isLive, label, ON_THIS_MACHINE, page, projectColor, S, takesMessages, ui } from "./state.js";
 import { LOCAL_URL, LOCAL_URL_MAX } from "./input-rules.js";
-import { REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine } from "./review-rules.js";
+import { parseProgress, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine } from "./review-rules.js";
 
 /** @typedef {import("../core/protocol.ts").Review} Review */
 /** `options`: what the options marked in the page read as, built by the desk (src/core/options.ts). @typedef {{ data: Record<string, string>, summary?: string, options?: string, rev: number }} Saved */
@@ -36,11 +36,6 @@ const R = (id) => data.reviews.find((r) => r.id === id);
 const countOf = (p) => (p ? TEXT.review.count(p.done, p.total) : TEXT.review.notStarted);
 /** @param {{ done: number, total: number } | undefined} p */
 const percentOf = (p) => (p && p.total > 0 ? Math.min(100, Math.round((100 * p.done) / p.total)) : 0);
-/** The counter's text as numbers, as the desk reads it: "12/97", "12 of 97", "12 de 97". @param {string} text */
-function parseProgress(text) {
-  const m = /(\d+)\s*(?:\/|of|de)\s*(\d+)/i.exec(text);
-  return m ? { done: Number(m[1]), total: Number(m[2]) } : undefined;
-}
 /** When the developer last did something with it: a change, else its latest round. @param {Review} r */
 export const touchedAt = (r) => [r.updatedAt, r.rounds.at(-1)?.at, r.openedAt].filter((x) => typeof x === "string").sort().at(-1) ?? "";
 /** Open and left alone for two days or more. @param {Review} r */
