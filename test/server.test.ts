@@ -394,7 +394,7 @@ describe("server", () => {
     // A tmux that hosts this process in pane %1, keeps what is typed, and refuses Enter.
     const dir = tempHome();
     const typed = path.join(dir, "typed");
-    fs.writeFileSync(path.join(dir, "tmux"), `#!/bin/sh\nshift 2\ncase "$1" in\n  display-message) echo ${process.pid} ;;\n  send-keys) if [ "$4" = Enter ]; then echo "lost the server" >&2; exit 1; fi; printf '%s' "$5" >> '${typed}' ;;\n  *) exit 1 ;;\nesac\n`, { mode: 0o700 });
+    fs.writeFileSync(path.join(dir, "tmux"), `#!/bin/sh\nshift 2\ncase "$1" in\n  display-message) echo ${process.pid} ;;\n  send-keys) if [ "$4" = Enter ]; then echo "lost the server" >&2; exit 1; fi; [ "$5" = -- ] || exit 1; printf '%s' "$6" >> '${typed}' ;;\n  *) exit 1 ;;\nesac\n`, { mode: 0o700 });
     const run = "! echo once";
     store.upsertSession({ id: "tm-half", provider: "Test", project: { name: "shop", dir: "/work/shop" }, state: "waiting", process: { pid: process.pid, start: procInfo(process.pid)?.start ?? "", ancestors: [] }, tmux: { socket: path.join(dir, "sock"), pane: "%1", clients: [] }, shellSuggestion: { text: run, at: new Date().toISOString() } });
     const pathBefore = process.env.PATH;

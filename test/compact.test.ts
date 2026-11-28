@@ -186,26 +186,29 @@ describe("suggested compact instructions", () => {
 
   it("are typed after /compact as one line, by the compact action only", () => {
     assert.deepEqual(tmuxKeys("compact"), TMUX_ACTIONS.compact);
-    assert.deepEqual(tmuxKeys("compact", HOSTILE), [["-l", `/compact ${HOSTILE_LINE} `], ["Enter"]], "a space last, closing a menu its last word opened");
+    assert.deepEqual(tmuxKeys("compact", HOSTILE), [["-l", "--", `/compact ${HOSTILE_LINE} `], ["Enter"]], "a space last, closing a menu its last word opened");
     // A prompt takes a long burst as a paste, which Enter sends as text: typed in pieces, none ending in ';'.
     for (const text of ["keep every decision; ".repeat(600), `${"x".repeat(390)};;;;;;;;;;;;;;;;;;;;${"y".repeat(500)}`, "😀".repeat(3000), "é".repeat(6000)]) {
       const keys = tmuxKeys("compact", text);
       const typed = keys.slice(0, -1);
       assert.deepEqual(keys.at(-1), ["Enter"]);
-      assert.equal(typed.map((k) => k[1]).join(""), `/compact ${compactInstructionsLine(text)} `, "the whole line, in order");
-      for (const [flag, chunk = ""] of typed) {
-        assert.equal(flag, "-l");
+      assert.equal(typed.map((k) => k[2]).join(""), `/compact ${compactInstructionsLine(text)} `, "the whole line, in order");
+      for (const [flag, end, chunk = ""] of typed) {
+        assert.deepEqual([flag, end], ["-l", "--"], "typed as text, also a piece that starts with '-'");
         assert.ok(chunk.length <= 400 && !/[;\\\ud800-\udbff]$/.test(chunk), `${chunk.length} characters ending ${JSON.stringify(chunk.slice(-3))}`);
       }
     }
+    // A piece cut after a space may start with '-': without "--" tmux read it as an option and stopped mid-line.
+    const dashed = tmuxKeys("compact", `${"a".repeat(390)} -f next-server`).slice(0, -1);
+    assert.ok(dashed.some((k) => k[2]?.startsWith("-f")) && dashed.every((k) => k[0] === "-l" && k[1] === "--"));
     assert.throws(() => tmuxKeys("compact", `a${";".repeat(500)}b`), /all ';' or '\\'; nothing was sent/);
     assert.deepEqual(tmuxKeys("compact", "\n\x03;"), TMUX_ACTIONS.compact, "nothing left of them: /compact alone");
     assert.throws(() => tmuxKeys("enter", "keep it"), /only \/compact takes instructions, not enter/);
   });
 
   it("leave the session to a command that starts it afresh, typed only when it is one slash command", () => {
-    assert.deepEqual(tmuxKeys("fresh", "/ahorro:handoff"), [["-l", "/ahorro:handoff "], ["Enter"]], "a space last: it closes the command menu, which also lists /ahorro:handoff-load");
-    assert.deepEqual(tmuxKeys("fresh", "/clear"), [["-l", "/clear "], ["Enter"]]);
+    assert.deepEqual(tmuxKeys("fresh", "/ahorro:handoff"), [["-l", "--", "/ahorro:handoff "], ["Enter"]], "a space last: it closes the command menu, which also lists /ahorro:handoff-load");
+    assert.deepEqual(tmuxKeys("fresh", "/clear"), [["-l", "--", "/clear "], ["Enter"]]);
     for (const bad of ["", "/", "ahorro:handoff", "/ahorro:handoff now", "/ahorro:handoff;", "/a\nb", "/x\x1b[2J", "/Handoff", "/a:b:c"]) {
       assert.throws(() => tmuxKeys("fresh", bad), /is not one slash command without arguments; nothing was sent/, JSON.stringify(bad));
     }
@@ -280,15 +283,15 @@ describe("suggested compact instructions", () => {
   });
 
   it("type a shell command the session asked for as one line, only when it is one", () => {
-    assert.deepEqual(tmuxKeys("shell", "! python3 /tmp/x.py"), [["-l", "! python3 /tmp/x.py "], ["Enter"]]);
+    assert.deepEqual(tmuxKeys("shell", "! python3 /tmp/x.py"), [["-l", "--", "! python3 /tmp/x.py "], ["Enter"]]);
     // The longest, with the space after it: in pieces of at most 400, as /compact's, never one burst a prompt takes as a paste.
     for (const wide of [`! echo ${"abcdefgh ".repeat(43)}abcdef`, `! ${"a".repeat(SHELL_SUGGESTION_MAX - 2)}`]) {
       assert.equal(shellSuggestionLine(wide), wide);
       const keys = tmuxKeys("shell", wide);
       assert.deepEqual(keys.at(-1), ["Enter"]);
       const typed = keys.slice(0, -1);
-      assert.equal(typed.map((k) => k[1]).join(""), `${wide} `, "the whole line, in order");
-      for (const [flag, chunk = ""] of typed) assert.ok(flag === "-l" && chunk.length <= 400, `${chunk.length} characters`);
+      assert.equal(typed.map((k) => k[2]).join(""), `${wide} `, "the whole line, in order");
+      for (const [flag, end, chunk = ""] of typed) assert.ok(flag === "-l" && end === "--" && chunk.length <= 400, `${chunk.length} characters`);
     }
     for (const bad of ["", "ls", "! ls\nrm -rf ~", "! ls;", "! a\x03", " ! ls"]) {
       assert.throws(() => tmuxKeys("shell", bad), /is not one line starting with "! " that types nothing but itself; nothing was sent/, JSON.stringify(bad));

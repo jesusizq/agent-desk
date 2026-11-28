@@ -44,18 +44,21 @@ export function outerTerminal(clients: number[]): string | undefined {
   return undefined;
 }
 
+/** Text typed as it is: after `--`, so a piece starting with `-` is not read as one of send-keys' options. */
+const literal = (text: string) => ["-l", "--", text] as const;
+
 /** The keys the desk may send a session, by name; nothing else can be sent. */
 export const TMUX_ACTIONS = {
-  compact: [["-l", "/compact"], ["Enter"]],
+  compact: [literal("/compact"), ["Enter"]],
   fresh: [], // the command the session's adapter named (FRESH_COMMAND), typed by tmuxKeys
   shell: [], // the shell command the session's last reply asked for (shellSuggestionLine), typed by tmuxKeys
   interrupt: [["Escape"]],
   enter: [["Enter"]],
-  "option-1": [["-l", "1"]],
-  "option-2": [["-l", "2"]],
-  "option-3": [["-l", "3"]],
-  "option-4": [["-l", "4"]],
-  "option-5": [["-l", "5"]],
+  "option-1": [literal("1")],
+  "option-2": [literal("2")],
+  "option-3": [literal("3")],
+  "option-4": [literal("4")],
+  "option-5": [literal("5")],
 } as const satisfies Record<string, readonly (readonly string[])[]>;
 export type TmuxAction = keyof typeof TMUX_ACTIONS;
 
@@ -81,17 +84,17 @@ export const FRESH_COMMAND = /^\/[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)?$/;
 export function tmuxKeys(action: TmuxAction, text = ""): readonly (readonly string[])[] {
   if (action === "fresh") {
     if (!FRESH_COMMAND.test(text)) throw new Error(`${JSON.stringify(text.slice(0, 80))} is not one slash command without arguments; nothing was sent`);
-    return [["-l", `${text} `], ["Enter"]];
+    return [literal(`${text} `), ["Enter"]];
   }
   if (action === "shell") {
     if (text === "" || shellSuggestionLine(text) !== text) throw new Error(`${JSON.stringify(text.slice(0, 80))} is not one line starting with "! " that types nothing but itself; nothing was sent`);
-    return [...typedChunks(`${text} `).map((chunk) => ["-l", chunk]), ["Enter"]];
+    return [...typedChunks(`${text} `).map(literal), ["Enter"]];
   }
   if (text === "") return TMUX_ACTIONS[action];
   if (action !== "compact") throw new Error(`only /compact takes instructions, not ${action}; nothing was sent`);
   const line = compactInstructionsLine(text);
   if (line === "") return TMUX_ACTIONS.compact;
-  return [...typedChunks(`/compact ${line} `).map((chunk) => ["-l", chunk]), ["Enter"]];
+  return [...typedChunks(`/compact ${line} `).map(literal), ["Enter"]];
 }
 
 /**
