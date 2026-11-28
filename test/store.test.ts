@@ -928,7 +928,8 @@ describe("archive", () => {
       const problems: string[] = [];
       assert.equal(store.archiveOlderThan(cutoff, undefined, problems).sessions, 0, where);
       const source = where === "record folder" ? p.session("s1") : p.agentDir("s1");
-      // A folder where the archived record goes is also reported by the readers, which cannot read it.
+      // A folder where the archived record goes is also reported by the readers, which cannot read it and name it.
+      if (where === "record folder") assert.ok(problems[0]?.startsWith(`${blocked}: EISDIR`), problems[0]);
       assert.deepEqual(problems.slice(where === "record folder" ? 1 : 0), [`${blocked}: ${kind} where ${of} is archived, so ${source} is not archived, nor what goes with it; they stay where they are, tried again at the next run: move it out of the archive`], where);
       assert.ok(store.getSession("s1") && store.listAgents("s1").length === 1 && store.listMessages("s1").length === 1, `${where}: live, whole`);
       assert.deepEqual(fs.readdirSync(outside), [], `${where}: nothing went out of the store`);

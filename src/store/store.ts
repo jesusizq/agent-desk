@@ -1534,7 +1534,7 @@ export class Store {
     try {
       return this.readPlan();
     } catch (error) {
-      problems?.push(`${this.paths.plan}: ${(error as Error).message}`);
+      problems?.push((error as Error).message);
       return {};
     }
   }

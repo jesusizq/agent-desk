@@ -134,6 +134,11 @@ describe("plan forecast", () => {
     fs.writeFileSync(store.paths.plan, JSON.stringify({ "7 d": [{ samples: "none" }] }));
     const problems: string[] = [];
     assert.deepEqual(store.planHistory(problems), {});
-    assert.match(problems[0] ?? "", /plan\.json: .*7 d\[0\]\.samples: expected a list/);
+    assert.match(problems[0] ?? "", /plan\.json\.7 d\[0\]\.samples: expected a list/);
+    // A failed open: Node's message already names the file, so it is named once.
+    fs.chmodSync(store.paths.plan, 0);
+    const unreadable: string[] = [];
+    assert.deepEqual(store.planHistory(unreadable), {});
+    assert.equal((unreadable[0] ?? "").split(store.paths.plan).length, 2, unreadable[0]);
   });
 });

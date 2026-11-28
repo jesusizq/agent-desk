@@ -40,7 +40,9 @@ export function readJson(file: string): unknown {
     raw = fs.readFileSync(file, "utf8");
   } catch (error) {
     if (isCode(error, "ENOENT")) return undefined;
-    throw error;
+    const message = (error as Error).message;
+    // Node names the file for an open that fails, not for a read (EISDIR, EIO).
+    throw new Error(message.includes(file) ? message : `${file}: ${message}`, { cause: error });
   }
   try {
     return JSON.parse(raw) as unknown;
