@@ -1,6 +1,7 @@
 // @ts-check
 // Small pieces shared by every part of the page: marks, links to sessions, toasts, switches and menus.
 import { byId, h, icon, windowHead } from "./dom.js";
+import { LOCAL_ORIGIN } from "./input-rules.js";
 import { grow } from "./motion.js";
 import { TEXT } from "./text.js";
 import { ago, clockAt, color, heat, providerMark } from "./format.js";
@@ -99,7 +100,6 @@ document.addEventListener("click", (e) => {
   const code = e.target instanceof Element ? e.target.closest("[data-copy]") : null;
   if (code && copyClicked(code.textContent ?? "")) e.stopPropagation();
 }, true);
-export const LOCAL_ORIGIN = /^https?:\/\/(?:127\.0\.0\.1|localhost)(?=[:/]|$)/;
 /**
  * A link to a local preview. From another device localhost is that device, so the preview is only
  * named there, as running on the computer. @param {string} url @param {Child} content @param {string} [cls]

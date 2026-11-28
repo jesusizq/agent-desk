@@ -8,6 +8,7 @@ import { InputError } from "../src/core/check.ts";
 import { readConversationEntry, readSession } from "../src/core/model.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { treeBytes } from "../src/store/fsx.ts";
+import { LOCAL_ORIGIN } from "../src/web/input-rules.js";
 import { StaleReplies, Store } from "../src/store/store.ts";
 import { addSession, PNG, tempHome, testStore } from "./helpers.ts";
 
@@ -1932,6 +1933,13 @@ describe("agents and results", () => {
     assert.throws(() => store.addResult({ sessionId: "s1", title: "x", images: [{ path: dir }] }), /not a file/);
     assert.throws(() => store.addResult({ sessionId: "s1", title: "x", url: "https://example.com" }), /only local URLs/);
     assert.throws(() => store.addResult({ sessionId: "s1", title: "x", url: "javascript:alert(1)" }), /only local URLs/);
+    assert.throws(() => store.addResult({ sessionId: "s1", title: "x", url: "http://localhost.example.com/" }), /only local URLs/);
+    // Every local address the store takes is one the page names as the computer's, and shortens alike.
+    for (const host of ["127.0.0.1", "localhost", "[::1]"]) {
+      const url = store.addResult({ sessionId: "s1", title: "x", url: `http://${host}:5173/app` }).url ?? "";
+      assert.ok(LOCAL_ORIGIN.test(url), url);
+      assert.equal(url.replace(LOCAL_ORIGIN, ""), ":5173/app");
+    }
   });
 
   it("marks one result seen, or just the results listed, naming those gone apart from those it could not mark", () => {

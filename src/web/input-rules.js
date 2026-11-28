@@ -15,8 +15,10 @@ export const everyMatchFlags = (re) => (re.global ? re.flags : `${re.flags}g`);
 
 /** The longest link to a local preview the desk takes. */
 export const LOCAL_URL_MAX = 2000;
+/** The start of an address on this machine: http(s) to its loopback, by name or number. */
+export const LOCAL_ORIGIN = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?=[:/]|$)/;
 /** A local preview, the one kind of page the desk links to: http(s) to this machine, a port, a path with no space. */
-export const LOCAL_URL = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?(\/[^\s]*)?$/;
+export const LOCAL_URL = new RegExp(String.raw`${LOCAL_ORIGIN.source}(:\d{1,5})?(\/[^\s]*)?$`);
 
 /** Saved replies: the phrases the developer sends sessions again and again, sent from the desk with one tap. */
 export const SAVED_REPLIES_MAX = 20;
