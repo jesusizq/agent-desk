@@ -2,6 +2,7 @@
 // Where things are on the screen: one column or two, what is in sight, the boxes' height, the edges
 // that hide more, the keyboard over the page.
 import { dialog, WINDOWS } from "./dom.js";
+import { LIVE_ROW } from "./answer-parts.js";
 import { inProject, page, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Question} Question */
@@ -54,7 +55,7 @@ export function fitBox(box) {
 function showAboveKeyboard(box) {
   const vv = window.visualViewport;
   if (!vv) return;
-  const send = box.closest(".answer")?.querySelector(".send-col");
+  const send = box.closest(".answer")?.querySelector(LIVE_ROW);
   const bottom = Math.max(box.getBoundingClientRect().bottom, send?.getBoundingClientRect().bottom ?? 0);
   window.scrollBy(0, Math.max(0, bottom + 16 - (vv.offsetTop + vv.height)));
 }

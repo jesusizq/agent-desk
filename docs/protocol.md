@@ -599,11 +599,17 @@ that one module, not the endpoints or the page.
 
 1. A tap on the mic starts recording (`getUserMedia`, an `AudioWorklet` from `/dictate-worklet.js`,
    or a `ScriptProcessor` where there is none) and posts `/api/dictation/warm` at once, so the
-   engine loads while the developer speaks. The mic turns red with the time and a ring as wide as
-   the voice is loud; a second tap stops, and so does the 120th second, and the samples still on
-   their way from the audio thread are kept. A microphone not started within 30 s is given up, and
-   a recording whose box closes (the panel shut, the question answered elsewhere) is dropped; the
-   mic of a take under way is never disabled, and a tap on it while it is being written cancels it.
+   engine loads while the developer speaks. While it records, the box's row of buttons becomes ✕,
+   a wave of the last seconds of loudness, the time and ✓; while the text is written, ✕,
+   «Transcribing…» and a shimmer. ✓ is disabled while the microphone starts and while the text is
+   written. The wave has one bar per 100 ms, as many as its row has room for (at most 48: 24, the
+   last 2.4 s, beside a wide desktop box, 18 beside a narrow one; 42 on a 390 px phone), each
+   place showing the box counting its own, from the RMS the page computes from
+   the samples it already holds: nothing more is sent. Under reduced motion it stands still and
+   only its newest bar follows the voice. ✓ stops, and so does the 120th second, and the samples
+   still on their way from the audio thread are kept; ✕ drops the take at any point. A microphone
+   not started within 30 s is given up, and a recording whose box closes (the panel shut, the
+   question answered elsewhere) is dropped.
    The page waits on each call what `GET /api/dictation` says the desk may take, plus 30 s for the
    way there and back, then says the desk did not answer.
 2. The page makes a 16 kHz mono 16-bit PCM WAV itself (each sample the average of those it spans at

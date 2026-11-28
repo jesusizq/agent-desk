@@ -526,6 +526,13 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
   .board.quiet .col-needs > .col-body { flex: none; padding-inline: 8px; padding-bottom: 6px; }
   /* The head and foot reserve the list's scrollbar gutter too, whatever its width here, so all three share one right edge. */
   :is(.col-head, .col-foot) { overflow: hidden; scrollbar-gutter: stable; }
+  /* With dictation, one width idle, recording and transcribing, so the box does not move: the widest row (the sizer holds
+     them all), and 45% of a narrow column (the box keeps its text) up to 256 px. */
+  .answer:has(> .compose > .send-cell > .send-sizer) { grid-template-columns: minmax(0, 1fr) minmax(min-content, min(256px, 45%)); }
+  .answer .send-cell { grid-column: 2; align-self: end; display: grid; }
+  /* The rows the box can show, in the live row's cell out of sight and reach (inert): only their width counts. */
+  .answer .send-cell > .send-sizer { display: grid; }
+  .answer :is(.send-cell, .send-sizer) > * { grid-area: 1 / 1; }
 }
 /* A list cut by its scroll area fades at the edge that hides more (layout.js sets data-cut): a column's
    list, or on a phone the projects and the strip, which scroll sideways. */
@@ -570,20 +577,35 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 /* Beside a wide box, the composer's parts are the grid's own cells: the images, then the saved replies, then the box. */
 .answer .compose { display: contents; }
 /* The buttons keep their size at the box's foot while the box grows with the draft. */
-.answer .send-col { grid-column: 2; align-self: end; display: flex; align-items: stretch; gap: 6px; }
-.answer .send-col > * { min-height: 42px; }
+.answer .send-col { align-self: end; display: flex; align-items: stretch; gap: 6px; }
+/* Drawn only where the desktop's block stacks it (above): no window size or zoom shows a copy of the buttons. */
+.answer .send-sizer { display: none; visibility: hidden; }
+.answer .send-col > button { min-height: 42px; }
 .answer .send-col .icon-btn { height: auto; }
 .answer .send-col .spacer, .answer .add-image .i-plus { display: none; }
-/* Dictation: recording, the mic turns red with a ring as wide as the voice is loud and the time beside it; then it pulses while the text is written. */
-.answer .mic { gap: 6px; font-variant-numeric: tabular-nums; }
-.answer .mic .mic-time:empty { display: none; }
-.answer .mic.recording, .answer .mic.starting { color: var(--danger); border-color: var(--danger); box-shadow: 0 0 0 calc(1px + var(--level, 0) * 5px) color-mix(in srgb, var(--danger) 25%, transparent); }
-.answer .mic.transcribing { color: var(--accent); }
+/* Dictation: while a box records, its buttons are ✕, a wave of the last seconds' loudness (the newest at the right,
+   the oldest fading out, a quiet moment a dot), the time and ✓; while the text is written, «Transcribing…» over a shimmer. */
+.answer .send-col :is(.dict-x, .dict-go) { width: 42px; padding: 0; justify-content: center; border-radius: 999px; }
+.answer .dict-x { background: var(--surface-2); color: var(--text); }
+.answer .dict-go, .answer .dict-go:hover { background: var(--text); border-color: var(--text); color: var(--bg); }
+[data-theme="dark"] .answer :is(.dict-go, .dict-go:hover) { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.answer .dict-go[aria-disabled="true"] { opacity: .4; cursor: not-allowed; }
+.answer :is(.dict-wave, .dict-time, .dict-label, .dict-busy) { align-self: center; }
+.answer .send-col:has(> .mic) .spacer { display: block; flex: 1; }
+.answer :is(.dict-wave, .dict-busy) { flex: 1; contain: inline-size; } /* what is left: their bars add no width to the column */
+.answer .dict-wave { min-width: 0; height: 34px; display: flex; align-items: center; justify-content: flex-end; gap: 2px; overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 28%); mask-image: linear-gradient(90deg, transparent, #000 28%); }
+/* Scaled, not resized, so a level repaints the bar without laying out the row (a ~3 px dot at its quietest); the vertical
+   radius is divided by the scale so the ends stay round, which holds only with no transition: the bars step at each tick. */
+.answer .dict-wave i { --s: max(.09, var(--l, 0)); flex: none; width: 3px; height: 100%; border-radius: 2px / calc(2px / var(--s));
+  background: var(--text); transform: scaleY(var(--s)); }
+.answer .dict-time { min-width: 34px; text-align: right; font-size: .8125rem; font-variant-numeric: tabular-nums; color: var(--muted); }
+.answer .dict-label { font-size: .8125rem; color: var(--muted); white-space: nowrap; }
+/* At least 24 px, which the sizer counts in the column, so a column at its narrowest still shows it. */
+.answer .dict-busy { min-inline-size: 24px; height: 10px; border-radius: 6px; background: linear-gradient(90deg, var(--surface-2), color-mix(in srgb, var(--accent) 35%, var(--surface-2)), var(--surface-2)) 0 0 / 200% 100%; }
 @media (prefers-reduced-motion: no-preference) {
-  .answer .mic.recording { transition: box-shadow var(--dur-1) linear; }
-  .answer .mic.transcribing svg { animation: mic-pulse 1s ease-in-out infinite alternate; }
+  .answer .send-cell > .send-col .dict-busy { animation: shimmer 1.1s linear infinite; } /* the live row's, not the sizer's */
 }
-@keyframes mic-pulse { to { opacity: .35; } }
 .answer .send-col .primary { padding: 8px 16px; justify-content: center; }
 /* Sending keeps the button's size: both labels share one cell, and a ring takes the icon's place. */
 .answer .send .send-lbl, .answer .send .send-i { display: inline-grid; }
@@ -1023,11 +1045,11 @@ dialog.sess .dhead .find-open[aria-pressed="true"] { border-color: color-mix(in 
   .answer .compose .thumb .icon-btn::after { content: ""; position: absolute; inset: -4px -2px -20px -22px; }
   .answer .compose textarea, .answer.off .compose textarea { min-height: 36px; padding: 8px 10px 4px; line-height: 1.4; border: 0; border-radius: 0; background: transparent; scroll-margin: 16px; }
   .answer .compose textarea:is(:focus, :focus-visible) { outline: 0; }
+  .answer .send-cell { display: contents; }
   .answer .send-col { align-self: stretch; align-items: center; }
   .answer .send-col .spacer { display: block; flex: 1; }
-  .answer .send-col > :not(.spacer), .answer .send-col .icon-btn { width: 44px; height: 44px; min-height: 44px; min-width: 44px; padding: 0; border-radius: 999px; justify-content: center; }
-  .answer .send-col .mic:not(.recording, .starting) { border-color: transparent; }
-  .answer .send-col .mic.recording { width: auto; padding: 0 12px; }
+  .answer .send-col > button { width: 44px; height: 44px; min-height: 44px; min-width: 44px; padding: 0; border-radius: 999px; justify-content: center; }
+  .answer .send-col .mic { border-color: transparent; }
   .answer .add-image .i-image { display: none; }
   .answer .add-image .i-plus { display: inline-block; width: 20px; height: 20px; }
   .answer .send .send-lbl { display: none; }

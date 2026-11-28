@@ -69,6 +69,7 @@ export function onKept(fresh, fn) {
  * iOS's keyboard holds for it (the autocorrect's context and the paste menu): a kept node never leaves.
  * Children marked `data-leaving` (an exit still animating, motion.js) are left alone, and so are those
  * marked `data-visitor`: another part of the page put them there (the arrival bubble of arrivals.js, over a window).
+ * An element marked `data-own` keeps its children: its own code writes them between redraws (a dictation's wave).
  * @param {Element} root @param {Child[]} kids
  */
 export function patch(root, ...kids) {
@@ -187,7 +188,8 @@ function morph(live, fresh) {
   const theirs = handlers.get(fresh);
   const mine = handlers.get(live);
   for (const type of new Set([...Object.keys(theirs ?? {}), ...Object.keys(mine ?? {})])) on(live, type, theirs?.[type]);
-  if (!(live instanceof HTMLTextAreaElement)) morphChildren(live, fresh); // a text area's children are its default text, not what it holds
+  // A text area's children are its default text, not what it holds; those of one marked data-own, written by its own code.
+  if (!(live instanceof HTMLTextAreaElement) && !live.hasAttribute("data-own")) morphChildren(live, fresh);
   whenKept.get(fresh)?.(live);
 }
 

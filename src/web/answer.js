@@ -8,7 +8,7 @@ import { COARSE, fitBox, ONE_COLUMN } from "./layout.js";
 import { dot, toast } from "./pieces.js";
 import { imageUrl, post, routeOf, run, saveDrafts, uploadImage } from "./server.js";
 import { repliesRow, shownReplies } from "./replies.js";
-import { micButton } from "./dictate.js";
+import { canDictate, micButton, recordingRow, recordingSizes } from "./dictate.js";
 import { data, midTurn, page, S, ui } from "./state.js";
 import { ATTACHED_IMAGES_MAX } from "./image-rules.js";
 import { KEPT_TYPES, mayBeImage, storable } from "./images.js";
@@ -328,6 +328,46 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
         h("button", { class: "secondary danger deny", disabled: off !== null || busy, onmousedown: (e) => e.preventDefault(), onclick: (e) => send(e) }, icon("x"), TEXT.permission.deny),
       )
     : null;
+  /** The box's buttons while it does not record; `live` false: built only to hold their width, showing no state. @param {boolean} live */
+  const idleRow = (live) => [
+    images
+      ? [
+          h("input", { type: "file", accept: KEPT_TYPES.join(","), multiple: true, hidden: true, onchange: (e) => e.currentTarget instanceof HTMLInputElement && attach([...(e.currentTarget.files ?? [])]) }),
+          // A picture beside a desktop's box, a plus at the left of a phone's.
+          h("button", { class: "icon-btn add-image", title: TEXT.attachImage, "aria-label": TEXT.attachImage, disabled: off !== null, onclick: pickFiles }, icon("image", "i i-image"), icon("plus", "i i-plus")),
+        ]
+      : null,
+    h("span", { class: "spacer" }),
+    micButton(key, sid, off !== null || busy, live),
+    h(
+      "button",
+      {
+        class: "primary send",
+        title: off ?? TEXT.send,
+        "aria-label": TEXT.send,
+        "aria-busy": live && busy ? "true" : null,
+        disabled: off !== null || uploading,
+        // The focus stays in the box, so a phone's keyboard stays up for the next message.
+        onmousedown: (e) => e.preventDefault(),
+        onclick: send,
+      },
+      h("span", { class: "send-i" }, icon("send"), h("span", { class: "spin", "aria-hidden": "true" })),
+      h("span", { class: "send-lbl", "aria-hidden": "true" }, h("span", {}, TEXT.sendShort), h("span", {}, TEXT.sending)),
+    ),
+  ];
+  /** The buttons beside the box: while it records, the recording's (cancel, how it goes, finish). */
+  const sendCell = () => {
+    const recording = recordingRow(key);
+    return h(
+      "div",
+      { class: "send-cell" },
+      h("div", { class: "send-col" }, recording ?? idleRow(true)),
+      // With dictation, every row the box can show, stacked out of sight and reach: its column takes the widest (style.css).
+      recording || canDictate()
+        ? h("div", { class: "send-sizer", inert: true, "aria-hidden": "true" }, [idleRow(false), ...recordingSizes(key)].map((row) => h("div", { class: "send-col" }, row)))
+        : null,
+    );
+  };
   return h(
     "div",
     { class: `answer${off ? " off" : ""}${decide ? " decides" : ""}` },
@@ -381,36 +421,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
         : null,
       wide ? replies : null,
       box,
-      decide
-        ? null
-        : h(
-            "div",
-            { class: "send-col" },
-            images
-              ? [
-                  h("input", { type: "file", accept: KEPT_TYPES.join(","), multiple: true, hidden: true, onchange: (e) => e.currentTarget instanceof HTMLInputElement && attach([...(e.currentTarget.files ?? [])]) }),
-                  // A picture beside a desktop's box, a plus at the left of a phone's.
-                  h("button", { class: "icon-btn add-image", title: TEXT.attachImage, "aria-label": TEXT.attachImage, disabled: off !== null, onclick: pickFiles }, icon("image", "i i-image"), icon("plus", "i i-plus")),
-                ]
-              : null,
-            h("span", { class: "spacer" }),
-            micButton(key, sid, off !== null || ui.sending.has(key)),
-            h(
-              "button",
-              {
-                class: "primary send",
-                title: off ?? TEXT.send,
-                "aria-label": TEXT.send,
-                "aria-busy": ui.sending.has(key) ? "true" : null,
-                disabled: off !== null || uploading,
-                // The focus stays in the box, so a phone's keyboard stays up for the next message.
-                onmousedown: (e) => e.preventDefault(),
-                onclick: send,
-              },
-              h("span", { class: "send-i" }, icon("send"), h("span", { class: "spin", "aria-hidden": "true" })),
-              h("span", { class: "send-lbl", "aria-hidden": "true" }, h("span", {}, TEXT.sendShort), h("span", {}, TEXT.sending)),
-            ),
-          ),
+      decide ? null : sendCell(),
     ),
     h(
       "span",

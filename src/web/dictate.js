@@ -1,7 +1,7 @@
 // @ts-check
 // Dictation: the mic beside a reply box records what the developer says, the desk's local speech engine
 // makes it text, and the text goes into the box at the caret, to read and send as anything typed.
-import { h, icon } from "./dom.js";
+import { h, icon, onKept } from "./dom.js";
 import { TEXT } from "./text.js";
 import { boxesOf, loadConversation } from "./conversation.js";
 import { COARSE } from "./layout.js";
@@ -9,6 +9,7 @@ import { toast } from "./pieces.js";
 import { getJson, OfflineError, postForm, postJson } from "./server.js";
 import { data, metricsOf, page, S, ui } from "./state.js";
 import { HIDDEN } from "./input-rules.js";
+import { reducedMotion } from "./motion.js";
 
 /** What the desk said of its engine (/api/dictation): without one, no mic is drawn. Its waits bound the page's own. */
 let engine = { available: false, seconds: 120, promptTokens: 0, warmMs: 0, transcribeMs: 0 };
@@ -63,59 +64,177 @@ const reasonOf = (error) => (error instanceof Error ? error.message : String(err
 
 /**
  * The recording under way, one at a time: whose box (`place`: the part of the page its mic was tapped in),
- * how far it went, and what a tap on its mic does.
- * @typedef {{ key: string, sid: string, place: string, phase: "starting" | "recording" | "transcribing", started: number, level: number, tap: () => void, finish: () => void, cancel: () => void }} Take
+ * how far it went (`levels`: how loud each of the last moments was, the newest last; `peak`: the loudest block
+ * heard since the last of them, -1 for none), and how it ends.
+ * @typedef {{ key: string, sid: string, place: string, phase: "starting" | "recording" | "transcribing", started: number, peak: number, levels: number[], finish: () => void, cancel: () => void, drop: () => void }} Take
  */
 /** @type {Take | null} */
 let take = null;
+/** The moments kept for the wave, one per tick of the take's clock (4.8 s): it shows the newest its row has room for. */
+const LEVELS = 48;
+const TICK_MS = 100;
 
 /** What the mics show, for a view that redraws only when what it shows changed: their time and level are written in place. */
 export const shownMic = () => [engine.available, take?.key, take?.phase];
 
-/** The elapsed time as the mic shows it. @param {number} ms */
+/** The elapsed time as the recording shows it. @param {number} ms */
 const clock = (ms) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
 /** The part of the page an element is in (the desk, the session panel…), the same across redraws. @param {Element} el */
 const placeOf = (el) => el.closest("[id]")?.id ?? "";
 
+/** The mic of the box `key`, or the parts of the row that records it, wherever the page shows that box. @param {string} key */
+const partsOf = (key) => document.querySelectorAll(`[data-mic="${CSS.escape(key)}"]`);
+
+/** The mic and the row's ✓ share a key, so the focus a keyboard gave the mic stays on what stops the take, and comes back. */
+const MIC_KEY = "mic";
+
+/** Whether the desk has an engine and the browser a microphone (none on a page not served over https or from this computer). */
+export const canDictate = () => engine.available && Boolean(navigator.mediaDevices?.getUserMedia);
+
 /**
- * The mic of the box `key` (answering in session `sid`), or nothing when the desk has no engine or the
- * browser no microphone (a page not served over https or from this computer). `off`: the box takes nothing
- * now, so no take starts there; one under way can always be stopped from its own mic.
- * @param {string} key @param {string} sid @param {boolean} off
+ * The mic of the box `key` (answering in session `sid`), or nothing when dictation cannot run. `off`: the box
+ * takes nothing now, so no take starts there. `live` false: a mic that only holds its width, unknown to takes.
+ * While the box records, recordingRow takes the place of its buttons.
+ * @param {string} key @param {string} sid @param {boolean} off @param {boolean} [live]
  */
-export function micButton(key, sid, off) {
-  if (!engine.available || !navigator.mediaDevices?.getUserMedia) return null;
-  const mine = take?.key === key ? take : null;
-  const label = !mine ? TEXT.dictation.start : mine.phase === "transcribing" ? TEXT.dictation.transcribing : mine.phase === "starting" ? TEXT.dictation.starting : TEXT.dictation.stop;
-  const button = h(
+export function micButton(key, sid, off, live = true) {
+  if (!canDictate()) return null;
+  return h(
     "button",
     {
-      class: `icon-btn mic${mine ? ` ${mine.phase}` : ""}`,
-      "data-mic": key,
-      title: label,
-      "aria-label": label,
-      "aria-pressed": String(mine !== null && mine.phase !== "transcribing"),
-      "aria-busy": mine?.phase === "transcribing" ? "true" : null,
-      disabled: !mine && (off || take !== null),
-      // The focus stays in the box, and its caret where the text goes.
-      onmousedown: (e) => e.preventDefault(),
-      onclick: (e) => (take?.key === key ? take.tap() : void record(key, sid, e.currentTarget instanceof Element ? placeOf(e.currentTarget) : "")),
+      class: "icon-btn mic",
+      "data-mic": live ? key : null,
+      "data-key": MIC_KEY,
+      title: TEXT.dictation.start,
+      "aria-label": TEXT.dictation.start,
+      disabled: off || take !== null,
+      onmousedown: keepFocus,
+      onclick: (e) => void record(key, sid, e.currentTarget instanceof Element ? placeOf(e.currentTarget) : ""),
     },
     icon("mic"),
-    h("span", { class: "mic-time", "aria-hidden": "true" }, mine?.phase === "recording" ? clock(Date.now() - mine.started) : ""),
   );
-  if (mine) button.style.setProperty("--level", mine.level.toFixed(2));
-  return button;
 }
 
-/** The mic's time and level, written in place between the page's redraws. @param {Take} t */
-function showProgress(t) {
-  for (const b of document.querySelectorAll(`button.mic[data-mic="${CSS.escape(t.key)}"]`)) {
-    if (!(b instanceof HTMLElement)) continue;
-    b.style.setProperty("--level", t.level.toFixed(2));
-    const time = b.querySelector(".mic-time");
-    if (time && t.phase === "recording") time.textContent = clock(Date.now() - t.started);
+/** The focus stays in the box, and its caret where the text goes. @param {Event} e */
+const keepFocus = (e) => e.preventDefault();
+
+/**
+ * The buttons of the box `key` while its take is under way, or nothing when none is: ✕ drops the take at
+ * any point; the wave of how loud the voice was and the time while recording, «Transcribing…» after; ✓
+ * ends the recording and has it written in the box.
+ * @param {string} key
+ */
+export function recordingRow(key) {
+  const t = take?.key === key ? take : null;
+  return t && takeRow(key, t.phase, t);
+}
+
+/** The rows a take of the box `key` goes through, built only to hold their width beside it (answer.js). @param {string} key */
+export const recordingSizes = (key) => [takeRow(key, "recording", null), takeRow(key, "transcribing", null)];
+
+/** The row of a take in `phase`: the take `t`'s own, or (`t` null) one that only holds its width, with no handler,
+ *  no wave of its own and nothing the take's clock finds. @param {string} key @param {Take["phase"]} phase @param {Take | null} t */
+function takeRow(key, phase, t) {
+  const mic = t && key; // what the take's clock and the box-gone check find
+  const done = phase === "recording" ? TEXT.dictation.stop : phase === "starting" ? TEXT.dictation.starting : TEXT.dictation.transcribing;
+  const progress =
+    phase === "transcribing"
+      ? [h("span", { class: "dict-label", "data-mic": mic }, TEXT.dictation.transcribing), h("span", { class: "dict-busy", "data-mic": mic, "aria-hidden": "true" })]
+      : [t ? waveOf(t) : h("span", { class: "dict-wave" }), h("span", { class: "dict-time", "data-mic": mic, "aria-hidden": "true" }, clockOf(t))];
+  return [
+    h("button", { class: "icon-btn dict-x", "data-mic": mic, title: TEXT.dictation.cancel, "aria-label": TEXT.dictation.cancel, onmousedown: keepFocus, onclick: t && ((e) => dropTake(t, e)) }, icon("x")),
+    ...progress,
+    h(
+      "button",
+      {
+        class: "icon-btn dict-go",
+        "data-mic": mic,
+        "data-key": MIC_KEY,
+        title: done,
+        "aria-label": done,
+        // Not `disabled`: a button disabled while focused drops the focus the keyboard gave it.
+        "aria-disabled": phase === "recording" ? null : "true",
+        "aria-busy": phase === "transcribing" ? "true" : null,
+        onmousedown: keepFocus,
+        onclick: t && (() => t.phase === "recording" && t.finish()),
+      },
+      icon("check"),
+    ),
+  ];
+}
+
+/** ✕ drops the take; a keyboard's focus on it goes back to the box beside it, as the row goes with the take. @param {Take} t @param {Event} e */
+function dropTake(t, e) {
+  const x = e.currentTarget;
+  const held = x === document.activeElement;
+  const place = x instanceof Element ? placeOf(x) : t.place; // read before the drop takes ✕ off the page
+  t.drop();
+  if (held) boxOf(t, place)?.focus();
+}
+
+/** How long the take has recorded, as the row shows it. @param {Take | null} t */
+const clockOf = (t) => clock(t?.phase === "recording" ? Date.now() - t.started : 0);
+
+/** A redraw's waves are counted and drawn once, after the redraw: set while that is pending. */
+let drawPending = false;
+
+/** A wave of the take, with only the bar countBars measures: a redraw keeps the one on the page with its own bars
+ *  (data-own), drawn at once, or puts this one in, counted and drawn once the redraw is done. @param {Take} t */
+function waveOf(t) {
+  const wave = h("span", { class: "dict-wave", "data-mic": t.key, "data-own": true, "aria-hidden": "true" }, h("i", {}));
+  // No width is read mid-patch, where the page is half drawn: the count waits for the redraw's end.
+  onKept(wave, (live) => drawWave(t, live));
+  if (!drawPending) {
+    drawPending = true;
+    queueMicrotask(() => {
+      drawPending = false;
+      if (take) showProgress(take, partsOf(take.key));
+    });
+  }
+  return wave;
+}
+
+/** The take's time and waves, written in place between redraws: only what changed, every wave's width read
+ *  before anything is written, so the places showing it cost one layout. @param {Take} t @param {Iterable<Element>} parts */
+function showProgress(t, parts) {
+  const shown = [...parts];
+  for (const el of shown) if (el.classList.contains("dict-wave")) countBars(el);
+  for (const el of shown) {
+    if (el.classList.contains("dict-time")) {
+      const time = clockOf(t);
+      if (el.textContent !== time) el.textContent = time;
+    } else if (el.classList.contains("dict-wave")) drawWave(t, el);
+  }
+}
+
+/** How many bars each wave on the page has room for, and the width they were counted at. @type {WeakMap<Element, { width: number, bars: number }>} */
+const counted = new WeakMap();
+
+/** Counts the bars the wave has room for once it is on the page, and again when its width changes. @param {Element} wave */
+function countBars(wave) {
+  const width = wave.getBoundingClientRect().width;
+  const bar = wave.firstElementChild;
+  if (width <= 0 || counted.get(wave)?.width === width || !(bar instanceof HTMLElement)) return;
+  const gap = parseFloat(getComputedStyle(wave).columnGap) || 0;
+  counted.set(wave, { width, bars: Math.max(1, Math.min(LEVELS, Math.floor((width + gap) / (bar.getBoundingClientRect().width + gap)))) });
+}
+
+/**
+ * The wave as many bars as it was counted to have room for, the newest moment at the right; it reads
+ * no layout. Under reduced motion it does not run: only the newest bar moves.
+ * @param {Take} t @param {Element} wave
+ */
+function drawWave(t, wave) {
+  const room = counted.get(wave)?.bars ?? LEVELS;
+  while (wave.childElementCount > room) wave.firstElementChild?.remove();
+  while (wave.childElementCount < room) wave.prepend(h("i", {}));
+  const bars = wave.children;
+  const still = reducedMotion();
+  for (let i = 0; i < bars.length; i++) {
+    const level = (still && i < bars.length - 1 ? 0 : t.levels[t.levels.length - bars.length + i]) ?? 0;
+    const shown = bars[i];
+    if (shown instanceof HTMLElement && shown.style.getPropertyValue("--l") !== level.toFixed(2)) shown.style.setProperty("--l", level.toFixed(2));
   }
 }
 
@@ -136,7 +255,7 @@ function bounded(ms, outer, run) {
 }
 
 /**
- * Records from the microphone until the mic is tapped again (or the longest recording is reached), then
+ * Records from the microphone until its ✓ is tapped (or the longest recording is reached), then
  * has it transcribed. The engine is warmed at the tap, while the developer starts speaking. A take whose
  * box goes before it is transcribed is dropped; one whose microphone does not start in time, given up.
  * @param {string} key @param {string} sid @param {string} place
@@ -167,8 +286,9 @@ async function record(key, sid, place) {
     place,
     phase: "starting",
     started: Date.now(),
-    level: 0,
-    tap: () => (t.phase === "starting" ? t.cancel() : t.phase === "recording" ? t.finish() : controller.abort(CANCELLED)),
+    peak: -1,
+    levels: new Array(LEVELS).fill(0),
+    drop: () => (t.phase === "transcribing" ? controller.abort(CANCELLED) : t.cancel()),
     finish: () => {
       if (ended) return;
       ended = true;
@@ -194,8 +314,9 @@ async function record(key, sid, place) {
   const watch = window.setInterval(() => {
     if (take !== t) return clearInterval(watch);
     if (t.phase === "transcribing") return; // its text, the box gone meanwhile, is said in a toast (insert)
+    const parts = [...partsOf(key)];
     // Shown, not only in the document: a closed panel keeps its content.
-    if (![...document.querySelectorAll(`button.mic[data-mic="${CSS.escape(key)}"]`)].some((b) => b.getClientRects().length > 0)) {
+    if (!parts.some((b) => b.getClientRects().length > 0)) {
       t.cancel();
       toast(TEXT.dictation.gone);
     } else if (t.phase === "starting" && Date.now() - t.started > START_MS) {
@@ -204,8 +325,16 @@ async function record(key, sid, place) {
     } else if (t.phase === "recording" && Date.now() - t.started >= engine.seconds * 1000) {
       toast(TEXT.dictation.longest(engine.seconds));
       t.finish();
-    } else showProgress(t);
-  }, 200);
+    } else {
+      if (t.phase === "recording") {
+        // The loudest block since the last tick; a tick no block reached shows the one before it again.
+        t.levels.push(t.peak < 0 ? (t.levels.at(-1) ?? 0) : t.peak);
+        t.levels.shift();
+        t.peak = -1;
+      }
+      showProgress(t, parts);
+    }
+  }, TICK_MS);
   const warm = bounded(engine.warmMs + LINK_MS, controller.signal, (signal) => postJson("/api/dictation/warm", {}, "POST", signal));
   warm.catch((/** @type {unknown} */ e) => {
     // Nothing would come of the recording: it stops at once, and the next tap starts the engine again.
@@ -222,7 +351,7 @@ async function record(key, sid, place) {
     blocks.push(samples);
     let sum = 0;
     for (const s of samples) sum += s * s;
-    t.level = Math.min(1, Math.sqrt(sum / Math.max(1, samples.length)) * 6);
+    t.peak = Math.max(t.peak, Math.min(1, Math.sqrt(sum / Math.max(1, samples.length)) * 6));
   };
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -294,13 +423,17 @@ async function transcribe(t, blocks, rate, signal) {
 }
 
 /**
- * The text put in the box at its caret, spaced from what is around it, as if typed: never sent. The box is
- * the one whose mic was tapped, else the one with the focus, else any showing the same draft.
- * @param {Take} t @param {string} text
+ * The box a take writes in: the one in `place` (where its mic was tapped), else the one with the focus, else any
+ * showing the same draft. @param {Take} t @param {string} [place]
  */
-function insert(t, text) {
+function boxOf(t, place = t.place) {
   const boxes = boxesOf(t.key).filter((b) => !b.readOnly);
-  const box = boxes.find((b) => placeOf(b) === t.place) ?? boxes.find((b) => b === document.activeElement) ?? boxes[0];
+  return boxes.find((b) => placeOf(b) === place) ?? boxes.find((b) => b === document.activeElement) ?? boxes[0];
+}
+
+/** The text put in the box at its caret, spaced from what is around it, as if typed: never sent. @param {Take} t @param {string} text */
+function insert(t, text) {
+  const box = boxOf(t);
   if (!box) return toast(TEXT.dictation.noBox(text));
   const start = box.selectionStart ?? box.value.length;
   const end = box.selectionEnd ?? start;

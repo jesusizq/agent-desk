@@ -5,6 +5,7 @@ import { after, describe, it } from "node:test";
 import { ON_DEMAND } from "../src/server/dictation.ts";
 import { whisperEngine } from "../src/server/whisper.ts";
 import type { Store } from "../src/store/store.ts";
+import { LIVE_ROW } from "../src/web/answer-parts.js";
 import type { Page } from "./browser.ts";
 import { fakeWhisper } from "./fake-whisper.ts";
 import { tempHome } from "./helpers.ts";
@@ -18,15 +19,26 @@ const atWork = (own: Store) => {
   own.addMessage({ sessionId: SID, from: "session", text: "Done: the pay button stays in view.\n\n```ts\nconst hidden = true;\n```\nShall I open the pull request against main?" });
 };
 const box = "document.querySelector('#session .chat-footer textarea')";
-const mic = "document.querySelector('#session .chat-footer button.mic')";
-/** A microphone that hears a tone, and every request the page makes, kept in `window.asked`. */
+const mic = `document.querySelector('#session .chat-footer ${LIVE_ROW} button.mic')`;
+/** The recording row's parts in the session panel's box. */
+const row = (part: string) => `document.querySelector('#session .chat-footer ${LIVE_ROW} .${part}')`;
+const recording = `${row("dict-wave")} && ${row("dict-time")}.textContent === '0:01'`;
+/** The loudness each bar of the wave shows, the oldest first. */
+const bars = `[...${row("dict-wave")}.children].map((b) => b.style.getPropertyValue('--l'))`;
+/** How the bars of a wave fit it: how many, how many clipped, and whether one more would fit. */
+const fitOf = (wave: string) => `(() => {
+  const w = ${wave}, at = w.getBoundingClientRect(), b = [...w.children].map((i) => i.getBoundingClientRect());
+  return { bars: b.length, clipped: b.filter((r) => r.left < at.left - 0.5 || r.right > at.right + 0.5).length, roomForOneMore: b[0].left - at.left >= b[1].left - b[0].left };
+})()`;
+/** A microphone that hears a tone as loud as `window.micGain` lets it, and every request the page makes, kept in `window.asked`. */
 const FAKE_MIC = `(() => {
   navigator.mediaDevices.getUserMedia = async () => {
     const c = new AudioContext();
     await c.resume();
     const tone = c.createOscillator();
     const out = c.createMediaStreamDestination();
-    tone.connect(out);
+    window.micGain = c.createGain();
+    tone.connect(window.micGain).connect(out);
     tone.start();
     return out.stream;
   };
@@ -38,6 +50,11 @@ const FAKE_MIC = `(() => {
 async function openPanel(page: Page): Promise<void> {
   await page.click(".scard", "dictation at work");
   await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes' && ${STILL}`);
+}
+/** Enter on the focused button, as a keyboard presses it: the key's text is what activates a button. */
+async function activate(page: Page): Promise<void> {
+  await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
 }
 
 describe("page: dictation", SKIP, () => {
@@ -66,14 +83,42 @@ describe("page: dictation", SKIP, () => {
         await page.waitFor(mic);
         await page.eval(`(() => { const b = ${box}; b.focus(); b.value = "Primero luego"; b.dispatchEvent(new Event("input", { bubbles: true })); b.setSelectionRange(7, 7); })()`);
         const before = own.listMessages(SID).length;
-        await page.click("#session .chat-footer button.mic");
-        await page.waitFor(`document.querySelector('#session button.mic.recording') && document.querySelector('#session button.mic .mic-time').textContent === '0:01'`);
-        assert.equal(await page.eval<string>(`${mic}.getAttribute('aria-pressed')`), "true");
-        await page.click("#session .chat-footer button.mic");
+        await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
+        await page.waitFor(recording);
+        // The box's buttons are the recording's now: ✕, the wave, the time and ✓, and the text stays as it was.
+        assert.deepEqual(
+          await page.eval<string[]>(`[...document.querySelector('#session .chat-footer ${LIVE_ROW}').children].map((c) => c.className + (c.getAttribute('aria-label') ? ': ' + c.getAttribute('aria-label') : ''))`),
+          ["icon-btn dict-x: Cancel dictation: nothing goes in the box", "dict-wave", "dict-time", "icon-btn dict-go: Stop and write it in the box"],
+        );
+        assert.equal(await page.eval<string>(`${box}.value`), "Primero luego");
+        // The wave: one bar per tick, as many as fit beside the box (the last 2.4 s), none clipped, the newest at the right.
+        assert.deepEqual(await page.eval(fitOf(row("dict-wave"))), { bars: 24, clipped: 0, roomForOneMore: false });
+        // A level scales a bar of the wave's full height, nothing laid out again at each tick, and steps with it: its round ends hold only at rest.
+        assert.deepEqual(await page.eval(`(() => { const b = getComputedStyle(${row("dict-wave")}.lastElementChild); return [b.height, b.transitionDuration]; })()`), ["34px", "0s"]);
+        // A second of the tone fills the newest, the oldest still silent.
+        const loud = await page.eval<string[]>(bars);
+        assert.deepEqual([loud[0], loud.at(-1)], ["0.00", "1.00"], loud.join(" "));
+        // Silence moves in from the right, the loud moments move left; a redraw of the page keeps them.
+        await page.eval("window.micGain.gain.value = 0");
+        await page.waitFor(`(() => { const l = ${bars}; return l.at(-1) === "0.00" && l.at(-2) === "0.00" && l.includes("1.00"); })()`);
+        // The panel redraws only when what it shows changed: forgetting what it drew makes it redraw the row now.
+        // Read in the same task as the redraw, so no tick of the take rewrites the row in between.
+        const [redrawn, time, kept] = await page.eval<[string[], string, boolean]>(
+          `(async () => { const s = await import("/state.js"); const was = [...${row("dict-wave")}.children]; s.ui.panelDrawn = ""; s.page.render();
+            const now = [...${row("dict-wave")}.children]; return [${bars}, ${row("dict-time")}.textContent, now.length === was.length && now.every((b, i) => b === was[i])]; })()`,
+        );
+        assert.ok(redrawn.length === 24 && redrawn.includes("1.00"), `the wave is drawn from the take's levels, not from scratch: ${redrawn.join(" ")}`);
+        assert.match(time, /^0:0\d$/, "and the time with it");
+        assert.ok(kept, "the redraw keeps the wave's own bars");
+        // Under reduced motion the wave stands still: only its newest bar follows the voice.
+        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+        await page.eval("window.micGain.gain.value = 1");
+        await page.waitFor(`(() => { const l = ${bars}; return l.at(-1) === "1.00" && l.slice(0, -1).every((v) => v === "0.00"); })()`);
+        await page.click(`#session .chat-footer ${LIVE_ROW} .dict-go`);
         await page.waitFor(`${box}.value !== "Primero luego"`);
         assert.equal(await page.eval<string>(`${box}.value`), "Primero Haz commit. luego", "at the caret, spaced from the words around it");
         assert.equal(await page.eval<number>(`${box}.selectionStart`), "Primero Haz commit.".length, "the caret after what was said");
-        await page.waitFor(`!document.querySelector('#session button.mic.transcribing')`);
+        await page.waitFor(`!${row("dict-go")} && ${mic} && !${mic}.disabled`);
         assert.match(await page.eval<string>("localStorage.getItem('agent-desk:drafts') ?? ''"), /Primero Haz commit\. luego/, "kept as a draft, as typing keeps it");
         const writes = (await page.eval<string[]>("window.asked")).filter((r) => r.startsWith("POST"));
         assert.ok(writes.includes("POST /api/dictation/warm") && writes.includes("POST /api/dictation/transcribe"), writes.join(", "));
@@ -107,7 +152,7 @@ describe("page: dictation", SKIP, () => {
     );
   });
 
-  it("on a phone, records in the box's row of buttons, between the plus and Send, leaving the text its whole width, down to 320 px", async () => {
+  it("on a phone, records in the box's row of buttons, ✕ at the left and ✓ at the right, leaving the text its whole width, down to 320 px", async () => {
     const fake = fakeWhisper({ text: "Vale." });
     await ownDesk(
       async (page) => {
@@ -116,32 +161,59 @@ describe("page: dictation", SKIP, () => {
         await page.click(".tabbar button", "Sessions");
         await openPanel(page);
         await page.waitFor(mic);
-        const shape = `(() => {
+        /** The row's parts from left to right, each after the one before, all in one line under the text and inside the composer. */
+        const shape = (parts: string[]) => `(() => {
           const r = (s) => document.querySelector('#session .chat-footer ' + s).getBoundingClientRect();
-          const c = r('.compose'), box = r('textarea'), add = r('.add-image'), m = r('.mic'), send = r('.send');
-          return { text: box.width, row: [add.right <= m.left, m.right <= send.left, m.top === send.top, m.top >= box.bottom - 1, send.right <= c.right], within: c.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth };
+          const c = r('.compose'), box = r('textarea'), at = ${JSON.stringify(parts)}.map((p) => r('${LIVE_ROW} ' + p));
+          const middle = (p) => p.top + p.height / 2;
+          return {
+            text: box.width,
+            row: at.slice(1).every((p, i) => at[i].right <= p.left && Math.abs(middle(p) - middle(at[i])) < 1) && at.every((p) => p.top >= box.bottom - 1 && p.left >= c.left && p.right <= c.right),
+            within: c.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth,
+          };
         })()`;
-        const idle = await page.eval<{ text: number }>(shape);
-        await page.click("#session .chat-footer button.mic");
-        await page.waitFor(`document.querySelector('#session button.mic.recording') && document.querySelector('#session button.mic .mic-time').textContent === '0:01'`);
-        assert.deepEqual(await page.eval(shape), { text: idle.text, row: [true, true, true, true, true], within: true }, "the wider mic takes room from the row, not from the text");
-        await page.click("#session .chat-footer button.mic");
-        await page.waitFor(`${box}.value.includes("Vale.") && !document.querySelector('#session button.mic.transcribing')`);
+        const idle = await page.eval<{ text: number }>(shape([".add-image", ".mic", ".send"]));
+        assert.deepEqual(idle, { text: idle.text, row: true, within: true });
+        assert.equal(await page.eval<string>("getComputedStyle(document.querySelector('#session .chat-footer .send-sizer')).display"), "none", "a phone keeps no rows for their width");
+        await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
+        await page.waitFor(recording);
+        assert.deepEqual(await page.eval(shape([".dict-x", ".dict-wave", ".dict-time", ".dict-go"])), { text: idle.text, row: true, within: true }, "the recording takes the row's room, not the text's");
+        assert.ok((await page.eval<number>(`${row("dict-wave")}.getBoundingClientRect().width`)) > 100, "the wave takes what the buttons leave");
+        await page.click(`#session .chat-footer ${LIVE_ROW} .dict-go`);
+        await page.waitFor(`${box}.value.includes("Vale.") && !${row("dict-go")}`);
       },
       atWork,
       { phone: true, speech: engineFor(fake.home) },
     );
   });
 
-  it("drops a recording whose box closes, and frees the mics", async () => {
+  it("drops a recording at its ✕ or when its box closes, and frees the mics", async () => {
     const fake = fakeWhisper();
     await ownDesk(
       async (page) => {
         await page.eval(FAKE_MIC);
         await openPanel(page);
         await page.waitFor(mic);
-        await page.click("#session .chat-footer button.mic");
-        await page.waitFor("document.querySelector('#session button.mic.recording')");
+        await page.eval(`(() => { const b = ${box}; b.focus(); b.value = "Ya escrito"; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+        await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
+        await page.waitFor(recording);
+        await page.click(`#session .chat-footer ${LIVE_ROW} .dict-x`);
+        await page.waitFor(`!${row("dict-x")} && ${mic} && !${mic}.disabled && document.activeElement === ${box}`);
+        assert.equal(await page.eval<string>(`${box}.value`), "Ya escrito", "the draft stays as it was");
+        assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Dictation'))"), false, "a cancel is not a failure");
+
+        // By keyboard: Enter on ✕ drops the take, and the focus goes back to the box rather than to whatever takes ✕'s place.
+        await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
+        await page.waitFor(row("dict-wave"));
+        await page.eval(`${row("dict-x")}.focus()`);
+        await activate(page);
+        await page.waitFor(`!${row("dict-x")} && ${mic} && !${mic}.disabled`);
+        assert.equal(await page.eval<string>("document.activeElement?.tagName"), "TEXTAREA");
+        assert.equal(await page.eval<boolean>(`document.activeElement === ${box}`), true, "the focus is in the box");
+
+        await page.eval(`${box}.blur()`);
+        await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
+        await page.waitFor(row("dict-wave"));
         await page.press("Escape");
         await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('The recording was dropped: its box closed'))");
         // No take any more, so no mic is held for it (shownMic is what the views redraw on).
@@ -155,20 +227,155 @@ describe("page: dictation", SKIP, () => {
     );
   });
 
-  it("cancels a transcription from its own mic, which stays enabled, and writes nothing", async () => {
+  it("hands the focus to the box beside the ✕ pressed when two places show the box that records", async () => {
+    const fake = fakeWhisper();
+    /** A part of the row of buttons the box on the desk, or in the session panel, shows now. */
+    const inView = (part: string) => `document.querySelector('#view .answer ${LIVE_ROW} ${part}')`;
+    const inPanel = (part: string) => `document.querySelector('#session .answer ${LIVE_ROW} ${part}')`;
+    await ownDesk(
+      async (page) => {
+        await page.eval(FAKE_MIC);
+        await page.resize(1000, 900);
+        await page.click(`#view .answer ${LIVE_ROW} button.mic`);
+        await page.waitFor(inView(".dict-wave"));
+        // The question's session, opened over the desk, shows the same box recording.
+        await page.click(".scard", "VAT rounding");
+        await page.waitFor(`${arrived("session")} && ${STILL} && ${inPanel(".dict-x")}`);
+        // Each wave has as many bars as its own width has room for, also right after a redraw of both. With the
+        // panel's wave taken off, the redraw puts a new one in, counted and drawn before any tick of the take can run.
+        const fits = await page.eval<unknown[]>(
+          `(async () => { const s = await import("/state.js"); s.ui.panelDrawn = ""; ${inPanel(".dict-wave")}.remove(); s.page.render(); await Promise.resolve(); return [${fitOf(inView(".dict-wave"))}, ${fitOf(inPanel(".dict-wave"))}]; })()`,
+        );
+        assert.deepEqual(fits, [
+          { bars: 22, clipped: 0, roomForOneMore: false },
+          { bars: 24, clipped: 0, roomForOneMore: false },
+        ]);
+        await page.eval(`${inPanel(".dict-x")}.focus()`);
+        await activate(page);
+        await page.waitFor(`!document.querySelector('${LIVE_ROW} .dict-x') && ${inPanel("button.mic")}`);
+        assert.equal(await page.eval<boolean>(`document.activeElement === document.querySelector('#session .answer textarea')`), true, "the focus is in the panel's box, not in the desk's under it");
+      },
+      undefined,
+      { speech: engineFor(fake.home) },
+    );
+  });
+
+  it("keeps a desktop box's buttons one width idle, recording and transcribing, with or without images, at any font size", async () => {
+    const fake = fakeWhisper({ inferenceDelayMs: 4000 });
+    const IMAGES = "Should VAT be rounded per line or on the invoice total?";
+    const DIALOG = "Which engine should search use?";
+    const part = (s: string) => `document.querySelector('.next .answer ${LIVE_ROW} ${s}')`;
+    /** The width of the column of buttons and of the box beside it, and whether the buttons overflow the column. */
+    const widths = `(() => {
+      const col = document.querySelector('.next .answer ${LIVE_ROW}');
+      return { col: col.getBoundingClientRect().width, box: document.querySelector('.next .answer textarea').getBoundingClientRect().width, fits: col.scrollWidth <= col.clientWidth };
+    })()`;
+    await ownDesk(
+      async (page) => {
+        await page.eval(FAKE_MIC);
+        await page.resize(701, 900);
+        /** The widths idle, recording and transcribing in the next question's box, left idle again. */
+        const phases = async () => {
+          await page.waitFor(`${part("button.mic")} && !${part("button.mic")}.disabled`);
+          const idle = await page.eval(widths);
+          await page.click(`.next .answer ${LIVE_ROW} button.mic`);
+          await page.waitFor(`${part(".dict-wave")} && !${part(".dict-go")}.hasAttribute('aria-disabled')`);
+          const recording = await page.eval(widths);
+          const wave = await page.eval<number>(`${part(".dict-wave")}.getBoundingClientRect().width`);
+          // Sending marks the live row's Send, not the hidden one, which would grey the text being dictated into.
+          const sending = (on: boolean) => `(async () => { const t = document.querySelector('.next .answer textarea'); const was = getComputedStyle(t).color;
+            (await import("/conversation.js")).markSending(t.dataset.key, ${on}); return [getComputedStyle(t).color === was, document.querySelectorAll('.next .answer .send[aria-busy]').length]; })()`;
+          assert.deepEqual([await page.eval(sending(true)), await page.eval(sending(false))], [[true, 0], [true, 0]], "a send while recording leaves the text and the hidden Send alone");
+          await page.click(`.next .answer ${LIVE_ROW} .dict-go`);
+          await page.waitFor(part(".dict-label"));
+          const transcribing = await page.eval(widths);
+          const busy = await page.eval<number>(`${part(".dict-busy")}.getBoundingClientRect().width`);
+          // The rows kept only for their width cannot be reached or heard, and nothing in them runs: no shimmer, no wave, nothing the take writes.
+          assert.deepEqual(
+            await page.eval(`(() => { const s = document.querySelector('.next .answer .send-sizer'); return [s.inert, s.getAttribute('aria-hidden'), getComputedStyle(s).visibility, s.querySelectorAll('[data-mic]').length, s.querySelector('.dict-wave').childElementCount, getComputedStyle(s.querySelector('.dict-busy')).animationName]; })()`),
+            [true, "true", "hidden", 0, 0, "none"],
+          );
+          await page.click(`.next .answer ${LIVE_ROW} .dict-x`);
+          return { seen: [idle, recording, transcribing], wave, busy };
+        };
+        /** The question asking `text` as the next one, its box with images or without. */
+        const show = async (text: string, images: boolean) => {
+          const next = `document.querySelector('.next')?.textContent.includes(${JSON.stringify(text)})`;
+          if (!(await page.eval<boolean>(next))) await page.click(".qrow", text);
+          await page.waitFor(`${next} && ${images ? "" : "!"}${part(".add-image")}`);
+        };
+        // A root font smaller than the browser's default shrinks the labels (rem) but not the buttons (px).
+        for (const font of ["", "12px"]) {
+          await page.eval(`document.documentElement.style.fontSize = ${JSON.stringify(font)}`);
+          for (const [text, images] of [[IMAGES, true], [DIALOG, false]] as const) {
+            await show(text, images);
+            const { seen, wave, busy } = await phases();
+            const [idle] = seen as { col: number, box: number }[];
+            const at = `${images ? "with images" : "text only"}, root font ${font || "default"}: ${JSON.stringify({ seen, wave, busy })}`;
+            assert.deepEqual(seen, [idle, idle, idle].map((w) => ({ ...w, fits: true })), at);
+            // The shimmer is what says a transcription of up to 120 s goes on: never squeezed out of a column at its narrowest.
+            assert.ok(busy >= 24, `shimmer ${at}`);
+          }
+        }
+      },
+      (own) => {
+        own.upsertSession({ id: "picking", provider: "Test", project: { name: "docs", dir: "/home/demo/Projects/docs" }, title: "search engine", state: "waiting" });
+        own.listen("picking", process.pid, { questions: [own.ask({ sessionId: "picking", kind: "question", dialog: true, text: DIALOG, options: ["Pagefind", "Lunr"] }).id] });
+      },
+      { speech: engineFor(fake.home) },
+    );
+  });
+
+  it("shows no copy of a box's buttons in a window between the phone's and the desktop's sizes", async () => {
+    const fake = fakeWhisper({ text: "Vale." });
+    await ownDesk(
+      async (page) => {
+        await page.resize(701, 900);
+        await page.waitFor("document.querySelector('.next .answer .send-sizer')");
+        // A 700.5 px window (zoom), which the emulation cannot set (whole pixels): 701 px with every 700/701 and 500/501 px edge 0.5 px on.
+        const moved = await page.eval<number>(`(() => {
+          const rules = [...document.styleSheets].flatMap((s) => [...s.cssRules]).filter((r) => r instanceof CSSMediaRule && /\\b(?:70[01]|50[01])px/.test(r.media.mediaText));
+          for (const r of rules) r.media.mediaText = r.media.mediaText.replace(/\\b(70[01]|50[01])px/g, (_, n) => (Number(n) + 0.5) + "px");
+          return rules.length;
+        })()`);
+        assert.ok(moved > 0, "the page's size edges were found");
+        assert.deepEqual(
+          await page.eval(`(() => { const s = document.querySelector('.next .answer .send-sizer'), r = s.getBoundingClientRect(), c = getComputedStyle(s); return [c.display, c.visibility, r.width, r.height]; })()`),
+          ["none", "hidden", 0, 0],
+        );
+      },
+      () => {},
+      { speech: engineFor(fake.home) },
+    );
+  });
+
+  it("records by keyboard, says it is transcribing, and cancels that from its ✕, writing nothing", async () => {
     const fake = fakeWhisper({ inferenceDelayMs: 4000, text: " tarde" });
     await ownDesk(
       async (page) => {
         await page.eval(FAKE_MIC);
         await openPanel(page);
         await page.waitFor(mic);
-        await page.click("#session .chat-footer button.mic");
-        await page.waitFor("document.querySelector('#session button.mic.recording')");
-        await page.click("#session .chat-footer button.mic");
-        await page.waitFor(`document.querySelector('#session button.mic.transcribing') && !${mic}.disabled`);
+        // The focus on the mic passes to ✓, so the same key that started the recording ends it.
+        await page.eval(`${mic}.focus()`);
+        await activate(page);
+        await page.waitFor(`${recording} && document.activeElement === ${row("dict-go")}`);
+        await activate(page);
+        await page.waitFor(`${row("dict-label")}?.textContent === 'Transcribing…' && ${row("dict-busy")} && !${row("dict-wave")}`);
+        assert.deepEqual(
+          await page.eval(`(() => { const go = ${row("dict-go")}; return [go === document.activeElement, go.getAttribute('aria-disabled'), go.getAttribute('aria-busy'), go.getAttribute('aria-label')]; })()`),
+          [true, "true", "true", "Transcribing…"],
+          "✓ waits, keeping the focus",
+        );
+        await activate(page);
+        assert.ok(await page.eval<boolean>(`!!${row("dict-busy")}`), "✓ does nothing while the text is written");
+        // The shimmer moves, but not for a developer who prefers reduced motion.
+        assert.equal(await page.eval<string>(`getComputedStyle(${row("dict-busy")}).animationName`), "shimmer");
+        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+        assert.equal(await page.eval<string>(`getComputedStyle(${row("dict-busy")}).animationName`), "none");
         await page.waitFor("window.asked.includes('POST /api/dictation/transcribe')");
-        await page.click("#session .chat-footer button.mic");
-        await page.waitFor(`!document.querySelector('#session button.mic.transcribing') && !${mic}.disabled`, 1500);
+        await page.click(`#session .chat-footer ${LIVE_ROW} .dict-x`);
+        await page.waitFor(`!${row("dict-busy")} && !${mic}.disabled && document.activeElement === ${mic}`, 1500);
         await new Promise((r) => setTimeout(r, 4500));
         assert.equal(await page.eval<string>(`${box}.value`), "", "the answer that came after the cancel was not written");
         assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Dictation failed'))"), false, "a cancel is not a failure");
@@ -185,9 +392,9 @@ describe("page: dictation", SKIP, () => {
         await page.eval(FAKE_MIC);
         await openPanel(page);
         await page.waitFor(mic);
-        await page.click("#session .chat-footer button.mic");
+        await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
         await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Dictation failed') && t.textContent.includes('no CUDA-capable device'))");
-        await page.waitFor(`!document.querySelector('#session button.mic.recording, #session button.mic.starting') && !${mic}.disabled`);
+        await page.waitFor(`!${row("dict-x")} && ${mic} && !${mic}.disabled`);
         assert.equal(await page.eval<string>(`${box}.value`), "", "nothing written");
         assert.deepEqual(page.errors.splice(0), [`Failed to load resource: the server responded with a status of 503 (Service Unavailable) ${await page.eval<string>("location.origin")}/api/dictation/warm`]);
       },

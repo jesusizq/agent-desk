@@ -1,6 +1,7 @@
 // @ts-check
 // A session's conversation: fetched, drawn as a chat, and what is sent to it on its way.
 import { h, icon, mdBlocks } from "./dom.js";
+import { LIVE_ROW } from "./answer-parts.js";
 import { TEXT } from "./text.js";
 import { hm } from "./format.js";
 import { toast } from "./pieces.js";
@@ -24,7 +25,7 @@ export function markSending(key, sending) {
     const off = el.getAttribute("aria-disabled") === "true"; // drawn inert: the session cannot take it now
     el.readOnly = sending || off;
     const answer = el.closest(".answer");
-    const button = answer?.querySelector(".send");
+    const button = answer?.querySelector(`${LIVE_ROW} .send`);
     if (sending) button?.setAttribute("aria-busy", "true");
     else button?.removeAttribute("aria-busy");
     for (const b of answer?.querySelectorAll(".decide button, .opts.sends button, .replies button.reply") ?? []) if (b instanceof HTMLButtonElement) b.disabled = sending || off;
