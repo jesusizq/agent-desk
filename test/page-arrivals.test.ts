@@ -21,8 +21,12 @@ describe("page: arrivals, time away, forgetting and the question's card", SKIP, 
     }
     const bubble = "document.getElementById('arrival')";
     const bubbleUp = `${bubble}.matches(':popover-open') && !${bubble}.inert`;
-    /** The bubble's 8 s before it goes back into Needs you take 400 ms here. */
-    const quickRetreat = "const later = window.setTimeout; window.setTimeout = (f, ms, ...a) => later(f, ms === 8000 ? 400 : ms, ...a);";
+    /** The bubble's 8 s before it goes back into Needs you pass when the test says (`retreatNow()`, the count of retreats it ran), never during its steps on a loaded machine. */
+    const heldRetreat =
+      "const later = window.setTimeout, drop = window.clearTimeout, due = new Map(); let n = 0;" +
+      "window.setTimeout = (f, ms, ...a) => (ms === 8000 ? (due.set(--n, () => f(...a)), n) : later(f, ms, ...a));" +
+      "window.clearTimeout = (id) => (due.delete(id) ? undefined : drop(id));" +
+      "window.retreatNow = () => { const run = [...due.values()]; due.clear(); run.forEach((f) => f()); return run.length; };";
     async function openWith(source: string, width = 1400, height = 900): Promise<Page> {
       const page = await browser.newPage(width, height);
       pages.push(page);
@@ -121,13 +125,14 @@ describe("page: arrivals, time away, forgetting and the question's card", SKIP, 
     });
 
     it("goes back into the needs pill by itself, never while expanded or under the pointer; Escape folds it, then hides it", async () => {
-      const page = await openWith(quickRetreat);
+      const page = await openWith(heldRetreat);
       await page.click("#views button", "History");
       await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 400 });
       const first = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Left alone, where does it go?" });
       try {
         await page.waitFor(bubbleUp);
         await page.eval("window.bumped = 0; const a = Element.prototype.animate; Element.prototype.animate = function (f, o) { if (this.id === 'needs-pill' && o?.id === 'bump') bumped++; return a.call(this, f, o); }");
+        assert.equal(await page.eval<number>("retreatNow()"), 1, "left alone, it was due to go");
         await page.waitFor(`!${bubble}.matches(':popover-open')`, 3000);
         assert.equal(await page.eval<number>("bumped"), 1, "the pill it went into says so");
         assert.ok(store.openQuestions("demo-pagos").some((q) => q.id === first.id), "the question still waits in Needs you");
@@ -139,7 +144,8 @@ describe("page: arrivals, time away, forgetting and the question's card", SKIP, 
           await page.click("#arrival .arr-expand");
           await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 400 });
           await page.eval("document.activeElement.blur()");
-          await new Promise((r) => setTimeout(r, 1200));
+          // Once the page has rescheduled its retreat, a frame after the focus left it.
+          assert.equal(await page.eval<number>("new Promise((r) => requestAnimationFrame(() => r(retreatNow())))"), 0, "expanded, no retreat is even due");
           assert.equal(await page.eval<boolean>(bubbleUp), true, "expanded, it stays");
           await page.eval("document.querySelector('#arrival textarea').focus()");
           await page.press("Escape");

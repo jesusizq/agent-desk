@@ -16,11 +16,6 @@ Work noticed and parked, with what is known so far. An item leaves this file whe
   patch. Plan: a one-file review page with one box per operation on a timer plus a control, the owner
   marks which breaks, then fix that one with a page test.
 
-## Page tests that fail under heavy load
-
-page-arrivals "goes back into the needs pill by itself…" and dictation "stops a transcription that
-does not answer in time…" fail now and then at a load average above ~20 and pass alone.
-
 ## A restored review tab counts as opened
 
 - Any opening of a review marks it opened (`openedAt`), also a browser restoring a `#rv=` tab, so a
