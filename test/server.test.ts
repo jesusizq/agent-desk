@@ -11,7 +11,7 @@ import { Push } from "../src/server/push.ts";
 import { createDeskServer, deskState, diskWarnings, recordPlanUsage, SEEN_BODY_LIMIT, tidyStore } from "../src/server/server.ts";
 import { SEEN_IDS_MAX } from "../src/web/input-rules.js";
 import { compactInstructionsLine, type Session } from "../src/core/model.ts";
-import type { Store } from "../src/store/store.ts";
+import { Store } from "../src/store/store.ts";
 import { projectId } from "../src/project/scan.ts";
 import { addSession, PNG, QUIET_MACHINE, runScript, serve, shellListener, tempHome, testStore, waitingScript } from "./helpers.ts";
 
@@ -905,6 +905,93 @@ describe("unreadable session files", () => {
 });
 
 describe("tidying the store", () => {
+  /** What tidyStore wrote to stdout and stderr, run on `own` at `now`. */
+  function tidyLogged(own: Store, now: number): { out: string[]; err: string[] } {
+    const logged = { out: [] as string[], err: [] as string[] };
+    const [out, err] = [process.stdout.write, process.stderr.write];
+    process.stdout.write = (chunk: string | Uint8Array) => (logged.out.push(String(chunk)), true);
+    process.stderr.write = (chunk: string | Uint8Array) => (logged.err.push(String(chunk)), true);
+    try {
+      tidyStore(own, now);
+    } finally {
+      [process.stdout.write, process.stderr.write] = [out, err];
+    }
+    return logged;
+  }
+
+  it("deletes from the archive what was archived over 30 days ago, saying how many", () => {
+    const own = testStore();
+    const file = own.paths.archived(own.paths.question("q-old", "closed"));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "{}");
+    assert.deepEqual(tidyLogged(own, Date.now() + 29 * 86_400_000), { out: [], err: [] });
+    assert.ok(fs.existsSync(file), "archived 29 days before: kept");
+    const logged = tidyLogged(own, Date.now() + 31 * 86_400_000);
+    assert.equal(fs.existsSync(file), false, "archived 31 days before: deleted");
+    assert.deepEqual(logged, { out: ["agent-desk: deleted from the archive 1 item archived over 30 days ago (0.0 MB)\n"], err: [] });
+  });
+
+  it("deletes from the archive past 500 MB after archiving, so one run that archives past the cap ends under it", () => {
+    const MB = 1024 * 1024;
+    // An hour ahead of the real clock: what this run archives is stamped after what was there.
+    const now = Date.now() + 3600_000;
+    const own = new Store(tempHome(), () => new Date(now));
+    const p = own.paths;
+    const there = path.join(p.archiveDir, "earlier");
+    fs.mkdirSync(p.archiveDir, { recursive: true });
+    fs.writeFileSync(there, "");
+    fs.truncateSync(there, 300 * MB); // sparse: counted by its size, costing no disk
+    addSession(own, "s1");
+    own.upsertAgent("s1", "worker", { goal: "x" });
+    fs.writeFileSync(path.join(p.agentDir("s1"), "big.log"), "");
+    fs.truncateSync(path.join(p.agentDir("s1"), "big.log"), 300 * MB);
+    own.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: new Date(now - 61 * 86_400_000).toISOString() }));
+    const logged = tidyLogged(own, now);
+    assert.deepEqual(logged, {
+      out: ["agent-desk: archived 0 questions, 0 results, 1 sessions, 0 images older than 60 days\n", "agent-desk: deleted from the archive 1 item archived first, to keep it under 500 MB (300.0 MB)\n"],
+      err: [],
+    });
+    assert.equal(fs.existsSync(there), false, "archived first: deleted");
+    assert.equal(fs.statSync(path.join(p.archived(p.agentDir("s1")), "big.log")).size, 300 * MB, "archived by this run: kept, the archive under 500 MB");
+  });
+
+  it("deletes from the archive before archiving, so a session resumed after it was archived keeps none of what was there over 30 days", () => {
+    const DAY = 86_400_000;
+    // Ahead of the real clock: when an item was archived is the store's stamp then, later than the move's ctime.
+    let now = Date.now() + 365 * DAY;
+    const own = new Store(tempHome(), () => new Date(now));
+    const p = own.paths;
+    const run = (agent: string) => {
+      addSession(own, "s1");
+      own.upsertAgent("s1", agent, { goal: agent });
+      own.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: new Date(now).toISOString() }));
+      now += 61 * DAY; // the desk down meanwhile: this tidying is the first since
+      assert.deepEqual(tidyLogged(own, now).err, []);
+    };
+    run("first");
+    assert.deepEqual(fs.readdirSync(p.archived(p.agentDir("s1"))), ["first.json"]);
+    run("second"); // resumed under the same id
+    assert.deepEqual(fs.readdirSync(p.archived(p.agentDir("s1"))), ["second.json"], "what was archived 61 days before went first, not merged and dated anew");
+  });
+
+  it("takes a session whose successor never registered as ended 90 days after it, archiving it and deleting its attached images then", () => {
+    const DAY = 86_400_000;
+    const now = Date.now();
+    for (const [days, over] of [[89, false], [91, true]] as const) {
+      const own = new Store(tempHome(), () => new Date(now));
+      addSession(own, "s1");
+      const image = own.addImage(PNG);
+      own.addMessage({ sessionId: "s1", from: "developer", text: "see", via: "desk", images: [image] });
+      const file = own.imageFile(image)?.file ?? "";
+      // 60 days archived and 30 more in the archive: only then may the session it went on as have been deleted from it.
+      own.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: new Date(now - days * DAY).toISOString(), continuedAs: "never-registered" }));
+      assert.deepEqual(tidyLogged(own, now).err, [], `${days} days`);
+      assert.equal(own.getSession("s1") === undefined, over, `${days} days: ${over ? "archived" : "live"}`);
+      assert.equal(fs.existsSync(file), !over, `${days} days: its image ${over ? "deleted" : "kept"}`);
+      assert.equal(fs.existsSync(own.paths.archived(file)), false, `${days} days: its image not archived`);
+    }
+  });
+
   it("deletes the images attached to what a session received a day after it ended, saying how many and what failed", () => {
     const own = testStore();
     for (const id of ["s1", "s2"]) addSession(own, id);
@@ -917,25 +1004,17 @@ describe("tidying the store", () => {
     fs.writeFileSync(path.join(stuckFile, "inside"), "");
     own.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T08:00:00.000Z" }));
     own.updateSession("s2", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T09:00:00.000Z" }));
-    const logged = { out: [] as string[], err: [] as string[] };
-    const [out, err] = [process.stdout.write, process.stderr.write];
-    process.stdout.write = (chunk: string | Uint8Array) => (logged.out.push(String(chunk)), true);
-    process.stderr.write = (chunk: string | Uint8Array) => (logged.err.push(String(chunk)), true);
-    try {
-      tidyStore(own, Date.parse("2026-10-29T08:30:00.000Z"));
-    } finally {
-      [process.stdout.write, process.stderr.write] = [out, err];
-    }
+    const logged = tidyLogged(own, Date.parse("2026-10-29T08:30:00.000Z"));
     assert.equal(own.imageFile(gone), undefined, "ended 24.5 h ago: deleted");
     assert.ok(own.imageFile(kept), "ended 23.5 h ago: kept");
     assert.deepEqual(logged.out, ["agent-desk: deleted 1 images attached to sessions that ended over 24 hours ago\n"]);
-    assert.ok(logged.err.some((l) => l.startsWith("agent-desk: deleting images: ") && l.includes(stuckFile)), logged.err.join(""));
+    assert.ok(logged.err.some((l) => l.startsWith("agent-desk: deleting the images attached to ended sessions: ") && l.includes(stuckFile)), logged.err.join(""));
   });
 });
 
 describe("tidying the store, a pass that throws", () => {
   /** Runs tidyStore on a store whose session s1 ended 61 days ago with an image attached, one pass made to throw. */
-  function tidyWith(failing: "deleteImagesOfEndedSessions" | "archiveOlderThan"): { own: Store; image: string; err: string } {
+  function tidyWith(failing: "deleteImagesOfEndedSessions" | "archiveOlderThan" | "deleteFromArchive"): { own: Store; image: string; err: string } {
     const own = testStore();
     addSession(own, "s1");
     const image = own.addImage(PNG);
@@ -958,7 +1037,7 @@ describe("tidying the store, a pass that throws", () => {
 
   it("is reported with what failed, and the archive still runs after the deletion failed", () => {
     const { own, image, err } = tidyWith("deleteImagesOfEndedSessions");
-    assert.match(err, /agent-desk: deleting the images attached to ended sessions failed \(archiving runs regardless; both run again in 6 hours\): Error: disk on fire/);
+    assert.match(err, /agent-desk: deleting the images attached to ended sessions failed \(the other passes run regardless; all run again in 6 hours\): Error: disk on fire/);
     assert.equal(own.getSession("s1"), undefined, "archived");
     assert.ok(fs.existsSync(own.paths.archived(own.paths.session("s1"))));
     assert.ok(own.imageFile(image), "the deletion that failed deleted nothing");
@@ -966,9 +1045,18 @@ describe("tidying the store, a pass that throws", () => {
 
   it("is reported with what failed, and the deletion has run when the archive fails", () => {
     const { own, image, err } = tidyWith("archiveOlderThan");
-    assert.match(err, /agent-desk: archiving failed \(deleting images runs regardless; both run again in 6 hours\): Error: disk on fire/);
+    assert.match(err, /agent-desk: archiving failed \(the other passes run regardless; all run again in 6 hours\): Error: disk on fire/);
     assert.equal(own.imageFile(image), undefined, "deleted");
     assert.ok(own.getSession("s1"), "not archived");
+  });
+
+  it("is reported with what failed, and the deletion and the archive have run when deleting from the archive fails", () => {
+    const { own, image, err } = tidyWith("deleteFromArchive");
+    for (const what of ["was archived over 30 days ago", "was archived first, to keep it under 500 MB"]) {
+      assert.ok(err.includes(`agent-desk: deleting from the archive what ${what} failed (the other passes run regardless; all run again in 6 hours): Error: disk on fire`), err);
+    }
+    assert.equal(own.imageFile(image), undefined, "deleted");
+    assert.ok(fs.existsSync(own.paths.archived(own.paths.session("s1"))), "archived");
   });
 });
 

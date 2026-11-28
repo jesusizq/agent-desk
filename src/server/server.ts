@@ -21,7 +21,7 @@ import { whisperEngine, whisperHome } from "./whisper.ts";
 import { isCode } from "../store/fsx.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX } from "../web/input-rules.js";
-import { heldOf, MissingError, readReviewChange, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
+import { type ArchiveLimits, heldOf, MissingError, readReviewChange, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
 import { type FeedOptions, StateFeed } from "./feed.ts";
 import { PinRefused, RemoteUnlock } from "./remote-unlock.ts";
 import { type Access, deskOrigin, IMAGE_HEADERS, originAllowed, reachOf, remoteFromEnv, reviewHeaders, send, sendJson, writeAllowed } from "./security.ts";
@@ -597,36 +597,54 @@ function readBytes(req: IncomingMessage, limit: number): Promise<Buffer> {
 }
 
 const ARCHIVE_AFTER_DAYS = 60;
+/** The owner practically never reads the history: the archive keeps a month, and at most this much. */
+const ARCHIVE_KEEP_DAYS = 30;
+const ARCHIVE_MAX_MB = 500;
+/** A megabyte as the desk's other limits count it (IMAGE_MAX_BYTES). */
+const MB = 1024 * 1024;
 const ATTACHED_IMAGES_HOURS = 24;
 const TIDY_EVERY_MS = 6 * 3600_000;
 
 /**
  * Keeps the store small: the images attached on the desk to what a session received are deleted 24 h
- * after it ended, and what is older than 60 days moves to archive/. A pass that throws is reported and
- * the other still runs; the next run tries both again.
+ * after it ended, what was archived over 30 days ago is deleted from archive/, what is older than 60 days
+ * moves there, and then what was archived first while archive/ holds more than 500 MB. A pass that throws
+ * is reported and the others still run; the next run tries them all again.
  */
 export function tidyStore(store: Store, now = Date.now()): void {
-  const pass = (what: string, other: string, run: () => void) => {
-    try {
-      run();
-    } catch (error) {
-      process.stderr.write(`agent-desk: ${what} failed (${other} runs regardless; both run again in ${TIDY_EVERY_MS / 3600_000} hours): ${(error as Error).stack ?? String(error)}\n`);
-    }
-  };
-  pass("deleting the images attached to ended sessions", "archiving", () => {
+  const pass = (what: string, run: (problems: string[]) => void) => {
     const problems: string[] = [];
-    const deleted = store.deleteImagesOfEndedSessions(new Date(now - ATTACHED_IMAGES_HOURS * 3600_000), problems);
-    for (const problem of problems) process.stderr.write(`agent-desk: deleting images: ${problem}\n`);
+    try {
+      run(problems);
+    } catch (error) {
+      process.stderr.write(`agent-desk: ${what} failed (the other passes run regardless; all run again in ${TIDY_EVERY_MS / 3600_000} hours): ${(error as Error).stack ?? String(error)}\n`);
+    }
+    for (const problem of problems) process.stderr.write(`agent-desk: ${what}: ${problem}\n`);
+  };
+  const daysAgo = (days: number) => new Date(now - days * 86_400_000);
+  // A session archived and then deleted from the archive ended before this.
+  const deletedBefore = daysAgo(ARCHIVE_AFTER_DAYS + ARCHIVE_KEEP_DAYS);
+  pass("deleting the images attached to ended sessions", (problems) => {
+    const deleted = store.deleteImagesOfEndedSessions(new Date(now - ATTACHED_IMAGES_HOURS * 3600_000), deletedBefore, problems);
     if (deleted > 0) process.stdout.write(`agent-desk: deleted ${deleted} images attached to sessions that ended over ${ATTACHED_IMAGES_HOURS} hours ago\n`);
   });
-  pass("archiving", "deleting images", () => {
-    const problems: string[] = [];
-    const counts = store.archiveOlderThan(new Date(now - ARCHIVE_AFTER_DAYS * 86_400_000), problems);
-    for (const problem of problems) process.stderr.write(`agent-desk: archiving: ${problem}\n`);
+  /** `archived`: when what it deletes was archived, in the words of both the pass's name and its log line. */
+  const deleteFromArchive = (archived: string, limits: ArchiveLimits) =>
+    pass(`deleting from the archive what was archived ${archived}`, (problems) => {
+      const deleted = store.deleteFromArchive(limits, problems);
+      const items = deleted.aged + deleted.overCap;
+      if (items > 0) process.stdout.write(`agent-desk: deleted from the archive ${items} ${items === 1 ? "item" : "items"} archived ${archived} (${(deleted.bytes / MB).toFixed(1)} MB)\n`);
+    });
+  // Before archiving: what a session resumed after it was archived left there would be merged with it and dated anew.
+  deleteFromArchive(`over ${ARCHIVE_KEEP_DAYS} days ago`, { archivedBefore: daysAgo(ARCHIVE_KEEP_DAYS) });
+  pass("archiving", (problems) => {
+    const counts = store.archiveOlderThan(daysAgo(ARCHIVE_AFTER_DAYS), deletedBefore, problems);
     if (counts.questions + counts.results + counts.sessions + counts.images > 0) {
       process.stdout.write(`agent-desk: archived ${counts.questions} questions, ${counts.results} results, ${counts.sessions} sessions, ${counts.images} images older than ${ARCHIVE_AFTER_DAYS} days\n`);
     }
   });
+  // After archiving, so what it moved there counts too.
+  deleteFromArchive(`first, to keep it under ${ARCHIVE_MAX_MB} MB`, { maxBytes: ARCHIVE_MAX_MB * MB });
 }
 
 /** The speech engine is the desk's child: it ends with the desk, which a signal would end without its exit event. */

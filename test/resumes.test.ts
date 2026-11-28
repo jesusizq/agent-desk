@@ -490,7 +490,7 @@ describe("resume notes in the store", () => {
     const archived = path.dirname(store.paths.archived(store.paths.resumes(SHOP)));
     for (let i = 0; i < 2; i++) {
       store.putResumes(ended); // the same project, even at the same time, ends twice
-      store.archiveOlderThan(cutoff);
+      store.archiveOlderThan(cutoff, undefined);
     }
     const kept = fs.readdirSync(archived);
     assert.equal(kept.length, 2, kept.join(", "));
@@ -505,7 +505,7 @@ describe("resume notes in the store", () => {
     store.putResumes(ended);
     const refresh = holding(home, "slow-resumes", project, offered);
     await refresh.reading;
-    store.archiveOlderThan(cutoff); // lists the ended record, then waits for the refresh's lock
+    store.archiveOlderThan(cutoff, undefined); // lists the ended record, then waits for the refresh's lock
     await refresh.done;
     assert.deepEqual(store.getResumes(SHOP)?.notes, offered, "not refreshed meanwhile is checked again under the lock");
 
@@ -516,7 +516,7 @@ describe("resume notes in the store", () => {
     const corrupt = holding(home, "corrupt-resumes", project, offered);
     await corrupt.reading;
     const problems: string[] = [];
-    store.archiveOlderThan(cutoff, problems);
+    store.archiveOlderThan(cutoff, undefined, problems);
     await corrupt.done;
     assert.equal(problems.length, 1, problems.join("\n"));
     assert.match(problems[0] ?? "", /resumes.*at.*not archived/s);
@@ -529,7 +529,7 @@ describe("resume notes in the store", () => {
     const kept = { ...ended, id: projectId("/work/pay"), name: "pay", dir: "/work/pay", notes: [...ended.notes, { writtenAt: "2026-03-10T08:00:00.000Z", expiresAt: "2026-03-12T08:00:00.000Z", command: "/load 1" }] };
     store.putResumes(ended);
     store.putResumes(kept);
-    store.archiveOlderThan(cutoff);
+    store.archiveOlderThan(cutoff, undefined);
     assert.deepEqual(store.listResumes().map((r) => r.name), ["pay"]);
     const archived = path.dirname(store.paths.archived(store.paths.resumes(SHOP)));
     assert.deepEqual(fs.readdirSync(archived).filter((n) => n.startsWith(SHOP)).length, 1, "moved, not deleted");

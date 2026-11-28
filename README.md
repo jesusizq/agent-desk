@@ -165,7 +165,7 @@ Needs you, in its place, and your message stays in the conversation, not as a de
 interpretation (`agent-desk interpret`) goes only on an answer given in the session's current turn.
 
 It also lists the decisions sessions reported with their results, and the ones archived after 60
-days. `--json` gives the whole records; details in [docs/protocol.md](docs/protocol.md#cli).
+days, until the archive deletes them 30 days later. `--json` gives the whole records; details in [docs/protocol.md](docs/protocol.md#cli).
 
 A new question does not wait for that: when it arrives, the project's answered questions that read
 like it (plain word matching, nothing leaves the machine) are printed by `agent-desk ask` and shown on
@@ -379,7 +379,11 @@ The server moves what is older than 60 days (closed questions, results with thei
 that ended or whose process is gone, counted from when the desk found it gone, and once the last of
 the sessions their conversation went on as did, a project's handoffs to resume whose notes all ended) to `archive/` in the store, at start and every 6 hours. At the same
 runs it deletes for good the images the developer attached to answers and messages, once the session
-they were sent to ended more than 24 hours before.
+they were sent to ended more than 24 hours before, and what was archived over 30 days before; then,
+once it has archived, while `archive/` holds more than 500 MB, it deletes what was archived first until
+it holds less. A session goes with everything archived with it, a result with its images. What is over
+30 days is deleted before the archive, so a session resumed after it was archived and archived again
+keeps none of what was there over 30 days; the 500 MB, after it, so what it archived counts too.
 
 ## Acknowledgements
 

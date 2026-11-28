@@ -1,4 +1,4 @@
-// File primitives for the store: private permissions, atomic writes, per-record locks.
+// File primitives for the store: private permissions, atomic writes, per-record locks, sizes on disk.
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -152,6 +152,96 @@ function isRunning(pid: number): boolean {
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 function sleep(ms: number): void {
   Atomics.wait(sleeper, 0, 0, ms);
+}
+
+/**
+ * Moves what folder `from` holds into folder `to`, one rename per file (each atomic, replacing a file of
+ * the same name), merging the folders both have, then removes `from`; after a crash, safe to run again.
+ */
+export function moveInto(from: string, to: string): void {
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    const source = path.join(from, entry.name);
+    const target = path.join(to, entry.name);
+    if (entry.isDirectory() && fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) moveInto(source, target);
+    else fs.renameSync(source, target);
+  }
+  fs.rmdirSync(from);
+}
+
+/**
+ * Bytes in what `file` holds, all the way down a folder (`bytesUnder`); 0 when it is gone or is not a
+ * file or folder (a symlink). Synchronous, for the store, whose passes all are; checkouts use `diskUsage`.
+ */
+export function treeBytes(file: string, problems: string[]): number {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (stat === undefined || !stat.isDirectory()) return stat?.isFile() ? stat.size : 0;
+  const walk = bytesUnder(file, new Set(), problems);
+  for (let step = walk.next(); ; ) {
+    if (step.done) return step.value;
+    const ask = step.value;
+    let answer: SizeAnswer;
+    try {
+      answer = ask.list !== undefined ? fs.readdirSync(ask.list, { withFileTypes: true }) : fs.lstatSync(ask.measure).size;
+    } catch (error) {
+      answer = asError(error);
+    }
+    step = walk.next(answer);
+  }
+}
+
+/**
+ * Bytes under folder `dir` (`bytesUnder`) without blocking, for checkouts, too large to walk while the
+ * desk waits (85 GB take minutes); `exclude` holds the worktrees nested inside it, counted on their own.
+ */
+export async function diskUsage(dir: string, exclude: ReadonlySet<string>, problems: string[]): Promise<number> {
+  const walk = bytesUnder(dir, exclude, problems);
+  for (let step = walk.next(); ; ) {
+    if (step.done) return step.value;
+    const ask = step.value;
+    const answer: Promise<SizeAnswer> = ask.list !== undefined ? fs.promises.readdir(ask.list, { withFileTypes: true }) : fs.promises.lstat(ask.measure).then((stat) => stat.size);
+    step = walk.next(await answer.catch(asError));
+  }
+}
+
+/** What the walk asks its caller to do, synchronously or not: list a folder or measure a file. */
+type SizeStep = { readonly list: string; readonly measure?: undefined } | { readonly list?: undefined; readonly measure: string };
+/** What the caller hands back: the folder's entries, the file's size, or why it failed. */
+type SizeAnswer = fs.Dirent[] | number | Error;
+
+/**
+ * Bytes in the regular files under folder `dir`, not following symlinks and skipping the folders in
+ * `exclude`: the one walk `treeBytes` and `diskUsage` share. A folder or file that cannot be read goes
+ * to `problems`, a file removed while walking is skipped.
+ */
+function* bytesUnder(dir: string, exclude: ReadonlySet<string>, problems: string[]): Generator<SizeStep, number, SizeAnswer> {
+  let total = 0;
+  const stack = [dir];
+  for (let current = stack.pop(); current !== undefined; current = stack.pop()) {
+    const entries = yield { list: current };
+    if (entries instanceof Error) {
+      problems.push(`${current}: ${entries.message}`);
+      continue;
+    }
+    if (!Array.isArray(entries)) throw new Error(`bytesUnder: listing ${current} was answered with a size`);
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (!exclude.has(full)) stack.push(full);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const size = yield { measure: full };
+      if (typeof size === "number") total += size;
+      else if (size instanceof Error) {
+        if (!isCode(size, "ENOENT")) problems.push(`${full}: ${size.message}`); // ENOENT: removed while walking
+      } else throw new Error(`bytesUnder: measuring ${full} was answered with a listing`);
+    }
+  }
+  return total;
+}
+
+function asError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
 }
 
 export function isCode(error: unknown, code: string): boolean {

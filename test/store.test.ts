@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { InputError } from "../src/core/check.ts";
 import { readConversationEntry, readSession } from "../src/core/model.ts";
 import { procInfo } from "../src/core/proc.ts";
+import { treeBytes } from "../src/store/fsx.ts";
 import { StaleReplies, Store } from "../src/store/store.ts";
 import { addSession, PNG, tempHome, testStore } from "./helpers.ts";
 
@@ -729,7 +730,7 @@ describe("archive", () => {
     const old = Date.parse("2026-01-01T00:00:00.000Z") / 1000;
     for (const image of [answered, unsent, shown]) fs.utimesSync(store.imageFile(image)?.file ?? "", old, old);
     store.addMessage({ sessionId: "live", from: "developer", text: "", via: "desk", images: [shown] });
-    const counts = store.archiveOlderThan(new Date("2026-03-01T00:00:00.000Z"));
+    const counts = store.archiveOlderThan(new Date("2026-03-01T00:00:00.000Z"), undefined);
     assert.deepEqual(counts, { questions: 2, results: 1, sessions: 1, images: 2 });
     assert.equal(store.imageFile(answered), undefined, "the image of an archived answer goes with it");
     assert.equal(store.imageFile(unsent), undefined, "an image attached and never sent goes");
@@ -752,12 +753,12 @@ describe("archive", () => {
     store.updateSession("gone", (s) => ({ ...s, process: { pid: process.pid, start: "0", ancestors: [] } }));
     now = Date.parse("2026-03-15T00:00:00.000Z");
     const problems: string[] = [];
-    assert.equal(store.archiveOlderThan(new Date("2026-03-01T00:00:00.000Z"), problems).sessions, 0, "found gone only now");
+    assert.equal(store.archiveOlderThan(new Date("2026-03-01T00:00:00.000Z"), undefined, problems).sessions, 0, "found gone only now");
     assert.deepEqual(problems, []);
     assert.equal(store.getSession("gone")?.goneSince, new Date(now).toISOString(), "recorded by the archive pass itself");
     now = Date.parse("2026-05-15T00:00:00.000Z");
-    assert.equal(store.archiveOlderThan(new Date("2026-03-14T00:00:00.000Z"), problems).sessions, 0, "found gone after the cutoff");
-    assert.equal(store.archiveOlderThan(new Date("2026-03-16T00:00:00.000Z"), problems).sessions, 1, "found gone before it");
+    assert.equal(store.archiveOlderThan(new Date("2026-03-14T00:00:00.000Z"), undefined, problems).sessions, 0, "found gone after the cutoff");
+    assert.equal(store.archiveOlderThan(new Date("2026-03-16T00:00:00.000Z"), undefined, problems).sessions, 1, "found gone before it");
     assert.deepEqual(problems, []);
     assert.equal(store.getSession("gone"), undefined);
   });
@@ -774,17 +775,245 @@ describe("archive", () => {
     fs.utimesSync(store.imageFile(image)?.file ?? "", old, old);
     const cutoff = new Date("2026-03-01T00:00:00.000Z");
     const problems: string[] = [];
-    assert.deepEqual(store.archiveOlderThan(cutoff, problems), { questions: 0, results: 0, sessions: 0, images: 0 });
+    assert.deepEqual(store.archiveOlderThan(cutoff, undefined, problems), { questions: 0, results: 0, sessions: 0, images: 0 });
     assert.deepEqual(problems, []);
     assert.ok(store.getSession("first"), "it goes on as a session still running");
     assert.equal(store.listMessages("first").length, 1, "and so does what it was sent");
     assert.ok(store.imageFile(image), "with its images");
     store.updateSession("next", (s) => ({ ...s, state: "ended", endedAt: "2026-02-01T00:00:00.000Z" }));
-    assert.deepEqual(store.archiveOlderThan(cutoff, problems), { questions: 0, results: 0, sessions: 2, images: 1 });
+    assert.deepEqual(store.archiveOlderThan(cutoff, undefined, problems), { questions: 0, results: 0, sessions: 2, images: 1 });
     assert.deepEqual(problems, []);
     assert.equal(store.getSession("first"), undefined, "the last of them ended before the cutoff");
     assert.equal(store.getSession("next"), undefined);
     assert.equal(store.imageFile(image), undefined, "what nothing live shows any more goes with them");
+  });
+
+  it("archives again a session resumed after it was archived, its new agents and messages joining the archived ones", () => {
+    const DAY = 86_400_000;
+    let now = Date.parse("2026-01-01T00:00:00.000Z");
+    const store = new Store(tempHome(), () => new Date(now));
+    const p = store.paths;
+    const run = (agent: string, text: string) => {
+      addSession(store, "s1");
+      store.upsertAgent("s1", agent, { goal: text });
+      const sent = store.addMessage({ sessionId: "s1", from: "developer", text, via: "desk" });
+      store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: new Date(now).toISOString() }));
+      now += 61 * DAY;
+      const problems: string[] = [];
+      assert.equal(store.archiveOlderThan(new Date(now - 60 * DAY), undefined, problems).sessions, 1);
+      assert.deepEqual(problems, []);
+      return `${sent.id}.json`;
+    };
+    const first = run("first", "before");
+    const second = run("second", "resumed"); // its hooks registered it again, under the same id
+    assert.deepEqual(fs.readdirSync(p.archived(p.agentDir("s1"))).sort(), ["first.json", "second.json"]);
+    assert.deepEqual(fs.readdirSync(p.archived(p.messageDir("s1"))).sort(), [first, second].sort());
+    for (const file of [p.session("s1"), p.agentDir("s1"), p.messageDir("s1")]) assert.equal(fs.existsSync(file), false, file);
+    const archived = JSON.parse(fs.readFileSync(p.archived(p.session("s1")), "utf8")) as { endedAt?: string };
+    assert.equal(archived.endedAt, new Date(now - 61 * DAY).toISOString(), "the archived record is the resumed one");
+    for (const dir of [p.agentDir("s1"), p.messageDir("s1")]) assert.equal(Math.round(fs.statSync(p.archived(dir)).mtimeMs), now, "dated from this archiving, as one item with its record");
+  });
+
+  it("merges at its next run the archiving of a resumed session that a crash stopped midway through its agents", () => {
+    const DAY = 86_400_000;
+    for (const left of ["one file", "an empty folder"] as const) {
+      let now = Date.parse("2026-01-01T00:00:00.000Z");
+      const store = new Store(tempHome(), () => new Date(now));
+      const p = store.paths;
+      const run = (agents: string[], text: string) => {
+        addSession(store, "s1");
+        for (const agent of agents) store.upsertAgent("s1", agent, { goal: text });
+        const sent = store.addMessage({ sessionId: "s1", from: "developer", text, via: "desk" });
+        store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: new Date(now).toISOString() }));
+        now += 61 * DAY;
+        return `${sent.id}.json`;
+      };
+      const sent = [run(["first"], "before")];
+      store.archiveOlderThan(new Date(now - 60 * DAY), undefined);
+      sent.push(run(["second", "third"], "resumed"));
+      // The crash: its record and messages still live, of its agents' folder one file merged, or all and the folder left.
+      for (const name of left === "one file" ? ["second.json"] : ["second.json", "third.json"]) fs.renameSync(path.join(p.agentDir("s1"), name), path.join(p.archived(p.agentDir("s1")), name));
+      const problems: string[] = [];
+      assert.equal(store.archiveOlderThan(new Date(now - 60 * DAY), undefined, problems).sessions, 1, left);
+      assert.deepEqual(problems, [], left);
+      assert.deepEqual(fs.readdirSync(p.archived(p.agentDir("s1"))).sort(), ["first.json", "second.json", "third.json"], left);
+      assert.deepEqual(fs.readdirSync(p.archived(p.messageDir("s1"))).sort(), sent.sort(), left);
+      for (const file of [p.session("s1"), p.agentDir("s1"), p.messageDir("s1")]) assert.equal(fs.existsSync(file), false, `${left}: ${file}`);
+    }
+  });
+
+  it("archives a session whose conversation went on as one deleted from the archive since, and keeps it while that one cannot be read", () => {
+    let now = Date.parse("2026-01-01T00:00:00.000Z");
+    const store = new Store(tempHome(), () => new Date(now));
+    const p = store.paths;
+    for (const id of ["first", "next"]) addSession(store, id);
+    const image = store.addImage(PNG);
+    store.addMessage({ sessionId: "first", from: "developer", text: "see", via: "desk", images: [image] });
+    store.updateSession("first", (s) => ({ ...s, state: "ended", endedAt: new Date(now).toISOString(), continuedAs: "next" }));
+    now = Date.parse("2026-04-15T00:00:00.000Z");
+    const cutoff = new Date("2026-02-14T00:00:00.000Z");
+    // 60 days archived and 30 more in the archive: what ended before then may have been deleted from it.
+    const deletedBefore = new Date("2026-01-15T00:00:00.000Z");
+    // The one it went on as, archived and its archived copy unreadable.
+    fs.mkdirSync(p.archived(p.sessionsDir), { recursive: true });
+    fs.renameSync(p.session("next"), p.archived(p.session("next")));
+    fs.writeFileSync(p.archived(p.session("next")), '{"id": "ne');
+    const problems: string[] = [];
+    assert.equal(store.deleteImagesOfEndedSessions(cutoff, deletedBefore, problems), 0);
+    assert.equal(store.archiveOlderThan(cutoff, deletedBefore, problems).sessions, 0);
+    assert.ok(problems.length > 0 && problems.every((m) => m.includes(p.archived(p.session("next")))), problems.join("\n"));
+    assert.ok(store.getSession("first") && store.imageFile(image), "it may still run");
+    // Deleted from the archive once its time there ended: that conversation ended long ago.
+    fs.rmSync(p.archived(p.session("next")));
+    problems.length = 0;
+    const tooRecent = new Date("2025-12-31T00:00:00.000Z");
+    assert.equal(store.deleteImagesOfEndedSessions(cutoff, tooRecent, problems), 0, "ended too recently for its successor to have been deleted from the archive");
+    assert.equal(store.archiveOlderThan(cutoff, tooRecent, problems).sessions, 0);
+    assert.equal(store.deleteImagesOfEndedSessions(cutoff, deletedBefore, problems), 1, "what it was sent goes");
+    assert.equal(store.archiveOlderThan(cutoff, deletedBefore, problems).sessions, 1);
+    assert.deepEqual(problems, []);
+    assert.equal(store.getSession("first"), undefined);
+    assert.ok(fs.existsSync(p.archived(p.session("first"))));
+  });
+
+  it("archives nothing through a symlink in archive/, keeping a session live whole, and archives it once that is a folder of its own", () => {
+    for (const where of ["archive/agents", "archive/"] as const) {
+      let now = Date.parse("2026-01-01T00:00:00.000Z");
+      const store = new Store(tempHome(), () => new Date(now));
+      const p = store.paths;
+      const outside = tempHome();
+      const link = where === "archive/" ? p.archiveDir : p.archived(p.agentsDir);
+      fs.mkdirSync(path.dirname(link), { recursive: true });
+      fs.symlinkSync(outside, link);
+      // Archived once already: a resumed session's agents would be merged into the folder the symlink leads to.
+      fs.mkdirSync(path.join(outside, ...(where === "archive/" ? ["agents"] : []), "s1"), { recursive: true });
+      addSession(store, "s1");
+      store.upsertAgent("s1", "worker", { goal: "x" });
+      store.addMessage({ sessionId: "s1", from: "developer", text: "hi", via: "desk" });
+      store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: new Date(now).toISOString() }));
+      now += 61 * 86_400_000;
+      const cutoff = new Date(now - 60 * 86_400_000);
+      const outsideBefore = fs.readdirSync(outside, { recursive: true });
+      const problems: string[] = [];
+      assert.equal(store.archiveOlderThan(cutoff, undefined, problems).sessions, 0, where);
+      assert.deepEqual(fs.readdirSync(outside, { recursive: true }), outsideBefore, `${where}: nothing went out of the store`);
+      assert.deepEqual(problems, [`${link}: a symlink, so ${p.agentDir("s1")} is not archived, nor what goes with it; they stay where they are, tried again at the next run: the archive must stay inside the store; make it a folder of its own`], where);
+      assert.ok(store.getSession("s1") && store.listAgents("s1").length === 1 && store.listMessages("s1").length === 1, `${where}: live, whole`);
+      fs.unlinkSync(link);
+      assert.equal(store.archiveOlderThan(cutoff, undefined, problems).sessions, 1, where);
+      assert.equal(problems.length, 1, problems.join("\n"));
+      assert.ok(fs.existsSync(path.join(p.archived(p.agentDir("s1")), "worker.json")) && store.getSession("s1") === undefined, where);
+    }
+  });
+
+  it("archives nothing over a symlink or a file of another kind where a session's folder or record goes, keeping it live whole until that is gone", () => {
+    for (const where of ["agents symlink", "agents file", "record folder"] as const) {
+      let now = Date.parse("2026-01-01T00:00:00.000Z");
+      const store = new Store(tempHome(), () => new Date(now));
+      const p = store.paths;
+      const outside = tempHome();
+      addSession(store, "s1");
+      store.upsertAgent("s1", "worker", { goal: "x" });
+      store.addMessage({ sessionId: "s1", from: "developer", text: "hi", via: "desk" });
+      store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: new Date(now).toISOString() }));
+      const [blocked, kind, of] =
+        where === "record folder" ? [p.archived(p.session("s1")), "a folder", "a file"] : [p.archived(p.agentDir("s1")), where === "agents file" ? "a file" : "a symlink", "a folder"];
+      fs.mkdirSync(path.dirname(blocked), { recursive: true });
+      if (where === "agents symlink") fs.symlinkSync(outside, blocked);
+      else if (where === "agents file") fs.writeFileSync(blocked, "");
+      else fs.mkdirSync(blocked);
+      now += 61 * 86_400_000;
+      const cutoff = new Date(now - 60 * 86_400_000);
+      const problems: string[] = [];
+      assert.equal(store.archiveOlderThan(cutoff, undefined, problems).sessions, 0, where);
+      const source = where === "record folder" ? p.session("s1") : p.agentDir("s1");
+      // A folder where the archived record goes is also reported by the readers, which cannot read it.
+      assert.deepEqual(problems.slice(where === "record folder" ? 1 : 0), [`${blocked}: ${kind} where ${of} is archived, so ${source} is not archived, nor what goes with it; they stay where they are, tried again at the next run: move it out of the archive`], where);
+      assert.ok(store.getSession("s1") && store.listAgents("s1").length === 1 && store.listMessages("s1").length === 1, `${where}: live, whole`);
+      assert.deepEqual(fs.readdirSync(outside), [], `${where}: nothing went out of the store`);
+      fs.rmSync(blocked, { recursive: true });
+      problems.length = 0;
+      assert.equal(store.archiveOlderThan(cutoff, undefined, problems).sessions, 1, where);
+      assert.deepEqual(problems, [], where);
+      assert.ok(fs.existsSync(path.join(p.archived(p.agentDir("s1")), "worker.json")) && store.getSession("s1") === undefined, where);
+    }
+  });
+
+  it("archives nothing of a session when a folder a part it lacks would go into is a file or a dangling symlink, and archives it once that is gone", () => {
+    for (const where of ["file", "dangling symlink"] as const) {
+      let now = Date.parse("2026-01-01T00:00:00.000Z");
+      const store = new Store(tempHome(), () => new Date(now));
+      const p = store.paths;
+      addSession(store, "s1");
+      store.upsertAgent("s1", "worker", { goal: "x" });
+      store.addMessage({ sessionId: "s1", from: "developer", text: "hi", via: "desk" });
+      store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: new Date(now).toISOString() }));
+      assert.equal(fs.existsSync(p.metrics("s1")), false, "the session has no metrics");
+      const blocked = p.archived(p.metricsDir);
+      fs.mkdirSync(path.dirname(blocked), { recursive: true });
+      if (where === "file") fs.writeFileSync(blocked, "");
+      else fs.symlinkSync(path.join(tempHome(), "gone"), blocked);
+      now += 61 * 86_400_000;
+      const cutoff = new Date(now - 60 * 86_400_000);
+      const problems: string[] = [];
+      assert.equal(store.archiveOlderThan(cutoff, undefined, problems).sessions, 0, where);
+      const kind = where === "file" ? "not a folder" : "a symlink";
+      assert.deepEqual(problems, [`${blocked}: ${kind}, so ${p.session("s1")} is not archived, nor what goes with it; they stay where they are, tried again at the next run: the archive must stay inside the store; make it a folder of its own`], where);
+      assert.ok(store.getSession("s1") && store.listAgents("s1").length === 1 && store.listMessages("s1").length === 1, `${where}: live, whole`);
+      assert.equal(fs.existsSync(p.archived(p.agentDir("s1"))), false, `${where}: none of it moved`);
+      fs.rmSync(blocked);
+      problems.length = 0;
+      assert.equal(store.archiveOlderThan(cutoff, undefined, problems).sessions, 1, where);
+      assert.deepEqual(problems, [], where);
+      assert.ok(fs.existsSync(path.join(p.archived(p.agentDir("s1")), "worker.json")) && store.getSession("s1") === undefined, where);
+      assert.equal(fs.lstatSync(blocked, { throwIfNoEntry: false }), undefined, `${where}: no folder made for the metrics it lacks`);
+    }
+  });
+
+  it("reports a session whose move fails midway and archives the others, and the next run moves the rest", () => {
+    let now = Date.parse("2026-01-01T00:00:00.000Z");
+    const store = new Store(tempHome(), () => new Date(now));
+    const p = store.paths;
+    for (const id of ["s1", "s2"]) {
+      addSession(store, id);
+      store.upsertAgent(id, "worker", { goal: "x" });
+      store.addMessage({ sessionId: id, from: "developer", text: "hi", via: "desk" });
+      store.updateSession(id, (s) => ({ ...s, state: "ended", endedAt: new Date(now).toISOString() }));
+    }
+    // Archived before, with a folder where s1's message file goes: merging its messages in fails on it.
+    const [message] = fs.readdirSync(p.messageDir("s1"));
+    const inTheWay = path.join(p.archived(p.messageDir("s1")), message ?? "");
+    fs.mkdirSync(inTheWay, { recursive: true });
+    now += 61 * 86_400_000;
+    const cutoff = new Date(now - 60 * 86_400_000);
+    const problems: string[] = [];
+    assert.equal(store.archiveOlderThan(cutoff, undefined, problems).sessions, 1);
+    assert.equal(problems.length, 1, problems.join("\n"));
+    assert.ok(problems[0]?.startsWith(`${p.messageDir("s1")}: `) && problems[0].endsWith("; not archived whole (what of it moved before that stays archived), nor what goes with it after it (the 1 before it is), tried again at the next run"), problems[0]);
+    assert.equal(store.getSession("s2"), undefined, "the other session is archived");
+    assert.ok(store.getSession("s1") && store.listMessages("s1").length === 1, "its record and messages stay live");
+    assert.ok(fs.existsSync(path.join(p.archived(p.agentDir("s1")), "worker.json")), "its agents, moved before, stay archived");
+    fs.rmdirSync(inTheWay);
+    problems.length = 0;
+    assert.equal(store.archiveOlderThan(cutoff, undefined, problems).sessions, 1, "the next run moves the rest");
+    assert.deepEqual(problems, []);
+    assert.equal(store.getSession("s1"), undefined);
+    assert.ok(fs.existsSync(path.join(p.archived(p.messageDir("s1")), message ?? "")));
+  });
+
+  it("counts only what it moved: a result whose record went meanwhile is not archived by this run", () => {
+    const store = new Store(tempHome(), () => new Date("2026-01-01T00:00:00.000Z"));
+    addSession(store, "s1");
+    const result = store.addResult({ sessionId: "s1", title: "Done" });
+    const listed = store.listResults.bind(store);
+    store.listResults = (problems?: string[]) => {
+      const found = listed(problems);
+      fs.rmSync(store.paths.result(result.id)); // removed by another desk right after the listing
+      return found;
+    };
+    const problems: string[] = [];
+    assert.equal(store.archiveOlderThan(new Date("2026-03-01T00:00:00.000Z"), undefined, problems).results, 0);
+    assert.deepEqual(problems, []);
   });
 
   it("moves no image while a record that could show one cannot be read, and says which", () => {
@@ -797,12 +1026,374 @@ describe("archive", () => {
     fs.mkdirSync(path.dirname(broken), { recursive: true });
     fs.writeFileSync(broken, '{"id": "m-bad", "sess');
     const problems: string[] = [];
-    assert.equal(store.archiveOlderThan(new Date("2026-03-01T00:00:00.000Z"), problems).images, 0);
+    assert.equal(store.archiveOlderThan(new Date("2026-03-01T00:00:00.000Z"), undefined, problems).images, 0);
     assert.ok(store.imageFile(image), "it may be the image that message shows");
     assert.ok(problems.some((p) => p.includes(broken) && /not valid JSON/.test(p)), problems.join("\n"));
     assert.ok(problems.some((p) => p.startsWith("no image archived:") && p.includes(store.paths.messageDir("live"))), problems.join("\n"));
     fs.rmSync(broken);
-    assert.equal(store.archiveOlderThan(new Date("2026-03-01T00:00:00.000Z"), []).images, 1, "readable again: an image nothing shows goes");
+    assert.equal(store.archiveOlderThan(new Date("2026-03-01T00:00:00.000Z"), undefined, []).images, 1, "readable again: an image nothing shows goes");
+  });
+});
+
+describe("archiving, when stamping the archive time fails", () => {
+  it("goes on archiving when what it moved is gone before its time is stamped, and says so", () => {
+    let now = Date.parse("2026-01-01T00:00:00.000Z");
+    let vanish: string | undefined;
+    // Read right after each move: the item moved goes away before its time is stamped.
+    const store = new Store(tempHome(), () => {
+      if (vanish !== undefined && fs.existsSync(vanish)) {
+        fs.rmSync(vanish, { recursive: true });
+        vanish = undefined;
+      }
+      return new Date(now);
+    });
+    addSession(store, "old");
+    store.addMessage({ sessionId: "old", from: "developer", text: "hi", via: "desk" });
+    store.updateSession("old", (s) => ({ ...s, state: "ended", endedAt: new Date(now).toISOString() }));
+    now += 61 * 86_400_000;
+    const p = store.paths;
+    vanish = p.archived(p.messageDir("old"));
+    const problems: string[] = [];
+    assert.equal(store.archiveOlderThan(new Date(now - 60 * 86_400_000), undefined, problems).sessions, 1);
+    assert.equal(vanish, undefined, "it did go away");
+    assert.deepEqual(problems, [`${p.archived(p.messageDir("old"))}: archived, then gone before its archive time was set (removed from the archive by hand, or by another desk on this store); nothing left to date`]);
+    assert.ok(fs.existsSync(p.archived(p.session("old"))) && !fs.existsSync(p.session("old")), "the session's record went too");
+  });
+});
+
+describe("deleting from the archive", () => {
+  const DAY = 86_400_000;
+  // Ahead of the real clock: when an item was archived is the store's stamp then, later than the move's ctime.
+  const base = Date.now() + 365 * DAY;
+  const day = (n: number) => new Date(base + n * DAY);
+  /** Every file of the store outside archive/, with its size and mtime: what deleting from the archive leaves alone. */
+  const outsideArchive = (store: Store): string[] => {
+    const found: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const file = path.join(dir, entry.name);
+        if (file === store.paths.archiveDir) continue;
+        if (entry.isDirectory()) walk(file);
+        else found.push(`${file} ${fs.statSync(file).size} ${fs.statSync(file).mtimeMs}`);
+      }
+    };
+    walk(store.paths.home);
+    return found.sort();
+  };
+  const pngIn = (dir: string) => {
+    const file = path.join(dir, "a.png");
+    fs.writeFileSync(file, PNG);
+    return file;
+  };
+  const writeIn = (file: string, data: string) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, data);
+  };
+
+  it("deletes what was archived over 30 days before, a session with its parts and services and a result with its images, and leaves the rest", () => {
+    let now = day(0).getTime();
+    const store = new Store(tempHome(), () => new Date(now));
+    for (const id of ["old", "later", "live"]) addSession(store, id);
+    const question = store.ask({ sessionId: "old", kind: "question", text: "Old?" });
+    store.closeOpen("old", { answer: "yes" });
+    const result = store.addResult({ sessionId: "old", title: "Old result", images: [{ path: pngIn(tempHome()) }] });
+    store.upsertAgent("old", "worker", { goal: "x" });
+    store.addMessage({ sessionId: "old", from: "developer", text: "hi", via: "desk" });
+    const service = store.addService({ sessionId: "old", name: "web", url: "http://localhost:5173" });
+    const shown = store.addImage(PNG);
+    store.addMessage({ sessionId: "live", from: "developer", text: "", via: "desk", images: [shown] });
+    store.updateSession("old", (s) => ({ ...s, state: "ended", endedAt: day(0).toISOString() }));
+    store.updateSession("later", (s) => ({ ...s, state: "ended", endedAt: day(10).toISOString() }));
+    now = day(61).getTime();
+    assert.deepEqual(store.archiveOlderThan(day(1), undefined), { questions: 1, results: 1, sessions: 1, images: 0 });
+    now = day(80).getTime();
+    assert.deepEqual(store.archiveOlderThan(day(20), undefined), { questions: 0, results: 0, sessions: 1, images: 0 });
+    const p = store.paths;
+    const archivedFirst = [p.session("old"), p.agentDir("old"), p.messageDir("old"), p.service(service.id), p.question(question.id, "closed"), p.result(result.id), p.image(result.images[0]?.id ?? "", "png")].map((f) => p.archived(f));
+    for (const file of archivedFirst) assert.ok(fs.existsSync(file), file);
+    assert.equal(Math.round(fs.statSync(p.archived(p.session("old"))).mtimeMs), day(61).getTime(), "the move stamps when it was archived");
+    const bytes = archivedFirst.reduce((sum, file) => sum + treeBytes(file, []), 0);
+    const outside = outsideArchive(store);
+    const problems: string[] = [];
+    assert.deepEqual(store.deleteFromArchive({ archivedBefore: new Date(day(61).getTime() - 1) }, problems), { aged: 0, overCap: 0, bytes: 0 }, "archived 30 days before, not over");
+    assert.deepEqual(store.deleteFromArchive({ archivedBefore: new Date(day(61).getTime() + 1) }, problems), { aged: 3, overCap: 0, bytes });
+    assert.deepEqual(problems, []);
+    for (const file of archivedFirst) assert.equal(fs.existsSync(file), false, file);
+    assert.ok(fs.existsSync(p.archived(p.session("later"))), "archived since: kept");
+    assert.equal(fs.existsSync(p.archiveTrash), false);
+    assert.deepEqual(outsideArchive(store), outside, "nothing outside archive/ touched");
+    assert.ok(store.getSession("live") && store.imageFile(shown));
+  });
+
+  it("past the cap, deletes what was archived first until the archive is under it, a result whole with its images", () => {
+    let now = day(0).getTime();
+    const store = new Store(tempHome(), () => new Date(now));
+    addSession(store, "s1");
+    const result = store.addResult({ sessionId: "s1", title: "First", images: [{ path: pngIn(tempHome()) }] });
+    const closed = (text: string) => {
+      const asked = store.ask({ sessionId: "s1", kind: "question", text });
+      store.closeOpen("s1", { answer: "yes" });
+      return asked;
+    };
+    now = day(1).getTime();
+    const q1 = closed("Small?");
+    now = day(2).getTime();
+    const q2 = closed("Small too?");
+    now = day(3).getTime();
+    const q3 = closed(`Large? ${"x".repeat(4000)}`);
+    for (const n of [0, 1, 2, 3]) {
+      now = day(61 + n).getTime();
+      store.archiveOlderThan(day(n + 0.5), undefined);
+    }
+    const p = store.paths;
+    const resultFiles = [p.archived(p.result(result.id)), p.archived(p.image(result.images[0]?.id ?? "", "png"))];
+    const [f1, f2, f3] = [q1, q2, q3].map((q) => p.archived(p.question(q.id, "closed")));
+    const size = (...files: (string | undefined)[]) => files.reduce((sum, file) => sum + treeBytes(file ?? "", []), 0);
+    const total = size(...resultFiles, f1, f2, f3);
+    const problems: string[] = [];
+    assert.deepEqual(store.deleteFromArchive({ maxBytes: total }, problems), { aged: 0, overCap: 0, bytes: 0 }, "at the cap, nothing goes");
+    // The newest alone fits: the three archived before it go, though one oldest-but-largest-first would have kept them.
+    const freed = size(...resultFiles, f1, f2);
+    assert.deepEqual(store.deleteFromArchive({ maxBytes: size(f3) }, problems), { aged: 0, overCap: 3, bytes: freed });
+    assert.deepEqual(problems, []);
+    for (const file of [...resultFiles, f1, f2]) assert.equal(fs.existsSync(file ?? ""), false, file);
+    assert.ok(fs.existsSync(f3 ?? ""));
+  });
+
+  it("counts what was archived before its time was stamped from its ctime, when it was moved there, not from its last write", () => {
+    const store = testStore();
+    const p = store.paths;
+    const legacy = [p.archived(p.question("q-legacy", "closed")), p.archived(p.agentDir("s-legacy")), p.archived(p.image("img-legacy", "png"))];
+    writeIn(legacy[0] ?? "", "{}");
+    writeIn(path.join(legacy[1] ?? "", "worker.json"), "{}");
+    writeIn(legacy[2] ?? "", "png");
+    const lastWrite = Date.parse("2020-01-01T00:00:00.000Z") / 1000;
+    for (const file of legacy) fs.utimesSync(file, lastWrite, lastWrite);
+    const problems: string[] = [];
+    assert.deepEqual(store.deleteFromArchive({ archivedBefore: new Date(Date.now() - 60_000) }, problems), { aged: 0, overCap: 0, bytes: 0 });
+    for (const file of legacy) assert.ok(fs.existsSync(file), file);
+    assert.deepEqual(store.deleteFromArchive({ archivedBefore: new Date(Date.now() + 60_000) }, problems), { aged: 3, overCap: 0, bytes: 7 });
+    assert.deepEqual(problems, []);
+    for (const file of legacy) assert.equal(fs.existsSync(file), false, file);
+  });
+
+  it("finishes a deletion a crash left half done: what is in archive/.deleting, and the parts of a session whose record went", () => {
+    const store = testStore();
+    const p = store.paths;
+    writeIn(path.join(p.archiveTrash, "deleted-x", "m-1.json"), "{}");
+    const parts = [p.archived(p.metrics("s-gone")), p.archived(p.messageDir("s-gone"))];
+    writeIn(parts[0] ?? "", "{}");
+    writeIn(path.join(parts[1] ?? "", "m-1.json"), "{}");
+    const outside = outsideArchive(store);
+    const problems: string[] = [];
+    assert.deepEqual(store.deleteFromArchive({ archivedBefore: new Date(Date.now() + 60_000) }, problems), { aged: 2, overCap: 0, bytes: 4 });
+    assert.deepEqual(problems, []);
+    assert.deepEqual(fs.readdirSync(p.archiveDir).sort(), ["messages", "metrics"], "only the empty folders stay");
+    for (const file of parts) assert.equal(fs.existsSync(file), false, file);
+    assert.deepEqual(outsideArchive(store), outside);
+  });
+
+  it("keeps whole, and reports, a result whose record cannot be moved, deletes the rest, and deletes it once it can", () => {
+    const store = new Store(tempHome(), () => day(0));
+    addSession(store, "s1");
+    const result = store.addResult({ sessionId: "s1", title: "Stuck", images: [{ path: pngIn(tempHome()) }] });
+    const question = store.ask({ sessionId: "s1", kind: "question", text: "Goes?" });
+    store.closeOpen("s1", { answer: "yes" });
+    store.archiveOlderThan(day(1), undefined);
+    const p = store.paths;
+    const [record, image, closed] = [p.archived(p.result(result.id)), p.archived(p.image(result.images[0]?.id ?? "", "png")), p.archived(p.question(question.id, "closed"))];
+    const problems: string[] = [];
+    fs.chmodSync(path.dirname(record), 0o500);
+    try {
+      assert.equal(store.deleteFromArchive({ archivedBefore: day(31) }, problems).aged, 1);
+    } finally {
+      fs.chmodSync(path.dirname(record), 0o700);
+    }
+    assert.ok(problems.length === 1 && problems[0]?.startsWith(`${record}: EACCES`) && problems[0].includes("nor what goes with it"), problems.join("\n"));
+    assert.ok(fs.existsSync(record) && fs.existsSync(image), "the record and its image stay together");
+    assert.equal(fs.existsSync(closed), false, "the rest still goes");
+    assert.equal(store.deleteFromArchive({ archivedBefore: day(31) }, []).aged, 1);
+    assert.equal(fs.existsSync(record) || fs.existsSync(image), false);
+  });
+
+  it("deletes an item whose move found archive/.deleting removed by another desk meanwhile, and reports one it keeps finding removed", () => {
+    for (const vanishing of ["once", "always"] as const) {
+      const store = testStore();
+      const p = store.paths;
+      const closed = p.archived(p.question("q-old", "closed"));
+      writeIn(closed, "{}");
+      const trash = p.archiveTrash;
+      let vanished = 0;
+      // Another desk on this store empties .deleting right after this one made it.
+      Object.defineProperty(p, "archiveTrash", {
+        get: () => {
+          if ((vanishing === "always" || vanished === 0) && fs.existsSync(trash)) {
+            fs.rmSync(trash, { recursive: true });
+            vanished++;
+          }
+          return trash;
+        },
+      });
+      const problems: string[] = [];
+      const deleted = store.deleteFromArchive({ archivedBefore: new Date(Date.now() + 60_000) }, problems);
+      assert.ok(vanished > 0, "the folder did vanish");
+      if (vanishing === "once") {
+        assert.deepEqual({ deleted, problems, kept: fs.existsSync(closed) }, { deleted: { aged: 1, overCap: 0, bytes: 2 }, problems: [], kept: false });
+      } else {
+        assert.deepEqual(deleted, { aged: 0, overCap: 0, bytes: 0 }, "nothing moved, so nothing counted");
+        assert.ok(problems.length === 1 && problems[0]?.startsWith(`${closed}: ENOENT`) && problems[0].includes("tried again at the next run"), problems.join("\n"));
+        assert.ok(fs.existsSync(closed));
+      }
+    }
+  });
+
+  it("deletes everything archive/ holds once its time is over: a folder of a kind it has no record of, a file directly in it, a hidden file", () => {
+    const store = testStore();
+    const p = store.paths;
+    const stray = [path.join(p.archiveDir, "reviews", "r-1", "review.json"), path.join(p.archiveDir, "stray.json"), path.join(p.archived(p.imagesDir), ".img-1.png.123.tmp")];
+    for (const file of stray) writeIn(file, "{}");
+    const problems: string[] = [];
+    assert.deepEqual(store.deleteFromArchive({ archivedBefore: new Date(Date.now() - 60_000) }, problems), { aged: 0, overCap: 0, bytes: 0 });
+    for (const file of stray) assert.ok(fs.existsSync(file), file);
+    assert.deepEqual(store.deleteFromArchive({ archivedBefore: new Date(Date.now() + 60_000) }, problems), { aged: 3, overCap: 0, bytes: 6 });
+    assert.deepEqual(problems, []);
+    for (const file of stray) assert.equal(fs.existsSync(file), false, file);
+    assert.deepEqual(fs.readdirSync(p.archiveDir).sort(), ["images", "reviews"]);
+  });
+
+  it("reports a folder of the archive it cannot list, kept for the next run, and deletes what the others hold", () => {
+    const store = testStore();
+    const p = store.paths;
+    const [locked, closed] = [p.archived(p.metrics("s-1")), p.archived(p.question("q-1", "closed"))];
+    writeIn(locked, "{}");
+    writeIn(closed, "{}");
+    const problems: string[] = [];
+    fs.chmodSync(path.dirname(locked), 0o300);
+    try {
+      assert.deepEqual(store.deleteFromArchive({ archivedBefore: new Date(Date.now() + 60_000) }, problems), { aged: 1, overCap: 0, bytes: 2 });
+    } finally {
+      fs.chmodSync(path.dirname(locked), 0o700);
+    }
+    assert.ok(problems.length === 1 && problems[0]?.startsWith(`${path.dirname(locked)}: EACCES`) && problems[0].includes("not listed, so nothing in it is deleted from the archive, tried again at the next run"), problems.join("\n"));
+    assert.ok(fs.existsSync(locked));
+    assert.equal(fs.existsSync(closed), false);
+  });
+
+  it("counts against the cap a part it could not move, and goes on deleting until the archive is under it", () => {
+    let now = day(0).getTime();
+    const store = new Store(tempHome(), () => new Date(now));
+    addSession(store, "s1");
+    const result = store.addResult({ sessionId: "s1", title: "First", images: [{ path: pngIn(tempHome()) }] });
+    now = day(1).getTime();
+    const question = store.ask({ sessionId: "s1", kind: "question", text: "Later?" });
+    store.closeOpen("s1", { answer: "yes" });
+    now = day(61).getTime();
+    store.archiveOlderThan(day(0.5), undefined);
+    now = day(62).getTime();
+    store.archiveOlderThan(day(1.5), undefined);
+    const p = store.paths;
+    const [record, image, closed] = [p.archived(p.result(result.id)), p.archived(p.image(result.images[0]?.id ?? "", "png")), p.archived(p.question(question.id, "closed"))];
+    const [recordBytes, imageBytes, closedBytes] = [record, image, closed].map((file) => treeBytes(file, []));
+    const problems: string[] = [];
+    fs.chmodSync(path.dirname(image), 0o500);
+    try {
+      // The image stays, so the question must go too for the archive to fit.
+      assert.deepEqual(store.deleteFromArchive({ maxBytes: (closedBytes ?? 0) + (imageBytes ?? 0) - 1 }, problems), { aged: 0, overCap: 2, bytes: (recordBytes ?? 0) + (closedBytes ?? 0) });
+    } finally {
+      fs.chmodSync(path.dirname(image), 0o700);
+    }
+    assert.ok(problems.length === 1 && problems[0]?.startsWith(`${image}: EACCES`), problems.join("\n"));
+    assert.deepEqual([record, image, closed].map((f) => fs.existsSync(f)), [false, true, false]);
+  });
+
+  it("deletes nothing through a symlink where a folder of the archive would be, unlinking it once its time is over, nor through archive/ as a symlink, which it reports", () => {
+    const outside = tempHome();
+    const theirs = [path.join(outside, "s-1", "worker.json"), path.join(outside, "questions", "closed", "q-1.json")];
+    for (const file of theirs) writeIn(file, "{}");
+    const store = testStore();
+    const p = store.paths;
+    const links = [p.archived(p.agentsDir), p.archived(p.questionDir("closed"))];
+    fs.mkdirSync(p.archived(p.questionsDir), { recursive: true });
+    fs.symlinkSync(outside, links[0] ?? "");
+    fs.symlinkSync(path.join(outside, "questions", "closed"), links[1] ?? "");
+    const problems: string[] = [];
+    assert.deepEqual(store.deleteFromArchive({ archivedBefore: new Date(Date.now() - 60_000) }, problems), { aged: 0, overCap: 0, bytes: 0 });
+    for (const link of links) assert.ok(fs.lstatSync(link).isSymbolicLink(), `${link}: kept while its time runs`);
+    assert.deepEqual(store.deleteFromArchive({ archivedBefore: new Date(Date.now() + 60_000) }, problems), { aged: 2, overCap: 0, bytes: 0 });
+    assert.deepEqual(problems, []);
+    for (const link of links) assert.equal(fs.lstatSync(link, { throwIfNoEntry: false }), undefined, `${link}: unlinked`);
+    const other = testStore();
+    fs.symlinkSync(outside, other.paths.archiveDir);
+    assert.deepEqual(other.deleteFromArchive({ archivedBefore: new Date(Date.now() + 60_000) }, problems), { aged: 0, overCap: 0, bytes: 0 });
+    assert.deepEqual(problems, [`${other.paths.archiveDir}: a symlink, so nothing is deleted from the archive: the archive must stay inside the store; make it a folder of its own`]);
+    for (const file of theirs) assert.ok(fs.existsSync(file), file);
+    assert.deepEqual(fs.readdirSync(outside).sort(), ["questions", "s-1"]);
+  });
+
+  it("keeps what another desk on this store archived again after this one listed it, deleting the rest", () => {
+    const store = testStore();
+    const p = store.paths;
+    const first = p.archived(p.question("q-1", "closed"));
+    writeIn(first, "{}");
+    addSession(store, "s-1");
+    store.upsertAgent("s-1", "worker", { goal: "x" });
+    store.updateSession("s-1", (s) => ({ ...s, state: "ended", endedAt: "2026-01-01T00:00:00.000Z" }));
+    store.archiveOlderThan(new Date("2026-12-01T00:00:00.000Z"), undefined);
+    const [again, part] = [p.archived(p.session("s-1")), p.archived(path.join(p.agentDir("s-1"), "worker.json"))];
+    const trash = p.archiveTrash;
+    let replaced = false;
+    // Right after this desk's first move into .deleting: a session resumed and archived again there, record and parts, dated now.
+    Object.defineProperty(p, "archiveTrash", {
+      get: () => {
+        if (!replaced && fs.existsSync(trash)) {
+          replaced = true;
+          const later = (Date.now() + 3_600_000) / 1000;
+          for (const file of [again, part]) {
+            fs.writeFileSync(`${file}.new`, '{"again": true}');
+            fs.renameSync(`${file}.new`, file);
+            fs.utimesSync(file, later, later);
+          }
+          fs.utimesSync(path.dirname(part), later, later);
+        }
+        return trash;
+      },
+    });
+    const problems: string[] = [];
+    assert.deepEqual(store.deleteFromArchive({ archivedBefore: new Date(Date.now() + 60_000) }, problems), { aged: 1, overCap: 0, bytes: 2 });
+    assert.ok(replaced, "the other desk did archive it again");
+    assert.deepEqual(problems, []);
+    assert.deepEqual([first, again, part].map((f) => fs.existsSync(f)), [false, true, true]);
+  });
+
+  it("says what becomes of an archived record it cannot read: it goes on its own when its time there ends", () => {
+    const store = testStore();
+    const p = store.paths;
+    const broken = p.archived(p.session("s-bad"));
+    writeIn(broken, '{"id": "s-ba');
+    const problems: string[] = [];
+    assert.equal(store.deleteFromArchive({ archivedBefore: new Date(Date.now() - 60_000) }, problems).aged, 0);
+    assert.ok(problems.length === 1 && problems[0]?.startsWith(broken) && problems[0].endsWith("; deleted from the archive on its own when its time there ends, and so is each part that goes with it"), problems.join("\n"));
+    assert.equal(store.deleteFromArchive({ archivedBefore: new Date(Date.now() + 60_000) }, []).aged, 1);
+    assert.equal(fs.existsSync(broken), false);
+  });
+
+  it("leaves a reader of the history the archived decision before, and none of it, with no problem, after", () => {
+    let now = day(0).getTime();
+    const store = new Store(tempHome(), () => new Date(now));
+    addSession(store, "old");
+    store.ask({ sessionId: "old", kind: "question", text: "Old choice?" });
+    store.closeOpen("old", { answer: "Keep it" });
+    store.updateSession("old", (s) => ({ ...s, state: "ended", endedAt: day(0).toISOString() }));
+    now = day(61).getTime();
+    store.archiveOlderThan(day(1), undefined);
+    const read = () => {
+      const problems: string[] = [];
+      const found = store.decisions({ project: { dir: "/work/shop" }, limit: 10 }, problems);
+      return { texts: found.decisions.map((d) => (d.source === "question" ? d.question.text : d.result.title)), problems };
+    };
+    assert.deepEqual(read(), { texts: ["Old choice?"], problems: [] }, "read, and kept, before");
+    assert.equal(store.deleteFromArchive({ archivedBefore: day(92) }, []).aged, 2);
+    assert.deepEqual(read(), { texts: [], problems: [] });
   });
 });
 
@@ -847,7 +1438,7 @@ describe("images attached to what an ended session received", () => {
     at(new Date(NOW).toISOString());
 
     const problems: string[] = [];
-    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, problems), 2);
+    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, undefined, problems), 2);
     assert.deepEqual(problems, []);
     assert.equal(store.imageFile(ofOld ?? ""), undefined, "an image of a message to a session ended 25 h ago is deleted");
     assert.equal(store.imageFile(answeredOld ?? ""), undefined, "an image of an answer to a question of a session ended 25 h ago is deleted");
@@ -859,7 +1450,7 @@ describe("images attached to what an ended session received", () => {
     assert.ok(!fs.existsSync(store.paths.archived(store.paths.imagesDir)), "deleted, not moved to archive/");
     assert.deepEqual(store.listMessages("old").at(0)?.images, [ofOld, shot, alsoLive], "the history keeps the ids, so it knows an image was there");
     assert.deepEqual(store.getQuestion(asked[0] ?? "")?.answer?.images, [answeredOld], "and its answer's");
-    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, problems), 0, "run again, nothing more to delete");
+    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, undefined, problems), 0, "run again, nothing more to delete");
     assert.deepEqual(problems, []);
   });
 
@@ -878,7 +1469,7 @@ describe("images attached to what an ended session received", () => {
     const lastWrite = store.getSession("gone")?.updatedAt;
     at(new Date(NOW).toISOString());
     const problems: string[] = [];
-    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, problems), 0, "found gone now: 24 h from now");
+    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, undefined, problems), 0, "found gone now: 24 h from now");
     assert.deepEqual(problems, []);
     for (const image of [ofGone, ofResumed, ofRevived]) assert.ok(store.imageFile(image));
     assert.equal(store.getSession("gone")?.goneSince, new Date(NOW).toISOString());
@@ -890,13 +1481,13 @@ describe("images attached to what an ended session received", () => {
     store.upsertSession({ id: "resumed", provider: "Test", project: { name: "shop", dir: "/work/shop" }, process: runs(true) });
     assert.equal(store.getSession("resumed")?.goneSince, undefined, "a registered process runs now");
     store.updateSession("revived", (s) => ({ ...s, process: runs(true) }));
-    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, problems), 0);
+    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, undefined, problems), 0);
     assert.equal(store.getSession("revived")?.goneSince, undefined, "seen running again: dropped");
     store.updateSession("revived", (s) => ({ ...s, process: runs(false) }));
 
     at(new Date(NOW + 25 * 3600_000).toISOString());
     const later = new Date(NOW + 3600_000);
-    assert.equal(store.deleteImagesOfEndedSessions(later, problems), 1);
+    assert.equal(store.deleteImagesOfEndedSessions(later, undefined, problems), 1);
     assert.deepEqual(problems, []);
     assert.equal(store.imageFile(ofGone), undefined, "found gone 25 h ago: deleted");
     assert.ok(store.imageFile(ofResumed), "resumed, running: kept");
@@ -917,40 +1508,45 @@ describe("images attached to what an ended session received", () => {
     fs.writeFileSync(store.paths.session("live"), "{");
     at(new Date(NOW).toISOString());
     const problems: string[] = [];
-    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, problems), 0);
+    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, undefined, problems), 0);
     assert.ok(store.imageFile(image));
     assert.ok(problems.some((p) => p.includes(store.paths.session("live"))), problems.join("\n"));
     // Archived with no live file left: its archived record is the one there is.
     fs.rmSync(store.paths.session("live"));
-    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, []), 1);
+    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, undefined, []), 1);
     assert.equal(store.imageFile(image), undefined);
   });
 
   it("keeps what a session was sent while the conversation it continued as runs, and deletes it a day after the last of them ended", () => {
     const { store, at, attach } = stores();
-    const [ofOld, ofLost, ofLooped] = [store.addImage(PNG), store.addImage(PNG), store.addImage(PNG)];
-    for (const id of ["next", "lost", "loop-a", "loop-b"]) addSession(store, id);
+    const [ofOld, ofLost, ofLongLost, ofLooped] = [store.addImage(PNG), store.addImage(PNG), store.addImage(PNG), store.addImage(PNG)];
+    for (const id of ["next", "lost", "long-lost", "loop-a", "loop-b"]) addSession(store, id);
     attach("old", ofOld);
     attach("lost", ofLost);
+    attach("long-lost", ofLongLost);
     attach("loop-a", ofLooped);
     at(hoursAgo(72));
-    const ended = (id: string, continuedAs: string) => store.updateSession(id, (s) => ({ ...s, state: "ended", endedAt: hoursAgo(72), continuedAs }));
+    const ended = (id: string, continuedAs: string, endedAt = hoursAgo(72)) => store.updateSession(id, (s) => ({ ...s, state: "ended", endedAt, continuedAs }));
     ended("old", "next");
-    ended("lost", "never-recorded");
+    ended("lost", "never-recorded"); // a provider names the id it went on as, which may never register here
+    ended("long-lost", "gone-since", hoursAgo(91 * 24)); // archived after 60 days and deleted 30 later, at most
     ended("loop-a", "loop-b");
     ended("loop-b", "loop-a");
     at(new Date(NOW).toISOString());
+    const deletedBefore = new Date(NOW - 90 * 24 * 3600_000);
     const problems: string[] = [];
-    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, problems), 1);
+    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, deletedBefore, problems), 2);
     assert.deepEqual(problems, []);
     assert.ok(store.imageFile(ofOld), "ended 3 days ago, but it goes on as a session still running");
-    assert.ok(store.imageFile(ofLost), "the session it continued as is not known: kept");
+    assert.ok(store.imageFile(ofLost), "the session it continued as is not known, and too recent to have been deleted from the archive: kept");
+    assert.equal(store.imageFile(ofLongLost), undefined, "ended 91 days ago: the session it continued as may have been deleted from the archive, so it ended");
     assert.equal(store.imageFile(ofLooped), undefined, "a loop of ended sessions ends, and is over");
     end(store, "next", hoursAgo(23));
-    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, problems), 0, "its successor ended 23 h ago");
+    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, deletedBefore, problems), 0, "its successor ended 23 h ago");
     end(store, "next", hoursAgo(25));
-    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, problems), 1);
+    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, deletedBefore, problems), 1);
     assert.equal(store.imageFile(ofOld), undefined, "its successor ended 25 h ago");
+    assert.ok(store.imageFile(ofLost));
     assert.deepEqual(problems, []);
   });
 
@@ -966,7 +1562,7 @@ describe("images attached to what an ended session received", () => {
     end(store, "old", hoursAgo(25));
     at(new Date(NOW).toISOString());
     const problems: string[] = [];
-    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, problems), 1);
+    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, undefined, problems), 1);
     assert.equal(store.imageFile(other), undefined);
     assert.equal(problems.length, 1);
     assert.ok(problems[0]?.includes(file) && /EISDIR|directory/.test(problems[0]), problems[0]);
@@ -984,7 +1580,7 @@ describe("images attached to what an ended session received", () => {
 
     for (const file of [unreadable(path.join(store.paths.questionDir("closed"), "q-bad.json")), unreadable(path.join(store.paths.messageDir("live"), "m-bad.json")), unreadable(path.join(store.paths.resultsDir, "r-bad.json"))]) {
       const problems: string[] = [];
-      assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, problems), 0, `${file} may show it`);
+      assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, undefined, problems), 0, `${file} may show it`);
       assert.ok(store.imageFile(image));
       assert.ok(problems.some((p) => p.includes(file) && /not valid JSON/.test(p)), problems.join("\n"));
       assert.ok(problems.some((p) => /no image deleted/.test(p)), problems.join("\n"));
@@ -993,7 +1589,7 @@ describe("images attached to what an ended session received", () => {
     // One of the ended session's own messages: whatever it shows is that session's, so the rest goes on.
     const own = unreadable(path.join(store.paths.messageDir("old"), "m-bad.json"));
     const problems: string[] = [];
-    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, problems), 1);
+    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, undefined, problems), 1);
     assert.equal(store.imageFile(image), undefined);
     assert.ok(problems.some((p) => p.includes(own)) && problems.some((p) => p.includes("broken.json")), problems.join("\n"));
     assert.ok(!problems.some((p) => /no image deleted/.test(p)));
@@ -1470,7 +2066,7 @@ describe("decisions", () => {
     store.addResult({ sessionId: "old", title: "Old result", url: "http://localhost:5173", decisions: ["Kept"] });
     store.updateSession("old", (s) => ({ ...s, state: "ended", endedAt: new Date(now).toISOString() }));
     now = Date.parse("2026-04-01T00:00:00.000Z");
-    assert.deepEqual(store.archiveOlderThan(new Date("2026-03-01T00:00:00.000Z")), { questions: 1, results: 1, sessions: 1, images: 0 });
+    assert.deepEqual(store.archiveOlderThan(new Date("2026-03-01T00:00:00.000Z"), undefined), { questions: 1, results: 1, sessions: 1, images: 0 });
     assert.deepEqual(texts(store.decisions({ project: { dir: "/work/shop" }, limit: 10 })), ["Old result", "Old choice?"]);
   });
 

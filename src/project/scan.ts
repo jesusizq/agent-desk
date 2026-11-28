@@ -1,10 +1,10 @@
 // Measures a project's checkouts: which worktrees exist, their branches, how much disk each one takes
 // and whether its work already reached the main branch. Runs git read-only; never writes to the project.
 import { createHash } from "node:crypto";
-import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { slug } from "../core/ids.ts";
 import { BUSY_KEPT, type BranchState, type ProjectScan, type Worktree } from "../core/model.ts";
+import { diskUsage } from "../store/fsx.ts";
 import { aheadBehind, branchHead, branchRef, changedFiles, commitsSince, git, lastCommit, ownCommits, unlandedAhead, upstreams, type Upstream } from "./git.ts";
 import { workingIn } from "./busy.ts";
 
@@ -29,38 +29,6 @@ export function parseWorktreeList(text: string): Listed[] {
     if (wt && head) out.push(branch ? { path: wt, head, branch } : { path: wt, head });
   }
   return out;
-}
-
-/**
- * Bytes under `dir`, not following symlinks and skipping `exclude` (other worktrees nested inside
- * the main checkout, so nothing is counted twice). Unreadable entries go to `problems`.
- */
-export async function diskUsage(dir: string, exclude: Set<string>, problems: string[]): Promise<number> {
-  let total = 0;
-  const stack = [dir];
-  while (stack.length) {
-    const current = stack.pop() as string;
-    let entries: import("node:fs").Dirent[];
-    try {
-      entries = await fs.readdir(current, { withFileTypes: true });
-    } catch (error) {
-      problems.push(`${current}: ${(error as Error).message}`);
-      continue;
-    }
-    for (const entry of entries) {
-      const full = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        if (!exclude.has(full)) stack.push(full);
-      } else if (entry.isFile()) {
-        try {
-          total += (await fs.lstat(full)).size;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") problems.push(`${full}: ${(error as Error).message}`); // ENOENT: removed while walking
-        }
-      }
-    }
-  }
-  return total;
 }
 
 export type ScanOptions = {

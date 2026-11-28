@@ -58,7 +58,7 @@ import {
 } from "../core/model.ts";
 import { OPTIONS_KEY, optionsText, readOptionMarks } from "../core/options.ts";
 import { REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine } from "../web/review-rules.js";
-import { ensureDir, isCode, listJson, readJson, withLock, writeAtomic, writeJson } from "./fsx.ts";
+import { ensureDir, isCode, listJson, moveInto, readJson, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import { StorePaths } from "./paths.ts";
 import { IMAGE_MAX_BYTES, IMAGE_MAX_MB, IMAGE_TYPES, type ImageExt, imageType } from "../web/image-rules.js";
 
@@ -185,6 +185,37 @@ const WRITING_MAX_MS = 5 * 60_000;
  * calls tools; a session that does neither (interrupted, which fires no Stop) shows it again.
  */
 const HELD_MAX_MS = 10 * 60_000;
+
+/** One file or folder of the archive, with its bytes. */
+type ArchivedFile = { readonly file: string; readonly bytes: number };
+/** What goes from the archive together, record first, with when it was archived (ms) and its bytes. */
+type ArchiveEntry = { readonly files: readonly [ArchivedFile, ...ArchivedFile[]]; readonly at: number; readonly bytes: number };
+/** What became of what was sent to archive/: moved there, gone before (nothing to move), or kept where it was (reported). */
+type ArchiveMove = "moved" | "gone" | "kept";
+/** What `deleteFromArchive` deletes: what was archived before a time, past a size, or both; never neither. */
+export type ArchiveLimits = { archivedBefore: Date; maxBytes?: number } | { archivedBefore?: Date; maxBytes: number };
+/** A folder's merge into the one archived before under its name failed partway: what of it moved stays there. */
+class MergeFailed extends Error {}
+/** archive/ and its folders down to one: all folders of their own, one missing (made when needed), or the first that is not. */
+type ArchiveFolders = "own" | "missing" | { readonly at: string; readonly symlink: boolean };
+
+/**
+ * When an archived file or folder was archived: the later of its mtime, which `moveToArchive` sets then,
+ * and its ctime, which every change sets and nothing sets back (for one archived before the mtime was set, the move).
+ */
+const archivedAt = (stat: fs.Stats) => Math.max(stat.mtimeMs, stat.ctimeMs);
+
+/** The problem of a path of the archive that is a symlink or a file where a folder of its own must be. */
+function notAnArchiveFolder(at: string, symlink: boolean, consequence: string): string {
+  return `${at}: ${symlink ? "a symlink" : "not a folder"}, so ${consequence}: the archive must stay inside the store; make it a folder of its own`;
+}
+
+/** The ids of the records a folder holds, read or not. */
+function recordIds(dir: string): string[] {
+  return listJson(dir)
+    .map((n) => n.slice(0, -".json".length))
+    .filter((n) => ID_PATTERN.test(n));
+}
 
 type ReadRecord = { ino: bigint; size: bigint; mtimeNs: bigint; value: unknown };
 type FolderStamp = { ino: bigint; mtimeNs: bigint; ctimeNs: bigint };
@@ -1802,42 +1833,33 @@ export class Store {
   /**
    * Moves what is older than `cutoff` out of the live store into archive/ (same layout): closed
    * questions, results with their images, and sessions whose conversation ended before `cutoff`
-   * (`endedConversations`), with their agents, metrics and services; then the images nothing left shows (attached on the desk
+   * (`endedConversations`, a session never seen taken as deleted from the archive only when the one that went on as it
+   * ended before `deletedBefore`), with their agents, metrics and services; then the images nothing left shows (attached on the desk
    * to what was archived, or never sent), and projects' resume notes that all ended before `cutoff`.
-   * Nothing is deleted; the page and the hooks stop reading it. A resume record that cannot be read
+   * Nothing is deleted here (`deleteFromArchive` does); the page and the hooks stop reading it. A resume record that cannot be read
    * is reported in `problems` and left for its adapter to replace; while a record that could show an
    * image cannot be read, no image is moved (`archiveUnshownImages`).
    */
-  archiveOlderThan(cutoff: Date, problems: string[] = []): { questions: number; results: number; sessions: number; images: number } {
+  archiveOlderThan(cutoff: Date, deletedBefore: Date | undefined, problems: string[] = []): { questions: number; results: number; sessions: number; images: number } {
     const before = cutoff.toISOString();
     const counts = { questions: 0, results: 0, sessions: 0, images: 0 };
     this.noteGoneSessions(problems);
     for (const q of this.readAll(this.paths.questionDir("closed"), readQuestion)) {
       if ((q.closedAt ?? q.askedAt) >= before) continue;
-      withLock(this.paths.questionLock(q.id), () => this.moveToArchive(this.paths.question(q.id, "closed")));
-      counts.questions++;
+      if (withLock(this.paths.questionLock(q.id), () => this.moveToArchive([this.paths.question(q.id, "closed")], problems)) === "moved") counts.questions++;
     }
     for (const r of this.listResults()) {
       if (r.at >= before) continue;
-      for (const image of r.images) {
-        const stored = this.imageFile(image.id);
-        if (stored) this.moveToArchive(stored.file);
-      }
-      this.moveToArchive(this.paths.result(r.id));
-      counts.results++;
+      const images = r.images.flatMap((image) => this.imageFile(image.id)?.file ?? []);
+      if (this.moveToArchive([...images, this.paths.result(r.id)], problems) === "moved") counts.results++;
     }
     const open = new Set(this.openQuestions().map((q) => q.sessionId));
-    const over = this.endedConversations(before, problems);
+    const over = this.endedConversations(before, deletedBefore, problems);
     for (const s of this.listSessions()) {
       if (open.has(s.id) || !over.has(s.id)) continue;
-      for (const service of this.listServices().filter((v) => v.sessionId === s.id)) this.moveToArchive(this.paths.service(service.id));
-      this.moveToArchive(this.paths.agentDir(s.id));
-      this.moveToArchive(this.paths.metrics(s.id));
-      this.moveToArchive(this.paths.handoff(s.id));
-      this.moveToArchive(this.paths.messageDir(s.id));
-      this.moveToArchive(this.paths.notesOf(s.id));
+      const services = this.listServices().filter((v) => v.sessionId === s.id).map((service) => this.paths.service(service.id));
+      if (this.moveToArchive([...services, ...this.sessionParts(s.id), this.paths.session(s.id)], problems) !== "moved") continue;
       fs.rmSync(this.paths.sessionInbox(s.id), { recursive: true, force: true }); // listener marks only; answers were withdrawn at the end
-      this.moveToArchive(this.paths.session(s.id));
       counts.sessions++;
     }
     counts.images = this.archiveUnshownImages(cutoff, problems);
@@ -1855,7 +1877,7 @@ export class Store {
           return;
         }
         // Not refreshed meanwhile; a project's ids repeat, so each archived record keeps its own name.
-        if (ended(current)) this.moveToArchive(file, current.at);
+        if (ended(current)) this.moveToArchive([file], problems, current.at);
       });
     }
     return counts;
@@ -1865,16 +1887,17 @@ export class Store {
    * Deletes for good the images the developer attached on the desk once every answer and message
    * showing them belongs to a session that ended before `cutoff`: they were there for that session to
    * read. A session ended as `endedBefore` says, `goneSince` recorded here first; a conversation that
-   * went on under another id (`continuedAs`) ends with the last of them. An image a result or an open
+   * went on under another id (`continuedAs`) ends with the last of them (one never seen, when the one before it ended
+   * before `deletedBefore`: `endedConversations`). An image a result or an open
    * question shows, or one nothing shows (attached, not sent), stays. The ids stay in the answers and messages, so the history knows an image was there.
    * A record that cannot be read is reported in `problems`; while one could show an image of a session
    * not ended (a question, a result, a message of such a session) nothing is deleted. An image that
    * cannot be deleted is reported there too, and the others still go. Returns how many were deleted.
    */
-  deleteImagesOfEndedSessions(cutoff: Date, problems: string[] = []): number {
+  deleteImagesOfEndedSessions(cutoff: Date, deletedBefore: Date | undefined, problems: string[] = []): number {
     const before = cutoff.toISOString();
     this.noteGoneSessions(problems);
-    const ended = this.endedConversations(before, problems);
+    const ended = this.endedConversations(before, deletedBefore, problems);
     const { shown, unreadable } = this.imageShowings(problems);
     // What an unreadable message of an ended session shows is that session's, gone with it.
     const holding = unreadable.filter((u) => u.sessionId === undefined || !ended.has(u.sessionId));
@@ -1928,22 +1951,30 @@ export class Store {
   /**
    * The ids of the sessions whose conversation ended before `before`: each ended as `endedBefore` says,
    * and so did every session it went on as (`continuedAs`), to the last. A session that cannot be read
-   * is not known to have ended, so neither is a conversation that went on as it.
+   * is not known to have ended, so neither is a conversation that went on as it. One in neither the store
+   * nor its archive may never have registered here (a provider names the id it went on as), so it ended
+   * only when the one before it ended before `deletedBefore`: early enough to have been archived and
+   * deleted from the archive since; without `deletedBefore`, it never has.
    */
-  private endedConversations(before: string, problems: string[]): Set<string> {
+  private endedConversations(before: string, deletedBefore: Date | undefined, problems: string[]): Set<string> {
+    const dir = this.paths.sessionsDir;
     // A live record is never replaced by an archived copy of the same id (one resumed after it was archived).
-    const sessions = this.everyRecord(this.paths.sessionsDir, readSession, problems, { unreadableLiveWins: true });
+    const sessions = this.everyRecord(dir, readSession, problems, { unreadableLiveWins: true });
     const byId = new Map(sessions.map((s) => [s.id, s]));
+    // Listed after the reading: a session archived or registered meanwhile is one of them, so it is not taken as gone.
+    const filed = new Set([...recordIds(dir), ...recordIds(this.paths.archived(dir))]);
     const over = (s: Session): boolean => {
       const seen = new Set<string>();
-      let at: Session | undefined = s;
-      while (at !== undefined && !seen.has(at.id)) {
+      for (let at = s; !seen.has(at.id); ) {
         if (!endedBefore(at, before)) return false;
         seen.add(at.id);
         if (at.continuedAs === undefined) return true;
-        at = byId.get(at.continuedAs);
+        const next = byId.get(at.continuedAs);
+        // Unreadable, it may run; missing, it ended if it may have been deleted from the archive.
+        if (next === undefined) return !filed.has(at.continuedAs) && deletedBefore !== undefined && endedBefore(at, deletedBefore.toISOString());
+        at = next;
       }
-      return at !== undefined; // a cycle, all of it ended; a successor missing or unreadable keeps them
+      return true; // a cycle, all of it ended
     };
     return new Set(sessions.filter(over).map((s) => s.id));
   }
@@ -1997,28 +2028,311 @@ export class Store {
     for (const name of names) {
       const file = path.join(this.paths.imagesDir, name);
       if (shown.has(name.replace(/\.\w+$/, "")) || fs.statSync(file).mtime >= cutoff) continue;
-      this.moveToArchive(file);
-      moved++;
+      if (this.moveToArchive([file], problems) === "moved") moved++;
     }
     return moved;
   }
 
-  /** Moves a store file to archive/; with `stamp`, under a name of its own that overwrites nothing. */
-  private moveToArchive(file: string, stamp?: string): void {
-    let target = this.paths.archived(file);
-    if (stamp !== undefined) {
-      const ext = path.extname(target);
-      const stem = `${target.slice(0, -ext.length || undefined)}.${stamp.replace(/[^0-9A-Za-z]/g, "")}`;
-      target = `${stem}${ext}`;
-      for (let n = 2; fs.existsSync(target); n++) target = `${stem}-${n}${ext}`;
+  /** What is a session's own besides its record and its services: archived, and deleted from the archive, with it. */
+  private sessionParts(sessionId: string): string[] {
+    const p = this.paths;
+    return [p.agentDir(sessionId), p.metrics(sessionId), p.handoff(sessionId), p.messageDir(sessionId), p.notesOf(sessionId)];
+  }
+
+  /**
+   * Deletes for good what was archived before `archivedBefore`, then, while archive/ holds more than
+   * `maxBytes`, what was archived first; one of them may be left out (no age, no cap). A session goes with its parts and services, a result with its images
+   * (`archiveEntries`), its record first, so no reader finds it without them; each moves whole into
+   * archive/.deleting before it is removed, so what a failure or a crash leaves there goes at the next
+   * run. One that cannot be measured or moved is reported in `problems` and kept; the others still go.
+   * Counts and bytes are what was moved, so a part kept still counts against `maxBytes`.
+   */
+  deleteFromArchive(limits: ArchiveLimits, problems: string[] = []): { aged: number; overCap: number; bytes: number } {
+    const { archivedBefore = new Date(0), maxBytes = Infinity } = limits;
+    const counts = { aged: 0, overCap: 0, bytes: 0 };
+    if (!this.archiveIsFolder(problems)) return counts;
+    this.emptyArchiveTrash(problems);
+    const entries = this.archiveEntries(problems).sort((a, b) => a.at - b.at || a.files[0].file.localeCompare(b.files[0].file));
+    let total = entries.reduce((sum, e) => sum + e.bytes, 0);
+    for (const entry of entries) {
+      const aged = entry.at < archivedBefore.getTime();
+      if (!aged && total <= maxBytes) break; // oldest first: none after it is aged either
+      const moved = this.discard(entry, problems);
+      if (moved.files === 0) continue;
+      total -= moved.bytes;
+      counts[aged ? "aged" : "overCap"]++;
+      counts.bytes += moved.bytes;
     }
+    this.emptyArchiveTrash(problems);
+    return counts;
+  }
+
+  /** False when there is no archive, or archive/ is not a folder (a symlink would take the deletion out of the store). */
+  private archiveIsFolder(problems: string[]): boolean {
+    const folders = this.archiveFolders(this.paths.archiveDir);
+    if (typeof folders === "object") problems.push(notAnArchiveFolder(folders.at, folders.symlink, "nothing is deleted from the archive"));
+    return folders === "own"; // missing: nothing archived yet
+  }
+
+  /**
+   * Whether archive/ and the folders in it down to `dir` are folders of their own; else the first that is
+   * there and is not (a symlink, or a file). Those missing are made as folders when something is archived there.
+   */
+  private archiveFolders(dir: string): ArchiveFolders {
+    const root = this.paths.archiveDir;
+    if (!within(dir, root)) throw new Error(`${dir} is not in the archive ${root}`);
+    let at = root;
+    for (const name of ["", ...path.relative(root, dir).split(path.sep).filter(Boolean)]) {
+      at = path.join(at, name);
+      const stat = fs.lstatSync(at, { throwIfNoEntry: false });
+      if (stat === undefined) return "missing";
+      if (!stat.isDirectory()) return { at, symlink: stat.isSymbolicLink() };
+    }
+    return "own";
+  }
+
+  /**
+   * Everything archive/ holds, each with when it was archived and its size: a session with its parts
+   * and services, a result with its images, and each other file or folder on its own (a closed
+   * question, a resume record, an image archived on its own, a part whose record is gone or cannot be
+   * read, a file directly in archive/), with when it was archived (`archivedAt`): a group's is its latest file's.
+   */
+  private archiveEntries(problems: string[]): ArchiveEntry[] {
+    const p = this.paths;
+    const a = (file: string) => p.archived(file);
+    const { folders, items } = this.archiveContents(problems);
+    const inFolder = (file: string) => folders.has(path.dirname(file));
+    const records = <T>(dir: string, read: (value: unknown, where: string) => T): T[] => {
+      if (!folders.has(dir)) return [];
+      const unreadable: string[] = [];
+      const found = this.readAll(dir, read, unreadable);
+      for (const problem of unreadable) problems.push(`${problem}; deleted from the archive on its own when its time there ends, and so is each part that goes with it`);
+      return found;
+    };
+    const servicesOf = new Map<string, string[]>();
+    for (const v of records(a(p.servicesDir), readService)) servicesOf.set(v.sessionId, [...(servicesOf.get(v.sessionId) ?? []), a(p.service(v.id))]);
+    const exts = Object.keys(IMAGE_TYPES) as ImageExt[];
+    const groups: [string, ...string[]][] = [
+      ...records(a(p.sessionsDir), readSession).map((s): [string, ...string[]] => [a(p.session(s.id)), ...this.sessionParts(s.id).map(a), ...(servicesOf.get(s.id) ?? [])]),
+      ...records(a(p.resultsDir), readResult).map((r): [string, ...string[]] => [a(p.result(r.id)), ...r.images.flatMap((i) => exts.map((ext) => a(p.image(i.id, ext))))]),
+    ];
+    const entries: ArchiveEntry[] = [];
+    const claimed = new Set<string>();
+    const add = ([record, ...rest]: [string, ...string[]]) => {
+      try {
+        const measured = (file: string): ArchivedFile => {
+          const unreadable: string[] = [];
+          const bytes = treeBytes(file, unreadable);
+          for (const problem of unreadable) problems.push(`${problem}; left out of the archive's size`);
+          return { file, bytes };
+        };
+        const files: [ArchivedFile, ...ArchivedFile[]] = [measured(record), ...rest.map(measured)];
+        const times = files.map(({ file }) => fs.lstatSync(file, { throwIfNoEntry: false })).map((s) => (s === undefined ? 0 : archivedAt(s)));
+        entries.push({ files, at: Math.max(...times), bytes: files.reduce((sum, f) => sum + f.bytes, 0) });
+      } catch (error) {
+        problems.push(`${record}: ${(error as Error).message}; not measured, so not deleted from the archive, tried again at the next run`);
+      }
+    };
+    for (const files of groups) {
+      // A record named apart from its id, or gone meanwhile: what it would hold goes on its own.
+      if (!fs.existsSync(files[0])) continue;
+      // Only what lies in a folder listed as the archive's own (never through a symlink).
+      const [record, ...parts] = files;
+      const own: [string, ...string[]] = [record, ...parts.filter(inFolder)];
+      for (const file of own) claimed.add(file);
+      add(own);
+    }
+    for (const file of items) if (!claimed.has(file)) add([file]);
+    return entries;
+  }
+
+  /**
+   * What archive/ holds, listed without following a symlink out of the store: the folders of each
+   * kind (every folder in archive/ but .deleting, and in questions/ the open and closed ones), and
+   * each file or folder in them, or directly in archive/, that is an archived item; so is a symlink or
+   * a file where a folder of a kind would be (unlinked, it leaves its target alone). A folder that
+   * cannot be listed is reported, and nothing in it is deleted.
+   */
+  private archiveContents(problems: string[]): { folders: Set<string>; items: string[] } {
+    const p = this.paths;
+    const nested = new Set((["open", "closed"] as const).map((where) => p.archived(p.questionDir(where))));
+    const folders = new Set<string>();
+    const items: string[] = [];
+    const list = (dir: string, top: boolean) => {
+      let found: fs.Dirent[];
+      try {
+        found = fs.readdirSync(dir, { withFileTypes: true });
+      } catch (error) {
+        if (isCode(error, "ENOENT")) return; // deleted meanwhile
+        problems.push(`${dir}: ${(error as Error).message}; not listed, so nothing in it is deleted from the archive, tried again at the next run`);
+        return;
+      }
+      if (!top) folders.add(dir);
+      for (const entry of found) {
+        const file = path.join(dir, entry.name);
+        if (file === p.archiveTrash) continue;
+        if ((top || nested.has(file)) && entry.isDirectory()) list(file, false);
+        else items.push(file);
+      }
+    };
+    list(p.archiveDir, true);
+    return { folders, items };
+  }
+
+  /**
+   * Moves into archive/.deleting, record first, what goes from the archive together, and says how much
+   * it moved. A record that cannot be moved keeps the whole entry; a part that cannot is reported and
+   * goes on its own later. One archived again since it was listed (by another desk on this store, a
+   * session resumed after it was archived) is kept, its time there started over; when it is the record, with all that goes with it.
+   */
+  private discard(entry: ArchiveEntry, problems: string[]): { files: number; bytes: number } {
+    const moved = { files: 0, bytes: 0 };
+    for (const [i, { file, bytes }] of entry.files.entries()) {
+      try {
+        const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+        if (stat !== undefined && archivedAt(stat) > entry.at) {
+          if (i === 0) break;
+          continue;
+        }
+        if (!this.intoArchiveTrash(file)) continue; // deleted meanwhile, or a part it never had
+        moved.files++;
+        moved.bytes += bytes;
+      } catch (error) {
+        problems.push(`${file}: ${(error as Error).message}; not deleted from the archive${i === 0 && entry.files.length > 1 ? ", nor what goes with it" : ""}, tried again at the next run`);
+        if (i === 0) break;
+      }
+    }
+    return moved;
+  }
+
+  /**
+   * Renames `file` into archive/.deleting; false when it is gone. Another desk on this store may remove
+   * .deleting between its making and the rename, which fails with ENOENT too: then it is made again, once.
+   */
+  private intoArchiveTrash(file: string): boolean {
+    for (let tries = 1; ; tries++) {
+      ensureDir(this.paths.archiveTrash);
+      try {
+        fs.renameSync(file, path.join(this.paths.archiveTrash, newId("deleted")));
+        return true;
+      } catch (error) {
+        if (!isCode(error, "ENOENT")) throw error;
+        if (fs.lstatSync(file, { throwIfNoEntry: false }) === undefined) return false;
+        if (tries === 2) throw error; // still there: what vanished, twice, is .deleting
+      }
+    }
+  }
+
+  private emptyArchiveTrash(problems: string[]): void {
+    try {
+      fs.rmSync(this.paths.archiveTrash, { recursive: true, force: true });
+    } catch (error) {
+      problems.push(`${this.paths.archiveTrash}: ${(error as Error).message}; what is left there is deleted at the next run`);
+    }
+  }
+
+  /**
+   * Moves `files` to archive/ (same layout) in order, record last, or none of them when one may not be
+   * (`mayArchive`): what goes together stays together, live until the run that can archive it whole. A
+   * folder archived there before gets this one's files merged in, the whole dated from now, as is the
+   * record it goes with; with `stamp`, each goes under a name of its own that overwrites nothing. A move
+   * that fails is reported in `problems` and stops there: what moved before it stays archived, the rest
+   * stays live, moved at the next run. Returns what became of the last, the record.
+   */
+  private moveToArchive(files: readonly string[], problems: string[], stamp?: string): ArchiveMove {
+    const together = files.length > 1;
+    let [current, moved] = [files.at(-1), 0];
+    try {
+      const moves = files.map((file) => ({ file, target: this.archiveTarget(file, stamp) }));
+      for (const { file, target } of moves) {
+        current = file;
+        if (!this.mayArchive(file, target, files, problems)) return "kept";
+      }
+      let last: ArchiveMove = "gone";
+      for (const { file, target } of moves) {
+        current = file;
+        last = this.renameIntoArchive(file, target, problems);
+        if (last === "moved") moved++;
+      }
+      return last;
+    } catch (error) {
+      const whole = error instanceof MergeFailed ? " whole (what of it moved before that stays archived)" : "";
+      const before = moved === 1 ? "the 1 before it is" : `the ${moved} before it are`;
+      const rest = !together ? "" : moved > 0 ? `, nor what goes with it after it (${before})` : ", nor what goes with it";
+      problems.push(`${current}: ${(error as Error).message}; not archived${whole}${rest}, tried again at the next run`);
+      return "kept";
+    }
+  }
+
+  /** Where `file` goes in archive/: with `stamp`, under a name of its own that overwrites nothing. */
+  private archiveTarget(file: string, stamp?: string): string {
+    const target = this.paths.archived(file);
+    if (stamp === undefined) return target;
+    const ext = path.extname(target);
+    const stem = `${target.slice(0, -ext.length || undefined)}.${stamp.replace(/[^0-9A-Za-z]/g, "")}`;
+    let named = `${stem}${ext}`;
+    for (let n = 2; fs.lstatSync(named, { throwIfNoEntry: false }) !== undefined; n++) named = `${stem}-${n}${ext}`;
+    return named;
+  }
+
+  /**
+   * False, reported in `problems`, when `target` may not take `file`, one of `group`: a folder on its way
+   * into archive/ is not one of its own (through a symlink it would leave the store, or merge into a
+   * folder outside it; checked also when `file` is not there, as the move would fail midway on it once it
+   * is), or, `file` there, `target` is a symlink, or a file where a folder goes or the reverse (the move
+   * would fail on it every run). The rest of `group` stays too.
+   */
+  private mayArchive(file: string, target: string, group: readonly string[], problems: string[]): boolean {
+    const source = fs.lstatSync(file, { throwIfNoEntry: false });
+    // One that is not there is named by its group's record, which stays.
+    const named = source === undefined ? (group.at(-1) ?? file) : file;
+    const kept = `${named} is not archived${group.length > 1 ? ", nor what goes with it; they stay where they are" : "; it stays where it is"}, tried again at the next run`;
+    const folders = this.archiveFolders(path.dirname(target));
+    if (typeof folders === "object") {
+      problems.push(notAnArchiveFolder(folders.at, folders.symlink, kept));
+      return false;
+    }
+    if (source === undefined) return true; // nothing to move
+    const there = folders === "own" ? fs.lstatSync(target, { throwIfNoEntry: false }) : undefined;
+    // Nothing there, or one of its kind: a record replaced, a folder archived before merged into.
+    if (there === undefined || (!there.isSymbolicLink() && there.isDirectory() === source.isDirectory())) return true;
+    const found = there.isSymbolicLink() ? "a symlink" : there.isDirectory() ? "a folder" : "a file";
+    problems.push(`${target}: ${found} where ${source.isDirectory() ? "a folder" : "a file"} is archived, so ${kept}: move it out of the archive`);
+    return false;
+  }
+
+  /**
+   * Renames `file` to `target`, merging into a folder archived there before, and dates it from now. A
+   * failure to stamp when it was archived, once moved, is reported in `problems`.
+   */
+  private renameIntoArchive(file: string, target: string, problems: string[]): Exclude<ArchiveMove, "kept"> {
+    // Nothing there (a session without metrics, an image already moved): no folder is made for it.
+    if (fs.lstatSync(file, { throwIfNoEntry: false }) === undefined) return "gone";
     ensureDir(path.dirname(target));
     try {
       fs.renameSync(file, target);
     } catch (error) {
-      if (isCode(error, "ENOENT")) return; // nothing there (a session without metrics, an image already moved)
-      throw error;
+      if (isCode(error, "ENOENT")) return "gone"; // moved or removed since it was looked at
+      // A session archived before, resumed under its id and archived again: its folder there holds the earlier parts.
+      if (!isCode(error, "ENOTEMPTY") && !isCode(error, "EEXIST")) throw error;
+      try {
+        moveInto(file, target);
+      } catch (failed) {
+        throw new MergeFailed((failed as Error).message, { cause: failed });
+      }
     }
+    const at = this.now();
+    try {
+      fs.lutimesSync(target, at, at); // when it was archived, which deleteFromArchive counts from
+    } catch (error) {
+      if (isCode(error, "ENOENT")) {
+        problems.push(`${target}: archived, then gone before its archive time was set (removed from the archive by hand, or by another desk on this store); nothing left to date`);
+      } else {
+        // Moved all the same: the rename set its ctime, which deleteFromArchive reads too.
+        problems.push(`${target}: ${(error as Error).message}; archived, its archive time taken from the move instead`);
+      }
+    }
+    return "moved";
   }
 
   // ── Decisions ───────────────────────────────────────────────────────────
@@ -2066,7 +2380,7 @@ export class Store {
    * `unreadableLiveWins`, an id with a file in the folder that cannot be read is not taken from the archive.
    */
   private everyRecord<T extends { id: string }>(dir: string, read: (value: unknown, where: string) => T, problems?: string[], { unreadableLiveWins = false } = {}): T[] {
-    const names = unreadableLiveWins ? listJson(dir).map((n) => n.slice(0, -".json".length)).filter((n) => ID_PATTERN.test(n)) : [];
+    const names = unreadableLiveWins ? recordIds(dir) : [];
     const byId = new Map<string, T>();
     for (const record of this.readAll(dir, read, problems)) if (!byId.has(record.id)) byId.set(record.id, record);
     const live = new Set(names);
