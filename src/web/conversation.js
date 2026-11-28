@@ -4,6 +4,7 @@ import { h, icon, mdBlocks } from "./dom.js";
 import { LIVE_ROW } from "./answer-parts.js";
 import { TEXT } from "./text.js";
 import { hm } from "./format.js";
+import { SAVED_AT_HEADER } from "./headers.js";
 import { toast } from "./pieces.js";
 import { imageDeleted, imageUrl, post, routeOf, run, saveDrafts } from "./server.js";
 import { data, page, ui } from "./state.js";
@@ -116,8 +117,6 @@ function resolve(questionId) {
   }, RESOLVED_MS);
 }
 
-/** The copy of a conversation this device saved (sw.js) carries when it answered for a computer too slow or away. */
-const SAVED_AT = "X-Agent-Desk-Saved-At";
 /** The latest fetch of each session's conversation: one asked earlier that answers later is older. @type {Map<string, number>} */
 const latestFetch = new Map();
 let fetches = 0;
@@ -134,7 +133,7 @@ export function loadConversation(sid, then) {
     fetch(`/api/sessions/${encodeURIComponent(sid)}/messages`)
       .then(async (res) => {
         if (!res.ok) throw new Error(`${res.status}`);
-        return { list: /** @type {ConversationEntry[]} */ (await res.json()), saved: res.headers.has(SAVED_AT) };
+        return { list: /** @type {ConversationEntry[]} */ (await res.json()), saved: res.headers.has(SAVED_AT_HEADER) };
       })
       .then(({ list, saved }) => {
         if (latestFetch.get(sid) !== n) return; // a later fetch answers instead: this one may lack the newest messages

@@ -9,7 +9,7 @@ import { FRESH_COMMAND, sendTmuxAction, TMUX_ACTIONS, type TmuxAction } from "..
 import { ID_PATTERN, id } from "../core/ids.ts";
 import { planForecasts } from "../core/limits.ts";
 import { sessionBranches } from "../core/branches.ts";
-import { type Agent, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, type Question, readSavedReplies, type ReviewState, reviewNote, type Session, SHELL_SUGGESTION_MAX, type SessionBranches } from "../core/model.ts";
+import { type Agent, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, type Question, readSavedReplies, reviewNote, type Session, SHELL_SUGGESTION_MAX, type SessionBranches } from "../core/model.ts";
 import { MACHINE, type MachineSources, machineWarnings } from "../core/machine.ts";
 import { agentsAtLoadGate } from "../project/busy.ts";
 import { OPTIONS_TEXT_MAX, optionsText } from "../core/options.ts";
@@ -21,10 +21,12 @@ import { whisperEngine, whisperHome } from "./whisper.ts";
 import { isCode } from "../store/fsx.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX } from "../web/input-rules.js";
+import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
+import { reviewDocument, reviewHeaders } from "../web/review-rules.js";
 import { type ArchiveLimits, heldOf, MissingError, readReviewChange, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
 import { type FeedOptions, StateFeed } from "./feed.ts";
 import { PinRefused, RemoteUnlock } from "./remote-unlock.ts";
-import { type Access, deskOrigin, IMAGE_HEADERS, originAllowed, reachOf, remoteFromEnv, reviewHeaders, send, sendJson, writeAllowed } from "./security.ts";
+import { type Access, deskOrigin, IMAGE_HEADERS, originAllowed, reachOf, remoteFromEnv, send, sendJson, writeAllowed } from "./security.ts";
 
 const WEB_DIR = path.join(import.meta.dirname, "..", "web");
 const STATIC: Record<string, string> = {
@@ -37,6 +39,7 @@ const STATIC: Record<string, string> = {
   "/images.js": "text/javascript; charset=utf-8",
   "/image-rules.js": "text/javascript; charset=utf-8",
   "/input-rules.js": "text/javascript; charset=utf-8",
+  "/headers.js": "text/javascript; charset=utf-8",
   "/arrivals.js": "text/javascript; charset=utf-8",
   "/away.js": "text/javascript; charset=utf-8",
   "/control.js": "text/javascript; charset=utf-8",
@@ -74,6 +77,7 @@ const STATIC: Record<string, string> = {
   "/favicon.svg": "image/svg+xml",
   "/unlock.js": "text/javascript; charset=utf-8",
   "/sw.js": "text/javascript; charset=utf-8",
+  "/saved.js": "text/javascript; charset=utf-8",
   "/manifest.webmanifest": "application/manifest+json",
   "/apple-touch-icon.png": "image/png",
   "/icon-192.png": "image/png",
@@ -88,9 +92,7 @@ export const SEEN_BODY_LIMIT = SEEN_IDS_MAX * 132 + 64;
 /** What the PIN page may load before the device is unlocked. */
 const UNLOCK_ASSETS = new Set(["/unlock.js", "/dom.js", "/input-rules.js", "/text.js", "/theme.js", "/style.css", "/favicon.svg", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"]);
 /** Marks what a locked device gets: the device never keeps the PIN page as the desk, and drops the desk it kept (sw.js). */
-const LOCKED = { "X-Agent-Desk-Locked": "1" };
-/** On every answer to an unlocked remote device, when its unlock ends (ms): the device drops its saved desk then (sw.js). */
-const UNLOCK_ENDS = "X-Agent-Desk-Unlock-Ends";
+const LOCKED = { [LOCKED_HEADER]: "1" };
 const YEAR_S = 31_536_000;
 const LOW_DISK_RATIO = 0.1;
 const DISK_STEP_BYTES = 1e8;
@@ -292,7 +294,7 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
   const route = url.pathname;
   const unlockEnds = remote ? unlock.unlockedUntil(req) : undefined;
   if (remote && unlockEnds === undefined) return locked(route, access, unlock, req, res);
-  if (unlockEnds !== undefined) res.setHeader(UNLOCK_ENDS, String(unlockEnds));
+  if (unlockEnds !== undefined) res.setHeader(UNLOCK_ENDS_HEADER, String(unlockEnds)); // the device drops its saved desk then (sw.js)
 
   if (req.method === "GET" || req.method === "HEAD") {
     if (route === "/") return page(res, secret);
@@ -472,19 +474,6 @@ async function dictation(speech: SpeechEngine, warm: boolean, req: IncomingMessa
     if (error instanceof DictationError) return sendJson(res, 503, { error: error.message });
     throw error;
   }
-}
-
-/**
- * A review's page as the desk frames it: `shim` puts the desk's saved state in front of the page,
- * right after its <head> tag, or at its very start without one. The service worker builds the same
- * document offline from /review/<id>/raw (src/web/sw.js), so the two must stay byte for byte alike.
- */
-export function reviewDocument(html: string, state: ReviewState, shim: string): string {
-  const injected = `<script>window.__agentDeskReview=${JSON.stringify(state).replace(/</g, "\\u003c")};</script><script>${shim}</script>`;
-  const head = /<head(?=[\s>/])[^>]*>/i.exec(html);
-  if (!head) return injected + html;
-  const at = head.index + head[0].length;
-  return html.slice(0, at) + injected + html.slice(at);
 }
 
 /** The latest round of a review, only ever with reviewHeaders: it is a session's HTML, never the desk's. */

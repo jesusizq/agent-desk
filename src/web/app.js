@@ -23,6 +23,7 @@ import { loadReplies } from "./replies.js";
 import { loadDictation } from "./dictate.js";
 import { openSession, renderPanel } from "./session.js";
 import { EDGE_PX, sessionSwipe } from "./swipe.js";
+import { keepSavedDesk } from "./saved.js";
 import { data, inFlight, itemKey, openItems, page, S, ui } from "./state.js";
 
 const TICK_MS = 30_000;
@@ -264,7 +265,7 @@ addEventListener("hashchange", () => route());
 // The device keeps the last desk it saw, shown when the computer is off or asleep (sw.js). Some
 // browsers (third-party ones on iOS) have no service workers: the desk works there without it.
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js").catch((/** @type {Error} */ e) => toast(TEXT.pageError(e.message)));
+  keepSavedDesk((reason) => toast(TEXT.noSavedDesk(reason))).catch((/** @type {Error} */ e) => toast(TEXT.pageError(e.message)));
   // A notification tapped while the app is open (sw.js).
   navigator.serviceWorker.addEventListener("message", (e) => {
     if (e.data?.show !== "needs") return;

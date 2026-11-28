@@ -4,20 +4,47 @@ import * as fs from "node:fs";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import * as path from "node:path";
-import { after, before, describe, it } from "node:test";
-import * as vm from "node:vm";
-import { reviewCsp, reviewHeaders } from "../src/server/security.ts";
-import { reviewDocument } from "../src/server/server.ts";
+import { after, before, describe, it, mock } from "node:test";
+import { pathToFileURL } from "node:url";
+import { reviewCsp, reviewDocument, reviewHeaders } from "../src/web/review-rules.js";
 import { Browser, findChrome } from "./browser.ts";
 
 const chrome = findChrome();
-const SW = fs.readFileSync(path.join(import.meta.dirname, "../src/web/sw.js"));
-const PAGE = `<!doctype html><title>desk</title><script>navigator.serviceWorker.register("/sw.js");</script>`;
+const WEB = path.join(import.meta.dirname, "../src/web");
+/** The desk's page as far as its worker goes: registered as app.js does, each time it is said why not counted in the tab. */
+const PAGE = `<!doctype html><title>desk</title><script type="module">import { keepSavedDesk } from "/saved.js";
+keepSavedDesk(() => sessionStorage.setItem("said", String(Number(sessionStorage.getItem("said") ?? 0) + 1))).then(() => (window.settled = true));</script>`;
+/** What PAGE loads to register the worker, kept by it with the page. */
+const PAGE_MODULES = ["/saved.js"];
+/** The caches the classic workers of earlier desks kept the desk in: "agent-desk" until its copies said when their unlock ends. */
+const OLD_CACHES = ["agent-desk", "agent-desk-2"];
+/** A classic worker as an earlier desk registered: network first, keeping every answer in each cache an earlier worker used. */
+const OLD_WORKER = `self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener("fetch", (e) => e.request.method === "GET" && e.respondWith(fetch(e.request).then(async (r) => {
+  for (const name of ${JSON.stringify(OLD_CACHES)}) await (await caches.open(name)).put(e.request, r.clone());
+  return r;
+})));`;
+/** Logs to sessionStorage, across the tab's reloads, each cache the page deletes and each worker it unregisters, in order. */
+const LOG_DELETIONS = `for (const [proto, method, entry] of [[CacheStorage.prototype, "delete", (name) => "delete " + name], [ServiceWorkerRegistration.prototype, "unregister", () => "unregister"]]) {
+  const original = proto[method];
+  proto[method] = function (...args) {
+    sessionStorage.setItem("deletions", JSON.stringify([...JSON.parse(sessionStorage.getItem("deletions") ?? "[]"), entry(...args)]));
+    return original.apply(this, args);
+  };
+}`;
+
+let runs = 0;
+/** The worker run as the module it is, a fresh one each time (its own top-level state), over the worker globals given. */
+async function runWorker(globals: { self: object; caches?: object }): Promise<void> {
+  Object.assign(globalThis, globals);
+  await import(`${pathToFileURL(path.join(WEB, "sw.js")).href}?run=${++runs}`);
+}
 
 type Shown = { body: string; close: () => void };
 
 /** The worker on a device that, like iOS (WebKit bug 258922), stacks notifications whatever their tag. */
-function workerOnIos(getNotifications?: () => Promise<Shown[]>, deleteCache?: (name: string) => Promise<boolean>) {
+async function workerOnIos(getNotifications?: () => Promise<Shown[]>, deleteCache?: (name: string) => Promise<boolean>) {
   const screen: Shown[] = [];
   const deleted: string[] = [];
   const caches = { delete: deleteCache ?? (async (name: string) => (deleted.push(name), true)) };
@@ -31,18 +58,24 @@ function workerOnIos(getNotifications?: () => Promise<Shown[]>, deleteCache?: (n
   };
   const self = { addEventListener: (type: string, fn: (e: unknown) => void) => listeners.set(type, fn), registration, navigator: {} };
   const logged: unknown[][] = [];
-  vm.runInNewContext(SW.toString(), { self, caches, console: { error: (...args: unknown[]) => logged.push(args) } });
+  await runWorker({ self, caches });
   const push = async (message: object) => {
     const waits: Promise<unknown>[] = [];
-    listeners.get("push")?.({ data: { json: () => message }, waitUntil: (p: Promise<unknown>) => waits.push(p) });
-    await Promise.all(waits);
+    // What the worker logs while it handles the push, and only then.
+    const errors = mock.method(console, "error", (...args: unknown[]) => void logged.push(args));
+    try {
+      listeners.get("push")?.({ data: { json: () => message }, waitUntil: (p: Promise<unknown>) => waits.push(p) });
+      await Promise.all(waits);
+    } finally {
+      errors.mock.restore();
+    }
   };
   return { push, logged, deleted, bodies: () => screen.map((n) => n.body) };
 }
 
 describe("service worker notifications", () => {
   it("keeps one notification on the screen, with the latest count", async () => {
-    const { push, bodies } = workerOnIos();
+    const { push, bodies } = await workerOnIos();
     await push({ count: 2 });
     await push({ count: 3 });
     await push({ count: 4 });
@@ -50,7 +83,7 @@ describe("service worker notifications", () => {
   });
 
   it("replaces the count with the notice that the PIN ended, and deletes the desk the device kept", async () => {
-    const { push, bodies, deleted } = workerOnIos();
+    const { push, bodies, deleted } = await workerOnIos();
     await push({ count: 2 });
     assert.deepEqual(deleted, [], "a count leaves the saved desk alone");
     await push({ pinEnded: true });
@@ -59,14 +92,14 @@ describe("service worker notifications", () => {
   });
 
   it("still shows the notice that the PIN ended when the saved desk cannot be deleted, and says why", async () => {
-    const { push, bodies, logged } = workerOnIos(undefined, () => Promise.reject(new Error("no cache storage")));
+    const { push, bodies, logged } = await workerOnIos(undefined, () => Promise.reject(new Error("no cache storage")));
     await push({ pinEnded: true });
     assert.deepEqual(bodies(), ["Enter the PIN to keep getting notifications"]);
     assert.match(String(logged[0]), /no cache storage/);
   });
 
   it("still shows the notification when the old ones cannot be listed, since iOS requires one for every push", async () => {
-    const { push, bodies, logged } = workerOnIos(() => Promise.reject(new Error("no list")));
+    const { push, bodies, logged } = await workerOnIos(() => Promise.reject(new Error("no list")));
     await push({ count: 2 });
     assert.deepEqual(bodies(), ["2 need you"]);
     assert.match(String(logged[0]), /no list/);
@@ -74,10 +107,10 @@ describe("service worker notifications", () => {
 });
 
 describe("service worker requests", () => {
-  it("leaves the event stream to the network, never answering it from the device", () => {
+  it("leaves the event stream to the network, never answering it from the device", async () => {
     const listeners = new Map<string, (e: unknown) => void>();
     const origin = "http://127.0.0.1:7420";
-    vm.runInNewContext(SW.toString(), { self: { addEventListener: (type: string, fn: (e: unknown) => void) => listeners.set(type, fn), location: { origin } }, URL });
+    await runWorker({ self: { addEventListener: (type: string, fn: (e: unknown) => void) => listeners.set(type, fn), location: { origin } } });
     const answered = (path: string) => {
       let taken = false;
       const respondWith = (p: Promise<unknown>) => {
@@ -89,28 +122,6 @@ describe("service worker requests", () => {
     };
     assert.equal(answered("/api/events"), false);
     assert.equal(answered("/api/state"), true, "while the state is kept");
-  });
-});
-
-describe("service worker reviews", () => {
-  /** The worker's own top-level names, as it runs. */
-  const worker = () => {
-    const context = vm.createContext({ self: { addEventListener: () => {} }, URL });
-    vm.runInContext(SW.toString(), context);
-    return (name: string) => vm.runInContext(name, context) as unknown;
-  };
-
-  it("serves a review offline with every header the desk serves it with, the sandbox above all", () => {
-    const headers = worker()("reviewHeaders") as (origin: string) => Record<string, string>;
-    for (const origin of ["http://127.0.0.1:7420", "https://desk.tailnet-name.ts.net"]) assert.deepEqual({ ...headers(origin) }, reviewHeaders(origin), origin); // spread: the worker runs in another realm, with its own Object
-  });
-
-  it("builds a review's page offline byte for byte as the desk does", () => {
-    const inject = worker()("injectReview") as (html: string, state: unknown, shim: string) => string;
-    const state = { data: { "a</script><script>alert(1)": "<b>x</b>" }, summary: "ok", rev: 3 };
-    for (const html of ["<!doctype html><html><head><title>t</title></head><body>x</body></html>", '<HEAD lang="en"><meta charset="utf-8">', "<header>no head</header>", "<head/><p>"]) {
-      assert.equal(inject(html, state, "/*shim*/"), reviewDocument(html, state, "/*shim*/"), html);
-    }
   });
 });
 
@@ -126,10 +137,17 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
   const REVIEW_HTML = "<!doctype html><html><head><title>cards</title></head><body>cards</body></html>";
   const REVIEW_SHIM = "/* the shim */";
   let reviewSaved: { data: Record<string, string>; rev: number } = { data: {}, rev: 0 };
+  /** Set, the worker cannot be fetched, as a browser that cannot run it as a module fails to register it. */
+  let workerRefused = false;
 
   before(async () => {
     server = http.createServer((req, res) => {
-      if (req.url === "/sw.js") return res.writeHead(200, { "Content-Type": "text/javascript" }).end(SW);
+      if (req.url === "/old-sw.js") return res.writeHead(200, { "Content-Type": "text/javascript" }).end(OLD_WORKER);
+      if (req.url === "/sw.js" && workerRefused) return res.writeHead(404).end();
+      // The worker and the modules it imports, as the desk serves them; the shim is this test's own.
+      if (/^\/[\w-]+\.js$/.test(req.url ?? "") && req.url !== "/review-shim.js" && fs.existsSync(path.join(WEB, req.url ?? ""))) {
+        return res.writeHead(200, { "Content-Type": "text/javascript" }).end(fs.readFileSync(path.join(WEB, req.url ?? "")));
+      }
       if (req.url?.startsWith("/review") || req.url?.startsWith("/api/reviews/")) {
         if (mode === "dropped") return req.socket.destroy();
         const unlock = unlockEnds === undefined ? {} : { "X-Agent-Desk-Unlock-Ends": String(unlockEnds) };
@@ -197,7 +215,9 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
     /** What the worker answers for `route` now: the page's title, the state's text, or "failed". */
     const fetched = (route: string) => page.eval<string>(`fetch(${JSON.stringify(route)}).then((r) => r.text()).then((t) => /<title>(.*?)<\\/title>/.exec(t)?.[1] ?? t, () => "failed")`);
     const savedCount = () => page.eval<number>("caches.keys().then((names) => Promise.all(names.map((n) => caches.open(n).then((c) => c.keys())))).then((all) => all.flat().length)");
-    return { page, load, fetched, savedCount };
+    /** The paths of what the device keeps, in order. */
+    const savedPaths = () => page.eval<string[]>("caches.keys().then((names) => Promise.all(names.map((n) => caches.open(n).then((c) => c.keys())))).then((all) => all.flat().map((r) => new URL(r.url).pathname).sort())");
+    return { page, load, fetched, savedCount, savedPaths };
   }
 
   it("shows the saved desk when the computer hangs or the desk is down, and on this computer keeps it", async () => {
@@ -242,9 +262,9 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
 
   it("deletes a device's saved desk once the desk answers it is locked, and never saves the PIN page", async () => {
     unlockEnds = Date.now() + 3600_000;
-    const { load, fetched, savedCount } = await openDesk();
+    const { load, fetched, savedCount, savedPaths } = await openDesk();
     assert.equal(await fetched("/api/state"), '{"desk":true}');
-    assert.equal(await savedCount(), 2, "the page and the state are saved while the unlock lasts");
+    assert.deepEqual(await savedPaths(), ["/", "/api/state", ...PAGE_MODULES], "the page, its modules and the state are saved while the unlock lasts");
     mode = "gateway";
     assert.equal(await load(), "desk", "while the unlock lasts the device shows the saved desk");
 
@@ -265,9 +285,9 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
 
   it("never shows a device's saved desk once its unlock has ended, even offline, and deletes it", async () => {
     unlockEnds = Date.now() + 3600_000;
-    const { page, fetched, savedCount } = await openDesk();
+    const { page, fetched, savedCount, savedPaths } = await openDesk();
     assert.equal(await fetched("/api/state"), '{"desk":true}');
-    assert.equal(await savedCount(), 2);
+    assert.deepEqual(await savedPaths(), ["/", "/api/state", ...PAGE_MODULES]);
     // The device's clock passes the end while the computer does not answer: the page's copy now says its unlock ended.
     await page.eval(`caches.keys().then(async ([name]) => {
       const cache = await caches.open(name);
@@ -315,5 +335,35 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
     assert.equal(await savedCount(), 0, "the PIN ended: the review's copies go with the rest");
     mode = "dropped";
     assert.equal(await get(`/review/${REVIEW}`), "failed");
+  });
+
+  it("where the worker cannot register, deletes the saved desk before the earlier worker, says so once, and keeps nothing after", async () => {
+    unlockEnds = Date.now() + 3600_000;
+    const { page, savedCount } = await openDesk();
+    await page.eval("navigator.serviceWorker.register('/old-sw.js')");
+    await page.waitFor("navigator.serviceWorker.controller?.scriptURL.endsWith('/old-sw.js')", 10_000);
+    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: LOG_DELETIONS });
+    workerRefused = true;
+    try {
+      /** Loads the desk again, once its worker's registration is settled in a tab no worker controls. */
+      const settle = async () => {
+        await page.eval("window.oldDocument = true");
+        await page.send("Page.navigate", { url: `${base}/` });
+        await page.waitFor("window.oldDocument === undefined && window.settled === true && navigator.serviceWorker.controller === null", 10_000);
+      };
+      await settle();
+      assert.equal(await page.eval<string>("performance.getEntriesByType('navigation')[0].type"), "reload", "the tab the earlier worker still controlled reloads without it");
+      assert.equal(await page.eval<boolean>("navigator.serviceWorker.getRegistration().then((r) => r === undefined)"), true, "the earlier worker is gone");
+      assert.equal(await savedCount(), 0, "nothing of the desk is kept with no worker to delete it");
+      const deletions = await page.eval<string[]>("JSON.parse(sessionStorage.getItem('deletions'))");
+      assert.deepEqual(deletions.slice(0, -1).sort(), OLD_CACHES.map((name) => `delete ${name}`), "every cache an earlier worker kept is deleted");
+      assert.equal(deletions.at(-1), "unregister", "and only then that worker");
+      assert.equal(await page.eval<string>("sessionStorage.getItem('said')"), "1");
+      await settle();
+      assert.equal(await page.eval<string>("sessionStorage.getItem('said')"), "1", "said once, not at every load");
+      assert.equal(await savedCount(), 0);
+    } finally {
+      workerRefused = false;
+    }
   });
 });

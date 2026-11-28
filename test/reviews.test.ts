@@ -10,10 +10,8 @@ import { renderOptionsPage } from "../src/cli/review-options.ts";
 import { inlinePage, pageTitle } from "../src/cli/review-page.ts";
 import { InputError } from "../src/core/check.ts";
 import { readReview, REVIEW_ROUNDS_KEPT, reviewStatus } from "../src/core/model.ts";
-import { inToReview, parseProgress, REVIEW_STATE_MAX, reviewLine } from "../src/web/review-rules.js";
+import { inToReview, parseProgress, reviewCsp, reviewDocument, REVIEW_STATE_MAX, reviewLine } from "../src/web/review-rules.js";
 import { OPTIONS_KEY, optionsText, readOptionMarks } from "../src/core/options.ts";
-import { reviewCsp } from "../src/server/security.ts";
-import { reviewDocument } from "../src/server/server.ts";
 import { readReviewChange, StaleReview, Store, Undeliverable } from "../src/store/store.ts";
 import { Browser, findChrome } from "./browser.ts";
 import { addSession, PNG, serve, tempHome, testStore } from "./helpers.ts";
@@ -407,6 +405,7 @@ describe("the review document", () => {
     const doc = reviewDocument('<!doctype html><html><HEAD lang="x"><title>t</title></HEAD><header>h</header></html>', { data: { k: "</script><b>" }, rev: 3 }, "SHIM");
     assert.equal(doc, '<!doctype html><html><HEAD lang="x"><script>window.__agentDeskReview={"data":{"k":"\\u003c/script>\\u003cb>"},"rev":3};</script><script>SHIM</script><title>t</title></HEAD><header>h</header></html>');
     assert.equal(reviewDocument("<header>no head</header>", { data: {}, rev: 0 }, "S"), '<script>window.__agentDeskReview={"data":{},"rev":0};</script><script>S</script><header>no head</header>');
+    assert.equal(reviewDocument("<head/><p>", { data: {}, rev: 0 }, "S"), '<head/><script>window.__agentDeskReview={"data":{},"rev":0};</script><script>S</script><p>');
   });
 
   it("has a shim that cannot end its own script element", () => {

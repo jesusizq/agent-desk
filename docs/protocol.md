@@ -411,7 +411,7 @@ review, never in Needs you; nothing sounds or is pushed.
 - **Served** only as `GET /review/<id>` and `/review/<id>/raw`, with `Content-Security-Policy:
   sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';
   img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none';
-  frame-ancestors <origin>` (`reviewCsp(origin)`, `reviewHeaders(origin)`, `src/server/security.ts`),
+  frame-ancestors <origin>` (`reviewCsp(origin)`, `reviewHeaders(origin)`, `src/web/review-rules.js`),
   where `<origin>` is the desk origin the request reached: `http://` and its `Host` here
   (`127.0.0.1:<port>` or `localhost:<port>`), `https://<AGENT_DESK_REMOTE_HOST>` from the tailnet
   (the service worker uses its own `location.origin`), named rather than `'self'`; plus `nosniff`
@@ -419,9 +419,10 @@ review, never in Needs you; nothing sounds or is pushed.
   only the desk page that asked for it may frame it. It is never put inside the desk's own page.
 - **The shim.** `/review/<id>` is the page with, right after its `<head…>` tag (or at its very start
   without one), `<script>window.__agentDeskReview=<state JSON, "<" as \u003c>;</script><script>`
-  + `src/web/review-shim.js` + `</script>` (`reviewDocument`, `src/server/server.ts`; the service
-  worker builds the same offline from `/raw` and the last state). The shim replaces `localStorage`
-  with the saved state and `sessionStorage` with memory, posts `{ agentDesk: 1, type }` messages to
+  + `src/web/review-shim.js` + `</script>` (`reviewDocument`, `src/web/review-rules.js`; the service
+  worker, a module, builds it with the same function offline from `/raw` and the last state). The
+  shim replaces `localStorage` with the saved state and `sessionStorage` with memory, posts
+  `{ agentDesk: 1, type }` messages to
   its parent: `set`/`remove`/`clear` on each change, `copy` with what the page copies (clipboard,
   `execCommand("copy")`, `prompt(msg, text)`), `progress` with the text of
   `[data-agent-desk-progress]`, `scroll` (0..1), `notice` for an `alert` (one within 1.5 s of a copy

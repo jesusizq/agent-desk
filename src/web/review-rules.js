@@ -1,8 +1,45 @@
 // @ts-check
-// The rules of a review that the store and the page both apply: one module for both, which the desk also serves.
+// The rules of a review that the store, the server, the page and its service worker all apply: one
+// module for them, which the desk also serves.
 
 /** @typedef {import("../core/protocol.ts").Review} Review */
 /** @typedef {import("../core/protocol.ts").ReviewProgress} ReviewProgress */
+/** @typedef {import("../core/protocol.ts").ReviewState} ReviewState */
+
+/**
+ * A review's page, written by a session: a sandbox without the desk's origin, scripts and styles of
+ * its own only, images and fonts only inlined, no network, and framed only by the desk at `origin`
+ * (the request's own desk origin, named rather than 'self', which a sandbox may read otherwise).
+ * @param {string} origin @returns {string}
+ */
+export function reviewCsp(origin) {
+  return `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors ${origin}`;
+}
+
+/** Every header a review's page is served with, by the desk and offline by the service worker alike. @param {string} origin @returns {Record<string, string>} */
+export function reviewHeaders(origin) {
+  return {
+    "Content-Security-Policy": reviewCsp(origin),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+  };
+}
+
+/**
+ * A review's page as the desk frames it, online (src/server) and offline (sw.js): `shim` puts the
+ * desk's saved state in front of the page, right after its <head> tag, or at its very start without one.
+ * @param {string} html @param {ReviewState} state @param {string} shim @returns {string}
+ */
+export function reviewDocument(html, state, shim) {
+  const injected = `<script>window.__agentDeskReview=${JSON.stringify(state).replace(/</g, "\\u003c")};</script><script>${shim}</script>`;
+  const head = /<head(?=[\s>/])[^>]*>/i.exec(html);
+  if (!head) return injected + html;
+  const at = head.index + head[0].length;
+  return html.slice(0, at) + injected + html.slice(at);
+}
 
 /** Limits of a review: its page after images are inlined, its saved state, a key in it, the text it copies, its counter's text. */
 export const REVIEW_PAGE_MAX = 25 * 1024 * 1024;

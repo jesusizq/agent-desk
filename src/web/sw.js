@@ -3,15 +3,13 @@
 // asleep). Network first, always: the saved copy is used only when the request fails, and it is read
 // only, since an answer needs the computer. A device that entered the PIN keeps it only while that
 // unlock lasts: the copy is deleted when the device learns the unlock ended, and never served after.
+// A module worker (registered with type "module", saved.js), so it shares the desk's rules with the server.
 /// <reference lib="webworker" />
+import { LOCKED_HEADER, SAVED_AT_HEADER, UNLOCK_ENDS_HEADER } from "./headers.js";
+import { dropCaches, SAVED_CACHE as CACHE } from "./saved.js";
+import { reviewDocument, reviewHeaders } from "./review-rules.js";
+
 const sw = /** @type {ServiceWorkerGlobalScope} */ (/** @type {unknown} */ (self));
-/** Caches of any other name are an earlier worker's, whose copies do not say when their unlock ends. */
-const CACHE = "agent-desk-2";
-const SAVED_AT = "X-Agent-Desk-Saved-At";
-/** What the desk answers a device whose unlock ended: the PIN page, or 401 to anything else. */
-const LOCKED = "X-Agent-Desk-Locked";
-/** When the unlock of a device that entered the PIN ends (ms); this computer's answers never carry it. */
-const UNLOCK_ENDS = "X-Agent-Desk-Unlock-Ends";
 /** A computer asleep leaves requests hanging, not failing: past this the saved copy answers. */
 const NO_ANSWER_MS = 5000;
 /** What Tailscale Serve answers when the computer is up and the desk is not. */
@@ -23,22 +21,9 @@ const KEPT = /^\/(?:|[\w-]+\.(?:js|css|svg|png|webmanifest)|api\/state|api\/hist
 /** A review's page as the desk serves it (src/server: the review routes), built here from its kept parts when the computer does not answer. */
 const REVIEW_PAGE = /^\/review\/([\w-]+)$/;
 const REVIEW_STATE = /^\/api\/reviews\/([\w-]+)\/state$/;
-/**
- * The headers the desk serves a review's page with (src/server/security.ts): the same sandbox offline as
- * online, framed only by the desk at `origin`. Without them the page would run with the desk's own origin.
- * A test compares them with the server's. @param {string} origin
- */
-const reviewHeaders = (origin) => ({
-  "Content-Security-Policy": `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors ${origin}`,
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "no-referrer",
-  "Cross-Origin-Resource-Policy": "same-origin",
-  "Content-Type": "text/html; charset=utf-8",
-  "Cache-Control": "no-store",
-});
 
 sw.addEventListener("install", () => sw.skipWaiting());
-sw.addEventListener("activate", (e) => e.waitUntil(Promise.all([sw.clients.claim(), dropOtherCaches()])));
+sw.addEventListener("activate", (e) => e.waitUntil(Promise.all([sw.clients.claim(), dropCaches(CACHE)])));
 sw.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== sw.location.origin) return;
@@ -90,10 +75,6 @@ a { justify-self: start; padding: 10px 16px; border-radius: 8px; border: 1px sol
   });
 }
 
-async function dropOtherCaches() {
-  for (const name of await caches.keys()) if (name !== CACHE) await caches.delete(name);
-}
-
 /**
  * @param {FetchEvent} e @param {string} key
  * @param {(key: string) => Promise<Response | undefined>} [saved] what answers when the network does not: the copy kept for `key`, or one built
@@ -108,7 +89,7 @@ async function networkOrSaved(e, key, saved = savedCopy, stop) {
   const network = fetch(request, { signal: giveUp.signal }).then(async (res) => {
     // The PIN page is not the desk, and says this device's unlock ended: what it kept goes too.
     // A failed delete is logged, not thrown: thrown, it would have the saved copy answer instead of the PIN page.
-    if (res.headers.has(LOCKED)) await forget().catch((error) => console.error("agent-desk: could not delete the saved desk once locked:", error));
+    if (res.headers.has(LOCKED_HEADER)) await forget().catch((error) => console.error("agent-desk: could not delete the saved desk once locked:", error));
     // Kept as it arrives, not before answering: the computer answered, and a slow link may take long to carry it all.
     else if (res.ok && !unlockEnded(res) && saved === savedCopy) {
       const keeping = keep(key, res.clone());
@@ -186,24 +167,11 @@ async function keepChanges(id, sent, rev) {
 async function reviewOffline(id) {
   const [raw, shim, state] = await Promise.all([savedCopy(`/review/${id}/raw`), savedCopy("/review-shim.js"), savedCopy(`/api/reviews/${id}/state`)]);
   if (!raw || !shim || !state) return undefined;
-  const html = injectReview(await raw.text(), await state.json(), await shim.text());
+  const html = reviewDocument(await raw.text(), /** @type {import("../core/protocol.ts").ReviewState} */ (await state.json()), await shim.text());
   const headers = new Headers(reviewHeaders(sw.location.origin));
-  const ends = raw.headers.get(UNLOCK_ENDS);
-  if (ends !== null) headers.set(UNLOCK_ENDS, ends);
+  const ends = raw.headers.get(UNLOCK_ENDS_HEADER);
+  if (ends !== null) headers.set(UNLOCK_ENDS_HEADER, ends);
   return new Response(html, { status: 200, headers });
-}
-
-/**
- * The page with the shim first in it and its saved state for the shim, right after `<head…>` (or first
- * when it has none), as the desk does (src/server). @param {string} html @param {unknown} state @param {string} shim
- */
-function injectReview(html, state, shim) {
-  const json = JSON.stringify(state).replace(/</g, "\\u003c");
-  const tags = `<script>window.__agentDeskReview=${json};</script><script>${shim}</script>`;
-  const head = /<head(?=[\s>/])[^>]*>/i.exec(html);
-  if (!head) return tags + html;
-  const at = head.index + head[0].length;
-  return html.slice(0, at) + tags + html.slice(at);
 }
 
 /** The copy saved for `key`; none once its unlock has ended, and then every copy is deleted. @param {string} key */
@@ -216,7 +184,7 @@ async function savedCopy(key) {
 
 /** Whether the unlock an answer was given under has ended; an unreadable end counts as ended. @param {Response} res */
 function unlockEnded(res) {
-  const ends = res.headers.get(UNLOCK_ENDS);
+  const ends = res.headers.get(UNLOCK_ENDS_HEADER);
   return ends !== null && !(Number(ends) > Date.now());
 }
 
@@ -237,7 +205,7 @@ async function keep(key, res) {
 /** A copy that says when it was saved, so the page can tell the developer how old it is. @param {Response} res */
 async function stamped(res) {
   const headers = new Headers(res.headers);
-  headers.set(SAVED_AT, new Date().toISOString());
+  headers.set(SAVED_AT_HEADER, new Date().toISOString());
   return new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers });
 }
 

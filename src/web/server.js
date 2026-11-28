@@ -1,6 +1,7 @@
 // @ts-check
 // Talking to the desk server: the state fetched, writes with the secret, and the drafts kept on this device.
 import { DRAFTS_KEY, h, REVIEWS_KEY } from "./dom.js";
+import { LOCKED_HEADER, SAVED_AT_HEADER, SECRET_HEADER, UNLOCK_ENDS_HEADER } from "./headers.js";
 import { TEXT } from "./text.js";
 import { stamp } from "./format.js";
 import { toast } from "./pieces.js";
@@ -11,8 +12,6 @@ import { data, ID, ON_THIS_MACHINE, page, S, secret, setData, ui } from "./state
 /** @typedef {import("../core/protocol.ts").LiveState} LiveState */
 /** @typedef {import("./state.js").Outgoing} Outgoing */
 
-const LOCKED_HEADER = "X-Agent-Desk-Locked";
-const UNLOCK_ENDS_HEADER = "X-Agent-Desk-Unlock-Ends";
 /** Longer than the service worker's wait (sw.js), so its saved copy arrives first when there is one. */
 const NO_ANSWER_MS = 8000;
 /** Once the desk answers: the state over a slow link to a phone. */
@@ -137,11 +136,11 @@ async function replyOf(res) {
 }
 /** A write to the desk, returning what it answers. @param {string} route @param {unknown} [body] @param {"POST" | "PUT"} [method] @param {AbortSignal} [signal] */
 export async function postJson(route, body = {}, method = "POST", signal = undefined) {
-  return replyOf(await write(route, { method, headers: { "Content-Type": "application/json", "X-Agent-Desk-Secret": secret }, body: JSON.stringify(body), signal }));
+  return replyOf(await write(route, { method, headers: { "Content-Type": "application/json", [SECRET_HEADER]: secret }, body: JSON.stringify(body), signal }));
 }
 /** A form posted to the desk (a recording and its prompt), returning what it answers. @param {string} route @param {FormData} form @param {AbortSignal} signal */
 export async function postForm(route, form, signal) {
-  return replyOf(await write(route, { method: "POST", headers: { "X-Agent-Desk-Secret": secret }, body: form, signal }));
+  return replyOf(await write(route, { method: "POST", headers: { [SECRET_HEADER]: secret }, body: form, signal }));
 }
 /** A read from the desk. @param {string} route */
 export const getJson = async (route) => replyOf(await write(route));
@@ -163,7 +162,6 @@ export let askedAt = 0;
 export function changed(version) {
   if (version !== etag) refresh();
 }
-const SAVED_AT = "X-Agent-Desk-Saved-At";
 
 /** @type {Promise<void> | null} */
 let fetching = null;
@@ -222,7 +220,7 @@ async function load() {
     if (needsPin(res)) return endUnlock();
     reloadAtUnlockEnd(res);
     ui.refused = res.status === 421;
-    savedAt = res.headers.get(SAVED_AT);
+    savedAt = res.headers.get(SAVED_AT_HEADER);
     if (res.status !== 304) {
       if (!res.ok) throw new Error(`${res.status}`);
       const live = /** @type {LiveState} */ (body);
@@ -274,7 +272,7 @@ function setOffline(offline, changed = false) {
 
 /** Keeps an image in the store for the reply being written; returns its id. @param {Blob} file */
 export async function uploadImage(file) {
-  const res = await write("/api/images", { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream", "X-Agent-Desk-Secret": secret }, body: file });
+  const res = await write("/api/images", { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream", [SECRET_HEADER]: secret }, body: file });
   const body = /** @type {{ id?: unknown, error?: string }} */ (await res.json().catch(() => ({})));
   if (!res.ok) throw new Error(body.error ?? `${res.status} ${res.statusText}`);
   if (typeof body.id !== "string") throw new Error(`the desk kept the image but gave no id for it (${JSON.stringify(body)})`);

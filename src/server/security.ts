@@ -1,6 +1,7 @@
 // Request guards: DNS rebinding (Host), cross-site writes (Origin + per-install secret), response headers.
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { SECRET_HEADER } from "../web/headers.js";
 
 export const PAGE_HEADERS = {
   "Content-Security-Policy":
@@ -16,27 +17,6 @@ export const IMAGE_HEADERS = {
   ...PAGE_HEADERS,
   "Content-Security-Policy": "default-src 'none'; sandbox",
 } as const;
-
-/**
- * A review's page, written by a session: a sandbox without the desk's origin, scripts and styles of
- * its own only, images and fonts only inlined, no network, and framed only by the desk at `origin`
- * (the request's own desk origin, named rather than 'self', which a sandbox may read otherwise).
- * The service worker builds the same with its own origin (src/web/sw.js).
- */
-export function reviewCsp(origin: string): string {
-  return `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors ${origin}`;
-}
-
-export function reviewHeaders(origin: string): Record<string, string> {
-  return {
-    "Content-Security-Policy": reviewCsp(origin),
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
-    "Cross-Origin-Resource-Policy": "same-origin",
-    "Content-Type": "text/html; charset=utf-8",
-    "Cache-Control": "no-store",
-  };
-}
 
 /** The desk's origin a request reached it at: this machine's Host (already checked by reachOf), or the tailnet host. */
 export function deskOrigin(req: IncomingMessage, access: Access, from: "local" | "remote"): string {
@@ -104,7 +84,7 @@ export function writeAllowed(req: IncomingMessage, access: Access, from: "local"
   const origin = req.headers.origin;
   const origins = from === "local" ? localHosts(access.port).map((h) => `http://${h}`) : access.remote ? [`https://${access.remote.host}`] : [];
   if (origin === undefined || !origins.includes(origin)) return false;
-  const given = req.headers["x-agent-desk-secret"];
+  const given = req.headers[SECRET_HEADER.toLowerCase()];
   if (typeof given !== "string") return false;
   const a = Buffer.from(given);
   const b = Buffer.from(secret);
