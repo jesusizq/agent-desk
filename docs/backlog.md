@@ -15,8 +15,3 @@ Work noticed and parked, with what is known so far. An item leaves this file whe
   Safari), the `live.value` write in onKept (src/web/answer.js), fitBox, attribute writes during a
   patch. Plan: a one-file review page with one box per operation on a timer plus a control, the owner
   marks which breaks, then fix that one with a page test.
-
-## A restored review tab counts as opened
-
-- Any opening of a review marks it opened (`openedAt`), also a browser restoring a `#rv=` tab, so a
-  terminal prompt after that answers it. Accepted for now.

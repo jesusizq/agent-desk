@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { handleHook, readHookInput } from "../adapters/claude-code/hooks.ts";
 import { Store } from "../src/store/store.ts";
-import { arrived, base, browser, cardOf, elsewhere, fetchNow, open, pages, setupPage, SKIP, STILL, store } from "./page-harness.ts";
+import { arrived, base, browser, cardOf, DRAWN, elsewhere, fetchNow, open, pages, setupPage, SKIP, STILL, store } from "./page-harness.ts";
 import { renderOptionsPage } from "../src/cli/review-options.ts";
 import { type Page } from "./browser.ts";
 
@@ -80,6 +80,69 @@ paint();
       await openReview("Footer copy", page);
       await page.click(".rv-back");
       await page.waitFor(`!${tile("Footer copy")}.querySelector('.rv-badges').textContent.includes('New')`);
+      store.closeReview(r.id);
+    });
+
+    it("takes as opened only the developer's opening, never a reload or a back and forward of the tab showing it", async () => {
+      const r = publish("rv-restored", "Pricing table");
+      const page = await openReview("Pricing table");
+      const first = store.getReview(r.id)?.openedAt;
+      assert.ok(first, "a click opens it");
+      // Every write the page sends, and how many are on their way: an opening posts /opened before the review shows.
+      await page.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `window.writes = []; window.writing = 0; { const real = window.fetch; window.fetch = (url, init) => {
+          if (init?.method !== "POST") return real(url, init);
+          window.writes.push(new URL(String(url), location.href).pathname); window.writing++;
+          return real(url, init).finally(() => window.writing--);
+        }; }`,
+      });
+      const noOpening = async (why: string) => {
+        assert.deepEqual(await page.eval<string[]>("window.writes.filter((w) => w.endsWith('/opened'))"), [], why);
+        assert.equal(store.getReview(r.id)?.openedAt, first, why);
+      };
+      // A newer round while the tab shows the older one: the reload shows it again, as it was, unseen.
+      const round2 = store.publishReview({ sessionId: "rv-restored", title: "Pricing table", html: reviewHtml(2) }).rounds.at(-1)?.at ?? "";
+      const shown = `${arrived("review")} && location.hash === '#rv=${r.id}' && document.querySelector('.rv-saved')?.textContent.startsWith('Saved') && window.writing === 0`;
+      await page.reloadedBy(() => page.send("Page.reload"));
+      await page.waitFor(shown);
+      await page.inFrame("/review/", "true");
+      assert.equal(await page.eval<string>("performance.getEntriesByType('navigation')[0].type"), "reload");
+      await noOpening("a reload is no opening");
+      // Closed, then forward again to its entry: shown, still no opening.
+      await page.click(".rv-name");
+      await page.press("Escape");
+      await page.waitFor("!document.getElementById('review').open && location.hash === ''");
+      await page.eval("history.forward()");
+      await page.waitFor(shown);
+      await noOpening("going forward to it is no opening");
+      await page.click(".rv-name");
+      await page.press("Escape");
+      await page.waitFor(`!document.getElementById('review').open && ${tile("Pricing table")}?.textContent.includes('New')`);
+      // The developer's click on its tile opens the newer round.
+      await openReview("Pricing table", page);
+      for (const end = Date.now() + 5000; (store.getReview(r.id)?.openedAt ?? "") < round2 && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+      assert.ok((store.getReview(r.id)?.openedAt ?? "") >= round2, "the click opens the newer round");
+      // A link to it opened in a new tab is the developer's opening too.
+      const linked = publish("rv-linked", "Shipping copy");
+      const tab = await browser.newPage(1400, 900);
+      pages.push(tab);
+      await tab.goto(`${base}/#rv=${linked.id}`);
+      await tab.waitFor(arrived("review"));
+      for (const end = Date.now() + 5000; store.getReview(linked.id)?.openedAt === undefined && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+      assert.ok(store.getReview(linked.id)?.openedAt, "a fresh navigation to its link opens it");
+      store.closeReview(r.id);
+      store.closeReview(linked.id);
+    });
+
+    it("takes a malformed review link as no review, and the desk still follows the store", async () => {
+      const page = await browser.newPage(1400, 900);
+      pages.push(page);
+      await page.goto(`${base}/#rv=%`);
+      await page.waitFor(DRAWN);
+      // Only the desk's live updates, started after the link is read at load, bring it in.
+      const r = publish("rv-malformed", "Malformed link");
+      await page.waitFor(tile("Malformed link"));
+      assert.equal(await page.eval<boolean>("document.getElementById('review').open"), false);
       store.closeReview(r.id);
     });
 

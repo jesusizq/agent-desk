@@ -235,8 +235,11 @@ function edgeSwipe(d) {
   d.addEventListener("touchend", end);
   d.addEventListener("touchcancel", end);
 }
-/** Links into the page: #history, #needs, #s=<session id>, #r=<result id>, #rv=<review id>. */
-export function route() {
+/**
+ * Links into the page: #history, #needs, #s=<session id>, #r=<result id>, #rv=<review id>. `atLoad`: the
+ * document just loaded, maybe reloaded or restored at an entry the page made (its state names the review).
+ */
+export function route(atLoad = false) {
   const [k, v] = location.hash.slice(1).split("=");
   if (k === "needs") {
     ui.sel = null;
@@ -250,9 +253,14 @@ export function route() {
   if (s) openSession(s.id);
   const r = k === "r" && v ? data.results.find((x) => x.id === v) : undefined;
   if (r) openResult(r, { markSeen: false });
-  if (k === "rv" && v && history.state?.review !== v) openReview(decodeURIComponent(v), { fromRoute: true });
+  // A review's id needs no decoding (ID): taken as written, one malformed (#rv=%) names no review.
+  if (k === "rv" && v) {
+    // An entry the page made is a traversal, which popstate shows, or at load the tab restored: shown, no new opening.
+    if (history.state?.review !== v) openReview(v, { fromRoute: true });
+    else if (atLoad) openReview(v, { restored: true });
+  }
 }
-addEventListener("hashchange", route);
+addEventListener("hashchange", () => route());
 // The device keeps the last desk it saw, shown when the computer is off or asleep (sw.js). Some
 // browsers (third-party ones on iOS) have no service workers: the desk works there without it.
 if ("serviceWorker" in navigator) {
@@ -270,7 +278,7 @@ dispatchEvent(new Event("agent-desk:started")); // boot.js: the modules loaded a
 loadReplies();
 loadDictation();
 await refresh();
-route();
+route(true);
 follow();
 watchAway();
 followKeyboard();

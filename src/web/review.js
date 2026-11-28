@@ -234,21 +234,23 @@ function took(saved) {
 
 /**
  * Opens a review filling the window. `fromRoute`: the page was loaded at its address (#rv=…), whose
- * entry becomes the desk's, so going back closes the review as it would have.
- * @param {string} id @param {{ fromRoute?: boolean }} [how]
+ * entry becomes the desk's, so going back closes the review as it would have. `restored`: the tab came
+ * back to an entry that showed it (reload, session restore, back or forward), no opening by the
+ * developer, so its latest round stays unseen and a terminal prompt does not answer it (`openedAt`).
+ * @param {string} id @param {{ fromRoute?: boolean, restored?: boolean }} [how]
  */
-export function openReview(id, { fromRoute = false } = {}) {
+export function openReview(id, { fromRoute = false, restored = false } = {}) {
   const r = R(id);
   if (!r || !ID.test(id)) return;
   const d = dialog("review");
   if (current?.id === id && d.open) return;
   if (current) closeFrame();
   if (fromRoute) history.replaceState(null, "", location.pathname + location.search);
-  if (history.state?.review !== id) history.pushState({ review: id }, "", `#rv=${encodeURIComponent(id)}`);
+  if (history.state?.review !== id) history.pushState({ review: id }, "", `#rv=${id}`);
   const frame = newFrame(id);
   current = { id, frame, known: false, seen: r.updatedAt, data: new Map(), edits: 0, summary: "", options: "", progress: r.progress, sync: false, collecting: 0, strayed: false, link: null };
   const shown = current;
-  if (unseenRound(r)) run(post(`/api/reviews/${id}/opened`));
+  if (!restored && unseenRound(r)) run(post(`/api/reviews/${id}/opened`));
   drawView();
   if (!d.open) d.showModal();
   // Changes kept from before go first: the page then loads with them.
@@ -412,7 +414,7 @@ view.addEventListener("close", () => {
 });
 addEventListener("popstate", () => {
   const id = /** @type {{ review?: unknown } | null} */ (history.state)?.review;
-  if (typeof id === "string") openReview(id);
+  if (typeof id === "string") openReview(id, { restored: true });
   else if (view.open) view.close();
 });
 
