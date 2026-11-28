@@ -10,8 +10,8 @@ import { renderOptionsPage } from "../src/cli/review-options.ts";
 import { inlinePage, pageTitle } from "../src/cli/review-page.ts";
 import { InputError } from "../src/core/check.ts";
 import { readReview, REVIEW_ROUNDS_KEPT, reviewStatus } from "../src/core/model.ts";
-import { inToReview, parseProgress, reviewCsp, reviewDocument, REVIEW_STATE_MAX, reviewLine } from "../src/web/review-rules.js";
-import { OPTIONS_KEY, optionsText, readOptionMarks } from "../src/core/options.ts";
+import { inToReview, OPTIONS_KEY, parseProgress, reviewCsp, reviewDocument, REVIEW_STATE_MAX, reviewLine } from "../src/web/review-rules.js";
+import { optionsText, readOptionMarks } from "../src/core/options.ts";
 import { readReviewChange, StaleReview, Store, Undeliverable } from "../src/store/store.ts";
 import { Browser, findChrome } from "./browser.ts";
 import { addSession, PNG, serve, tempHome, testStore } from "./helpers.ts";
@@ -401,11 +401,13 @@ describe("the review document", () => {
     }
   });
 
-  it("puts the state and the shim right after <head>, with < escaped", () => {
+  it("puts the state, the rules and the shim right after <head>, with < escaped", () => {
+    // The shim can import nothing: it is handed the store's own option rules.
+    const rules = String.raw`window.__agentDeskRules={"optionsKey":"agent-desk:options","labelMax":200,"noteMax":2000,"progressMax":200,"control":"[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]","controlFlags":"g"};`;
     const doc = reviewDocument('<!doctype html><html><HEAD lang="x"><title>t</title></HEAD><header>h</header></html>', { data: { k: "</script><b>" }, rev: 3 }, "SHIM");
-    assert.equal(doc, '<!doctype html><html><HEAD lang="x"><script>window.__agentDeskReview={"data":{"k":"\\u003c/script>\\u003cb>"},"rev":3};</script><script>SHIM</script><title>t</title></HEAD><header>h</header></html>');
-    assert.equal(reviewDocument("<header>no head</header>", { data: {}, rev: 0 }, "S"), '<script>window.__agentDeskReview={"data":{},"rev":0};</script><script>S</script><header>no head</header>');
-    assert.equal(reviewDocument("<head/><p>", { data: {}, rev: 0 }, "S"), '<head/><script>window.__agentDeskReview={"data":{},"rev":0};</script><script>S</script><p>');
+    assert.equal(doc, `<!doctype html><html><HEAD lang="x"><script>window.__agentDeskReview={"data":{"k":"\\u003c/script>\\u003cb>"},"rev":3};${rules}</script><script>SHIM</script><title>t</title></HEAD><header>h</header></html>`);
+    assert.equal(reviewDocument("<header>no head</header>", { data: {}, rev: 0 }, "S"), `<script>window.__agentDeskReview={"data":{},"rev":0};${rules}</script><script>S</script><header>no head</header>`);
+    assert.equal(reviewDocument("<head/><p>", { data: {}, rev: 0 }, "S"), `<head/><script>window.__agentDeskReview={"data":{},"rev":0};${rules}</script><script>S</script><p>`);
   });
 
   it("has a shim that cannot end its own script element", () => {

@@ -55,8 +55,8 @@ import {
   reviewTitle,
   stateBytes,
 } from "../core/model.ts";
-import { OPTIONS_KEY, optionsText, readOptionMarks } from "../core/options.ts";
-import { parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine } from "../web/review-rules.js";
+import { optionsText, readOptionMarks } from "../core/options.ts";
+import { OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine } from "../web/review-rules.js";
 import { ensureDir, isCode, listJson, moveInto, readJson, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import { StorePaths } from "./paths.ts";
 import { IMAGE_MAX_BYTES, IMAGE_MAX_MB, IMAGE_TYPES, type ImageExt, imageType } from "../web/image-rules.js";

@@ -5,9 +5,13 @@
 // which checks it; nothing here can make the desk do anything else.
 (() => {
   /** @typedef {{ data: Record<string, string>, summary?: string, rev: number }} Saved */
-  const w = /** @type {Window & { __agentDeskReview?: Saved }} */ (window);
+  /** @typedef {import("./review-rules.js").ShimRules} ShimRules */
+  const w = /** @type {Window & { __agentDeskReview?: Saved, __agentDeskRules?: ShimRules }} */ (window);
   const saved = w.__agentDeskReview ?? { data: {}, rev: 0 };
+  const rules = w.__agentDeskRules;
   delete w.__agentDeskReview;
+  delete w.__agentDeskRules;
+  if (!rules) throw new Error("agent-desk: the review's page came without the desk's rules (reviewDocument injects them)");
 
   /** @param {Record<string, unknown>} message */
   const send = (message) => parent.postMessage({ agentDesk: 1, ...message }, "*");
@@ -117,9 +121,8 @@
   // (data-agent-desk-group, or every option outside one) None of these. What is picked is kept in the
   // routed localStorage under one reserved key, so it syncs and carries over rounds as the page's own
   // answers do; the desk validates it (src/core/options.ts) and reads it as the page's data.
-  const OPTIONS_KEY = "agent-desk:options";
-  const LABEL_MAX = 200;
-  const NOTE_MAX = 2000;
+  const { optionsKey: OPTIONS_KEY, labelMax: LABEL_MAX, noteMax: NOTE_MAX } = rules;
+  const CONTROL_RUNS = new RegExp(`${rules.control}+`, rules.controlFlags);
   const routed = window.localStorage;
   /** @typedef {"choose" | "iterate" | "discard"} Pick */
   /** @typedef {{ label: string, pick: Pick, note?: string }} Mark */
@@ -136,7 +139,7 @@
     }
   };
   /** @param {string | null} v */
-  const oneLine = (v) => (v ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, LABEL_MAX);
+  const oneLine = (v) => (v ?? "").replace(CONTROL_RUNS, " ").replace(/\s+/g, " ").trim().slice(0, LABEL_MAX);
 
   /** The groups and options the page marks now, in its order; labels made unique within a group. @returns {Shown[]} */
   const shown = () => {
@@ -470,7 +473,7 @@ button[aria-pressed="true"] .mark { color: inherit; }`;
     }
     if (text === "" || text === counted) return;
     counted = text;
-    send({ type: "progress", text: text.slice(0, 200) });
+    send({ type: "progress", text: text.slice(0, rules.progressMax) });
   };
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let scrolled;

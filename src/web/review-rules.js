@@ -2,6 +2,8 @@
 // The rules of a review that the store, the server, the page and its service worker all apply: one
 // module for them, which the desk also serves.
 
+import { CONTROL, everyMatchFlags } from "./input-rules.js";
+
 /** @typedef {import("../core/protocol.ts").Review} Review */
 /** @typedef {import("../core/protocol.ts").ReviewProgress} ReviewProgress */
 /** @typedef {import("../core/protocol.ts").ReviewState} ReviewState */
@@ -28,13 +30,22 @@ export function reviewHeaders(origin) {
   };
 }
 
+/** The saved-state key the shim keeps the page's option marks under (src/core/options.ts reads them). */
+export const OPTIONS_KEY = "agent-desk:options";
+/** An option's label or a group's question, and a note on a mark, at most. */
+export const OPTION_LABEL_MAX = 200;
+export const OPTION_NOTE_MAX = 2000;
+/** @param {unknown} value as a script's JSON literal, no `<` in it to end the script */
+const scriptJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
+
 /**
  * A review's page as the desk frames it, online (src/server) and offline (sw.js): `shim` puts the
- * desk's saved state in front of the page, right after its <head> tag, or at its very start without one.
+ * desk's saved state and its rules in front of the page, right after its <head> tag, or at its very
+ * start without one.
  * @param {string} html @param {ReviewState} state @param {string} shim @returns {string}
  */
 export function reviewDocument(html, state, shim) {
-  const injected = `<script>window.__agentDeskReview=${JSON.stringify(state).replace(/</g, "\\u003c")};</script><script>${shim}</script>`;
+  const injected = `<script>window.__agentDeskReview=${scriptJson(state)};window.__agentDeskRules=${scriptJson(SHIM_RULES)};</script><script>${shim}</script>`;
   const head = /<head(?=[\s>/])[^>]*>/i.exec(html);
   if (!head) return injected + html;
   const at = head.index + head[0].length;
@@ -52,6 +63,18 @@ export const REVIEW_TITLE_MAX = 120;
 export const REVIEW_REASON_MAX = 300;
 /** The developer's note sent with a review, after its line. */
 export const REVIEW_NOTE_MAX = 4096;
+
+/** What the shim, inlined in a sandboxed page that can import nothing, is handed of these rules. */
+const SHIM_RULES = {
+  optionsKey: OPTIONS_KEY,
+  labelMax: OPTION_LABEL_MAX,
+  noteMax: OPTION_NOTE_MAX,
+  progressMax: REVIEW_PROGRESS_MAX,
+  control: CONTROL.source,
+  /** With `g`: the shim replaces every run of control characters. */
+  controlFlags: everyMatchFlags(CONTROL),
+};
+/** @typedef {typeof SHIM_RULES} ShimRules */
 
 /**
  * The page counter's text as done and total: "12/97", "12 of 97", "12 de 97"; undefined when it says neither.

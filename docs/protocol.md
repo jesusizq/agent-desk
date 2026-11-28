@@ -418,7 +418,8 @@ review, never in Needs you; nothing sounds or is pushed.
   and `no-referrer`. The page runs with no origin, reaches no network and nothing of the desk, and
   only the desk page that asked for it may frame it. It is never put inside the desk's own page.
 - **The shim.** `/review/<id>` is the page with, right after its `<head…>` tag (or at its very start
-  without one), `<script>window.__agentDeskReview=<state JSON, "<" as \u003c>;</script><script>`
+  without one), `<script>window.__agentDeskReview=<state JSON, "<" as \u003c>;window.__agentDeskRules=<the
+  option rules the shim needs, JSON>;</script><script>`
   + `src/web/review-shim.js` + `</script>` (`reviewDocument`, `src/web/review-rules.js`; the service
   worker, a module, builds it with the same function offline from `/raw` and the last state). The
   shim replaces `localStorage` with the saved state and `sessionStorage` with memory, posts
@@ -466,8 +467,9 @@ review, never in Needs you; nothing sounds or is pushed.
   page's styles do not reach them and the page's handlers never see their clicks or keys. Labels are
   read on one line, 200 characters at most, made unique within a group. What is picked is kept in the
   page's routed `localStorage` under the reserved key `agent-desk:options` (`OPTIONS_KEY`,
-  `src/core/options.ts`): `{ "groups": [{ "name", "none"?, "options": [{ "label", "pick": "choose" |
-  "iterate" | "discard", "note"? }] }] }`, in the page's order, so it syncs between devices and
+  `src/web/review-rules.js`, read by `src/core/options.ts`): `{ "groups": [{ "name", "none"?,
+  "options": [{ "label", "pick": "choose" | "iterate" | "discard", "note"? }] }] }`, in the page's
+  order, so it syncs between devices and
   carries over rounds where the labels match like the page's own answers; the desk refuses a write
   of that key that does not read (100 groups and 100 options a group at most, a note 2000
   characters, 32 KB once read) and saves nothing of it. Without a `data-agent-desk-progress` counter,
