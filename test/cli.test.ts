@@ -278,7 +278,7 @@ describe("cli decisions", () => {
     const { stdout, stderr } = await exec(process.execPath, [CLI, "decisions"], { cwd: path.join(project, "src"), env });
     assert.ok(stdout.startsWith(`Decisions in notes (${project}), newest first: 1 of 1.`), stdout);
     assert.match(stdout, /Answer: Markdown/);
-    assert.match(stderr, /skipped an unreadable record: .*q-broken\.json: not valid JSON/);
+    assert.match(stderr, /^agent-desk: decisions: skipped an unreadable record: .*q-broken\.json: not valid JSON/);
     const named = await cli(home, "decisions", "--project", "notes");
     assert.match(named.stdout, /Answer: Markdown/);
   });
@@ -292,7 +292,7 @@ describe("cli decisions", () => {
     assert.equal(out.code, 0, out.stderr);
     assert.match(out.stdout, /^\d\d:\d\d  notes · docs\n  Markdown or HTML\?\n$/);
     assert.equal(out.stderr.match(/cut\.json/g)?.length, 1, out.stderr);
-    assert.match(out.stderr, /^agent-desk needs: skipped an unreadable record: /);
+    assert.match(out.stderr, /^agent-desk: needs: skipped an unreadable record: /);
   });
 
   it("explains what is wrong with its arguments and exits 2", async () => {
@@ -363,7 +363,7 @@ describe("cli unanswered", () => {
     store.updateSession("me", (s) => ({ ...s, turnEndedAt: new Date(Date.now() + 1000).toISOString() }));
     const out = await cli(store.paths.home, "interpret", "Ship today");
     assert.equal(out.code, 2);
-    assert.match(out.stderr, /agent-desk interpret: no question was answered this turn: the latest answer, to "Ship it\?", was given before this turn began/);
+    assert.match(out.stderr, /agent-desk: interpret: no question was answered this turn: the latest answer, to "Ship it\?", was given before this turn began/);
     assert.equal(store.getQuestion(q.id)?.interpretation, undefined);
   });
 });
@@ -419,7 +419,7 @@ describe("cli reviews", () => {
     assert.ok(kept.includes(`<div style="background-image: url(${DATA_PNG})">`), "style=\"\"");
     assert.ok(kept.includes("<p>img/a.png</p>") && kept.includes("const s = \"<img src='img/a.png'>\";") && kept.includes('<!-- <img src="img/a.png"> -->'), "text, scripts and comments are untouched");
     for (const ref of ["fake.png", "../outside.png", "link.png", "up/outside.png", "/etc/hosts", "https://example.com/x.png", "missing.png"]) {
-      assert.match(out.stderr, new RegExp(`left as is, .*: ${ref.replace(/[.?/]/g, "\\$&")}\\n`), ref);
+      assert.match(out.stderr, new RegExp(`agent-desk: review: left as is, .*: ${ref.replace(/[.?/]/g, "\\$&")}\\n`), ref);
     }
     assert.match(out.stderr, /outside the page's folder \(symlinks resolved\): link\.png/);
   });

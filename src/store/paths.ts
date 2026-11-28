@@ -64,6 +64,11 @@ export class StorePaths {
   get archiveTrash() { return path.join(this.archiveDir, ".deleting"); }
   /** What the desk runs while it runs: the speech engine's socket and pid file (0700, this user only). */
   get runDir() { return path.join(this.home, "run"); }
+  /** What failed in the server, on the page, in a CLI command or in a provider's hooks, one line each (src/store/error-log.ts). */
+  get logsDir() { return path.join(this.home, "logs"); }
+  get errorLog() { return path.join(this.logsDir, "errors.log"); }
+  /** The errors the log is counting instead of writing again, and what each short-lived source wrote this minute. */
+  get errorRecent() { return path.join(this.logsDir, "errors.recent.json"); }
   /** Where a store file goes when archived: the same relative path under archive/. */
   archived(file: string) {
     const rel = path.relative(this.home, file);

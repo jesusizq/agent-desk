@@ -18,6 +18,7 @@ import { endProcess, sessionFinished } from "../core/proc.ts";
 import { DICTATION_BODY_MAX, DICTATION_SECONDS_MAX, DictationError, NO_SPEECH, NOT_INSTALLED, readDictation, readWav, type SpeechEngine } from "./dictation.ts";
 import { NO_PIN, Push, subscription } from "./push.ts";
 import { whisperEngine, whisperHome } from "./whisper.ts";
+import { describeError, RecurringFailure } from "../store/error-log.ts";
 import { isCode } from "../store/fsx.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX } from "../web/input-rules.js";
@@ -25,6 +26,7 @@ import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
 import { reviewDocument, reviewHeaders } from "../web/review-rules.js";
 import { type ArchiveLimits, heldOf, MissingError, readReviewChange, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
 import { type FeedOptions, StateFeed } from "./feed.ts";
+import { PAGE_ERRORS_BODY_LIMIT, PageErrors, readPageErrors } from "./page-errors.ts";
 import { PinRefused, RemoteUnlock } from "./remote-unlock.ts";
 import { type Access, deskOrigin, IMAGE_HEADERS, originAllowed, reachOf, remoteFromEnv, send, sendJson, writeAllowed } from "./security.ts";
 
@@ -39,6 +41,8 @@ const STATIC: Record<string, string> = {
   "/images.js": "text/javascript; charset=utf-8",
   "/image-rules.js": "text/javascript; charset=utf-8",
   "/input-rules.js": "text/javascript; charset=utf-8",
+  "/error-rules.js": "text/javascript; charset=utf-8",
+  "/errors.js": "text/javascript; charset=utf-8",
   "/headers.js": "text/javascript; charset=utf-8",
   "/arrivals.js": "text/javascript; charset=utf-8",
   "/away.js": "text/javascript; charset=utf-8",
@@ -196,20 +200,20 @@ function reply(body: unknown): [text: string, images: string[]] {
 }
 
 /** Runs a delivery whose side problems (after it went through) must not fail the request: they go to the log. */
-function reported<T>(act: (problems: string[]) => T): T {
+function reported<T>(store: Store, act: (problems: string[]) => T): T {
   const problems: string[] = [];
   const out = act(problems);
-  for (const p of problems) process.stderr.write(`agent-desk: ${p}\n`);
+  for (const p of problems) store.errors.report("server", p);
   return out;
 }
 
 const ACTIONS: Record<string, Action> = {
-  "questions/answer": (store, target, body) => reported((problems) => store.answerFromDesk(target, ...reply(body), problems)),
+  "questions/answer": (store, target, body) => reported(store, (problems) => store.answerFromDesk(target, ...reply(body), problems)),
   "questions/dismiss": (store, target) => store.dismiss(target),
   "results/seen": (store, target) => store.markResultSeen(target),
   "sessions/read": (store, target) => store.markSessionRead(target),
   "sessions/unread": (store, target) => store.markSessionUnread(target),
-  "sessions/message": (store, target, body) => reported((problems) => store.messageFromDesk(target, ...reply(body), problems)),
+  "sessions/message": (store, target, body) => reported(store, (problems) => store.messageFromDesk(target, ...reply(body), problems)),
   "sessions/keys": (store, target, body) => {
     const f = fields(body, "body");
     const action = oneOf(Object.keys(TMUX_ACTIONS) as TmuxAction[])(f.action, "action");
@@ -272,17 +276,21 @@ export function createDeskServer(store: Store, port: number, remote: Access["rem
     history = v.history;
     return v;
   };
-  const feed = new StateFeed(() => version().etag, () => store.stateDirs(), feedOptions);
+  const feed = new StateFeed(() => version().etag, () => store.stateDirs(), { report: (problem) => store.errors.report("server", problem), ...feedOptions });
+  const failures: Failures = { page: new PageErrors(store.errors), replies: new RecurringFailure() };
   return createServer((req, res) => {
-    handle(store, access, secret, unlock, feed, version, speech, req, res).catch((error: unknown) => {
-      process.stderr.write(`agent-desk: ${req.method} ${req.url}: ${(error as Error).stack ?? String(error)}\n`);
+    handle(store, access, secret, unlock, feed, version, speech, failures, req, res).catch((error: unknown) => {
+      store.errors.report("server", `${req.method} ${req.url}`, error);
       if (!res.headersSent) sendJson(res, 500, { error: (error as Error).message });
       else res.destroy();
     });
   });
 }
 
-async function handle(store: Store, access: Access, secret: string, unlock: RemoteUnlock, feed: StateFeed, version: () => StateVersion, speech: SpeechEngine, req: IncomingMessage, res: ServerResponse): Promise<void> {
+/** What the desk keeps of failures across requests: the page's errors and their limits, and the saved replies' unreadable file, logged once while it lasts. */
+type Failures = { page: PageErrors; replies: RecurringFailure };
+
+async function handle(store: Store, access: Access, secret: string, unlock: RemoteUnlock, feed: StateFeed, version: () => StateVersion, speech: SpeechEngine, failures: Failures, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const reach = reachOf(req, access);
   if ("refused" in reach) {
     // Opened directly, a sentence for the person; the page's own requests read the status.
@@ -315,7 +323,11 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
     if (route === "/api/replies") {
       const problems: string[] = [];
       const saved = store.savedReplies(problems);
-      for (const p of problems) process.stderr.write(`agent-desk: saved replies unreadable, shown as none: ${p}\n`);
+      // Read at every GET: said once while the same problem lasts.
+      if (problems.length === 0) failures.replies.worked();
+      else failures.replies.failed(problems.join("; "), () => {
+        for (const p of problems) store.errors.report("server", "saved replies unreadable, shown as none", p);
+      });
       return sendJson(res, 200, problems.length ? { ...saved, problem: problems.join("; ") } : saved);
     }
     const conversation = /^\/api\/sessions\/([^/]+)\/messages$/.exec(route);
@@ -344,12 +356,14 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
   // A device already unlocked may still show an old PIN page (a phone restoring a tab): nothing to do.
   if (route === "/api/unlock" && remote) return sendJson(res, 200, { unlocked: true });
   if (!writeAllowed(req, access, reach.from, secret)) return sendJson(res, 403, { error: "forbidden: this request lacks the page's secret or comes from another origin; reload the page" });
+  // Kept apart from what the page shows: no other page needs telling.
+  if (route === "/api/errors") return logPageErrors(failures.page, req, res);
   // What the desk itself writes is told to the other pages at once, without waiting for the watch.
   res.on("finish", () => feed.poke());
   if (route === "/api/results/seen") {
     try {
       const ids = list(fields(await readBody(req, SEEN_BODY_LIMIT), "body").ids, "ids", id, SEEN_IDS_MAX);
-      const unexpected = (resultId: string, error: unknown) => process.stderr.write(`agent-desk: ${req.method} ${req.url}: marking ${resultId} seen: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
+      const unexpected = (resultId: string, error: unknown) => store.errors.report("server", `${req.method} ${req.url}: marking ${resultId} seen`, error);
       return sendJson(res, 200, store.markResultsSeen(ids, unexpected));
     } catch (error) {
       if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
@@ -410,6 +424,16 @@ async function locked(route: string, access: Access, unlock: RemoteUnlock, req: 
     return sendJson(res, 200, { unlocked: true }, { "Set-Cookie": cookie });
   } catch (error) {
     if (error instanceof PinRefused) return sendJson(res, error.status, { error: error.message }, LOCKED);
+    if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
+    throw error;
+  }
+}
+
+/** The page's errors, kept in the store's error log (src/server/page-errors.ts); answers how many were kept and dropped. */
+async function logPageErrors(pageErrors: PageErrors, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  try {
+    return sendJson(res, 200, pageErrors.keep(readPageErrors(await readBody(req, PAGE_ERRORS_BODY_LIMIT))));
+  } catch (error) {
     if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
     throw error;
   }
@@ -607,9 +631,9 @@ export function tidyStore(store: Store, now = Date.now()): void {
     try {
       run(problems);
     } catch (error) {
-      process.stderr.write(`agent-desk: ${what} failed (the other passes run regardless; all run again in ${TIDY_EVERY_MS / 3600_000} hours): ${(error as Error).stack ?? String(error)}\n`);
+      store.errors.report("server", `${what} failed (the other passes run regardless; all run again in ${TIDY_EVERY_MS / 3600_000} hours)`, error);
     }
-    for (const problem of problems) process.stderr.write(`agent-desk: ${what}: ${problem}\n`);
+    for (const problem of problems) store.errors.report("server", what, problem);
   };
   const daysAgo = (days: number) => new Date(now - days * 86_400_000);
   // A session archived and then deleted from the archive ended before this.
@@ -667,7 +691,7 @@ export function pushNewQuestions(store: Store, push: Push, post: typeof fetch = 
     const fresh = open.filter((q) => !known.has(q.id));
     for (const q of open) known.add(q.id);
     if (fresh.length === 0 || push.subscriptions().length === 0) return;
-    for (const problem of await push.send(JSON.stringify({ count: open.length }), post)) process.stderr.write(`agent-desk: ${problem}\n`);
+    for (const problem of await push.send(JSON.stringify({ count: open.length }), post)) store.errors.report("server", problem);
   };
 }
 
@@ -679,8 +703,8 @@ export function recordPlanUsage(store: Store): void {
 }
 
 /** Tells a device once that its PIN ended, since from then on it hears nothing more. */
-export async function pushEndedUnlocks(push: Push, post: typeof fetch = fetch): Promise<void> {
-  for (const problem of await push.sendEnded(JSON.stringify({ pinEnded: true }), post)) process.stderr.write(`agent-desk: ${problem}\n`);
+export async function pushEndedUnlocks(store: Store, push: Push, post: typeof fetch = fetch): Promise<void> {
+  for (const problem of await push.sendEnded(JSON.stringify({ pinEnded: true }), post)) store.errors.report("server", problem);
 }
 
 export function startServer(store: Store, port: number): Promise<Server> {
@@ -689,18 +713,17 @@ export function startServer(store: Store, port: number): Promise<Server> {
   const server = createDeskServer(store, port, undefined, undefined, undefined, speech);
   const push = new Push(store.paths.push);
   const checkPush = pushNewQuestions(store, push);
-  let planFailure = "";
+  const planFailure = new RecurringFailure();
   setInterval(() => {
-    const failed = (what: string) => (error: unknown) => process.stderr.write(`agent-desk: ${what} failed: ${(error as Error).stack ?? String(error)}\n`);
+    const failed = (what: string) => (error: unknown) => store.errors.report("server", `${what} failed`, error);
     checkPush().catch(failed("push"));
-    pushEndedUnlocks(push).catch(failed("push of the ended PIN"));
+    pushEndedUnlocks(store, push).catch(failed("push of the ended PIN"));
     try {
       recordPlanUsage(store);
-      planFailure = "";
+      planFailure.worked();
     } catch (error) {
       // An unreadable history fails the same way every 5 s until it is fixed: said once, and counted on the page.
-      if ((error as Error).message !== planFailure) failed("recording plan usage")(error);
-      planFailure = (error as Error).message;
+      planFailure.failed(describeError(error), () => failed("recording plan usage")(error));
     }
   }, PUSH_EVERY_MS).unref();
   tidyStore(store);

@@ -5,6 +5,7 @@
 // unlock lasts: the copy is deleted when the device learns the unlock ended, and never served after.
 // A module worker (registered with type "module", saved.js), so it shares the desk's rules with the server.
 /// <reference lib="webworker" />
+import { describeError } from "./error-rules.js";
 import { LOCKED_HEADER, SAVED_AT_HEADER, UNLOCK_ENDS_HEADER } from "./headers.js";
 import { dropCaches, SAVED_CACHE as CACHE } from "./saved.js";
 import { reviewDocument, reviewHeaders } from "./review-rules.js";
@@ -21,6 +22,23 @@ const KEPT = /^\/(?:|[\w-]+\.(?:js|css|svg|png|webmanifest)|api\/state|api\/hist
 /** A review's page as the desk serves it (src/server: the review routes), built here from its kept parts when the computer does not answer. */
 const REVIEW_PAGE = /^\/review\/([\w-]+)$/;
 const REVIEW_STATE = /^\/api\/reviews\/([\w-]+)\/state$/;
+
+/**
+ * A failure of the worker: on its console, and to one open page (the focused one, else a visible one,
+ * else the first open), which keeps it in the desk's error log (app.js), since nobody reads a phone's
+ * worker console; one page, so N tabs do not log it N times. Every failure but one is told, clearing old notifications too whatever
+ * the push said: deleting the saved desk once locked or once the PIN ended, when the desk refuses the
+ * pages' posts. @param {string} what @param {unknown} error
+ */
+function failed(what, error) {
+  console.error(`agent-desk: ${what}:`, error);
+  const why = describeError(error);
+  // Never throws, not even at once: whoever reports must not fail for it.
+  Promise.resolve()
+    .then(() => sw.clients.matchAll({ type: "window" }))
+    .then((open) => (open.find((c) => c.focused) ?? open.find((c) => c.visibilityState === "visible") ?? open[0])?.postMessage({ error: `service worker: ${what}: ${why}` }))
+    .catch((/** @type {unknown} */ e) => console.error("agent-desk: could not tell the pages of a failure:", e)); // the console has the failure already
+}
 
 sw.addEventListener("install", () => sw.skipWaiting());
 sw.addEventListener("activate", (e) => e.waitUntil(Promise.all([sw.clients.claim(), dropCaches(CACHE)])));
@@ -134,7 +152,7 @@ async function saveReview(request, id) {
       const reply = res?.ok ? await res.clone().json() : {};
       const change = (reviewsKept = reviewsKept.then(() => keepChanges(id, sent, reply.rev)));
       // Logged, not thrown: the desk's answer, or its absence, is what the page must hear.
-      await change.catch((error) => console.error(`agent-desk: could not keep review ${id}'s changes on this device:`, error));
+      await change.catch((error) => failed(`could not keep review ${id}'s changes on this device`, error));
     }
   }
   return res;
@@ -198,7 +216,7 @@ async function keep(key, res) {
   try {
     await (await caches.open(CACHE)).put(key, await stamped(res));
   } catch (error) {
-    console.error(`agent-desk: could not keep ${key} on this device:`, error);
+    failed(`could not keep ${key} on this device`, error);
   }
 }
 
@@ -241,7 +259,7 @@ async function replaceNotification(body) {
   try {
     for (const old of await sw.registration.getNotifications()) old.close();
   } catch (error) {
-    console.error("agent-desk: could not clear the previous notifications:", error); // old ones stay on screen; iOS still requires a notification for this push
+    failed("could not clear the previous notifications", error); // old ones stay on screen; iOS still requires a notification for this push
   }
   await sw.registration.showNotification("Agent Desk", { body, icon: "/icon-192.png" });
 }

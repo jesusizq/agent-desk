@@ -6,7 +6,7 @@ import { dialog, h, icon, patch, REVIEWS_KEY } from "./dom.js";
 import { TEXT } from "./text.js";
 import { ago, dayLabel } from "./format.js";
 import { armedButton } from "./control.js";
-import { localLink, projectMark, shortUrl, toast } from "./pieces.js";
+import { localLink, projectMark, shortUrl, toast, toastError } from "./pieces.js";
 import { DeskError, getJson, OfflineError, post, postJson, refresh, run, unlockEnded } from "./server.js";
 import { data, ID, isLive, label, ON_THIS_MACHINE, page, projectColor, S, takesMessages, ui } from "./state.js";
 import { LOCAL_URL, LOCAL_URL_MAX } from "./input-rules.js";
@@ -56,7 +56,7 @@ function kept() {
     return /** @type {Record<string, Kept>} */ (Object.fromEntries(Object.entries(v).filter(([id]) => ID.test(id))));
   } catch (error) {
     localStorage.removeItem(REVIEWS_KEY);
-    toast(TEXT.pageError(`saved review changes unreadable, dropped: ${/** @type {Error} */ (error).message}`));
+    toastError(TEXT.pageError(`saved review changes unreadable, dropped: ${/** @type {Error} */ (error).message}`), error);
     return {};
   }
 }
@@ -144,7 +144,7 @@ async function flush(id) {
     } else {
       const why = /** @type {Error} */ (error).message;
       status.set(id, { error: why });
-      toast(TEXT.review.notSaved(why));
+      toastError(TEXT.review.notSaved(why), error);
       keep(id, (k) => ({ ...k, ops: pending.has(id) ? k.ops : undefined, progress: undefined, summary: undefined }));
     }
   } finally {
@@ -425,7 +425,7 @@ addEventListener("message", (e) => {
   const m = /** @type {Record<string, unknown>} */ (e.data);
   if (typeof m !== "object" || m === null || m.agentDesk !== 1) return;
   const id = current.id;
-  const bad = (/** @type {string} */ what) => toast(TEXT.review.badMessage(what));
+  const bad = (/** @type {string} */ what) => toastError(TEXT.review.badMessage(what));
   switch (m.type) {
     case "set":
       if (!text(m.key, REVIEW_KEY_MAX) || !text(m.value, REVIEW_STATE_MAX)) return bad(`a value for "${String(m.key).slice(0, 40)}" too large or not text`);
@@ -658,7 +658,7 @@ function submit(r, line) {
           // The answers changed since the sheet showed them (another device): shown again, not sent.
           if (body.stale === true) {
             openSend();
-            throw new Error(t.changed);
+            throw new Error(t.changed, { cause: error }); // a 409, which the error log does not take (server.js)
           }
           // The session could not take it after all: the line goes to another conversation instead.
           if (choice.to === "session") {

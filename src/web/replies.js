@@ -3,7 +3,7 @@
 // device and sent with one tap from above a reply box; and the sheet that changes them.
 import { dialog, h, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
-import { toast } from "./pieces.js";
+import { toastError } from "./pieces.js";
 import { DeskError, getJson, OfflineError, postJson } from "./server.js";
 import { page } from "./state.js";
 import { SAVED_REPLIES_MAX, SAVED_REPLY_MAX } from "./input-rules.js";
@@ -43,7 +43,7 @@ export function loadReplies() {
     })
     .catch((/** @type {Error} */ e) => {
       // Offline the page says so already, and keeps the replies it has until the next fetch.
-      if (!(e instanceof OfflineError)) toast(e.message);
+      if (!(e instanceof OfflineError)) toastError(e.message, e);
     });
 }
 
@@ -198,7 +198,7 @@ function saveEditor() {
         loadReplies();
       }
       if (onScreen(ed)) ed.error = e.message;
-      else toast(TEXT.replies.notSaved(e.message));
+      else toastError(TEXT.replies.notSaved(e.message), e);
     })
     .finally(() => {
       ed.saving = false;

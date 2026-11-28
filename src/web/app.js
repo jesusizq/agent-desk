@@ -14,7 +14,9 @@ import { focusHistorySearch, historyView } from "./history.js";
 import { fitNewBoxes, followKeyboard, markCuts, ONE_COLUMN, showNeedsYou, watchCuts } from "./layout.js";
 import { noticeArrivals, remindWaiting } from "./notice.js";
 import { renewPush, watchPush } from "./push.js";
-import { headerMenu, sessionLink, toast } from "./pieces.js";
+import { headerMenu, sessionLink, toast, toastError } from "./pieces.js";
+import { describeError } from "./error-rules.js";
+import { logError } from "./errors.js";
 import { openResult } from "./result.js";
 import { openReview, renderReview } from "./review.js";
 import { follow } from "./live.js";
@@ -99,9 +101,9 @@ watchCuts();
 // Browsers inject scripts of their own (Firefox and Brave for iOS: reader mode), and WebKit reports
 // their errors against the page's address; only errors from the page's own script files are its own.
 addEventListener("error", (e) => {
-  if (e.filename.startsWith(`${location.origin}/`) && e.filename.endsWith(".js")) toast(TEXT.pageError(e.message));
+  if (e.filename.startsWith(`${location.origin}/`) && e.filename.endsWith(".js")) toastError(TEXT.pageError(e.message), e.error ?? `at ${e.filename}:${e.lineno}:${e.colno}`);
 });
-addEventListener("unhandledrejection", (e) => toast(TEXT.pageError(e.reason instanceof Error ? e.reason.message : String(e.reason))));
+addEventListener("unhandledrejection", (e) => toastError(TEXT.pageError(e.reason instanceof Error ? e.reason.message : describeError(e.reason)), e.reason));
 
 // Files dropped where no reply box takes them would open in place of the desk: refused there.
 // A box's own handlers run first, on the way up, and take a drag of images by preventing it.
@@ -265,9 +267,11 @@ addEventListener("hashchange", () => route());
 // The device keeps the last desk it saw, shown when the computer is off or asleep (sw.js). Some
 // browsers (third-party ones on iOS) have no service workers: the desk works there without it.
 if ("serviceWorker" in navigator) {
-  keepSavedDesk((reason) => toast(TEXT.noSavedDesk(reason))).catch((/** @type {Error} */ e) => toast(TEXT.pageError(e.message)));
+  keepSavedDesk((reason) => toast(TEXT.noSavedDesk(reason))).catch((/** @type {Error} */ e) => toastError(TEXT.pageError(e.message), e));
   // A notification tapped while the app is open (sw.js).
   navigator.serviceWorker.addEventListener("message", (e) => {
+    // A failure of the worker, which has no way of its own to the desk's error log.
+    if (typeof e.data?.error === "string") return logError(e.data.error);
     if (e.data?.show !== "needs") return;
     ui.sel = null;
     showNeedsYou();

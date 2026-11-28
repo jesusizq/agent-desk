@@ -59,6 +59,7 @@ import { optionsText, readOptionMarks } from "../core/options.ts";
 import { OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine } from "../web/review-rules.js";
 import { ensureDir, isCode, listJson, moveInto, readJson, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import { StorePaths } from "./paths.ts";
+import { ErrorLog } from "./error-log.ts";
 import { IMAGE_MAX_BYTES, IMAGE_MAX_MB, IMAGE_TYPES, type ImageExt, imageType } from "../web/image-rules.js";
 
 export type Clock = () => Date;
@@ -256,6 +257,8 @@ function deepFreeze<T>(value: T): T {
 
 export class Store {
   readonly paths: StorePaths;
+  /** Where the failures of the server, the page, the CLI and the hooks are kept (`logs/errors.log`). */
+  readonly errors: ErrorLog;
   private readonly now: Clock;
   /**
    * Records read before, by folder and file name, reused while their file is unchanged, and the whole
@@ -265,6 +268,7 @@ export class Store {
 
   constructor(home: string, now: Clock = () => new Date()) {
     this.paths = new StorePaths(home);
+    this.errors = new ErrorLog(this.paths);
     this.now = now;
     ensureDir(this.paths.home);
   }

@@ -1214,6 +1214,23 @@ describe("Claude Code hooks", () => {
     assert.equal(store.listQuestions().find((x) => x.id === q?.id)?.status, "answered", "the answer closes that question");
   });
 
+  it("hands over an answer delivered to a session it could not mark as working with the failure, for the log", async () => {
+    const store = testStore();
+    handleHook(event("Stop", { last_assistant_message: "Shall I push it?" }), ctx(store));
+    const [q] = store.openQuestions("cc-1");
+    const waiting = waitForAnswer("cc-1", store, { pollMs: 10, armWithinMs: 1000, deadline: Date.now() + 5000 });
+    await new Promise((r) => setTimeout(r, 50));
+    store.answerFromDesk(q?.id ?? "", "Push it.");
+    store.updateSession = () => {
+      throw new Error("the session's file cannot be written");
+    };
+    const out = await waiting;
+    assert.equal(out.code, 2, "the answer still reaches the session");
+    assert.match(out.stderr ?? "", /Push it\./);
+    assert.match(out.failure ?? "", /^wait \(session cc-1\): the desk's answers were delivered, but the session could not be marked as working: Error: the session's file cannot be written\n {4}at /);
+    assert.deepEqual(store.errors.last(5), [], "kept by the entry point once the answer is handed over, not while listening");
+  });
+
   it("finds the asking sentences of a paragraph through Markdown, code and lists", () => {
     const cases: [string, string, string][] = [
       // Several questions in one paragraph, in order; what lies between them goes to the context.
@@ -1819,6 +1836,66 @@ describe("answers from the desk", () => {
     assert.match(out.stderr, /Ship it\?[\s\S]*Yes, ship it/);
     const session = store.getSession("cc-e2e");
     assert.equal(session?.process?.pid !== undefined, true, "the hook recorded its session process");
+  });
+
+  /** A session asking "Ship it?" and its waiter, running; `answer()` answers it on the desk, then makes the session impossible to mark as working. */
+  async function waiterUnableToMark(id: string) {
+    const home = tempHome();
+    const env = { ...process.env, AGENT_DESK_HOME: home, TERM_PROGRAM: "vscode", CLAUDE_PROJECT_DIR: "/work/shop" };
+    const input = (extra: object) => JSON.stringify({ session_id: id, cwd: "/work/shop", ...extra });
+    for (const extra of [{ hook_event_name: "SessionStart", source: "startup" }, { hook_event_name: "Stop", last_assistant_message: "Ship it?" }]) {
+      assert.equal(spawnSync(process.execPath, [MAIN, "hook"], { env, input: input(extra) }).status, 0);
+    }
+    const { Store } = await import("../src/store/store.ts");
+    const store = new Store(home);
+    const waiter = spawn(process.execPath, [MAIN, "wait"], { env });
+    const out = { stderr: "" };
+    waiter.stderr.on("data", (d: Buffer) => (out.stderr += d));
+    const exited = new Promise<number | null>((resolve) => waiter.on("exit", (code) => resolve(code)));
+    waiter.stdin.end(input({ hook_event_name: "Stop" }));
+    for (let i = 0; i < 100 && !store.isListening(id); i++) await new Promise((r) => setTimeout(r, 50));
+    const answer = () => {
+      const q = store.openQuestions(id)[0];
+      store.answerFromDesk(q?.id ?? "", "Yes, ship it");
+      fs.chmodSync(store.paths.sessionsDir, 0o500); // the session cannot be marked as working now
+    };
+    const restore = () => fs.chmodSync(store.paths.sessionsDir, 0o700);
+    return { store, out, exited, answer, restore };
+  }
+
+  it("hands over the answers, then keeps in the log that the session could not be marked as working", async () => {
+    const { store, out, exited, answer, restore } = await waiterUnableToMark("cc-mark");
+    try {
+      answer();
+      assert.equal(await exited, 2, out.stderr);
+      assert.match(out.stderr, /Ship it\?[\s\S]*Yes, ship it[\s\S]*could not mark the session as working/);
+    } finally {
+      restore();
+    }
+    assert.match(store.errors.last(5).join("\n"), / adapter wait \(session cc-mark\): the desk's answers were delivered, but the session could not be marked as working: Error: .*\\n {4}at /);
+  });
+
+  it("exits with the answers at once while another process holds the log's lock, its failure then on stderr only", async () => {
+    const { store, out, exited, answer, restore } = await waiterUnableToMark("cc-lock");
+    // A process that holds the log's lock for 1.5 s, as one frozen would until its lock went stale.
+    const holder = spawn(process.execPath, ["--input-type=module", "-e", `import { withLock } from ${JSON.stringify(path.join(import.meta.dirname, "..", "src", "store", "fsx.ts"))};
+      withLock(process.argv[1], () => { console.log("held"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500); });`, store.errors.file], { stdio: ["ignore", "pipe", "inherit"] });
+    try {
+      await new Promise<void>((resolve) => holder.stdout.once("data", () => resolve()));
+      const held = Date.now();
+      answer();
+      const code = await exited;
+      const took = Date.now() - held;
+      assert.equal(code, 2, out.stderr);
+      assert.ok(took < 1000, `exited ${took} ms after the lock was taken, not once the holder let it go`);
+      assert.match(out.stderr, /Ship it\?[\s\S]*Yes, ship it[\s\S]*could not mark the session as working/);
+      // On exit code 2 stderr is the session's input: nothing there of the log, its path or its lock.
+      assert.doesNotMatch(out.stderr, /error log|errors\.log|held by another process|locked by/);
+    } finally {
+      restore();
+      await new Promise((r) => (holder.exitCode === null ? holder.once("exit", r) : r(null)));
+    }
+    assert.ok(!store.errors.last(5).some((l) => l.includes("cc-lock")), "and not in the log");
   });
 });
 

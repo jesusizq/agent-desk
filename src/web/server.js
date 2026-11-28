@@ -4,7 +4,8 @@ import { DRAFTS_KEY, h, REVIEWS_KEY } from "./dom.js";
 import { LOCKED_HEADER, SAVED_AT_HEADER, SECRET_HEADER, UNLOCK_ENDS_HEADER } from "./headers.js";
 import { TEXT } from "./text.js";
 import { stamp } from "./format.js";
-import { toast } from "./pieces.js";
+import { logRequestError, passOver } from "./errors.js";
+import { toastError } from "./pieces.js";
 import { data, ID, ON_THIS_MACHINE, page, S, secret, setData, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").DeskState} DeskState */
@@ -48,7 +49,7 @@ if (savedDrafts !== null) {
     for (const o of unsent.filter(isUnsent)) ui.outbox.set(o.id, { ...o, state: "failed", before: 0 });
   } catch (error) {
     localStorage.removeItem(DRAFTS_KEY);
-    toast(TEXT.pageError(`saved drafts unreadable, dropped: ${/** @type {Error} */ (error).message}`));
+    toastError(TEXT.pageError(`saved drafts unreadable, dropped: ${/** @type {Error} */ (error).message}`), error);
   }
 }
 /** Drafts for a question already closed or a session already gone have nowhere to go. */
@@ -117,13 +118,14 @@ export const offlineText = () => [offlineHead(), offlineReason()].filter(Boolean
 /** The calm banner that says so, in the strip or a window. @param {string} cls */
 export const offlineNotice = (cls) => h("div", { class: `offline ${cls}`, role: "status" }, h("b", {}, offlineHead()), " ", h("span", { class: "why" }, offlineReason()));
 
-/** The desk refused a request: its reason, its status and the rest of what it answered. */
+/** The desk refused a request: its reason, its status, the rest of what it answered and whether the unlock ended (needsPin). */
 export class DeskError extends Error {
-  /** @param {string} message @param {number} status @param {object} body */
-  constructor(message, status, body) {
+  /** @param {string} message @param {number} status @param {object} body @param {boolean} [locked] */
+  constructor(message, status, body, locked = false) {
     super(message);
     this.status = status;
     this.body = body;
+    this.locked = locked;
   }
 }
 /** The desk's answer as JSON; an error answer throws with the desk's reason. @param {Response} res @returns {Promise<unknown>} */
@@ -132,18 +134,35 @@ async function replyOf(res) {
   if (res.ok) return body;
   const answer = typeof body === "object" && body !== null ? body : {};
   const error = "error" in answer && typeof answer.error === "string" ? answer.error : null;
-  throw new DeskError(error ?? `${res.status} ${res.statusText}`, res.status, answer);
+  throw new DeskError(error ?? `${res.status} ${res.statusText}`, res.status, answer, needsPin(res));
+}
+/**
+ * Whether a request's failure goes to the desk's error log: not a 409, the desk's state having moved on
+ * (another device's save, a session no longer taking messages), which the page settles and shows itself,
+ * nor one the post of the log would meet too: the desk out of reach, refusing this device (421) or locked
+ * behind the PIN. @param {unknown} error
+ */
+const worthLogging = (error) => !(error instanceof OfflineError) && !(error instanceof DeskError && (error.status === 409 || error.status === 421 || error.locked));
+/** A request to the desk and what it answers; a refusal or failure of the desk is kept in its error log when it is worth it. @param {string} route @param {RequestInit} [init] */
+async function ask(route, init) {
+  try {
+    return await replyOf(await write(route, init));
+  } catch (error) {
+    if (!worthLogging(error)) passOver(error);
+    else if (error instanceof DeskError) logRequestError(`${init?.method ?? "GET"} ${route}: the desk answered ${error.status}: ${error.message}`, error);
+    throw error;
+  }
 }
 /** A write to the desk, returning what it answers. @param {string} route @param {unknown} [body] @param {"POST" | "PUT"} [method] @param {AbortSignal} [signal] */
 export async function postJson(route, body = {}, method = "POST", signal = undefined) {
-  return replyOf(await write(route, { method, headers: { "Content-Type": "application/json", [SECRET_HEADER]: secret }, body: JSON.stringify(body), signal }));
+  return ask(route, { method, headers: { "Content-Type": "application/json", [SECRET_HEADER]: secret }, body: JSON.stringify(body), signal });
 }
 /** A form posted to the desk (a recording and its prompt), returning what it answers. @param {string} route @param {FormData} form @param {AbortSignal} signal */
 export async function postForm(route, form, signal) {
-  return replyOf(await write(route, { method: "POST", headers: { [SECRET_HEADER]: secret }, body: form, signal }));
+  return ask(route, { method: "POST", headers: { [SECRET_HEADER]: secret }, body: form, signal });
 }
 /** A read from the desk. @param {string} route */
-export const getJson = async (route) => replyOf(await write(route));
+export const getJson = async (route) => ask(route);
 /** A write to the desk, then its state fetched again. @param {string} route @param {unknown} [body] */
 export async function post(route, body = {}) {
   await postJson(route, body);
@@ -208,6 +227,8 @@ function withHistory({ history: _version, ...live }, past) {
   };
 }
 
+/** The failure the last fetch of the state met, logged once while it lasts. */
+let loadFailure = "";
 async function load() {
   /** @type {string | null} */
   let savedAt = null;
@@ -222,23 +243,28 @@ async function load() {
     ui.refused = res.status === 421;
     savedAt = res.headers.get(SAVED_AT_HEADER);
     if (res.status !== 304) {
-      if (!res.ok) throw new Error(`${res.status}`);
+      if (!res.ok) throw new DeskError(`GET /api/state: the desk answered ${res.status}`, res.status, {});
       const live = /** @type {LiveState} */ (body);
       if (live.history !== history.version) {
         const past = await read("/api/history", history.version);
         if (needsPin(past.res)) return endUnlock();
-        if (!past.res.ok && past.res.status !== 304) throw new Error(`history: ${past.res.status}`);
+        if (!past.res.ok && past.res.status !== 304) throw new DeskError(`GET /api/history: the desk answered ${past.res.status}`, past.res.status, {});
         if (past.res.ok) history = /** @type {DeskHistory} */ (past.body);
       }
       next = withHistory(live, history);
       if (!savedAt) etag = res.headers.get("ETag") ?? "";
     }
-  } catch {
+  } catch (error) {
+    // A desk that answers with a failure worth logging is logged once until it changes.
+    const failure = error instanceof DeskError && worthLogging(error) ? error.message : "";
+    if (failure !== "" && failure !== loadFailure) logRequestError(failure, error);
+    loadFailure = failure;
     setOffline(true); // shown in the strip; the poll goes on, and tells when it is back
     return;
   } finally {
     requestsWaiting--;
   }
+  loadFailure = "";
   ui.savedAt = savedAt;
   ui.updatedAt = savedAt ?? new Date().toISOString();
   if (savedAt) {
@@ -272,9 +298,7 @@ function setOffline(offline, changed = false) {
 
 /** Keeps an image in the store for the reply being written; returns its id. @param {Blob} file */
 export async function uploadImage(file) {
-  const res = await write("/api/images", { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream", [SECRET_HEADER]: secret }, body: file });
-  const body = /** @type {{ id?: unknown, error?: string }} */ (await res.json().catch(() => ({})));
-  if (!res.ok) throw new Error(body.error ?? `${res.status} ${res.statusText}`);
+  const body = /** @type {{ id?: unknown }} */ (await ask("/api/images", { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream", [SECRET_HEADER]: secret }, body: file }));
   if (typeof body.id !== "string") throw new Error(`the desk kept the image but gave no id for it (${JSON.stringify(body)})`);
   return body.id;
 }
@@ -294,7 +318,7 @@ export function routeOf(key) {
 
 /** Runs a page action; a failure is shown, never swallowed. @param {Promise<unknown>} p @param {() => void} [always] */
 export function run(p, always) {
-  p.catch((/** @type {Error} */ e) => toast(e.message)).finally(() => {
+  p.catch((/** @type {Error} */ e) => toastError(e.message, e)).finally(() => {
     always?.();
     page.render();
   });

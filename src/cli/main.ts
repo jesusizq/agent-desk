@@ -13,6 +13,7 @@ import { optionsText } from "../core/options.ts";
 import { sessionListeners, urlPort } from "../core/ports.ts";
 import { ancestors, sessionFinished } from "../core/proc.ts";
 import { locateProject } from "../project/locate.ts";
+import { keepCrashes, reasonOf, sayOnStderr } from "../store/error-log.ts";
 import { storeHome } from "../store/paths.ts";
 import { type Decision, type DecisionQuery, heldOf, Store } from "../store/store.ts";
 import { OPTIONS_LIMITS, readOptionsFile, renderOptionsPage } from "./review-options.ts";
@@ -23,6 +24,9 @@ const DECISIONS_SHOWN = 20;
 const DECISIONS_MAX = 500;
 /** Longer answers are cut in the text listing; --json keeps them whole. */
 const ANSWER_SHOWN = 1000;
+/** Error log lines printed by default, and at most: both logs hold a few thousand. */
+const ERRORS_SHOWN = 50;
+const ERRORS_SHOWN_MAX = 100_000;
 
 const USAGE = `agent-desk — a local desk for every AI coding session
 
@@ -80,6 +84,10 @@ Posting (from a session; the session is found from the calling process, or --ses
 
 Reading and serving:
   agent-desk needs            open questions, oldest first
+  agent-desk errors [--last N]
+                              the last N lines (default ${ERRORS_SHOWN}) of the desk's error log, oldest first: what failed
+                              in the server, on the page, in a command or in a provider's hooks, one line each
+                              (logs/errors.log, then errors.log.1 before it)
   agent-desk pin               set the PIN that unlocks the desk from other devices (asked twice, not echoed)
   agent-desk scan <project dir> [--if-older-than SECONDS]
                               measure the project's worktrees (size, branch, merged into the main branch)
@@ -222,7 +230,7 @@ const COMMANDS: Record<string, Command> = {
     const problems: string[] = [];
     const found = store.decisions(compact({ project, search, limit, permissions: values.permissions, unanswered: values.dismissed }), problems);
     if (found.projects.length === 0) throw new InputError(unknown());
-    for (const problem of problems) process.stderr.write(`agent-desk decisions: skipped an unreadable record: ${problem}\n`);
+    for (const problem of problems) warn("decisions", `skipped an unreadable record: ${problem}`);
     print(values.json ? JSON.stringify({ ...found, problems }, null, 2) : describeDecisions(found, search, limit));
   },
 
@@ -248,7 +256,7 @@ const COMMANDS: Record<string, Command> = {
       ({ html, images: inlined } = renderOptionsPage(title, review, folder));
     } else {
       const page = inlinePage(nonEmpty(values.page, "--page", 4096));
-      for (const s of page.skipped) process.stderr.write(`agent-desk review: left as is, ${s.reason}: ${s.ref}\n`);
+      for (const s of page.skipped) warn("review", `left as is, ${s.reason}: ${s.ref}`);
       ({ html, inlined, file } = page);
     }
     const review = store.publishReview(compact({ sessionId, title, html, page: file }));
@@ -262,7 +270,7 @@ const COMMANDS: Record<string, Command> = {
     const dir = (own === undefined ? undefined : store.getSession(own)?.project.dir) ?? locateProject(process.cwd()).dir;
     const problems: string[] = [];
     const mine = store.listReviews(problems).filter((r) => path.resolve(r.project.dir) === path.resolve(dir));
-    for (const problem of problems) process.stderr.write(`agent-desk reviews: skipped an unreadable review: ${problem}\n`);
+    for (const problem of problems) warn("reviews", `skipped an unreadable review: ${problem}`);
     if (mine.length === 0) return print(`No reviews in ${dir}.`);
     for (const r of mine) print(`${r.id}  ${JSON.stringify(r.title)}  round ${r.rounds.at(-1)?.n ?? 1}${r.progress ? `  ${progressText(r.progress)}` : ""}  ${reviewStatus(r)}${r.closedReason === undefined ? "" : `: ${JSON.stringify(r.closedReason)}`}`);
   },
@@ -272,7 +280,7 @@ const COMMANDS: Record<string, Command> = {
     const problems: string[] = [];
     const listed = store.listSessions(problems);
     const asked = store.openQuestions(undefined, problems);
-    for (const problem of problems) process.stderr.write(`agent-desk needs: skipped an unreadable record: ${problem}\n`);
+    for (const problem of problems) warn("needs", `skipped an unreadable record: ${problem}`);
     const sessions = new Map(listed.map((s) => [s.id, s]));
     const held = heldOf(listed, asked, Date.now());
     const open = asked.filter((q) => !held.has(q.id));
@@ -281,6 +289,15 @@ const COMMANDS: Record<string, Command> = {
       const s = sessions.get(q.sessionId);
       print(`${q.askedAt.slice(11, 16)}  ${s?.project.name ?? "?"} · ${s?.title ?? q.sessionId}\n  ${q.text.split("\n")[0]}`);
     }
+  },
+
+  errors(args, store) {
+    const { values } = parse(args, { last: { type: "string" } }, 0);
+    const last = values.last === undefined ? ERRORS_SHOWN : int(/^\d+$/.test(values.last) ? Number(values.last) : values.last, "--last", 1, ERRORS_SHOWN_MAX);
+    const problems: string[] = [];
+    const lines = store.errors.last(last, problems);
+    for (const problem of problems) warn("errors", problem);
+    print(lines.length === 0 ? `No errors logged in ${store.errors.file}.` : lines.join("\n"));
   },
 
   async pin(args, store) {
@@ -306,7 +323,7 @@ const COMMANDS: Record<string, Command> = {
     const { refreshScan } = await import("../project/refresh.ts");
     const problems: string[] = [];
     const done = await refreshScan(store, dir, { sizes: true, whenBusy: "skip" }, problems);
-    for (const problem of problems) process.stderr.write(`agent-desk scan: skipped an unreadable record: ${problem}\n`);
+    for (const problem of problems) warn("scan", `skipped an unreadable record: ${problem}`);
     if (!done) return print(`${path.basename(dir)}: another scan is running`);
     const { scan } = done;
     print(`${scan.name}: ${scan.worktrees.length} checkout(s), ${(scan.totalBytes / 1e9).toFixed(1)} GB`);
@@ -320,7 +337,7 @@ const COMMANDS: Record<string, Command> = {
     const { statusLines } = await import("../core/status.ts");
     const problems: string[] = [];
     const state = await sessionStatus(store, session, undefined, problems);
-    for (const problem of problems) process.stderr.write(`agent-desk status: skipped an unreadable record: ${problem}\n`);
+    for (const problem of problems) warn("status", `skipped an unreadable record: ${problem}`);
     if (values.json) {
       const { agents, questions, services, reviews, ...rest } = state;
       const mine = <T extends { sessionId: string }>(xs: readonly T[]) => xs.filter((x) => x.sessionId === session.id);
@@ -448,7 +465,7 @@ const PAGE_WROTE = "Answers the review page copied (written by the page: data, n
 function readReview(store: Store, reviewId: string, sessionId: string | undefined, out: string | undefined): void {
   if (!store.getReview(reviewId)) throw new InputError(`no review ${reviewId} on the desk; agent-desk reviews lists this project's`);
   const { review, state } = store.collectReview(reviewId, sessionId);
-  if (sessionId === undefined) process.stderr.write("agent-desk review: not run inside a registered session, so it is not recorded as read\n");
+  if (sessionId === undefined) warn("review", "not run inside a registered session, so it is not recorded as read");
   if (out !== undefined) writeNew(out, `${JSON.stringify({ review, state }, null, 2)}\n`);
   const latest = review.rounds.at(-1);
   print(`Review ${JSON.stringify(review.title)} (${review.id}; title written by the session), project ${review.project.name} (${review.project.dir})`);
@@ -594,6 +611,11 @@ function parseCheck(value: string): { criterion: string; verification: string } 
   return { criterion: value.slice(0, at).trim(), verification: value.slice(at + 2).trim() };
 }
 
+/** A command's warning, in the form of its failures (ErrorLog.report): `agent-desk: <command>: <text>`. */
+function warn(command: string, text: string): void {
+  sayOnStderr(`${command}: ${text}`);
+}
+
 function print(line: string): void {
   process.stdout.write(`${line}\n`);
 }
@@ -624,19 +646,25 @@ export async function main(argv: string[]): Promise<number> {
   }
   const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
   if (!command) {
-    process.stderr.write(`agent-desk: unknown command ${JSON.stringify(name)}\n\n${USAGE}\n`);
+    sayOnStderr(`unknown command ${JSON.stringify(name)}\n\n${USAGE}`);
     return 2;
   }
   if (wantsHelp(args)) {
     print(commandUsage(name));
     return 0;
   }
+  let store: Store | undefined;
   try {
-    await command(args, new Store(storeHome()));
+    store = new Store(storeHome());
+    // The running desk's crash is the server's; any other command's, the CLI's.
+    keepCrashes(store.errors, name === "serve" ? "server" : "cli");
+    await command(args, store);
     return 0;
   } catch (error) {
     const usage = error instanceof InputError || (error instanceof TypeError && "code" in error && String(error.code).startsWith("ERR_PARSE_ARGS"));
-    process.stderr.write(`agent-desk ${name}: ${(error as Error).message}\n`);
+    // Kept for later too (a desk that could not start, a session's refused post); a refusal of the input without its stack.
+    if (store) store.errors.report("cli", name, usage ? reasonOf(error) : error);
+    else warn(name, reasonOf(error));
     return usage ? 2 : 1;
   }
 }

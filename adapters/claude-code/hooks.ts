@@ -9,6 +9,7 @@ import { fitText, statusLines } from "../../src/core/status.ts";
 import { outerTerminal } from "../../src/core/tmux.ts";
 import { checkedOutBranch, locateProject } from "../../src/project/locate.ts";
 import { sessionStatus } from "../../src/project/refresh.ts";
+import { failureText, reasonOf } from "../../src/store/error-log.ts";
 import { isCode, withLock } from "../../src/store/fsx.ts";
 import type { InboxEntry } from "../../src/core/protocol.ts";
 import type { AgentFields, Store, TurnCheck } from "../../src/store/store.ts";
@@ -19,7 +20,8 @@ import { readTally, type Tally, tallyTranscript } from "./usage.ts";
 export const PROVIDER = "Claude Code";
 
 /** What a hook prints and exits with. */
-export type HookOutput = { code: number; stdout?: string; stderr?: string; questionId?: string; dialog?: Dialog };
+/** `failure`: what went wrong producing the output, kept in the error log only once the output is handed over. */
+export type HookOutput = { code: number; stdout?: string; stderr?: string; questionId?: string; dialog?: Dialog; failure?: string };
 /** Claude Code's AskUserQuestion call shown on the desk: its input, and one desk question per question. */
 export type Dialog = { input: Fields; questions: { id: string; text: string }[] };
 
@@ -1990,7 +1992,8 @@ export async function waitForAnswer(sessionId: string, store: Store, options: Wa
         store.updateSession(sessionId, ({ shellSuggestion: _shell, ...s }) => ({ ...s, state: "working" }));
       } catch (error) {
         // The answers are already taken: they must reach the session even if the state cannot be saved.
-        return { code: 2, stderr: `${message}\n\n(agent-desk could not mark the session as working: ${(error as Error).message})` };
+        const failure = failureText(`wait (session ${sessionId}): the desk's answers were delivered, but the session could not be marked as working`, error);
+        return { code: 2, stderr: `${message}\n\n(agent-desk could not mark the session as working: ${reasonOf(error)})`, failure };
       }
       // No systemMessage: from a background (asyncRewake) hook it reaches Claude, not the developer's terminal.
       return { code: 2, stderr: message };

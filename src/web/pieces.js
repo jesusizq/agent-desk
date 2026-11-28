@@ -1,6 +1,7 @@
 // @ts-check
 // Small pieces shared by every part of the page: marks, links to sessions, toasts, switches and menus.
 import { byId, h, icon, windowHead } from "./dom.js";
+import { logError } from "./errors.js";
 import { LOCAL_ORIGIN } from "./input-rules.js";
 import { grow } from "./motion.js";
 import { TEXT } from "./text.js";
@@ -77,13 +78,18 @@ export function toast(msg) {
     if (!box.childElementCount && box.matches(":popover-open")) box.hidePopover();
   }, 3600);
 }
+/** A toast saying something failed, kept in the desk's error log too (errors.js), with what caused it. @param {string} msg @param {unknown} [cause] */
+export function toastError(msg, cause) {
+  toast(msg);
+  logError(msg, cause);
+}
 /** @param {string} text */
 export function copy(text) {
   const lines = text.split("\n");
   const shown = (lines[0] ?? "").length > 80 || lines.length > 1 ? `${(lines[0] ?? "").slice(0, 79)}…` : text;
   navigator.clipboard.writeText(text).then(
     () => toast(TEXT.copied(shown)),
-    (/** @type {Error} */ e) => toast(e.message),
+    (/** @type {Error} */ e) => toastError(e.message, e),
   );
 }
 /**

@@ -5,6 +5,7 @@
 import * as fs from "node:fs";
 import type { ServerResponse } from "node:http";
 import { isCode } from "../store/fsx.ts";
+import { describeError } from "../store/error-log.ts";
 import { PAGE_HEADERS, sendJson } from "./security.ts";
 
 export type FeedOptions = {
@@ -18,11 +19,10 @@ export type FeedOptions = {
   report: (problem: string) => void;
 };
 
-const DEFAULTS: FeedOptions = {
+const DEFAULTS: Omit<FeedOptions, "report"> = {
   checkEveryMs: 1500,
   settleMs: 100,
   heartbeatMs: 20_000,
-  report: (problem) => process.stderr.write(`agent-desk: ${problem}\n`),
 };
 /** Streams open at once at most: a few per device. Past it a page polls instead. */
 export const MAX_STREAMS = 32;
@@ -48,7 +48,7 @@ export class StateFeed {
    * @param current the version of what the page shows now
    * @param dirs the folders whose files make up what the page shows, as they are now
    */
-  constructor(current: () => string, dirs: () => string[], options: Partial<FeedOptions> = {}) {
+  constructor(current: () => string, dirs: () => string[], options: Partial<FeedOptions> & Pick<FeedOptions, "report">) {
     this.current = current;
     this.dirs = dirs;
     this.options = { ...DEFAULTS, ...options };
@@ -117,7 +117,7 @@ export class StateFeed {
       next = this.current();
       this.watch(); // folders that appeared since the last check
     } catch (error) {
-      this.problem(`checking the store for changes failed: ${(error as Error).stack ?? String(error)}`);
+      this.problem(`checking the store for changes failed: ${describeError(error)}`);
       return;
     }
     if (next === this.version) return;

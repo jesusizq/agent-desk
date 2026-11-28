@@ -5,7 +5,7 @@ import { h, icon, onKept } from "./dom.js";
 import { TEXT } from "./text.js";
 import { boxesOf, loadConversation } from "./conversation.js";
 import { COARSE } from "./layout.js";
-import { toast } from "./pieces.js";
+import { toast, toastError } from "./pieces.js";
 import { getJson, OfflineError, postForm, postJson } from "./server.js";
 import { data, metricsOf, page, S, ui } from "./state.js";
 import { HIDDEN } from "./input-rules.js";
@@ -47,7 +47,7 @@ export function loadDictation() {
         throw new Error(`the desk's dictation answer is unreadable: ${JSON.stringify(body).slice(0, 80)}`);
       const next = { available: b.available, seconds: Number(b.seconds), promptTokens: Number(b.promptTokens), warmMs: Number(b.warmSeconds) * 1000, transcribeMs: Number(b.transcribeSeconds) * 1000 };
       const said = typeof b.problem === "string" ? b.problem : "";
-      if (said && said !== problem) toast(TEXT.dictation.failed(said));
+      if (said && said !== problem) toastError(TEXT.dictation.failed(said));
       problem = said;
       const changed = next.available !== engine.available;
       engine = next;
@@ -55,7 +55,7 @@ export function loadDictation() {
     })
     .catch((/** @type {unknown} */ e) => {
       // Offline the page says so already; the mic stays as it was until the next fetch.
-      if (!(e instanceof OfflineError)) toast(reasonOf(e));
+      if (!(e instanceof OfflineError)) toastError(reasonOf(e), e);
     });
 }
 
@@ -277,7 +277,7 @@ async function record(key, sid, place) {
     stream?.getTracks().forEach((track) => track.stop());
     if (released) return;
     released = true;
-    context.close().catch((/** @type {unknown} */ e) => toast(TEXT.dictation.failed(reasonOf(e))));
+    context.close().catch((/** @type {unknown} */ e) => toastError(TEXT.dictation.failed(reasonOf(e)), e));
   };
   /** @type {Take} */
   const t = {
@@ -321,7 +321,7 @@ async function record(key, sid, place) {
       toast(TEXT.dictation.gone);
     } else if (t.phase === "starting" && Date.now() - t.started > START_MS) {
       t.cancel();
-      toast(TEXT.dictation.slowStart(START_MS / 1000));
+      toastError(TEXT.dictation.slowStart(START_MS / 1000));
     } else if (t.phase === "recording" && Date.now() - t.started >= engine.seconds * 1000) {
       toast(TEXT.dictation.longest(engine.seconds));
       t.finish();
@@ -340,7 +340,7 @@ async function record(key, sid, place) {
     // Nothing would come of the recording: it stops at once, and the next tap starts the engine again.
     if (controller.signal.aborted || t.phase === "transcribing") return; // cancelled, or said as its transcript's failure
     t.cancel();
-    toast(TEXT.dictation.failed(reasonOf(e)));
+    toastError(TEXT.dictation.failed(reasonOf(e)), e);
   });
   warms.set(t, warm);
   // The words of the conversation it answers bias the transcript: fetched now when the page lacks them.
@@ -387,7 +387,7 @@ async function record(key, sid, place) {
   } catch (error) {
     if (ended) return release(); // already stopped, and said why
     t.cancel();
-    toast(micError(error));
+    toastError(micError(error), error);
   }
 }
 /** The warm-up of each recording, awaited before its transcript is asked for. @type {WeakMap<Take, Promise<unknown>>} */
@@ -415,7 +415,7 @@ async function transcribe(t, blocks, rate, signal) {
     if (text === "") toast(TEXT.dictation.nothing);
     else insert(t, text);
   } catch (error) {
-    if (error !== CANCELLED) toast(TEXT.dictation.failed(reasonOf(error)));
+    if (error !== CANCELLED) toastError(TEXT.dictation.failed(reasonOf(error)), error);
   } finally {
     take = null;
     page.render();

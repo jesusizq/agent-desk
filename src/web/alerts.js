@@ -2,7 +2,7 @@
 // Alerts: desktop notifications and sound, each switched off on the page.
 import { byId, icon } from "./dom.js";
 import { TEXT } from "./text.js";
-import { switchRow, toast } from "./pieces.js";
+import { switchRow, toastError } from "./pieces.js";
 import { pushOn, pushRow } from "./push.js";
 import { run } from "./server.js";
 import { ON_THIS_MACHINE } from "./state.js";
@@ -34,7 +34,7 @@ addEventListener(
         audioUnlocked = true;
         return chiming ? undefined : ctx.suspend();
       })
-      .catch((/** @type {Error} */ e) => toast(TEXT.pageError(e.message)));
+      .catch((/** @type {Error} */ e) => toastError(TEXT.pageError(e.message), e));
   },
   { capture: true },
 );
@@ -60,13 +60,13 @@ export function chime() {
         osc.stop(start + 0.32);
         if (i === 1)
           osc.onended = () => {
-            if (--chiming === 0) ctx.suspend().catch((/** @type {Error} */ e) => toast(TEXT.pageError(e.message)));
+            if (--chiming === 0) ctx.suspend().catch((/** @type {Error} */ e) => toastError(TEXT.pageError(e.message), e));
           };
       });
     })
     .catch((/** @type {Error} */ e) => {
       chiming--;
-      toast(TEXT.pageError(e.message));
+      toastError(TEXT.pageError(e.message), e);
     });
 }
 

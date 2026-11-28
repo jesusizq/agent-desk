@@ -66,18 +66,26 @@ export function listJson(dir: string): string[] {
 const LOCK_WAIT_MS = 5_000;
 const LOCK_STALE_MS = 15_000;
 const LOCK_EMPTY_MS = 1_000;
+const LOCK_VANISHED_RETRIES = 100;
+
+/** Another process holds the lock, and held it past the wait. */
+export class LockBusy extends Error {
+  override name = "LockBusy";
+}
 
 /**
  * Runs `fn` while holding an exclusive lock on `file`, so read-modify-write cycles from
  * concurrent processes (hooks, CLI, server) do not lose updates. The lock file holds a token: an
  * abandoned lock is taken over by renaming it away (only one process can), and a lock is released
- * only by the process whose token it still holds.
+ * only by the process whose token it still holds. `waitMs`: how long another process's live lock is
+ * waited for before LockBusy is thrown (0: not at all).
  */
-export function withLock<T>(file: string, fn: () => T): T {
+export function withLock<T>(file: string, fn: () => T, { waitMs = LOCK_WAIT_MS }: { waitMs?: number } = {}): T {
   ensureDir(path.dirname(file));
   const lock = path.join(path.dirname(file), `.${path.basename(file)}.lock`);
   const token = `${process.pid}.${randomBytes(6).toString("hex")}`;
-  const deadline = Date.now() + LOCK_WAIT_MS;
+  const deadline = Date.now() + waitMs;
+  let vanished = 0;
   for (;;) {
     try {
       const fd = fs.openSync(lock, "wx", FILE_MODE);
@@ -89,7 +97,14 @@ export function withLock<T>(file: string, fn: () => T): T {
       break;
     } catch (error) {
       if (!isCode(error, "EEXIST")) throw error;
-      if (isStale(lock)) {
+      const state = lockState(lock);
+      if (state === "gone") {
+        // Released between the failed open and the check: free now, unless something keeps doing so.
+        if (++vanished > LOCK_VANISHED_RETRIES) throw new LockBusy(`${file}: its lock ${lock} was found taken and then gone ${LOCK_VANISHED_RETRIES} times in a row; find what else creates and removes it`);
+        continue;
+      }
+      vanished = 0;
+      if (state === "stale") {
         const away = `${lock}.stale.${token}`;
         try {
           fs.renameSync(lock, away);
@@ -99,7 +114,7 @@ export function withLock<T>(file: string, fn: () => T): T {
         }
         continue;
       }
-      if (Date.now() > deadline) throw new Error(`${file}: still locked after ${LOCK_WAIT_MS} ms by ${lock}; remove it if no agent-desk process is running`);
+      if (Date.now() >= deadline) throw new LockBusy(`${file}: ${waitMs > 0 ? `still locked after ${waitMs} ms` : "locked"} by ${lock}; remove it if no agent-desk process is running`);
       sleep(10);
     }
   }
@@ -122,24 +137,27 @@ function release(lock: string, token: string): void {
 }
 
 /**
- * Abandoned: its holder's process is gone (a hook or status line killed mid-write, which Claude Code
- * does to a status line that runs late), it was never given a token, or it is older than any write.
+ * Stale when abandoned: its holder's process is gone (a hook or status line killed mid-write, which Claude
+ * Code does to a status line that runs late), it was never given a token, or it is older than any write.
  */
-function isStale(lock: string): boolean {
+function lockState(lock: string): "gone" | "stale" | "held" {
   let age: number;
   let holder: string;
   try {
-    age = Date.now() - fs.statSync(lock).mtimeMs;
+    const stat = fs.lstatSync(lock);
+    if (stat.isDirectory()) throw new Error(`${lock}: a directory where a lock file goes (no agent-desk process makes one); remove it`);
+    if (!stat.isFile()) return "stale"; // a symlink, FIFO or socket no holder wrote: renamed away, never followed (a dangling link reads as gone)
+    age = Date.now() - stat.mtimeMs;
     holder = fs.readFileSync(lock, "utf8");
   } catch (error) {
-    if (isCode(error, "ENOENT")) return false; // released between the failed open and this check
+    if (isCode(error, "ENOENT")) return "gone";
     throw error;
   }
-  if (age > LOCK_STALE_MS) return true;
+  if (age > LOCK_STALE_MS) return "stale";
   // A live holder writes its token right after creating the file.
-  if (holder === "") return age > LOCK_EMPTY_MS;
+  if (holder === "") return age > LOCK_EMPTY_MS ? "stale" : "held";
   const pid = Number(holder.split(".")[0]);
-  return Number.isInteger(pid) && pid > 0 && !isRunning(pid);
+  return Number.isInteger(pid) && pid > 0 && !isRunning(pid) ? "stale" : "held";
 }
 
 function isRunning(pid: number): boolean {

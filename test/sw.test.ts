@@ -44,7 +44,15 @@ async function runWorker(globals: { self: object; caches?: object }): Promise<vo
 type Shown = { body: string; close: () => void };
 
 /** The worker on a device that, like iOS (WebKit bug 258922), stacks notifications whatever their tag. */
-async function workerOnIos(getNotifications?: () => Promise<Shown[]>, deleteCache?: (name: string) => Promise<boolean>) {
+type Tab = { name: string; focused: boolean; visibilityState: "visible" | "hidden" };
+/** Two tabs open, the second focused: a failure goes to one of them, so it is logged once. */
+const TWO_TABS: Tab[] = [
+  { name: "first", focused: false, visibilityState: "visible" },
+  { name: "focused", focused: true, visibilityState: "visible" },
+];
+
+/** The worker on a device that, like iOS (WebKit bug 258922), stacks notifications whatever their tag. */
+async function workerOnIos(getNotifications?: () => Promise<Shown[]>, deleteCache?: (name: string) => Promise<boolean>, tabs = TWO_TABS) {
   const screen: Shown[] = [];
   const deleted: string[] = [];
   const caches = { delete: deleteCache ?? (async (name: string) => (deleted.push(name), true)) };
@@ -56,7 +64,10 @@ async function workerOnIos(getNotifications?: () => Promise<Shown[]>, deleteCach
       screen.push(shown);
     },
   };
-  const self = { addEventListener: (type: string, fn: (e: unknown) => void) => listeners.set(type, fn), registration, navigator: {} };
+  const posted: unknown[] = [];
+  const postedTo: string[] = [];
+  const clients = { matchAll: async () => tabs.map(({ name, ...tab }) => ({ ...tab, postMessage: (m: unknown) => void (posted.push(m), postedTo.push(name)) })) };
+  const self = { addEventListener: (type: string, fn: (e: unknown) => void) => listeners.set(type, fn), registration, navigator: {}, clients };
   const logged: unknown[][] = [];
   await runWorker({ self, caches });
   const push = async (message: object) => {
@@ -70,7 +81,7 @@ async function workerOnIos(getNotifications?: () => Promise<Shown[]>, deleteCach
       errors.mock.restore();
     }
   };
-  return { push, logged, deleted, bodies: () => screen.map((n) => n.body) };
+  return { push, logged, posted, postedTo, deleted, bodies: () => screen.map((n) => n.body) };
 }
 
 describe("service worker notifications", () => {
@@ -99,10 +110,33 @@ describe("service worker notifications", () => {
   });
 
   it("still shows the notification when the old ones cannot be listed, since iOS requires one for every push", async () => {
-    const { push, bodies, logged } = await workerOnIos(() => Promise.reject(new Error("no list")));
+    const { push, bodies, logged, posted, postedTo } = await workerOnIos(() => Promise.reject(new Error("no list")));
     await push({ count: 2 });
     assert.deepEqual(bodies(), ["2 need you"]);
     assert.match(String(logged[0]), /no list/);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(postedTo, ["focused"], "told to one open page, the focused one, which keeps it in the desk's error log");
+    assert.match(String((posted[0] as { error?: unknown }).error), /^service worker: could not clear the previous notifications: Error: no list\n {4}at /);
+  });
+
+  it("tells a visible page when none is focused, else the first one open", async () => {
+    const noList = () => Promise.reject(new Error("no list"));
+    for (const [tabs, told] of [
+      [[{ name: "hidden", focused: false, visibilityState: "hidden" }, { name: "visible", focused: false, visibilityState: "visible" }], "visible"],
+      [[{ name: "first", focused: false, visibilityState: "hidden" }, { name: "second", focused: false, visibilityState: "hidden" }], "first"],
+    ] satisfies [Tab[], string][]) {
+      const { push, postedTo } = await workerOnIos(noList, undefined, tabs);
+      await push({ count: 1 });
+      await new Promise((r) => setTimeout(r, 10));
+      assert.deepEqual(postedTo, [told]);
+    }
+  });
+
+  it("does not tell the pages a failure met after the PIN ended: the desk refuses their posts then", async () => {
+    const { push, posted } = await workerOnIos(undefined, () => Promise.reject(new Error("no cache storage")));
+    await push({ pinEnded: true });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(posted, []);
   });
 });
 

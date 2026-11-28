@@ -5,7 +5,7 @@ import { LIVE_ROW } from "./answer-parts.js";
 import { TEXT } from "./text.js";
 import { hm } from "./format.js";
 import { SAVED_AT_HEADER } from "./headers.js";
-import { toast } from "./pieces.js";
+import { toastError } from "./pieces.js";
 import { imageDeleted, imageUrl, post, routeOf, run, saveDrafts } from "./server.js";
 import { data, page, ui } from "./state.js";
 import { ATTACHED_IMAGES_MAX } from "./image-rules.js";
@@ -78,7 +78,7 @@ export function deliver(out, onSent) {
         saveDrafts();
       },
     )
-    .catch((/** @type {Error} */ e) => toast(e.message))
+    .catch((/** @type {Error} */ e) => toastError(e.message, e))
     .finally(() => {
       ui.sending.delete(out.key);
       markSending(out.key, false);

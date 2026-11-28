@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
+import fsModule from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import { promisify } from "node:util";
 import { InputError } from "../src/core/check.ts";
 import { readConversationEntry, readSession } from "../src/core/model.ts";
 import { procInfo } from "../src/core/proc.ts";
-import { treeBytes } from "../src/store/fsx.ts";
+import { LockBusy, treeBytes, withLock } from "../src/store/fsx.ts";
 import { LOCAL_ORIGIN } from "../src/web/input-rules.js";
 import { StaleReplies, Store } from "../src/store/store.ts";
 import { addSession, PNG, tempHome, testStore } from "./helpers.ts";
@@ -16,6 +18,20 @@ const run = promisify(execFile);
 const WORKER = path.join(import.meta.dirname, "fixtures", "worker.ts");
 const workers = (home: string, task: string, count: number, n: number) =>
   Promise.all(Array.from({ length: n }, () => run(process.execPath, [WORKER, home, task, String(count)])));
+
+/** Runs `run` with fs's `name` replaced by what `fake` makes of the real one, also for fsx.ts's import. */
+function withFsMock<K extends "lstatSync" | "renameSync">(name: K, fake: (real: (typeof fs)[K]) => (typeof fs)[K], run: () => void): void {
+  const mocked = mock.method(fsModule, name, fake(fsModule[name]));
+  syncBuiltinESMExports();
+  try {
+    run();
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+const lockOf = (file: string) => path.join(path.dirname(file), `.${path.basename(file)}.lock`);
 
 describe("store files", () => {
   it("creates the home 0700 and records 0600", () => {
@@ -281,6 +297,72 @@ describe("concurrency", () => {
     store.upsertAgent("s1", "builder", { goal: "Build" });
     assert.ok(Date.now() - started < 1000, "no wait for the lock to age");
     assert.equal(store.getAgent("s1", "builder")?.goal, "Build");
+  });
+
+  it("takes a lock released between its failed open and the check, even without waiting", () => {
+    const file = path.join(tempHome(), "record.json");
+    const lock = lockOf(file);
+    fs.writeFileSync(lock, `${process.pid}.abc123`); // held by a live process
+    // The holder lets it go right after the open found it taken.
+    withFsMock("lstatSync", (lstatSync) => ((p: fs.PathLike, ...rest: never[]) => {
+      if (p === lock && fs.existsSync(lock)) fs.unlinkSync(lock); // unlink: rmSync would call the mock again
+      return lstatSync(p, ...rest);
+    }) as typeof fs.lstatSync, () => {
+      assert.equal(withLock(file, () => "taken", { waitMs: 0 }), "taken");
+    });
+    assert.equal(fs.existsSync(lock), false, "and let go");
+  });
+
+  it("fails loudly when its lock keeps vanishing between the open and the check", () => {
+    const file = path.join(tempHome(), "record.json");
+    const lock = lockOf(file);
+    fs.writeFileSync(lock, `${process.pid}.abc123`);
+    let checks = 0;
+    // Every check finds the lock gone while the open finds it taken; after 1000 checks it really goes, so a loop without a bound ends too.
+    withFsMock("lstatSync", (lstatSync) => ((p: fs.PathLike, ...rest: never[]) => {
+      if (p === lock && ++checks >= 1000 && fs.existsSync(lock)) fs.unlinkSync(lock);
+      if (p === lock) throw Object.assign(new Error(`ENOENT: ${lock}`), { code: "ENOENT" });
+      return lstatSync(p, ...rest);
+    }) as typeof fs.lstatSync, () => {
+      assert.throws(() => withLock(file, () => "taken", { waitMs: 0 }), (error: unknown) => error instanceof LockBusy && /found taken and then gone 100 times in a row; find what else creates and removes it/.test(error.message));
+    });
+    assert.equal(checks, 101, "it stopped at the bound");
+    assert.equal(fs.readFileSync(lock, "utf8"), `${process.pid}.abc123`, "the lock is left as it was");
+  });
+
+  it("takes over a dangling symlink where its lock goes instead of spinning on it", () => {
+    const file = path.join(tempHome(), "record.json");
+    const lock = lockOf(file);
+    fs.symlinkSync(path.join(path.dirname(file), "nowhere"), lock);
+    const started = Date.now();
+    assert.equal(withLock(file, () => "taken", { waitMs: 0 }), "taken");
+    assert.ok(Date.now() - started < 1000, "no spin");
+    assert.equal(fs.lstatSync(lock, { throwIfNoEntry: false }), undefined, "the link is gone and the lock let go");
+  });
+
+  it("takes over a symlink to a file where its lock goes, leaving the file untouched", () => {
+    const file = path.join(tempHome(), "record.json");
+    const lock = lockOf(file);
+    const target = path.join(path.dirname(file), "notes.txt");
+    fs.writeFileSync(target, "keep me");
+    fs.symlinkSync(target, lock);
+    assert.equal(withLock(file, () => "taken", { waitMs: 0 }), "taken");
+    assert.equal(fs.readFileSync(target, "utf8"), "keep me", "the target is untouched");
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ["notes.txt"], "the link is gone and the lock let go");
+  });
+
+  it("refuses a directory where its lock goes, touching nothing", () => {
+    const file = path.join(tempHome(), "record.json");
+    const lock = lockOf(file);
+    fs.mkdirSync(lock);
+    let ran = false;
+    assert.throws(
+      () => withLock(file, () => (ran = true), { waitMs: 0 }),
+      (error: unknown) => error instanceof Error && error.message === `${lock}: a directory where a lock file goes (no agent-desk process makes one); remove it`,
+    );
+    assert.equal(ran, false);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), [path.basename(lock)], "the directory stays where it was, and nothing else is left");
+    assert.ok(fs.statSync(lock).isDirectory());
   });
 
   it("counts every message on its session while processes add messages and update the session at once", async () => {

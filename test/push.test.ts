@@ -3,7 +3,7 @@ import { createDecipheriv, createECDH, createPublicKey, type ECDH, hkdfSync, ver
 import * as fs from "node:fs";
 import { describe, it } from "node:test";
 import { encrypt, Push, subscription } from "../src/server/push.ts";
-import { pushNewQuestions } from "../src/server/server.ts";
+import { pushEndedUnlocks, pushNewQuestions } from "../src/server/server.ts";
 import { addSession, testStore } from "./helpers.ts";
 
 const b64 = (s: string) => Buffer.from(s, "base64url");
@@ -176,5 +176,28 @@ describe("push", () => {
     store.ask({ sessionId: "s1", kind: "question", text: "Ready?" });
     await check();
     assert.deepEqual(payloads, [{ count: 1 }]);
+  });
+
+  it("keeps in the error log a push that failed, for new questions and for an ended PIN", async () => {
+    const store = testStore();
+    addSession(store);
+    const push = new Push(store.paths.push);
+    push.subscribe(subscription(phone()), Date.now() + 3600_000);
+    push.subscribe(subscription(phone("https://web.push.apple.com/ended")), Date.now() - 1000);
+    const post = (async () => new Response("the service is down", { status: 500 })) as typeof fetch;
+    const check = pushNewQuestions(store, push, post);
+    store.ask({ sessionId: "s1", kind: "question", text: "Ready?" });
+    const said: string[] = [];
+    const write = process.stderr.write;
+    process.stderr.write = (chunk: string | Uint8Array) => (said.push(String(chunk)), true);
+    try {
+      await check();
+      await pushEndedUnlocks(store, push, post);
+    } finally {
+      process.stderr.write = write;
+    }
+    // The same text twice: written once, the second counted (shown "so far" until its count is written).
+    const lines = store.errors.last(10).filter((l) => / server push to web\.push\.apple\.com: HTTP 500 the service is down( \(1 more time until \S+ so far\))?$/.test(l));
+    assert.equal(lines.length, 2, `${store.errors.last(10).join("\n")}\n${said.join("")}`);
   });
 });
