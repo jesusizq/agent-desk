@@ -15,3 +15,17 @@ Work noticed and parked, with what is known so far. An item leaves this file whe
   Safari), the `live.value` write in onKept (src/web/answer.js), fitBox, attribute writes during a
   patch. Plan: a one-file review page with one box per operation on a timer plus a control, the owner
   marks which breaks, then fix that one with a page test.
+
+## `(error as Error).message` casts left
+
+- `reasonOf` (src/store/error-log.ts) describes any thrown value; 47 casts remain outside the sites
+  5c51a06's commit covered (src/store, src/core, src/project, src/cli, src/server push/feed and
+  server.ts:153/175, adapters/claude-code/usage.ts, adapters/vscode). A thrown non-Error shows as
+  «undefined» there. fsx.ts:48 cannot import error-log.ts (cycle): it needs the describer moved lower.
+
+## Fractional window sizes fall between the layouts
+
+- The desktop blocks use `(min-width: 701px) and (min-height: 501px)` and the phone blocks
+  `(max-width: 700px), (max-height: 500px)` (style.css, `ONE_COLUMN` in layout.js, `PORTRAIT` in
+  header.js); a window 700–701 px wide or 500–501 px tall (zoom makes these easy) matches neither.
+  Range syntax, `(width > 700px)` against `(width <= 700px)`, makes them exact complements.
