@@ -27,7 +27,11 @@ if (first.failStart) {
 }
 if (!fs.existsSync(arg("--model"))) (console.error("error: failed to initialize whisper context"), process.exit(3));
 const host = arg("--host") ?? "127.0.0.1";
-setTimeout(() => {
+setTimeout(async () => {
+  // A first form parse loads fetch's code (tens of ms, ten times that under load): done before listening, as whisper-server loads all before it does.
+  const warm = new FormData();
+  warm.append("file", new Blob([new Uint8Array(44)], { type: "audio/wav" }), "warm.wav");
+  await new Response(warm).formData();
   const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && req.url === "/health") return res.end('{"status":"ok"}');
     if (req.method === "POST" && req.url === "/inference") {
