@@ -48,7 +48,7 @@ export function readHookInput(json: string): Common {
   try {
     parsed = JSON.parse(json);
   } catch (error) {
-    throw new InputError(`hook input is not JSON (${(error as Error).message})`);
+    throw new InputError(`hook input is not JSON (${reasonOf(error)})`);
   }
   const f = fields(parsed, "hook input");
   return compact({
@@ -270,7 +270,7 @@ function recordResumes(input: Common, ctx: HookContext, problems: string[]): voi
   try {
     refreshResumes(workDir(input, ctx), ctx.store, ctx.env, problems);
   } catch (error) {
-    problems.push(`pending handoffs not recorded: ${(error as Error).message}`);
+    problems.push(`pending handoffs not recorded: ${reasonOf(error)}`);
   }
 }
 
@@ -279,7 +279,7 @@ function sweepResumes(input: Common, ctx: HookContext, problems: string[]): void
   try {
     sweepStaleResumes(workDir(input, ctx), ctx.store, problems);
   } catch (error) {
-    problems.push(`stale handoff lists not looked for: ${(error as Error).message}`);
+    problems.push(`stale handoff lists not looked for: ${reasonOf(error)}`);
   }
 }
 
@@ -425,7 +425,7 @@ function refusedUnread(sid: string, transcript: string, store: Store, problems: 
   try {
     return turnCheck(stopRounds(transcript), ended)?.outcome === "reopened";
   } catch (error) {
-    problems.push(`could not read how the checks ended the turn from ${transcript}, so what that end replaced is taken as replaced: ${(error as Error).message}`);
+    problems.push(`could not read how the checks ended the turn from ${transcript}, so what that end replaced is taken as replaced: ${reasonOf(error)}`);
     return false;
   }
 }
@@ -446,7 +446,7 @@ function readTurnTexts(input: Common, problems: string[]): string[] {
   try {
     return turnTexts(transcript);
   } catch (error) {
-    problems.push(`could not read this turn's texts in ${transcript}, so neither what it wrote between its tool calls nor a /compact suggested there was read: ${(error as Error).message}`);
+    problems.push(`could not read this turn's texts in ${transcript}, so neither what it wrote between its tool calls nor a /compact suggested there was read: ${reasonOf(error)}`);
     return [];
   }
 }
@@ -1199,14 +1199,14 @@ function withAgentUsage(input: Common, ctx: HookContext, agentId: string, transc
     try {
       before = noted === undefined ? undefined : readTally(noted, `the note ${key} of session ${input.sessionId}`);
     } catch (error) {
-      problems.push(`${(error as Error).message}; counting again from the start of ${transcript}`);
+      problems.push(`${reasonOf(error)}; counting again from the start of ${transcript}`);
     }
     let tally: Tally | undefined;
     try {
       tally = tallyTranscript(transcript, before, problems);
     } catch (error) {
       // What the hook records of the agent (its stop, its call) must not wait on its cost.
-      problems.push(`could not read the transcript ${transcript} of sub-agent ${agentId} to count its tokens and cost (${(error as Error).message}); ${USAGE_KEPT}`);
+      problems.push(`could not read the transcript ${transcript} of sub-agent ${agentId} to count its tokens and cost (${reasonOf(error)}); ${USAGE_KEPT}`);
       record({});
       return undefined;
     }
@@ -1660,7 +1660,7 @@ export function launchOutcomes(transcript: string, launchIds: Set<string>, probl
       try {
         found.set(launchId, agentResult(own, `${transcript}: the result of ${launchId}`));
       } catch (error) {
-        problems.push((error as Error).message);
+        problems.push(reasonOf(error));
       }
     }
   }
@@ -1866,7 +1866,7 @@ function launchNotes(metaFile: string | undefined, problems: string[]): { descri
     const f = fields(JSON.parse(raw), metaFile);
     return compact({ description: optional(f.description, `${metaFile}.description`, (v, w) => text(v, w, 2000))?.trim() || undefined });
   } catch (error) {
-    problems.push(`cannot read the sub-agent's notes in ${metaFile}: ${(error as Error).message}`);
+    problems.push(`cannot read the sub-agent's notes in ${metaFile}: ${reasonOf(error)}`);
     return {};
   }
 }
@@ -2027,7 +2027,7 @@ function endOfTurn(sessionId: string, store: Store, end: EndOfTurn): (() => Turn
     try {
       store.checksRead(sessionId);
     } catch (error) {
-      problems.push(`could not record that this waiter no longer reads the turn's checks: ${(error as Error).message}`);
+      problems.push(`could not record that this waiter no longer reads the turn's checks: ${reasonOf(error)}`);
     }
   };
   /** This end's reading, once its Stop hooks have finished; undefined until then, or when the transcript cannot be read. */
@@ -2041,7 +2041,7 @@ function endOfTurn(sessionId: string, store: Store, end: EndOfTurn): (() => Turn
     } catch (error) {
       if (isCode(error, "ENOENT")) return undefined; // not written yet
       finish();
-      problems.push(`could not read how the checks ended the turn from ${end.transcript}: ${(error as Error).message}`);
+      problems.push(`could not read how the checks ended the turn from ${end.transcript}: ${reasonOf(error)}`);
       return undefined;
     }
     const round = endRound(rounds, end.since);
@@ -2063,9 +2063,9 @@ function endOfTurn(sessionId: string, store: Store, end: EndOfTurn): (() => Turn
       if (read === undefined) size = -1;
       failures++;
       const what = `how the checks ended the turn${read ? ` (${read.check.outcome})` : ""}`;
-      if (failures === 1) problems.push(`could not record ${what}: ${(error as Error).message}; trying again at each poll`);
+      if (failures === 1) problems.push(`could not record ${what}: ${reasonOf(error)}; trying again at each poll`);
       if (failures < RECORD_TRIES) return undefined;
-      problems.push(`gave up recording ${what} after ${RECORD_TRIES} tries: ${(error as Error).message}; the desk may show this session's items as they were before its checks ended the turn`);
+      problems.push(`gave up recording ${what} after ${RECORD_TRIES} tries: ${reasonOf(error)}; the desk may show this session's items as they were before its checks ended the turn`);
       finish();
       return undefined;
     }

@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { compact, fields, type Fields } from "../../src/core/check.ts";
 import { id } from "../../src/core/ids.ts";
 import type { Metrics, PlanWindow } from "../../src/core/model.ts";
+import { reasonOf } from "../../src/store/error-log.ts";
 import { isCode } from "../../src/store/fsx.ts";
 import { ratesOf } from "./prices.ts";
 
@@ -70,14 +71,14 @@ export function freshCommand(settingsFile: string, problems: string[]): string {
   try {
     raw = fs.readFileSync(settingsFile, "utf8");
   } catch (error) {
-    if (!isCode(error, "ENOENT")) problems.push(`${settingsFile}: could not be read, so ${COMPACT} is suggested over a cold cache (${(error as Error).message})`);
+    if (!isCode(error, "ENOENT")) problems.push(`${settingsFile}: could not be read, so ${COMPACT} is suggested over a cold cache (${reasonOf(error)})`);
     return COMPACT;
   }
   let enabled: Fields;
   try {
     enabled = obj(obj(JSON.parse(raw) as unknown).enabledPlugins);
   } catch (error) {
-    problems.push(`${settingsFile}: not valid JSON, so its enabled plugins cannot be read and ${COMPACT} is suggested over a cold cache (${(error as Error).message})`);
+    problems.push(`${settingsFile}: not valid JSON, so its enabled plugins cannot be read and ${COMPACT} is suggested over a cold cache (${reasonOf(error)})`);
     return COMPACT;
   }
   const on = (plugin: string) => Object.entries(enabled).some(([key, value]) => value === true && key.split("@")[0] === plugin);

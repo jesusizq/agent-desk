@@ -18,7 +18,7 @@ import { endProcess, sessionFinished } from "../core/proc.ts";
 import { DICTATION_BODY_MAX, DICTATION_SECONDS_MAX, DictationError, NO_SPEECH, NOT_INSTALLED, readDictation, readWav, type SpeechEngine } from "./dictation.ts";
 import { NO_PIN, Push, subscription } from "./push.ts";
 import { whisperEngine, whisperHome } from "./whisper.ts";
-import { describeError, RecurringFailure } from "../store/error-log.ts";
+import { describeError, reasonOf, RecurringFailure } from "../store/error-log.ts";
 import { isCode } from "../store/fsx.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX } from "../web/input-rules.js";
@@ -281,7 +281,7 @@ export function createDeskServer(store: Store, port: number, remote: Access["rem
   return createServer((req, res) => {
     handle(store, access, secret, unlock, feed, version, speech, failures, req, res).catch((error: unknown) => {
       store.errors.report("server", `${req.method} ${req.url}`, error);
-      if (!res.headersSent) sendJson(res, 500, { error: (error as Error).message });
+      if (!res.headersSent) sendJson(res, 500, { error: reasonOf(error) });
       else res.destroy();
     });
   });

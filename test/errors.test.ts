@@ -463,6 +463,25 @@ describe("POST /api/errors", () => {
       await desk.close();
     }
   });
+
+  it("answers a handler's failure that is not an Error with its text, not an empty body", async () => {
+    const store = testStore();
+    addSession(store);
+    store.markSessionRead = () => {
+      throw "disk on fire"; // as any dependency may throw
+    };
+    const desk = await serve(store);
+    try {
+      let res: Response | undefined;
+      await stderrOf(async () => {
+        res = await fetch(`${desk.base}/api/sessions/s1/read`, { method: "POST", headers: { "Content-Type": "application/json", Origin: desk.base, "X-Agent-Desk-Secret": store.secret() }, body: "{}" });
+      });
+      assert.equal(res?.status, 500);
+      assert.deepEqual(await res?.json(), { error: "disk on fire" });
+    } finally {
+      await desk.close();
+    }
+  });
 });
 
 describe("agent-desk errors", () => {

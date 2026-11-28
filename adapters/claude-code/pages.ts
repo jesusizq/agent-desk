@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { inlinePage, localAssets, pageTitle } from "../../src/cli/review-page.ts";
 import type { Review, Session } from "../../src/core/model.ts";
 import { locateProject } from "../../src/project/locate.ts";
+import { reasonOf } from "../../src/store/error-log.ts";
 import { isCode } from "../../src/store/fsx.ts";
 import type { Store } from "../../src/store/store.ts";
 
@@ -243,7 +244,7 @@ export function publishOpenedPages(store: Store, sessionId: string, line: string
       published.push(store.publishReview({ sessionId, title, html: page.html, page: file }));
       for (const s of page.skipped) problems.push(`review page ${file}: left as is, ${s.reason}: ${s.ref}`);
     } catch (error) {
-      problems.push(`the page ${file} opened in the browser was not published as a review: ${(error as Error).message}`);
+      problems.push(`the page ${file} opened in the browser was not published as a review: ${reasonOf(error)}`);
     }
   }
   return published;

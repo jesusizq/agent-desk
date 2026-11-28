@@ -6,6 +6,7 @@ import { CONTROL } from "../../src/web/input-rules.js";
 import { type ProjectResumes, RESUME_NOTES_MAX, RESUME_TITLE_MAX, type ResumeNote } from "../../src/core/model.ts";
 import { gitDirs } from "../../src/project/locate.ts";
 import { projectId } from "../../src/project/scan.ts";
+import { reasonOf } from "../../src/store/error-log.ts";
 import { isCode } from "../../src/store/fsx.ts";
 import type { Store } from "../../src/store/store.ts";
 
@@ -67,7 +68,7 @@ export function pendingHandoffs(root: string, project: string, now: Date, proble
     names = fs.readdirSync(dir);
   } catch (error) {
     if (isCode(error, "ENOENT") || isCode(error, "ENOTDIR")) return []; // no handoff was ever written for it
-    problems.push(`could not list the handoffs in ${dir}: ${(error as Error).message}`);
+    problems.push(`could not list the handoffs in ${dir}: ${reasonOf(error)}`);
     return [];
   }
   const found: { file: string; mtime: number }[] = [];
@@ -78,7 +79,7 @@ export function pendingHandoffs(root: string, project: string, now: Date, proble
     try {
       stat = fs.statSync(file, { throwIfNoEntry: false });
     } catch (error) {
-      problems.push(`could not read the handoff ${file}: ${(error as Error).message}`);
+      problems.push(`could not read the handoff ${file}: ${reasonOf(error)}`);
       continue;
     }
     if (!stat?.isFile()) continue; // loaded (renamed) or removed since the listing, or not a file
@@ -91,7 +92,7 @@ export function pendingHandoffs(root: string, project: string, now: Date, proble
     try {
       title = objective(readHead(file));
     } catch (error) {
-      problems.push(`could not read the handoff ${file}: ${(error as Error).message}`);
+      problems.push(`could not read the handoff ${file}: ${reasonOf(error)}`);
     }
     const note = { writtenAt: new Date(mtime).toISOString(), expiresAt: new Date(mtime + HANDOFF_PENDING_MS).toISOString(), command: several ? `${LOAD_COMMAND} ${i + 1}` : LOAD_COMMAND };
     return [title ? { title, ...note } : note];
@@ -154,7 +155,7 @@ export function sweepStaleResumes(dir: string, store: Store, problems: string[])
     try {
       if (stale(r)) store.removeResumesIf(r.id, stale, problems);
     } catch (error) {
-      problems.push(`stale list ${r.id} not removed: ${(error as Error).message}`);
+      problems.push(`stale list ${r.id} not removed: ${reasonOf(error)}`);
     }
   }
 }
