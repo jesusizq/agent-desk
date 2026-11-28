@@ -3,9 +3,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { InputError } from "../core/check.ts";
-import { REVIEW_PAGE_MAX, REVIEW_TITLE_MAX } from "../core/model.ts";
+import { REVIEW_PAGE_MAX, REVIEW_TITLE_MAX } from "../web/review-rules.js";
 import { isCode } from "../store/fsx.ts";
 import { IMAGE_TYPES, imageType } from "../web/image-rules.js";
+import { CONTROL, everyMatchFlags } from "../web/input-rules.js";
 
 /** `file`: the page's real path (symlinks resolved). */
 export type InlinedPage = { file: string; html: string; inlined: number; skipped: { ref: string; reason: string }[] };
@@ -280,13 +281,16 @@ function avifOrSvg(data: Buffer, file: string): "avif" | "svg" | undefined {
   return undefined;
 }
 
+/** Runs of spacing and control characters, collapsed to one space in a title. */
+const SPACING = new RegExp(String.raw`(?:\s|${CONTROL.source})+`, everyMatchFlags(CONTROL));
+
 /**
  * What names a page that a session opened without naming it: its `<title>` as it reads (entities
  * decoded, spacing collapsed, cut to a review title's length), else the file's name.
  */
 export function pageTitle(html: string, file: string): string {
   const written = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(html)?.[1] ?? "";
-  const title = decodeEntities(written.replace(/<[^>]*>/g, "")).replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim() || path.basename(file);
+  const title = decodeEntities(written.replace(/<[^>]*>/g, "")).replace(SPACING, " ").trim() || path.basename(file);
   return title.length > REVIEW_TITLE_MAX ? `${title.slice(0, REVIEW_TITLE_MAX - 1).trimEnd()}…` : title;
 }
 

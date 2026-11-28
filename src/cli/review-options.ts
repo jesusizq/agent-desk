@@ -4,7 +4,8 @@
 // shim adds; the page has no script of its own and holds the session's text only as escaped text.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { bool, CONTROL, fields, InputError, list, localUrl, nonEmpty, optional, text } from "../core/check.ts";
+import { bool, fields, InputError, list, localUrl, nonEmpty, optional, text } from "../core/check.ts";
+import { CONTROL } from "../web/input-rules.js";
 import { imageDataUri } from "./review-page.ts";
 
 export const OPTIONS_FILE_MAX = 1024 * 1024;

@@ -3,8 +3,9 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { CONTROL, InputError } from "../core/check.ts";
-import { DICTATION_PROMPT_MAX, dictationPrompt, INVISIBLE } from "../core/model.ts";
+import { InputError } from "../core/check.ts";
+import { DICTATION_PROMPT_MAX, dictationPrompt } from "../core/model.ts";
+import { CONTROL, INVISIBLE } from "../web/input-rules.js";
 import { isAlive, procInfo } from "../core/proc.ts";
 import { ensureDir, isCode, readJson, writeJson } from "../store/fsx.ts";
 

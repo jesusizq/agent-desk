@@ -2,13 +2,15 @@
 // Reviews: a page a session made for the developer to review, published to the desk. It opens filling
 // the window in a sandboxed frame, under a slim bar; what the page saves goes to the desk, so the
 // review goes on from any device, days later, and its answers are sent to the session from here.
-import { dialog, h, icon, isLocalPreview, patch, REVIEWS_KEY } from "./dom.js";
+import { dialog, h, icon, patch, REVIEWS_KEY } from "./dom.js";
 import { TEXT } from "./text.js";
 import { ago, dayLabel } from "./format.js";
 import { armedButton } from "./control.js";
 import { localLink, projectMark, shortUrl, toast } from "./pieces.js";
 import { DeskError, getJson, OfflineError, post, postJson, refresh, run, unlockEnded } from "./server.js";
 import { data, ID, isLive, label, ON_THIS_MACHINE, page, projectColor, S, takesMessages, ui } from "./state.js";
+import { LOCAL_URL, LOCAL_URL_MAX } from "./input-rules.js";
+import { REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine } from "./review-rules.js";
 
 /** @typedef {import("../core/protocol.ts").Review} Review */
 /** `options`: what the options marked in the page read as, built by the desk (src/core/options.ts). @typedef {{ data: Record<string, string>, summary?: string, options?: string, rev: number }} Saved */
@@ -19,16 +21,8 @@ import { data, ID, isLive, label, ON_THIS_MACHINE, page, projectColor, S, takesM
  * @typedef {{ clear: boolean, keys: Map<string, string | null>, progress?: string, summary?: string }} Pending
  */
 
-// The desk's limits on what a review saves (REVIEW_*_MAX in protocol.ts), checked before anything travels.
-const KEY_MAX = 200;
-const STATE_MAX = 2 * 1024 * 1024;
-const SUMMARY_MAX = 200 * 1024;
-const PROGRESS_MAX = 200;
+/** The longest notice the page has the desk show. */
 const NOTICE_MAX = 500;
-/** A link the page asks the desk to open (localUrl in check.ts). */
-const URL_MAX = 2000;
-/** The developer's note sent with a review (REVIEW_NOTE_MAX in protocol.ts). */
-const NOTE_MAX = 4096;
 /** The page's changes travel together, at most this often. */
 const BATCH_MS = 400;
 /** How long Send waits for the page to hand over its answers before the sheet opens without them. */
@@ -437,12 +431,12 @@ addEventListener("message", (e) => {
   const bad = (/** @type {string} */ what) => toast(TEXT.review.badMessage(what));
   switch (m.type) {
     case "set":
-      if (!text(m.key, KEY_MAX) || !text(m.value, STATE_MAX)) return bad(`a value for "${String(m.key).slice(0, 40)}" too large or not text`);
+      if (!text(m.key, REVIEW_KEY_MAX) || !text(m.value, REVIEW_STATE_MAX)) return bad(`a value for "${String(m.key).slice(0, 40)}" too large or not text`);
       current.data.set(/** @type {string} */ (m.key), /** @type {string} */ (m.value));
       current.edits++;
       return queue(id, { clear: false, keys: new Map([[/** @type {string} */ (m.key), /** @type {string} */ (m.value)]]) });
     case "remove":
-      if (!text(m.key, KEY_MAX)) return bad("a key too long or not text");
+      if (!text(m.key, REVIEW_KEY_MAX)) return bad("a key too long or not text");
       current.data.delete(/** @type {string} */ (m.key));
       current.edits++;
       return queue(id, { clear: false, keys: new Map([[/** @type {string} */ (m.key), null]]) });
@@ -451,7 +445,7 @@ addEventListener("message", (e) => {
       current.edits++;
       return queue(id, { clear: true, keys: new Map() });
     case "progress": {
-      if (!text(m.text, PROGRESS_MAX)) return bad("a progress text too long");
+      if (!text(m.text, REVIEW_PROGRESS_MAX)) return bad("a progress text too long");
       const p = parseProgress(/** @type {string} */ (m.text));
       const known = R(id)?.progress;
       if (p) current.progress = p;
@@ -465,7 +459,7 @@ addEventListener("message", (e) => {
       return keep(id, (k) => ({ ...k, at: at || undefined }));
     }
     case "copy": {
-      if (!text(m.text, SUMMARY_MAX)) return bad("answers too long to keep");
+      if (!text(m.text, REVIEW_SUMMARY_MAX)) return bad("answers too long to keep");
       const answers = /** @type {string} */ (m.text);
       if (answers) {
         current.summary = answers;
@@ -480,7 +474,7 @@ addEventListener("message", (e) => {
       if (!text(m.text, NOTICE_MAX)) return bad("a notice too long");
       return toast(/** @type {string} */ (m.text));
     case "open":
-      if (!text(m.url, URL_MAX) || !URL.canParse(/** @type {string} */ (m.url))) return bad("a link that is not a web address");
+      if (!text(m.url, LOCAL_URL_MAX) || !URL.canParse(/** @type {string} */ (m.url))) return bad("a link that is not a web address");
       return openLink(/** @type {string} */ (m.url));
     default:
       return bad(`a message of type "${String(m.type).slice(0, 40)}"`);
@@ -495,7 +489,7 @@ addEventListener("message", (e) => {
  */
 function openLink(url) {
   if (!current) return;
-  if (!isLocalPreview(url)) return toast(TEXT.review.outside(url));
+  if (!LOCAL_URL.test(url)) return toast(TEXT.review.outside(url));
   if (!ON_THIS_MACHINE) return toast(TEXT.onComputer(shortUrl(url)));
   // With noopener, open() returns null even when it opens: the click's activation says whether it may.
   if (navigator.userActivation?.isActive) {
@@ -520,18 +514,10 @@ function collect() {
 // ---------- Send ----------
 
 /**
- * The message the desk sends or copies, as the desk writes it (reviewLine in model.ts): its line, then
- * the developer's note verbatim. @param {Review} r @param {"session" | "other"} to @param {string} note trimmed; "" for none
+ * The message the desk sends or copies for its latest round, as the desk writes it: its line, then the
+ * developer's note verbatim. @param {Review} r @param {"session" | "other"} to @param {string} note trimmed; "" for none
  */
-function sendLine(r, to, note) {
-  const p = r.progress;
-  const where = `round ${r.rounds.length}${p ? `, ${p.done} of ${p.total} reviewed` : ""}`;
-  const line =
-    to === "session"
-      ? `Review «${r.title}» sent from agent-desk (${where}). Read the answers with: agent-desk review ${r.id}`
-      : `Pick up the review «${r.title}» from agent-desk (${where}): agent-desk review ${r.id}`;
-  return note ? `${line}\n\n${note}` : line;
-}
+const sendLine = (r, to, note) => reviewLine(r, r.rounds.at(-1)?.n ?? 0, r.progress, to, note || undefined);
 
 /** Why the session that asked cannot get it now, or null when it can. @param {Review} r */
 function sessionRefusal(r) {
@@ -616,7 +602,7 @@ function drawSheet() {
           {
             "data-key": "rv-note",
             rows: 3,
-            maxlength: NOTE_MAX,
+            maxlength: REVIEW_NOTE_MAX,
             placeholder: t.notePlaceholder,
             oninput: (e) => {
               choice.note = /** @type {HTMLTextAreaElement} */ (e.target).value;
@@ -793,7 +779,7 @@ export function reviewTile(r) {
 }
 
 /** A review's line on its session's card: one click opens it. @param {Review} r */
-export function reviewLine(r) {
+export function reviewCardLine(r) {
   const line = h(
     "div",
     {

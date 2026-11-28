@@ -1,0 +1,26 @@
+// @ts-check
+// What the desk accepts as input, which the page checks too before sending: one module for the core,
+// the server and the page, which the desk also serves.
+
+const CONTROL_CHARS = String.raw`\u0000-\u001f\u007f-\u009f\u2028\u2029`;
+const INVISIBLE_CHARS = String.raw`\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cs}\u2800`;
+/** Characters that break a one-line text: control characters and Unicode line separators. */
+export const CONTROL = new RegExp(`[${CONTROL_CHARS}]`);
+/** Bidi, format and blank characters and lone surrogates: the page would show other words than those sent. */
+export const INVISIBLE = new RegExp(`[${INVISIBLE_CHARS}]`, "u");
+/** Every character CONTROL or INVISIBLE finds, all of them, to replace (only with `replace`: its `g` flag keeps `lastIndex` between calls). */
+export const HIDDEN = new RegExp(`[${CONTROL_CHARS}${INVISIBLE_CHARS}]`, "gu");
+/** `re`'s flags with `g`, for a pattern built from it that replaces every match (a second `g` throws). @param {RegExp} re */
+export const everyMatchFlags = (re) => (re.global ? re.flags : `${re.flags}g`);
+
+/** The longest link to a local preview the desk takes. */
+export const LOCAL_URL_MAX = 2000;
+/** A local preview, the one kind of page the desk links to: http(s) to this machine, a port, a path with no space. */
+export const LOCAL_URL = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?(\/[^\s]*)?$/;
+
+/** Saved replies: the phrases the developer sends sessions again and again, sent from the desk with one tap. */
+export const SAVED_REPLIES_MAX = 20;
+export const SAVED_REPLY_MAX = 500;
+
+/** Results marked seen in one request at most: every result the desk lists, in one go. */
+export const SEEN_IDS_MAX = 5000;

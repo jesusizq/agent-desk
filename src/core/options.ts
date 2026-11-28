@@ -2,7 +2,8 @@
 // the developer did with each on the desk's controls (src/web/review-shim.js), kept in the review's
 // saved state under one reserved key. Written inside the page's frame, so the page could forge them:
 // they are the page's data, never the developer's own words.
-import { CONTROL, fields, InputError, list, oneOf, optional, text } from "./check.ts";
+import { fields, InputError, list, oneOf, optional, text } from "./check.ts";
+import { CONTROL } from "../web/input-rules.js";
 
 /** The saved-state key the shim keeps the marks under. */
 export const OPTIONS_KEY = "agent-desk:options";

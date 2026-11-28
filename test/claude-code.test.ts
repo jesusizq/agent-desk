@@ -6,7 +6,8 @@ import { describe, it } from "node:test";
 import { checkExcerpt, deliverWhileWorking, shownInTerminal, ENVELOPES_REVISED, fromAnother, handleHook, type HookContext, plainSummary, waitForDialog, readablePrompt, readHookInput, splitLastParagraph, splitQuestion, stopRounds, turnCheck, turnTexts, waitForAnswer, waitForPermission } from "../adapters/claude-code/hooks.ts";
 import { metricsFromStatusLine, sessionNameFromStatusLine } from "../adapters/claude-code/statusline.ts";
 import { slug } from "../src/core/ids.ts";
-import { inToReview, reviewStatus } from "../src/core/model.ts";
+import { reviewStatus } from "../src/core/model.ts";
+import { inToReview } from "../src/web/review-rules.js";
 import type { Store } from "../src/store/store.ts";
 import { PNG, tempHome, testStore } from "./helpers.ts";
 

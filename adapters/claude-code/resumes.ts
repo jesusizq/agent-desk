@@ -2,7 +2,7 @@
 // their project: read-only, only the objective's first line of each leaves the file.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { CONTROL } from "../../src/core/check.ts";
+import { CONTROL } from "../../src/web/input-rules.js";
 import { type ProjectResumes, RESUME_NOTES_MAX, RESUME_TITLE_MAX, type ResumeNote } from "../../src/core/model.ts";
 import { gitDirs } from "../../src/project/locate.ts";
 import { projectId } from "../../src/project/scan.ts";

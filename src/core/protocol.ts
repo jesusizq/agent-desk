@@ -553,17 +553,6 @@ export type WaitingFor = "machine-load";
  */
 export type MachineWarning = { reading: "load" | "memory" | "temperature"; value: number; limit: number };
 
-/** Limits of a review: its page after images are inlined, its saved state, a key in it, the text it copies, its counter's text. */
-export const REVIEW_PAGE_MAX = 25 * 1024 * 1024;
-export const REVIEW_STATE_MAX = 2 * 1024 * 1024;
-export const REVIEW_KEY_MAX = 200;
-export const REVIEW_SUMMARY_MAX = 200 * 1024;
-export const REVIEW_PROGRESS_MAX = 200;
-export const REVIEW_TITLE_MAX = 120;
-/** Why a review was closed, when it was said: one line. */
-export const REVIEW_REASON_MAX = 300;
-/** The developer's note sent with a review, after its line. */
-export const REVIEW_NOTE_MAX = 4096;
 /** Rounds whose page is kept; every round's metadata is. */
 export const REVIEW_ROUNDS_KEPT = 5;
 

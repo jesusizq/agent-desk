@@ -5,10 +5,12 @@ import * as http from "node:http";
 import * as path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { promisify } from "node:util";
+import { everyMatchFlags } from "../src/web/input-rules.js";
 import { renderOptionsPage } from "../src/cli/review-options.ts";
-import { inlinePage } from "../src/cli/review-page.ts";
+import { inlinePage, pageTitle } from "../src/cli/review-page.ts";
 import { InputError } from "../src/core/check.ts";
-import { inToReview, parseProgress, readReview, REVIEW_ROUNDS_KEPT, REVIEW_STATE_MAX, reviewLine, reviewStatus } from "../src/core/model.ts";
+import { parseProgress, readReview, REVIEW_ROUNDS_KEPT, reviewStatus } from "../src/core/model.ts";
+import { inToReview, REVIEW_STATE_MAX, reviewLine } from "../src/web/review-rules.js";
 import { OPTIONS_KEY, optionsText, readOptionMarks } from "../src/core/options.ts";
 import { reviewCsp } from "../src/server/security.ts";
 import { reviewDocument } from "../src/server/server.ts";
@@ -360,6 +362,18 @@ describe("inlining a page's images", () => {
     const html = `<html><head></head><body>${'<img src="a.png">'.repeat(30)}</body></html>`;
     assert.throws(() => inlinePage(page(html, { "a.png": big })), (error: unknown) => error instanceof InputError && /larger than 26214400 bytes \(at "a\.png"\)/.test(error.message));
     assert.equal(inlinePage(page(html.replace(/<img src="a.png">/g, '<img src="b.png">').replace('<img src="b.png">', '<img src="a.png">'), { "a.png": big })).inlined, 1, "once is within the limit");
+  });
+});
+
+describe("a page's title", () => {
+  it("reads as one line: each run of spacing, control characters and line separators is one space", () => {
+    assert.equal(pageTitle("<title>\n Pricing\u0007\u0085\u2028 &amp;\t\u001f copy \u009f</title>", "p.html"), "Pricing & copy");
+    assert.equal(pageTitle("<title> \u0000\u2029 </title>", "dir/p.html"), "p.html", "nothing left: the file's name");
+  });
+
+  it("builds the patterns that replace every run with `g` once, whatever flags the rule they come from has", () => {
+    assert.equal(new RegExp("a+", everyMatchFlags(/a/u)).flags, "gu");
+    assert.equal(new RegExp("a+", everyMatchFlags(/a/gu)).flags, "gu", "a rule with `g` does not get it twice, which throws");
   });
 });
 

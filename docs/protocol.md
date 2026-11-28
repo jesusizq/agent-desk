@@ -433,8 +433,8 @@ review, never in Needs you; nothing sounds or is pushed.
   `[data-agent-desk-answers]`, or posts an empty copy. It scrolls to `#at=<0..1>` of its URL once
   loaded.
 - **Links out.** The desk opens what `open` names only when it is a local preview (`http(s)://`
-  `127.0.0.1`, `localhost` or `[::1]`, any port and path: `isLocalPreview`, the rule of every link out
-  of the desk, `src/web/dom.js`), in a tab of its own (`noopener,noreferrer`), and only while the desk
+  `127.0.0.1`, `localhost` or `[::1]`, any port and a path without whitespace: `LOCAL_URL` in
+  `src/web/input-rules.js`, the rule of `localUrl` and of every link out of the desk), in a tab of its own (`noopener,noreferrer`), and only while the desk
   has the click's user activation, as a browser opens a tab only then; without it (a browser that does
   not pass a click in the frame to the desk, such as Safari) the review's bar shows the link as a chip
   the developer clicks once. Any other address opens nothing: a notice names it as plain text. On a

@@ -7,15 +7,13 @@ import { badge, dialogHead, dot, goLink, localLink, where } from "./pieces.js";
 import { imageUrl, postJson, refresh, run } from "./server.js";
 import { isNew, S } from "./state.js";
 import { zoom } from "./zoom.js";
+import { SEEN_IDS_MAX } from "./input-rules.js";
 
 /** @typedef {import("../core/protocol.ts").Result} Result */
 /** @typedef {import("./zoom.js").Picture} Picture */
 
-/** Ids marked seen in one request at most: the desk refuses more (SEEN_IDS_MAX in server.ts). */
-export const SEEN_BATCH = 5000;
-
 /**
- * Marks these results seen and nothing else, in one request per SEEN_BATCH, then fetches the desk once.
+ * Marks these results seen and nothing else, in one request per SEEN_IDS_MAX, then fetches the desk once.
  * A result the desk no longer holds has nothing left to mark; those it could not mark are counted, with
  * the first reason, once the others are marked, and marking again only marks what is left.
  * @param {readonly Result[]} results
@@ -26,8 +24,8 @@ export async function markResultsSeen(results) {
   let why = "";
   let unknown = false;
   try {
-    for (let i = 0; i < ids.length; i += SEEN_BATCH) {
-      const reply = markedOf(await postJson("/api/results/seen", { ids: ids.slice(i, i + SEEN_BATCH) }));
+    for (let i = 0; i < ids.length; i += SEEN_IDS_MAX) {
+      const reply = markedOf(await postJson("/api/results/seen", { ids: ids.slice(i, i + SEEN_IDS_MAX) }));
       if (reply === null) unknown = true;
       else if (reply.length) {
         failed += reply.length;

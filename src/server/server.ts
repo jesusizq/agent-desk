@@ -20,6 +20,7 @@ import { NO_PIN, Push, subscription } from "./push.ts";
 import { whisperEngine, whisperHome } from "./whisper.ts";
 import { isCode } from "../store/fsx.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
+import { SEEN_IDS_MAX } from "../web/input-rules.js";
 import { heldOf, MissingError, readReviewChange, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
 import { type FeedOptions, StateFeed } from "./feed.ts";
 import { PinRefused, RemoteUnlock } from "./remote-unlock.ts";
@@ -34,6 +35,7 @@ const STATIC: Record<string, string> = {
   "/answer.js": "text/javascript; charset=utf-8",
   "/images.js": "text/javascript; charset=utf-8",
   "/image-rules.js": "text/javascript; charset=utf-8",
+  "/input-rules.js": "text/javascript; charset=utf-8",
   "/arrivals.js": "text/javascript; charset=utf-8",
   "/away.js": "text/javascript; charset=utf-8",
   "/control.js": "text/javascript; charset=utf-8",
@@ -53,6 +55,7 @@ const STATIC: Record<string, string> = {
   "/push.js": "text/javascript; charset=utf-8",
   "/result.js": "text/javascript; charset=utf-8",
   "/review.js": "text/javascript; charset=utf-8",
+  "/review-rules.js": "text/javascript; charset=utf-8",
   "/server.js": "text/javascript; charset=utf-8",
   "/session.js": "text/javascript; charset=utf-8",
   "/state.js": "text/javascript; charset=utf-8",
@@ -79,11 +82,10 @@ const STATIC: Record<string, string> = {
 const BODY_LIMIT = 64 * 1024;
 /** A review's saved state (2 MB) with the text its page copies (200 KB), as JSON; the store checks the real limits. */
 const REVIEW_BODY_LIMIT = 5 * 1024 * 1024;
-/** Results marked seen in one request: every result the desk lists, in one go; each id up to 128 characters, as JSON. */
-export const SEEN_IDS_MAX = 5000;
+/** A request marking results seen: at most SEEN_IDS_MAX ids, each up to 128 characters, as JSON. */
 export const SEEN_BODY_LIMIT = SEEN_IDS_MAX * 132 + 64;
 /** What the PIN page may load before the device is unlocked. */
-const UNLOCK_ASSETS = new Set(["/unlock.js", "/dom.js", "/text.js", "/theme.js", "/style.css", "/favicon.svg", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"]);
+const UNLOCK_ASSETS = new Set(["/unlock.js", "/dom.js", "/input-rules.js", "/text.js", "/theme.js", "/style.css", "/favicon.svg", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"]);
 /** Marks what a locked device gets: the device never keeps the PIN page as the desk, and drops the desk it kept (sw.js). */
 const LOCKED = { "X-Agent-Desk-Locked": "1" };
 /** On every answer to an unlocked remote device, when its unlock ends (ms): the device drops its saved desk then (sw.js). */

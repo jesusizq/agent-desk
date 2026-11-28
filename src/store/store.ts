@@ -49,19 +49,15 @@ import {
   readSession,
   SET_ASIDE_KEPT,
   parseProgress,
-  REVIEW_PAGE_MAX,
-  REVIEW_PROGRESS_MAX,
   REVIEW_ROUNDS_KEPT,
-  REVIEW_STATE_MAX,
-  REVIEW_SUMMARY_MAX,
   latestRoundOpened,
   reviewKey,
-  reviewLine,
   reviewNote,
   reviewTitle,
   stateBytes,
 } from "../core/model.ts";
 import { OPTIONS_KEY, optionsText, readOptionMarks } from "../core/options.ts";
+import { REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine } from "../web/review-rules.js";
 import { ensureDir, isCode, listJson, readJson, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import { StorePaths } from "./paths.ts";
 import { IMAGE_MAX_BYTES, IMAGE_MAX_MB, IMAGE_TYPES, type ImageExt, imageType } from "../web/image-rules.js";

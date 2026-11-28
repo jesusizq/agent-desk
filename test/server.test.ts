@@ -8,7 +8,8 @@ import * as path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { procInfo } from "../src/core/proc.ts";
 import { Push } from "../src/server/push.ts";
-import { createDeskServer, deskState, diskWarnings, recordPlanUsage, SEEN_BODY_LIMIT, SEEN_IDS_MAX, tidyStore } from "../src/server/server.ts";
+import { createDeskServer, deskState, diskWarnings, recordPlanUsage, SEEN_BODY_LIMIT, tidyStore } from "../src/server/server.ts";
+import { SEEN_IDS_MAX } from "../src/web/input-rules.js";
 import { compactInstructionsLine, type Session } from "../src/core/model.ts";
 import type { Store } from "../src/store/store.ts";
 import { projectId } from "../src/project/scan.ts";
@@ -766,7 +767,7 @@ describe("PIN in front of remote access", () => {
       const page = await call("GET", "/");
       assert.equal(page.status, 200);
       assert.ok(page.body.includes("unlock.js") && !page.body.includes(store.secret()), "the PIN page carries no secret");
-      for (const asset of ["/unlock.js", "/dom.js", "/text.js", "/theme.js", "/style.css", "/manifest.webmanifest", "/apple-touch-icon.png"]) assert.equal((await call("GET", asset)).status, 200, `the PIN page loads ${asset}`);
+      for (const asset of ["/unlock.js", "/dom.js", "/input-rules.js", "/text.js", "/theme.js", "/style.css", "/manifest.webmanifest", "/apple-touch-icon.png"]) assert.equal((await call("GET", asset)).status, 200, `the PIN page loads ${asset}`);
       assert.equal(page.locked, "1", "a locked answer is marked, so the device never keeps it as the desk");
       assert.equal((await call("GET", "/app.js")).status, 401, "but not the desk itself");
       assert.equal((await call("GET", "/api/state")).status, 401);

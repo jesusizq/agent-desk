@@ -1,8 +1,10 @@
 // Validators that read protocol records back from untrusted files and input.
-import { bool, compact, CONTROL, type Fields, fields, InputError, int, isoTime, list, localUrl, nonEmpty, num, oneOf, optional, text } from "./check.ts";
+import { bool, compact, type Fields, fields, InputError, int, isoTime, list, localUrl, nonEmpty, num, oneOf, optional, text } from "./check.ts";
 import { id } from "./ids.ts";
 import type { PlanHistory, PlanWindowHistory } from "./limits.ts";
 import { ATTACHED_IMAGES_MAX } from "../web/image-rules.js";
+import { CONTROL, INVISIBLE, SAVED_REPLIES_MAX, SAVED_REPLY_MAX } from "../web/input-rules.js";
+import { answeredInTerminal, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_REASON_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, REVIEW_TITLE_MAX } from "../web/review-rules.js";
 import {
   AGENT_STATES,
   ANSWER_CHANNELS,
@@ -14,12 +16,6 @@ import {
   MESSAGE_AUTHORS,
   QUESTION_KINDS,
   QUESTION_STATUSES,
-  REVIEW_KEY_MAX,
-  REVIEW_NOTE_MAX,
-  REVIEW_REASON_MAX,
-  REVIEW_STATE_MAX,
-  REVIEW_SUMMARY_MAX,
-  REVIEW_TITLE_MAX,
   SESSION_STATES,
   SUGGESTION_REASONS,
   type Agent,
@@ -147,9 +143,6 @@ export function shellSuggestionLine(value: string): string {
   if (t.length > SHELL_SUGGESTION_MAX || !/^! \S/.test(t)) return "";
   return compactInstructionsLine(t) === t ? t : "";
 }
-
-/** Bidi, format and blank characters and lone surrogates: the page would show other words than those sent. */
-export const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cs}\u2800]/u;
 
 /** The most instructions a compaction is given, in characters. */
 export const COMPACT_INSTRUCTIONS_MAX = 10_000;
@@ -557,9 +550,6 @@ export function readSeen(value: unknown, where = "seen"): Seen {
   return { since: isoTime(fields(value, where).since, `${where}.since`) };
 }
 
-/** Saved replies: the phrases the developer sends sessions again and again, sent from the desk with one tap. */
-export const SAVED_REPLIES_MAX = 20;
-export const SAVED_REPLY_MAX = 500;
 /**
  * The saved replies, checked: each trimmed, non-empty, at most SAVED_REPLY_MAX characters, one line
  * (the editor holds one per line) with no control character but tab and no bidi or invisible one;
@@ -735,20 +725,6 @@ export function parseProgress(counter: string): ReviewProgress | undefined {
   return total >= 1 && total <= 1_000_000 && done <= total ? { done, total } : undefined;
 }
 
-/**
- * The line a review's send hands over: built from the review's validated fields only, never from
- * what its page wrote. `to`: delivered to the session that published it, or copied for another one.
- */
-export function reviewLine(review: Pick<Review, "id" | "title">, round: number, progress: ReviewProgress | undefined, to: "session" | "other", note?: string): string {
-  const reviewed = progress ? `, ${progress.done} of ${progress.total} reviewed` : "";
-  const line =
-    to === "session"
-      ? `Review «${review.title}» sent from agent-desk (round ${round}${reviewed}). Read the answers with: agent-desk review ${review.id}`
-      : `Pick up the review «${review.title}» from agent-desk (round ${round}${reviewed}): agent-desk review ${review.id}`;
-  // The developer's own words follow, verbatim, in the same message.
-  return note === undefined ? line : `${line}\n\n${note}`;
-}
-
 export const REVIEW_STATUSES = ["open", "sent, not read", "read", "answered in the terminal", "closed"] as const;
 
 /** Its latest round was opened on the desk by `at` (`openedAt` is set at the first opening of each round). */
@@ -768,15 +744,6 @@ function answerAfterOpening(review: Review): boolean {
   if (review.openedAt < (review.rounds.find((r) => r.n === answered.round)?.at ?? "")) return false;
   return review.openedAt <= answered.at || answered.round !== review.rounds.at(-1)?.n;
 }
-
-/** Its latest round, opened on the desk, was answered in the session's terminal (`Review.answered`) and not sent from the desk since. */
-export function answeredInTerminal(review: Review): boolean {
-  const answered = review.answered;
-  return answered !== undefined && answered.round === review.rounds.at(-1)?.n && !review.sends.some((x) => x.at > answered.at);
-}
-
-/** Shown in To review: not closed, and its latest round not answered in the terminal. */
-export const inToReview = (review: Review): boolean => !review.closedAt && !answeredInTerminal(review);
 
 /** The send no session has read since, if any: the latest, when it came after the last read. */
 export function unreadSend(review: Review): ReviewSend | undefined {

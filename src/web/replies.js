@@ -6,10 +6,8 @@ import { TEXT } from "./text.js";
 import { toast } from "./pieces.js";
 import { DeskError, getJson, OfflineError, postJson } from "./server.js";
 import { page } from "./state.js";
+import { SAVED_REPLIES_MAX, SAVED_REPLY_MAX } from "./input-rules.js";
 
-/** As the desk checks them (readSavedReplies in src/core/model.ts), which refuses a list past them. */
-const REPLIES_MAX = 20;
-const REPLY_MAX = 500;
 /** A finger held this long on a chip puts its reply in the box instead of sending it. */
 const LONG_PRESS_MS = 500;
 /** A finger that moves farther than this is scrolling the row, not pressing a chip. */
@@ -150,7 +148,7 @@ function drawEditor() {
       "form",
       { method: "dialog", class: "rv-form replies-form", onsubmit: (e) => (e.preventDefault(), saveEditor()) },
       h("h2", { id: "replies-title" }, t.title),
-      h("p", { class: "lead" }, t.lead(REPLIES_MAX, REPLY_MAX)),
+      h("p", { class: "lead" }, t.lead(SAVED_REPLIES_MAX, SAVED_REPLY_MAX)),
       h(
         "label",
         { class: "rv-note" },

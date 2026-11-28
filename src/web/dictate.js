@@ -8,6 +8,7 @@ import { COARSE } from "./layout.js";
 import { toast } from "./pieces.js";
 import { getJson, OfflineError, postForm, postJson } from "./server.js";
 import { data, metricsOf, page, S, ui } from "./state.js";
+import { HIDDEN } from "./input-rules.js";
 
 /** What the desk said of its engine (/api/dictation): without one, no mic is drawn. Its waits bound the page's own. */
 let engine = { available: false, seconds: 120, promptTokens: 0, warmMs: 0, transcribeMs: 0 };
@@ -351,14 +352,12 @@ export function wavOf(blocks, rate, maxSeconds) {
   return new Blob([view.buffer], { type: "audio/wav" });
 }
 
-/** As the desk refuses them in a prompt (dictationPrompt in src/core/model.ts): control, bidi and invisible characters. */
-const HIDDEN = new RegExp(String.raw`[\u0000-\u001f\u007f-\u009f\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cs}\u{2800}]`, "gu");
 /** Text as words to hear: code blocks, links and markup marks go, and every space is one. @param {string} text */
 const spoken = (text) =>
   text
     .replace(/```[\s\S]*?(?:```|$)/g, " ")
     .replace(/https?:\/\/\S+/g, " ")
-    .replace(HIDDEN, " ")
+    .replace(HIDDEN, " ") // the characters the desk refuses in a prompt (dictationPrompt in src/core/model.ts)
     .replace(/[`*_#>|]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();

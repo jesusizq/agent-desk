@@ -2,7 +2,8 @@
 // asked the developer, its local servers and its project's open reviews. `agent-desk status` prints it
 // live; the handoff before a compaction records it.
 import * as path from "node:path";
-import { type Agent, type BranchRow, type Question, inToReview, type Review, reviewStatus, type Service, type Session, type SessionBranches } from "./model.ts";
+import { type Agent, type BranchRow, type Question, type Review, reviewStatus, type Service, type Session, type SessionBranches } from "./model.ts";
+import { inToReview } from "../web/review-rules.js";
 
 export type StatusInput = {
   session: Session;

@@ -1,11 +1,9 @@
 // Runtime validation of untrusted input (protocol files, CLI arguments, HTTP bodies, hook input).
+import { LOCAL_URL, LOCAL_URL_MAX } from "../web/input-rules.js";
 
 export class InputError extends Error {
   override name = "InputError";
 }
-
-/** Characters that break a one-line text: control characters and Unicode line separators. */
-export const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 export type Fields = Readonly<Record<string, unknown>>;
 
@@ -74,10 +72,8 @@ export function isoTime(value: unknown, where: string): string {
 }
 
 // Only local previews may be linked from the desk.
-const LOCAL_URL = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?(\/[^\s]*)?$/;
-
 export function localUrl(value: unknown, where: string): string {
-  const t = text(value, where, 2000);
+  const t = text(value, where, LOCAL_URL_MAX);
   if (!LOCAL_URL.test(t)) throw new InputError(`${where}: only local URLs (http://localhost:PORT/...) are allowed, got ${describe(t)}`);
   return t;
 }

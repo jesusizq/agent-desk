@@ -16,14 +16,6 @@ Work noticed and parked, with what is known so far. An item leaves this file whe
   patch. Plan: a one-file review page with one box per operation on a timer plus a control, the owner
   marks which breaks, then fix that one with a page test.
 
-## Server rules copied into the page
-
-The page keeps its own copies of rules the server also holds, against the no-duplication rule; each
-should move into a module both import, as `src/web/image-rules.js` does for images:
-`answeredInTerminal` (src/web/state.js), the saved-replies limits (src/web/replies.js), `SEEN_IDS_MAX`
-(src/web/result.js), the `REVIEW_*_MAX` limits, `REVIEW_NOTE_MAX`, `localUrl` and `reviewLine`
-(src/web/review.js), and the dictation prompt's character rule (src/web/dictate.js).
-
 ## Page tests that fail under heavy load
 
 page-arrivals "goes back into the needs pill by itself…" and dictation "stops a transcription that

@@ -7,9 +7,9 @@ import { answersNow, askBody, decisionOf } from "./answer.js";
 import { forgetButton } from "./control.js";
 import { ago, firstLine, headline, heat, hm, stamp } from "./format.js";
 import { markCuts, ONE_COLUMN, revealNext } from "./layout.js";
-import { badge, bar, beacon, dot, emptyState, goLink, kindOf, LOCAL_URL, localLink, planGauge, projectMark, suggestionChip, tagIcon, where } from "./pieces.js";
+import { badge, bar, beacon, dot, emptyState, goLink, kindOf, LOCAL_ORIGIN, localLink, planGauge, projectMark, suggestionChip, tagIcon, where } from "./pieces.js";
 import { markResultsSeen, openResult } from "./result.js";
-import { reviewLine, reviewTile } from "./review.js";
+import { reviewCardLine, reviewTile } from "./review.js";
 import { imageUrl, post, run } from "./server.js";
 import { baseBranchOf } from "./projects.js";
 import { openSession } from "./session.js";
@@ -303,7 +303,7 @@ function sessionCard(s, rich) {
     ),
     shown,
     shown.length && !rich ? null : quietLine(s),
-    openReviews().filter((r) => r.sessionId === s.id).map(reviewLine),
+    openReviews().filter((r) => r.sessionId === s.id).map(reviewCardLine),
     matters.length > shown.length ? h("div", { class: "s-more" }, TEXT.sessionLine.more(matters.length - shown.length)) : null,
     rich ? agentLines(as) : working || done ? h("div", { class: "s-l3" }, TEXT.sessionLine.agents(working, done)) : null,
     rich ? workLine(s, m) : suggestionChip(s, m),
@@ -368,7 +368,7 @@ function workLine(s, m) {
   const parts = [
     ctx !== undefined || chip ? h("span", { class: "s-gauge" }, ctx !== undefined ? bar(ctx) : null, chip ?? TEXT.context(ctx ?? 0)) : null,
     // A preview opens in its own tab, not the session.
-    ...services.map((v) => h("span", { class: "s-live", title: TEXT.svcSince(ago(v.startedAt)), onclick: stopClick }, h("span", { class: "up" }), localLink(v.url, `${v.name} ${v.url.replace(LOCAL_URL, "")}`))),
+    ...services.map((v) => h("span", { class: "s-live", title: TEXT.svcSince(ago(v.startedAt)), onclick: stopClick }, h("span", { class: "up" }), localLink(v.url, `${v.name} ${v.url.replace(LOCAL_ORIGIN, "")}`))),
     branch ? h("span", { class: "s-where", title: branch }, branch) : null,
   ].filter(Boolean);
   return parts.length ? h("div", { class: "s-work" }, parts) : null;
