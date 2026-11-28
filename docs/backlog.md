@@ -29,3 +29,14 @@ Work noticed and parked, with what is known so far. An item leaves this file whe
   `(max-width: 700px), (max-height: 500px)` (style.css, `ONE_COLUMN` in layout.js, `PORTRAIT` in
   header.js); a window 700–701 px wide or 500–501 px tall (zoom makes these easy) matches neither.
   Range syntax, `(width > 700px)` against `(width <= 700px)`, makes them exact complements.
+
+## A lock's release can remove the next holder's lock (src/store/fsx.ts)
+
+- `release` reads the lock's token and then removes the path, two steps. A holder whose fn runs past
+  LOCK_STALE_MS (15 s) can have its lock taken over between the two, and its rmSync then removes the
+  new holder's lock, letting a third process in.
+- Parked: exclusion is already broken once a fn passes 15 s (its lock is taken over while it runs);
+  Linux has no conditional unlink; renaming the lock away on every release would leave a stray
+  `.lock.stale` file whenever a process is killed between the rename and the removal, and status
+  lines are killed routinely.
+- The real remedy: keep every fn well under 15 s.

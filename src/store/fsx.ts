@@ -76,7 +76,8 @@ export class LockBusy extends Error {
 /**
  * Runs `fn` while holding an exclusive lock on `file`, so read-modify-write cycles from
  * concurrent processes (hooks, CLI, server) do not lose updates. The lock file holds a token: an
- * abandoned lock is taken over by renaming it away (only one process can), and a lock is released
+ * abandoned lock is taken over by renaming it away (only one process can), a rename undone (the lock
+ * linked back) when what it moved is a lock made since it was judged abandoned, and a lock is released
  * only by the process whose token it still holds. `waitMs`: how long another process's live lock is
  * waited for before LockBusy is thrown (0: not at all).
  */
@@ -98,20 +99,14 @@ export function withLock<T>(file: string, fn: () => T, { waitMs = LOCK_WAIT_MS }
     } catch (error) {
       if (!isCode(error, "EEXIST")) throw error;
       const state = lockState(lock);
-      if (state === "gone") {
+      if (state.kind === "gone") {
         // Released between the failed open and the check: free now, unless something keeps doing so.
         if (++vanished > LOCK_VANISHED_RETRIES) throw new LockBusy(`${file}: its lock ${lock} was found taken and then gone ${LOCK_VANISHED_RETRIES} times in a row; find what else creates and removes it`);
         continue;
       }
       vanished = 0;
-      if (state === "stale") {
-        const away = `${lock}.stale.${token}`;
-        try {
-          fs.renameSync(lock, away);
-          fs.rmSync(away, { force: true });
-        } catch (renameError) {
-          if (!isCode(renameError, "ENOENT")) throw renameError; // another process took it over first
-        }
+      if (state.kind === "stale") {
+        takeOver(file, lock, state.entry, `${lock}.stale.${token}`);
         continue;
       }
       if (Date.now() >= deadline) throw new LockBusy(`${file}: ${waitMs > 0 ? `still locked after ${waitMs} ms` : "locked"} by ${lock}; remove it if no agent-desk process is running`);
@@ -136,28 +131,80 @@ function release(lock: string, token: string): void {
   if (holder === token) fs.rmSync(lock, { force: true });
 }
 
-/**
- * Stale when abandoned: its holder's process is gone (a hook or status line killed mid-write, which Claude
- * Code does to a status line that runs late), it was never given a token, or it is older than any write.
- */
-function lockState(lock: string): "gone" | "stale" | "held" {
-  let age: number;
-  let holder: string;
+/** What a lock path held when judged, to tell it from an entry that replaced it there since. */
+type LockEntry = { readonly dev: bigint; readonly ino: bigint; readonly mtimeNs: bigint; readonly holder: string | undefined };
+type LockState = { readonly kind: "gone" } | { readonly kind: "held" } | { readonly kind: "stale"; readonly entry: LockEntry };
+
+/** undefined when nothing is there; `holder`, a regular file's text only (a symlink, FIFO or socket is never followed or read). */
+function entryAt(lock: string): LockEntry | undefined {
   try {
-    const stat = fs.lstatSync(lock);
+    const stat = fs.lstatSync(lock, { bigint: true });
     if (stat.isDirectory()) throw new Error(`${lock}: a directory where a lock file goes (no agent-desk process makes one); remove it`);
-    if (!stat.isFile()) return "stale"; // a symlink, FIFO or socket no holder wrote: renamed away, never followed (a dangling link reads as gone)
-    age = Date.now() - stat.mtimeMs;
-    holder = fs.readFileSync(lock, "utf8");
+    const holder = stat.isFile() ? fs.readFileSync(lock, "utf8") : undefined;
+    return { dev: stat.dev, ino: stat.ino, mtimeNs: stat.mtimeNs, holder };
   } catch (error) {
-    if (isCode(error, "ENOENT")) return "gone";
+    if (isCode(error, "ENOENT")) return undefined;
     throw error;
   }
-  if (age > LOCK_STALE_MS) return "stale";
+}
+
+// The text too: a freed inode is reused at once, and a lock of a process killed at once can share its mtime tick.
+function sameEntry(a: LockEntry, b: LockEntry): boolean {
+  return a.dev === b.dev && a.ino === b.ino && a.mtimeNs === b.mtimeNs && a.holder === b.holder;
+}
+
+/**
+ * Stale when abandoned: its holder's process is gone (a hook or status line killed mid-write, which Claude
+ * Code does to a status line that runs late), it was never given a token, it is older than any write, or
+ * it is a symlink, FIFO or socket, which no holder writes (a dangling link would read as gone forever).
+ */
+function lockState(lock: string): LockState {
+  const entry = entryAt(lock);
+  if (entry === undefined) return { kind: "gone" };
+  if (entry.holder === undefined) return { kind: "stale", entry };
+  const age = Date.now() - Number(entry.mtimeNs / 1_000_000n);
   // A live holder writes its token right after creating the file.
-  if (holder === "") return age > LOCK_EMPTY_MS ? "stale" : "held";
-  const pid = Number(holder.split(".")[0]);
-  return Number.isInteger(pid) && pid > 0 && !isRunning(pid) ? "stale" : "held";
+  const pid = Number(entry.holder.split(".")[0]);
+  const abandoned = age > LOCK_STALE_MS || (entry.holder === "" ? age > LOCK_EMPTY_MS : Number.isInteger(pid) && pid > 0 && !isRunning(pid));
+  return abandoned ? { kind: "stale", entry } : { kind: "held" };
+}
+
+/**
+ * Removes the abandoned entry `judged` from `lock`. A rename cannot be told which entry to move, so what it
+ * moved to `away` may be a live lock another process made since the check: that one is linked back.
+ * `away` is removed whatever happens; when that fails too, the error carries both failures.
+ */
+function takeOver(file: string, lock: string, judged: LockEntry, away: string): void {
+  try {
+    fs.renameSync(lock, away);
+  } catch (error) {
+    if (isCode(error, "ENOENT")) return; // another process took it over first
+    throw error;
+  }
+  let failure: { readonly why: string; readonly cause: unknown } | undefined;
+  let moved: LockEntry | undefined;
+  try {
+    moved = entryAt(away);
+  } catch (error) {
+    failure = { why: "it could not be read to tell it from another process's live lock", cause: error };
+  }
+  if (moved !== undefined && !sameEntry(moved, judged)) {
+    try {
+      fs.linkSync(away, lock);
+    } catch (error) {
+      const why = isCode(error, "EEXIST") ? "it was another process's live lock, which a third process replaced before it could be put back" : "it was another process's live lock, which could not be put back";
+      failure = { why, cause: error };
+    }
+  }
+  const movedIt = `${file}: taking over its abandoned lock ${lock} moved it to ${away}`;
+  const race = `two processes may have changed ${file} at once; check it`;
+  try {
+    fs.rmSync(away, { force: true });
+  } catch (error) {
+    if (failure === undefined) throw new Error(`${movedIt}, which could not be removed; remove it`, { cause: error });
+    throw new AggregateError([failure.cause, error], `${movedIt}, and ${failure.why}; removing it failed too, so remove it, and ${race}`);
+  }
+  if (failure !== undefined) throw new Error(`${movedIt}, and ${failure.why}, so it was removed and ${race}`, { cause: failure.cause });
 }
 
 function isRunning(pid: number): boolean {

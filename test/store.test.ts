@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { InputError } from "../src/core/check.ts";
 import { readConversationEntry, readSession } from "../src/core/model.ts";
 import { procInfo } from "../src/core/proc.ts";
-import { LockBusy, treeBytes, withLock } from "../src/store/fsx.ts";
+import { isCode, LockBusy, treeBytes, withLock } from "../src/store/fsx.ts";
 import { LOCAL_ORIGIN } from "../src/web/input-rules.js";
 import { StaleReplies, Store } from "../src/store/store.ts";
 import { addSession, PNG, tempHome, testStore } from "./helpers.ts";
@@ -20,7 +20,7 @@ const workers = (home: string, task: string, count: number, n: number) =>
   Promise.all(Array.from({ length: n }, () => run(process.execPath, [WORKER, home, task, String(count)])));
 
 /** Runs `run` with fs's `name` replaced by what `fake` makes of the real one, also for fsx.ts's import. */
-function withFsMock<K extends "lstatSync" | "renameSync">(name: K, fake: (real: (typeof fs)[K]) => (typeof fs)[K], run: () => void): void {
+function withFsMock<K extends "linkSync" | "lstatSync" | "renameSync" | "rmSync">(name: K, fake: (real: (typeof fs)[K]) => (typeof fs)[K], run: () => void): void {
   const mocked = mock.method(fsModule, name, fake(fsModule[name]));
   syncBuiltinESMExports();
   try {
@@ -32,6 +32,13 @@ function withFsMock<K extends "lstatSync" | "renameSync">(name: K, fake: (real: 
 }
 
 const lockOf = (file: string) => path.join(path.dirname(file), `.${path.basename(file)}.lock`);
+
+/** The pid of a process that has exited, as a lock's abandoned holder. */
+async function gonePid(): Promise<number | undefined> {
+  const gone = execFile(process.execPath, ["-e", ""]);
+  await new Promise((r) => gone.on("exit", r));
+  return gone.pid;
+}
 
 describe("store files", () => {
   it("creates the home 0700 and records 0600", () => {
@@ -288,15 +295,227 @@ describe("concurrency", () => {
   it("takes over at once a lock whose process is gone (a status line killed mid-write)", async () => {
     const store = testStore();
     addSession(store);
-    const gone = execFile(process.execPath, ["-e", ""]);
-    await new Promise((r) => gone.on("exit", r));
     const file = store.paths.agent("s1", "builder");
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(path.join(path.dirname(file), `.${path.basename(file)}.lock`), `${gone.pid}.abc123`);
+    fs.writeFileSync(lockOf(file), `${await gonePid()}.abc123`);
     const started = Date.now();
     store.upsertAgent("s1", "builder", { goal: "Build" });
     assert.ok(Date.now() - started < 1000, "no wait for the lock to age");
     assert.equal(store.getAgent("s1", "builder")?.goal, "Build");
+  });
+
+  // A judges an abandoned lock; right before A's rename, `change` turns it into another process's lock, and `afterRename` runs right after.
+  const racedTakeOver = (lock: string, change: () => void, afterRename: () => void) => (renameSync: typeof fs.renameSync) => {
+    let raced = false;
+    return ((from: fs.PathLike, to: fs.PathLike) => {
+      if (from === lock && !raced) {
+        raced = true;
+        change();
+        renameSync(from, to);
+        afterRename();
+        return;
+      }
+      renameSync(from, to);
+    }) as typeof fs.renameSync;
+  };
+
+  // Another process's lock in the judged one's very inode (as ext4 reuses a freed inode at once), whatever the filesystem.
+  const relock = (lock: string, holder: string, time: Date) => () => {
+    const judged = fs.lstatSync(lock, { bigint: true });
+    fs.writeFileSync(lock, holder);
+    fs.utimesSync(lock, time, time);
+    assert.equal(fs.lstatSync(lock, { bigint: true }).ino, judged.ino, "the same inode");
+  };
+
+  // An abandoned lock (its holder gone) dated `time`, so `relock` with that time leaves only its token to tell them apart.
+  const abandonedAt = async (lock: string, time: Date) => {
+    fs.writeFileSync(lock, `${await gonePid()}.abc123`);
+    fs.utimesSync(lock, time, time);
+  };
+
+  const isToken = (text: string) => /^\d+\.[0-9a-f]{12}$/.test(text);
+  // The name a take-over moves `file`'s lock to: the lock's name, `.stale.` and the taker's token.
+  const isAwayName = (file: string, name: string) => {
+    const head = `${path.basename(lockOf(file))}.stale.`;
+    return name.startsWith(head) && isToken(name.slice(head.length));
+  };
+  // A take-over whose removal of its away name failed leaves that name alone in the folder, and no lock.
+  const onlyAwayLeft = (file: string) => {
+    const names = fs.readdirSync(path.dirname(file));
+    assert.equal(names.length, 1, `one entry left: ${names.join(", ")}`);
+    assert.ok(isAwayName(file, names[0] ?? ""), `the away name the failed removal left: ${names[0]}`);
+  };
+
+  it("puts back a live lock another process made between its check and its take-over, instead of stealing it", async () => {
+    const file = path.join(tempHome(), "record.json");
+    const lock = lockOf(file);
+    const time = new Date();
+    await abandonedAt(lock, time);
+    const live = `${process.pid}.bbbbbb`;
+    let ran = false;
+    withFsMock("renameSync", racedTakeOver(lock, relock(lock, live, time), () => {}), () => {
+      assert.throws(() => withLock(file, () => (ran = true), { waitMs: 0 }), LockBusy, "B's lock is live, so A waits for it");
+    });
+    assert.equal(ran, false, "A never ran alongside B");
+    assert.equal(fs.readFileSync(lock, "utf8"), live, "B still holds its lock");
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), [path.basename(lock)], "nothing else is left behind");
+  });
+
+  it("puts back a lock made with the abandoned one's text and time while that one lives on, told apart by its inode", async () => {
+    const file = path.join(tempHome(), "record.json");
+    const lock = lockOf(file);
+    const kept = path.join(path.dirname(file), "judged");
+    const time = new Date();
+    await abandonedAt(lock, time);
+    const judged = fs.lstatSync(lock, { bigint: true });
+    // The judged entry lives on under another name, so the new lock cannot get its inode, whatever the filesystem.
+    const relockAnew = () => {
+      fs.renameSync(lock, kept);
+      fs.writeFileSync(lock, fs.readFileSync(kept, "utf8"), { flag: "wx" });
+      fs.utimesSync(lock, time, time);
+      const made = fs.lstatSync(lock, { bigint: true });
+      assert.deepEqual([made.dev, made.mtimeNs], [judged.dev, judged.mtimeNs], "the same device and time");
+      assert.notEqual(made.ino, judged.ino, "another inode");
+    };
+    const links: string[][] = [];
+    let ran = false;
+    withFsMock("renameSync", racedTakeOver(lock, relockAnew, () => {}), () => {
+      withFsMock("linkSync", (linkSync) => ((from: fs.PathLike, to: fs.PathLike) => {
+        links.push([String(from), String(to)]);
+        linkSync(from, to);
+      }) as typeof fs.linkSync, () => {
+        withLock(file, () => (ran = true), { waitMs: 0 });
+      });
+    });
+    // The lock put back holds the dead holder's token, so the next pass takes it over as abandoned.
+    assert.equal(links.length, 1, "the first take-over linked the lock it moved back, the second did not");
+    assert.equal(links[0]?.[1], lock);
+    assert.ok(isAwayName(file, path.basename(links[0]?.[0] ?? "")), `linked back from its away name: ${links[0]?.[0]}`);
+    assert.equal(ran, true);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ["judged"], "only the judged entry kept alive is left");
+  });
+
+  it("puts back a fresh empty lock made where the abandoned empty one was, told apart by its time", () => {
+    const file = path.join(tempHome(), "record.json");
+    const lock = lockOf(file);
+    fs.closeSync(fs.openSync(lock, "wx"));
+    const judged = new Date(Date.now() - 2000);
+    fs.utimesSync(lock, judged, judged); // empty past 1 s: abandoned
+    let ran = false;
+    withFsMock("renameSync", racedTakeOver(lock, relock(lock, "", new Date()), () => {}), () => {
+      assert.throws(() => withLock(file, () => (ran = true), { waitMs: 0 }), LockBusy, "B's empty lock is fresh, so A waits for it");
+    });
+    assert.equal(ran, false, "A never ran alongside B");
+    assert.equal(fs.readFileSync(lock, "utf8"), "", "B's empty lock is still there");
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), [path.basename(lock)], "nothing else is left behind");
+  });
+
+  // An Error saying withLock's take-over moved the lock to its away name, followed by `rest`.
+  const movedAway = (file: string, rest: string) => (error: unknown): error is Error => {
+    if (!(error instanceof Error) || error instanceof LockBusy) return false;
+    const head = `${file}: taking over its abandoned lock ${lockOf(file)} moved it to ${lockOf(file)}.stale.`;
+    const token = error.message.slice(head.length, error.message.length - rest.length);
+    return error.message.startsWith(head) && error.message.endsWith(rest) && isToken(token);
+  };
+  const race = (file: string) => `two processes may have changed ${file} at once; check it`;
+  // What withLock throws when its take-over moved a lock it could not keep or judge; `why` says which.
+  const lostLock = (file: string, why: string, cause: (cause: unknown) => boolean) => (error: unknown) =>
+    movedAway(file, `, and ${why}, so it was removed and ${race(file)}`)(error) && cause(error.cause);
+  const fsError = (code: string, call: string) => Object.assign(new Error(`${code}: failed, ${call}`), { code });
+  const failingLink = (failure: Error) => () => () => {
+    throw failure;
+  };
+  // rmSync failing with `failure` on the take-over's away name only.
+  const failingRemoval = (lock: string, failure: Error) => (rmSync: typeof fs.rmSync) =>
+    ((p: fs.PathLike, options?: fs.RmOptions) => {
+      if (String(p).startsWith(`${lock}.stale.`)) throw failure;
+      rmSync(p, options);
+    }) as typeof fs.rmSync;
+
+  it("fails loudly when the live lock it moved cannot be put back because a third process took the lock", async () => {
+    const file = path.join(tempHome(), "record.json");
+    const lock = lockOf(file);
+    const time = new Date();
+    await abandonedAt(lock, time);
+    const third = `${process.pid}.cccccc`;
+    let ran = false;
+    withFsMock("renameSync", racedTakeOver(lock, relock(lock, `${process.pid}.bbbbbb`, time), () => fs.writeFileSync(lock, third, { flag: "wx" })), () => {
+      const why = "it was another process's live lock, which a third process replaced before it could be put back";
+      assert.throws(() => withLock(file, () => (ran = true), { waitMs: 0 }), lostLock(file, why, (cause) => isCode(cause, "EEXIST")));
+    });
+    assert.equal(ran, false);
+    assert.equal(fs.readFileSync(lock, "utf8"), third, "the third process keeps its lock");
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), [path.basename(lock)], "nothing else is left behind");
+  });
+
+  it("fails loudly and leaves no stray file when the live lock it moved cannot be linked back", async () => {
+    const file = path.join(tempHome(), "record.json");
+    const lock = lockOf(file);
+    const time = new Date();
+    await abandonedAt(lock, time);
+    let ran = false;
+    const failure = fsError("EPERM", "link");
+    withFsMock("renameSync", racedTakeOver(lock, relock(lock, `${process.pid}.bbbbbb`, time), () => {}), () => {
+      withFsMock("linkSync", failingLink(failure), () => {
+        assert.throws(() => withLock(file, () => (ran = true), { waitMs: 0 }), lostLock(file, "it was another process's live lock, which could not be put back", (cause) => cause === failure));
+      });
+    });
+    assert.equal(ran, false);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), [], "no stray file is left behind");
+  });
+
+  it("fails loudly and leaves no stray file when what it moved cannot be read", async () => {
+    const file = path.join(tempHome(), "record.json");
+    const lock = lockOf(file);
+    fs.writeFileSync(lock, `${await gonePid()}.abc123`);
+    let ran = false;
+    const failure = fsError("EIO", "lstat");
+    let failed = false;
+    withFsMock("lstatSync", (lstatSync) => ((p: fs.PathLike, ...rest: never[]) => {
+      if (!failed && String(p).startsWith(`${lock}.stale.`)) {
+        failed = true;
+        throw failure;
+      }
+      return lstatSync(p, ...rest);
+    }) as typeof fs.lstatSync, () => {
+      assert.throws(() => withLock(file, () => (ran = true), { waitMs: 0 }), lostLock(file, "it could not be read to tell it from another process's live lock", (cause) => cause === failure));
+    });
+    assert.equal(ran, false);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), [], "no stray file is left behind");
+  });
+
+  it("keeps both failures when the live lock it moved can be neither put back nor removed", async () => {
+    const file = path.join(tempHome(), "record.json");
+    const lock = lockOf(file);
+    const time = new Date();
+    await abandonedAt(lock, time);
+    let ran = false;
+    const linkFailure = fsError("EPERM", "link");
+    const rmFailure = fsError("EACCES", "rm");
+    withFsMock("renameSync", racedTakeOver(lock, relock(lock, `${process.pid}.bbbbbb`, time), () => {}), () => {
+      withFsMock("linkSync", failingLink(linkFailure), () => {
+        withFsMock("rmSync", failingRemoval(lock, rmFailure), () => {
+          const rest = ", and it was another process's live lock, which could not be put back; removing it failed too, so remove it, and " + race(file);
+          assert.throws(() => withLock(file, () => (ran = true), { waitMs: 0 }), (error: unknown) =>
+            movedAway(file, rest)(error) && error instanceof AggregateError && error.errors.length === 2 && error.errors[0] === linkFailure && error.errors[1] === rmFailure);
+        });
+      });
+    });
+    assert.equal(ran, false);
+    onlyAwayLeft(file);
+  });
+
+  it("says so when the abandoned lock it moved cannot be removed", async () => {
+    const file = path.join(tempHome(), "record.json");
+    const lock = lockOf(file);
+    fs.writeFileSync(lock, `${await gonePid()}.abc123`);
+    let ran = false;
+    const failure = fsError("EACCES", "rm");
+    withFsMock("rmSync", failingRemoval(lock, failure), () => {
+      assert.throws(() => withLock(file, () => (ran = true), { waitMs: 0 }), (error: unknown) => movedAway(file, ", which could not be removed; remove it")(error) && error.cause === failure);
+    });
+    assert.equal(ran, false);
+    onlyAwayLeft(file);
   });
 
   it("takes a lock released between its failed open and the check, even without waiting", () => {
