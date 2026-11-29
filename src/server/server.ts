@@ -72,6 +72,7 @@ const STATIC: Record<string, string> = {
   "/zoom.js": "text/javascript; charset=utf-8",
   "/dictate.js": "text/javascript; charset=utf-8",
   "/dictate-worklet.js": "text/javascript; charset=utf-8",
+  "/wave.js": "text/javascript; charset=utf-8",
   "/dom.js": "text/javascript; charset=utf-8",
   "/motion.js": "text/javascript; charset=utf-8",
   "/theme.js": "text/javascript; charset=utf-8",

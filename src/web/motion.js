@@ -6,7 +6,8 @@
 
 const MOTION = "motion"; // the id of every animation started here
 
-export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
+export const reducedMotion = () => REDUCED.matches;
 
 function tokens() {
   const css = getComputedStyle(document.documentElement);

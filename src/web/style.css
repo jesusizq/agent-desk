@@ -584,32 +584,40 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 .answer .send-col .icon-btn { height: auto; }
 .answer .send-col .spacer, .answer .add-image .i-plus { display: none; }
 /* Dictation: while a box records, its buttons are ✕, a wave of the last seconds' loudness (the newest at the right,
-   the oldest fading out, a quiet moment a dot), the time and ✓; while the text is written, «Transcribing…» over a shimmer. */
+   the oldest fading out, a quiet moment a dot), the time and ✓; while the text is written, that wave held still and
+   read through, oldest to newest, beside «Transcribing…». */
 .answer .send-col :is(.dict-x, .dict-go) { width: 42px; padding: 0; justify-content: center; border-radius: 999px; }
 .answer .dict-x { background: var(--surface-2); color: var(--text); }
 .answer .dict-go, .answer .dict-go:hover { background: var(--text); border-color: var(--text); color: var(--bg); }
 [data-theme="dark"] .answer :is(.dict-go, .dict-go:hover) { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .answer .dict-go[aria-disabled="true"] { opacity: .4; cursor: not-allowed; }
-.answer :is(.dict-wave, .dict-time, .dict-label, .dict-busy) { align-self: center; }
+.answer :is(.dict-wave, .dict-time, .dict-label) { align-self: center; }
 .answer .send-col:has(> .mic) .spacer { display: block; flex: 1; }
-.answer :is(.dict-wave, .dict-busy) { flex: 1; contain: inline-size; } /* what is left: their bars add no width to the column */
-.answer .dict-wave { min-width: 0; height: 34px; display: flex; align-items: center; justify-content: flex-end; gap: 2px; overflow: hidden;
+/* What is left: its bars add no width to the column. */
+.answer .dict-wave { flex: 1; contain: inline-size; min-width: 0; height: 34px; display: flex; justify-content: flex-end; overflow: hidden;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 28%); mask-image: linear-gradient(90deg, transparent, #000 28%); }
+/* The bars glide on a layer of their own: dictate.js moves it each frame, which the compositor draws without a repaint. */
+.answer .dict-bars { flex: none; display: flex; align-items: center; gap: 2px; will-change: transform; }
 /* Scaled, not resized, so a level repaints the bar without laying out the row (a ~3 px dot at its quietest); the vertical
-   radius is divided by the scale so the ends stay round, which holds only with no transition: the bars step at each tick. */
+   radius is divided by the scale so the ends stay round, which a CSS transition would break: dictate.js eases --l each frame instead. */
 .answer .dict-wave i { --s: max(.09, var(--l, 0)); flex: none; width: 3px; height: 100%; border-radius: 2px / calc(2px / var(--s));
   background: var(--text); transform: scaleY(var(--s)); }
+/* At least 24 px, which the sizer counts in the column, so a column at its narrowest still shows it. */
+.answer .dict-wave.reading { min-inline-size: 24px; }
+.answer .dict-wave.reading i { background: var(--accent); opacity: .5; }
+@media (prefers-reduced-motion: no-preference) {
+  /* --p, 0 to 1 along the row (dictate.js), staggers each bar's delay. */
+  .answer .dict-wave.reading i { animation: dict-read 2.4s ease-in-out calc(var(--p, 0) * 1.1s - 2.4s) infinite; }
+}
+@keyframes dict-read { 0%, 36%, 100% { opacity: .32; } 12% { opacity: 1; } }
 .answer .dict-time { min-width: 34px; text-align: right; font-size: .8125rem; font-variant-numeric: tabular-nums; color: var(--muted); }
 .answer .dict-label { font-size: .8125rem; color: var(--muted); white-space: nowrap; }
-/* At least 24 px, which the sizer counts in the column, so a column at its narrowest still shows it. */
-.answer .dict-busy { min-inline-size: 24px; height: 10px; border-radius: 6px; background: linear-gradient(90deg, var(--surface-2), color-mix(in srgb, var(--accent) 35%, var(--surface-2)), var(--surface-2)) 0 0 / 200% 100%; }
-@media (prefers-reduced-motion: no-preference) {
-  .answer .send-cell > .send-col .dict-busy { animation: shimmer 1.1s linear infinite; } /* the live row's, not the sizer's */
-}
 .answer .send-col .primary { padding: 8px 16px; justify-content: center; }
 /* Sending keeps the button's size: both labels share one cell, and a ring takes the icon's place. */
 .answer .send .send-lbl, .answer .send .send-i { display: inline-grid; }
 .answer .send .send-lbl > *, .answer .send .send-i > * { grid-area: 1 / 1; justify-self: center; }
+/* The plane's ink sits up and right of its box's centre (measured: 8% of its size each way): moved back so it reads centred. */
+.answer .send .send-i > svg { translate: -8% 8%; }
 .answer .send .send-lbl > :last-child, .answer .send[aria-busy="true"] .send-lbl > :first-child, .answer .send .spin, .answer .send[aria-busy="true"] .send-i > svg { visibility: hidden; }
 .answer .send[aria-busy="true"] .send-lbl > :last-child, .answer .send[aria-busy="true"] .spin { visibility: visible; }
 .answer .send[aria-busy="true"] { cursor: progress; }

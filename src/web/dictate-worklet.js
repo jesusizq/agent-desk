@@ -6,8 +6,8 @@
 const scope = /** @type {{ AudioWorkletProcessor: new () => Processor, registerProcessor: (name: string, processor: new () => Processor & { process: (inputs: Float32Array[][]) => boolean }) => void }} */ (
   /** @type {unknown} */ (globalThis)
 );
-/** About 85 ms at 48 kHz: few messages, and a level that moves smoothly. */
-const BLOCK = 4096;
+/** Samples per message: about 21 ms at 48 kHz. */
+const BLOCK = 1024;
 
 class Capture extends scope.AudioWorkletProcessor {
   constructor() {

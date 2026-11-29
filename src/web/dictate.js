@@ -10,6 +10,7 @@ import { getJson, OfflineError, postForm, postJson } from "./server.js";
 import { data, metricsOf, page, S, ui } from "./state.js";
 import { HIDDEN } from "./input-rules.js";
 import { reducedMotion } from "./motion.js";
+import { advance, LEVELS, quietWave, TICK_MS } from "./wave.js";
 
 /** What the desk said of its engine (/api/dictation): without one, no mic is drawn. Its waits bound the page's own. */
 let engine = { available: false, seconds: 120, promptTokens: 0, warmMs: 0, transcribeMs: 0 };
@@ -64,15 +65,12 @@ const reasonOf = (error) => (error instanceof Error ? error.message : String(err
 
 /**
  * The recording under way, one at a time: whose box (`place`: the part of the page its mic was tapped in),
- * how far it went (`levels`: how loud each of the last moments was, the newest last; `peak`: the loudest block
- * heard since the last of them, -1 for none), and how it ends.
- * @typedef {{ key: string, sid: string, place: string, phase: "starting" | "recording" | "transcribing", started: number, peak: number, levels: number[], finish: () => void, cancel: () => void, drop: () => void }} Take
+ * how far it went (`wave`: how loud the voice was, wave.js; `peak`: the loudest block heard since the last
+ * frame of the wave, -1 for none), and how it ends.
+ * @typedef {{ key: string, sid: string, place: string, phase: "starting" | "recording" | "transcribing", started: number, peak: number, wave: import("./wave.js").Wave, finish: () => void, cancel: () => void, drop: () => void }} Take
  */
 /** @type {Take | null} */
 let take = null;
-/** The moments kept for the wave, one per tick of the take's clock (4.8 s): it shows the newest its row has room for. */
-const LEVELS = 48;
-const TICK_MS = 100;
 
 /** What the mics show, for a view that redraws only when what it shows changed: their time and level are written in place. */
 export const shownMic = () => [engine.available, take?.key, take?.phase];
@@ -121,8 +119,8 @@ const keepFocus = (e) => e.preventDefault();
 
 /**
  * The buttons of the box `key` while its take is under way, or nothing when none is: ✕ drops the take at
- * any point; the wave of how loud the voice was and the time while recording, «Transcribing…» after; ✓
- * ends the recording and has it written in the box.
+ * any point; the wave of how loud the voice was and the time while recording, the wave held still and read
+ * through beside «Transcribing…» after; ✓ ends the recording and has it written in the box.
  * @param {string} key
  */
 export function recordingRow(key) {
@@ -138,10 +136,13 @@ export const recordingSizes = (key) => [takeRow(key, "recording", null), takeRow
 function takeRow(key, phase, t) {
   const mic = t && key; // what the take's clock and the box-gone check find
   const done = phase === "recording" ? TEXT.dictation.stop : phase === "starting" ? TEXT.dictation.starting : TEXT.dictation.transcribing;
-  const progress =
-    phase === "transcribing"
-      ? [h("span", { class: "dict-label", "data-mic": mic }, TEXT.dictation.transcribing), h("span", { class: "dict-busy", "data-mic": mic, "aria-hidden": "true" })]
-      : [t ? waveOf(t) : h("span", { class: "dict-wave" }), h("span", { class: "dict-time", "data-mic": mic, "aria-hidden": "true" }, clockOf(t))];
+  const reading = phase === "transcribing";
+  const wave = `dict-wave${reading ? " reading" : ""}`;
+  // The wave first in both, so a redraw keeps it in place, with its bars, from the recording to its transcript.
+  const progress = [
+    t ? waveOf(t, wave) : h("span", { class: wave }),
+    reading ? h("span", { class: "dict-label", "data-mic": mic }, TEXT.dictation.transcribing) : h("span", { class: "dict-time", "data-mic": mic, "aria-hidden": "true" }, clockOf(t)),
+  ];
   return [
     h("button", { class: "icon-btn dict-x", "data-mic": mic, title: TEXT.dictation.cancel, "aria-label": TEXT.dictation.cancel, onmousedown: keepFocus, onclick: t && ((e) => dropTake(t, e)) }, icon("x")),
     ...progress,
@@ -180,9 +181,9 @@ const clockOf = (t) => clock(t?.phase === "recording" ? Date.now() - t.started :
 let drawPending = false;
 
 /** A wave of the take, with only the bar countBars measures: a redraw keeps the one on the page with its own bars
- *  (data-own), drawn at once, or puts this one in, counted and drawn once the redraw is done. @param {Take} t */
-function waveOf(t) {
-  const wave = h("span", { class: "dict-wave", "data-mic": t.key, "data-own": true, "aria-hidden": "true" }, h("i", {}));
+ *  (data-own), drawn at once, or puts this one in, counted and drawn once the redraw is done. @param {Take} t @param {string} classes */
+function waveOf(t, classes) {
+  const wave = h("span", { class: classes, "data-mic": t.key, "data-own": true, "aria-hidden": "true" }, h("span", { class: "dict-bars" }, h("i", {})));
   // No width is read mid-patch, where the page is half drawn: the count waits for the redraw's end.
   onKept(wave, (live) => drawWave(t, live));
   if (!drawPending) {
@@ -196,46 +197,107 @@ function waveOf(t) {
 }
 
 /** The take's time and waves, written in place between redraws: only what changed, every wave's width read
- *  before anything is written, so the places showing it cost one layout. @param {Take} t @param {Iterable<Element>} parts */
-function showProgress(t, parts) {
+ *  before anything is written, so the places showing it cost one layout. `draw` false: the waves are counted
+ *  only, as flow draws them. @param {Take} t @param {Iterable<Element>} parts @param {boolean} [draw] */
+function showProgress(t, parts, draw = true) {
   const shown = [...parts];
   for (const el of shown) if (el.classList.contains("dict-wave")) countBars(el);
   for (const el of shown) {
     if (el.classList.contains("dict-time")) {
       const time = clockOf(t);
       if (el.textContent !== time) el.textContent = time;
-    } else if (el.classList.contains("dict-wave")) drawWave(t, el);
+    } else if (draw && el.classList.contains("dict-wave")) drawWave(t, el);
   }
 }
 
-/** How many bars each wave on the page has room for, and the width they were counted at. @type {WeakMap<Element, { width: number, bars: number }>} */
+/** How many bars each wave on the page has room for, the width they were counted at, and a bar's step (px). @type {WeakMap<Element, { width: number, bars: number, pitch: number }>} */
 const counted = new WeakMap();
 
 /** Counts the bars the wave has room for once it is on the page, and again when its width changes. @param {Element} wave */
 function countBars(wave) {
   const width = wave.getBoundingClientRect().width;
-  const bar = wave.firstElementChild;
-  if (width <= 0 || counted.get(wave)?.width === width || !(bar instanceof HTMLElement)) return;
-  const gap = parseFloat(getComputedStyle(wave).columnGap) || 0;
-  counted.set(wave, { width, bars: Math.max(1, Math.min(LEVELS, Math.floor((width + gap) / (bar.getBoundingClientRect().width + gap)))) });
+  const track = wave.firstElementChild;
+  const bar = track?.firstElementChild;
+  if (width <= 0 || counted.get(wave)?.width === width || !track || !(bar instanceof HTMLElement)) return;
+  const gap = parseFloat(getComputedStyle(track).columnGap) || 0;
+  const pitch = bar.getBoundingClientRect().width + gap;
+  counted.set(wave, { width, bars: Math.max(1, Math.min(LEVELS, Math.floor((width + gap) / pitch))), pitch });
 }
+
+/** What each wave on the page last drew: up to which tick, with how many bars, and whether still. @type {WeakMap<Element, string>} */
+const drawn = new WeakMap();
 
 /**
  * The wave as many bars as it was counted to have room for, the newest moment at the right; it reads
- * no layout. Under reduced motion it does not run: only the newest bar moves.
+ * no layout. While recording the bars glide left a bar's step per tick, the tick under way's bar sliding in
+ * at the right edge. Under reduced motion it does not run: only the newest bar moves.
  * @param {Take} t @param {Element} wave
  */
 function drawWave(t, wave) {
-  const room = counted.get(wave)?.bars ?? LEVELS;
-  while (wave.childElementCount > room) wave.firstElementChild?.remove();
-  while (wave.childElementCount < room) wave.prepend(h("i", {}));
-  const bars = wave.children;
+  const track = wave.firstElementChild;
+  if (!(track instanceof HTMLElement)) return;
+  const fit = counted.get(wave);
+  const room = fit?.bars ?? LEVELS;
+  while (track.childElementCount > room) track.firstElementChild?.remove();
+  while (track.childElementCount < room) track.prepend(h("i", {}));
+  const bars = track.children;
   const still = reducedMotion();
-  for (let i = 0; i < bars.length; i++) {
-    const level = (still && i < bars.length - 1 ? 0 : t.levels[t.levels.length - bars.length + i]) ?? 0;
+  const { levels, live, into, ticks } = t.wave;
+  const state = `${ticks} ${bars.length} ${still}`;
+  // Between two ticks only the bar under way changes: one bar's style recalculated per frame, not the row's.
+  const from = drawn.get(wave) === state ? bars.length - 1 : 0;
+  drawn.set(wave, state);
+  for (let i = from; i < bars.length; i++) {
+    const at = levels.length + 1 - bars.length + i; // in the levels, then the bar under way
+    const level = (still && i < bars.length - 1 ? 0 : at === levels.length ? live : levels[at]) ?? 0;
     const shown = bars[i];
-    if (shown instanceof HTMLElement && shown.style.getPropertyValue("--l") !== level.toFixed(2)) shown.style.setProperty("--l", level.toFixed(2));
+    if (shown instanceof HTMLElement) {
+      if (shown.style.getPropertyValue("--l") !== level.toFixed(2)) shown.style.setProperty("--l", level.toFixed(2));
+      const p = (i / Math.max(1, bars.length - 1)).toFixed(3); // where the reading passes it
+      if (shown.style.getPropertyValue("--p") !== p) shown.style.setProperty("--p", p);
+    }
   }
+  const x = still || t.phase !== "recording" || !fit ? 0 : (1 - into / TICK_MS) * fit.pitch;
+  const glide = x ? `translateX(${x.toFixed(2)}px)` : "";
+  if (track.style.transform !== glide) track.style.transform = glide;
+}
+
+/**
+ * Starts the take's waves flowing while it records: its loudness followed and its bars moved, no layout read,
+ * at display rate, or under reduced motion only at the take's tick. Returns what the tick calls.
+ * @param {Take} t @returns {() => void}
+ */
+function flow(t) {
+  let last = performance.now();
+  /** @type {Element[]} */
+  let waves = [];
+  let found = -1;
+  let looping = false;
+  /** @param {number} now */
+  const step = (now) => {
+    advance(t.wave, t.peak, now - last);
+    t.peak = -1;
+    last = now;
+    // Looked up once a tick: a wave a redraw puts in meanwhile is drawn by its own redraw (waveOf).
+    if (found !== t.wave.ticks) [waves, found] = [[...partsOf(t.key)].filter((el) => el.classList.contains("dict-wave")), t.wave.ticks];
+    for (const wave of waves) drawWave(t, wave);
+  };
+  /** @param {number} now */
+  const frame = (now) => {
+    looping = take === t && t.phase === "recording" && !reducedMotion();
+    if (!looping) return;
+    step(now);
+    requestAnimationFrame(frame);
+  };
+  const tick = () => {
+    if (reducedMotion()) step(performance.now());
+    else if (!looping) {
+      looping = true;
+      requestAnimationFrame(frame);
+    }
+  };
+  tick();
+  return tick;
 }
 
 /**
@@ -287,7 +349,7 @@ async function record(key, sid, place) {
     phase: "starting",
     started: Date.now(),
     peak: -1,
-    levels: new Array(LEVELS).fill(0),
+    wave: quietWave(),
     drop: () => (t.phase === "transcribing" ? controller.abort(CANCELLED) : t.cancel()),
     finish: () => {
       if (ended) return;
@@ -310,7 +372,9 @@ async function record(key, sid, place) {
   };
   take = t;
   page.render();
-  // One clock for the take: its box still there, its start bounded, its length and its progress.
+  /** @type {(() => void) | null} */
+  let flowing = null;
+  // One clock for the take: its box still there, its start bounded, its length, its time and its waves' room (flow moves them).
   const watch = window.setInterval(() => {
     if (take !== t) return clearInterval(watch);
     if (t.phase === "transcribing") return; // its text, the box gone meanwhile, is said in a toast (insert)
@@ -326,13 +390,8 @@ async function record(key, sid, place) {
       toast(TEXT.dictation.longest(engine.seconds));
       t.finish();
     } else {
-      if (t.phase === "recording") {
-        // The loudest block since the last tick; a tick no block reached shows the one before it again.
-        t.levels.push(t.peak < 0 ? (t.levels.at(-1) ?? 0) : t.peak);
-        t.levels.shift();
-        t.peak = -1;
-      }
-      showProgress(t, parts);
+      showProgress(t, parts, !flowing);
+      flowing?.();
     }
   }, TICK_MS);
   const warm = bounded(engine.warmMs + LINK_MS, controller.signal, (signal) => postJson("/api/dictation/warm", {}, "POST", signal));
@@ -369,12 +428,12 @@ async function record(key, sid, place) {
         new Promise((resolve) => {
           flushed = () => resolve(undefined);
           node.port.postMessage("flush");
-          setTimeout(resolve, FLUSH_MS); // an audio thread that does not answer (a suspended context): the recording goes without its last 85 ms
+          setTimeout(resolve, FLUSH_MS); // an audio thread that does not answer (a suspended context): the recording goes without its last 21 ms
         });
       source.connect(node).connect(context.destination);
     } else {
       // Older browsers: no worklet, the same samples on the main thread.
-      const node = context.createScriptProcessor(4096, 1, 1);
+      const node = context.createScriptProcessor(1024, 1, 1);
       node.onaudioprocess = (e) => heard(e.inputBuffer.getChannelData(0).slice());
       source.connect(node).connect(context.destination);
     }
@@ -384,6 +443,7 @@ async function record(key, sid, place) {
     t.phase = "recording";
     t.started = Date.now();
     page.render();
+    flowing = flow(t);
   } catch (error) {
     if (ended) return release(); // already stopped, and said why
     t.cancel();

@@ -24,12 +24,26 @@ const mic = `document.querySelector('#session .chat-footer ${LIVE_ROW} button.mi
 const row = (part: string) => `document.querySelector('#session .chat-footer ${LIVE_ROW} .${part}')`;
 const recording = `${row("dict-wave")} && ${row("dict-time")}.textContent === '0:01'`;
 /** The loudness each bar of the wave shows, the oldest first. */
-const bars = `[...${row("dict-wave")}.children].map((b) => b.style.getPropertyValue('--l'))`;
-/** How the bars of a wave fit it: how many, how many clipped, and whether one more would fit. */
+const bars = `[...${row("dict-wave")}.querySelectorAll('i')].map((b) => b.style.getPropertyValue('--l'))`;
+/** How the bars of a wave fit it at rest (less the glide of their track): how many, how many clipped, and whether one more would fit. */
 const fitOf = (wave: string) => `(() => {
-  const w = ${wave}, at = w.getBoundingClientRect(), b = [...w.children].map((i) => i.getBoundingClientRect());
+  const w = ${wave}, at = w.getBoundingClientRect(), dx = w.firstElementChild.getBoundingClientRect().right - at.right;
+  const b = [...w.querySelectorAll('i')].map((i) => { const r = i.getBoundingClientRect(); return { left: r.left - dx, right: r.right - dx }; });
   return { bars: b.length, clipped: b.filter((r) => r.left < at.left - 0.5 || r.right > at.right + 0.5).length, roomForOneMore: b[0].left - at.left >= b[1].left - b[0].left };
 })()`;
+/**
+ * The wave at each frame for `ms`, `then` run at the first: each bar's place and height, the newest last, and the
+ * wave's own place; `then` set the moment it starts.
+ */
+const framesOf = (wave: string, ms: number, then = "") => `new Promise((done) => {
+  const w = ${wave}, frames = [];
+  const step = (now) => {
+    frames.push({ t: now, bars: [...w.querySelectorAll('i')].map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.height]; }) });
+    if (now - frames[0].t < ${ms}) requestAnimationFrame(step); else done(frames);
+  };
+  requestAnimationFrame((now) => { ${then}; step(now); });
+})`;
+type Frame = { t: number; bars: [number, number][] };
 /** A microphone that hears a tone as loud as `window.micGain` lets it, and every request the page makes, kept in `window.asked`. */
 const FAKE_MIC = `(() => {
   navigator.mediaDevices.getUserMedia = async () => {
@@ -93,19 +107,35 @@ describe("page: dictation", SKIP, () => {
         assert.equal(await page.eval<string>(`${box}.value`), "Primero luego");
         // The wave: one bar per tick, as many as fit beside the box (the last 2.4 s), none clipped, the newest at the right.
         assert.deepEqual(await page.eval(fitOf(row("dict-wave"))), { bars: 24, clipped: 0, roomForOneMore: false });
-        // A level scales a bar of the wave's full height, nothing laid out again at each tick, and steps with it: its round ends hold only at rest.
-        assert.deepEqual(await page.eval(`(() => { const b = getComputedStyle(${row("dict-wave")}.lastElementChild); return [b.height, b.transitionDuration]; })()`), ["34px", "0s"]);
+        // A level scales a bar of the wave's full height, nothing laid out again, and with no CSS transition, which would part its round ends from it.
+        assert.deepEqual(await page.eval(`(() => { const b = getComputedStyle(${row("dict-wave")}.querySelector('i:last-child')); return [b.height, b.transitionDuration]; })()`), ["34px", "0s"]);
         // A second of the tone fills the newest, the oldest still silent.
         const loud = await page.eval<string[]>(bars);
         assert.deepEqual([loud[0], loud.at(-1)], ["0.00", "1.00"], loud.join(" "));
         // Silence moves in from the right, the loud moments move left; a redraw of the page keeps them.
         await page.eval("window.micGain.gain.value = 0");
         await page.waitFor(`(() => { const l = ${bars}; return l.at(-1) === "0.00" && l.at(-2) === "0.00" && l.includes("1.00"); })()`);
+        // The wave flows at display rate: the voice back, the newest bar rises through the frames, not at once, and the bars
+        // glide left a fraction of a bar's step each frame, rather than every level jumping a bar over at each tick.
+        const flowing = await page.eval<Frame[]>(framesOf(row("dict-wave"), 600, "window.micGain.gain.value = 1"));
+        const rise = flowing.slice(0, 10).map((f) => f.bars.at(-1)?.[1] ?? 0);
+        const [low, high] = [Math.min(...rise), Math.max(...flowing.map((f) => f.bars.at(-1)?.[1] ?? 0))];
+        const between = new Set(rise.filter((h) => h > low + 0.5 && h < high - 0.5).map((h) => h.toFixed(1)));
+        assert.ok(between.size >= 1, `the newest bar rises through frames: ${rise.map((h) => h.toFixed(1)).join(" ")}`);
+        // Each frame the oldest bar moves left as far as a step per tick takes it in that frame's time, less a whole step when a
+        // tick passes, which reads as the next bar gliding on: whatever the frame rate, never a bar's jump.
+        const pitch = flowing[0]!.bars[1]![0] - flowing[0]!.bars[0]![0];
+        const glides = flowing.slice(1).map((f, i) => {
+          const dx = f.bars[0]![0] - flowing[i]!.bars[0]![0];
+          const off = (((dx + (pitch * (f.t - flowing[i]!.t)) / 100) % pitch) + pitch * 1.5) % pitch - pitch / 2;
+          return { dx, off };
+        });
+        assert.ok(glides.every((g) => Math.abs(g.off) < 0.6) && glides.filter((g) => Math.abs(g.dx) > 0.05).length >= glides.length * 0.6, `the bars glide: ${glides.map((g) => `${g.dx.toFixed(2)}/${g.off.toFixed(2)}`).join(" ")}`);
         // The panel redraws only when what it shows changed: forgetting what it drew makes it redraw the row now.
         // Read in the same task as the redraw, so no tick of the take rewrites the row in between.
         const [redrawn, time, kept] = await page.eval<[string[], string, boolean]>(
-          `(async () => { const s = await import("/state.js"); const was = [...${row("dict-wave")}.children]; s.ui.panelDrawn = ""; s.page.render();
-            const now = [...${row("dict-wave")}.children]; return [${bars}, ${row("dict-time")}.textContent, now.length === was.length && now.every((b, i) => b === was[i])]; })()`,
+          `(async () => { const s = await import("/state.js"); const was = [...${row("dict-wave")}.querySelectorAll('i')]; s.ui.panelDrawn = ""; s.page.render();
+            const now = [...${row("dict-wave")}.querySelectorAll('i')]; return [${bars}, ${row("dict-time")}.textContent, now.length === was.length && now.every((b, i) => b === was[i])]; })()`,
         );
         assert.ok(redrawn.length === 24 && redrawn.includes("1.00"), `the wave is drawn from the take's levels, not from scratch: ${redrawn.join(" ")}`);
         assert.match(time, /^0:0\d$/, "and the time with it");
@@ -114,6 +144,8 @@ describe("page: dictation", SKIP, () => {
         await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
         await page.eval("window.micGain.gain.value = 1");
         await page.waitFor(`(() => { const l = ${bars}; return l.at(-1) === "1.00" && l.slice(0, -1).every((v) => v === "0.00"); })()`);
+        const still = await page.eval<Frame[]>(framesOf(row("dict-wave"), 300));
+        assert.ok(still.every((f) => f.bars.every(([x], i) => x === still[0]!.bars[i]![0])), "no bar moves sideways");
         await page.click(`#session .chat-footer ${LIVE_ROW} .dict-go`);
         await page.waitFor(`${box}.value !== "Primero luego"`);
         assert.equal(await page.eval<string>(`${box}.value`), "Primero Haz commit. luego", "at the caret, spaced from the words around it");
@@ -289,11 +321,11 @@ describe("page: dictation", SKIP, () => {
           await page.click(`.next .answer ${LIVE_ROW} .dict-go`);
           await page.waitFor(part(".dict-label"));
           const transcribing = await page.eval(widths);
-          const busy = await page.eval<number>(`${part(".dict-busy")}.getBoundingClientRect().width`);
-          // The rows kept only for their width cannot be reached or heard, and nothing in them runs: no shimmer, no wave, nothing the take writes.
+          const busy = await page.eval<number>(`${part(".dict-wave.reading")}.getBoundingClientRect().width`);
+          // The rows kept only for their width cannot be reached or heard, and nothing in them runs: no wave, nothing the take writes.
           assert.deepEqual(
-            await page.eval(`(() => { const s = document.querySelector('.next .answer .send-sizer'); return [s.inert, s.getAttribute('aria-hidden'), getComputedStyle(s).visibility, s.querySelectorAll('[data-mic]').length, s.querySelector('.dict-wave').childElementCount, getComputedStyle(s.querySelector('.dict-busy')).animationName]; })()`),
-            [true, "true", "hidden", 0, 0, "none"],
+            await page.eval(`(() => { const s = document.querySelector('.next .answer .send-sizer'); return [s.inert, s.getAttribute('aria-hidden'), getComputedStyle(s).visibility, s.querySelectorAll('[data-mic]').length, s.querySelector('.dict-wave:not(.reading)').childElementCount, s.querySelector('.dict-wave.reading').childElementCount]; })()`),
+            [true, "true", "hidden", 0, 0, 0],
           );
           await page.click(`.next .answer ${LIVE_ROW} .dict-x`);
           return { seen: [idle, recording, transcribing], wave, busy };
@@ -313,8 +345,8 @@ describe("page: dictation", SKIP, () => {
             const [idle] = seen as { col: number, box: number }[];
             const at = `${images ? "with images" : "text only"}, root font ${font || "default"}: ${JSON.stringify({ seen, wave, busy })}`;
             assert.deepEqual(seen, [idle, idle, idle].map((w) => ({ ...w, fits: true })), at);
-            // The shimmer is what says a transcription of up to 120 s goes on: never squeezed out of a column at its narrowest.
-            assert.ok(busy >= 24, `shimmer ${at}`);
+            // The wave read through is what says a transcription of up to 120 s goes on: never squeezed out of a column at its narrowest.
+            assert.ok(busy >= 24, `reading wave ${at}`);
           }
         }
       },
@@ -360,22 +392,27 @@ describe("page: dictation", SKIP, () => {
         await page.eval(`${mic}.focus()`);
         await activate(page);
         await page.waitFor(`${recording} && document.activeElement === ${row("dict-go")}`);
+        await page.eval(`window.recorded = ${row("dict-wave")}`);
         await activate(page);
-        await page.waitFor(`${row("dict-label")}?.textContent === 'Transcribing…' && ${row("dict-busy")} && !${row("dict-wave")}`);
+        await page.waitFor(`${row("dict-label")}?.textContent === 'Transcribing…' && ${row("dict-wave.reading")} && !${row("dict-time")}`);
+        assert.ok(await page.eval<boolean>(`${row("dict-wave.reading")} === window.recorded && window.recorded.querySelectorAll('i').length > 1`), "the recording's own wave, with its bars, held while it is transcribed");
         assert.deepEqual(
           await page.eval(`(() => { const go = ${row("dict-go")}; return [go === document.activeElement, go.getAttribute('aria-disabled'), go.getAttribute('aria-busy'), go.getAttribute('aria-label')]; })()`),
           [true, "true", "true", "Transcribing…"],
           "✓ waits, keeping the focus",
         );
         await activate(page);
-        assert.ok(await page.eval<boolean>(`!!${row("dict-busy")}`), "✓ does nothing while the text is written");
-        // The shimmer moves, but not for a developer who prefers reduced motion.
-        assert.equal(await page.eval<string>(`getComputedStyle(${row("dict-busy")}).animationName`), "shimmer");
+        assert.ok(await page.eval<boolean>(`!!${row("dict-wave.reading")}`), "✓ does nothing while the text is written");
+        // A light passes along the held wave, each bar lit in turn from the oldest, but not for a developer who prefers reduced motion.
+        const reading = `[...${row("dict-wave.reading")}.querySelectorAll('i')].map((b) => [getComputedStyle(b).animationName, parseFloat(getComputedStyle(b).animationDelay)])`;
+        const lit = await page.eval<[string, number][]>(reading);
+        assert.ok(lit.length > 1 && lit.every(([name], i) => name === "dict-read" && (i === 0 || lit[i]![1] > lit[i - 1]![1])), `each bar lit after the one before it: ${JSON.stringify(lit)}`);
         await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-        assert.equal(await page.eval<string>(`getComputedStyle(${row("dict-busy")}).animationName`), "none");
+        assert.deepEqual([...new Set((await page.eval<[string, number][]>(reading)).map(([name]) => name))], ["none"]);
+        assert.equal(await page.eval<string>(`${row("dict-wave.reading")}.firstElementChild.style.transform`), "", "held where the bars rest");
         await page.waitFor("window.asked.includes('POST /api/dictation/transcribe')");
         await page.click(`#session .chat-footer ${LIVE_ROW} .dict-x`);
-        await page.waitFor(`!${row("dict-busy")} && !${mic}.disabled && document.activeElement === ${mic}`, 1500);
+        await page.waitFor(`!${row("dict-wave")} && !${mic}.disabled && document.activeElement === ${mic}`, 1500);
         await new Promise((r) => setTimeout(r, 4500));
         assert.equal(await page.eval<string>(`${box}.value`), "", "the answer that came after the cancel was not written");
         assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Dictation failed'))"), false, "a cancel is not a failure");
