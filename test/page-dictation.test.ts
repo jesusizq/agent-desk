@@ -71,6 +71,24 @@ async function activate(page: Page): Promise<void> {
   await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
 }
 
+/** Counts in `window.hints` every hint shown that the browser asks again for the microphone. */
+const HINTS = `(() => {
+  window.hints = 0;
+  new MutationObserver((changes) => {
+    for (const c of changes) for (const n of c.addedNodes) if (n.textContent.startsWith('The browser is asking for the microphone again')) window.hints++;
+  }).observe(document.getElementById('toasts'), { childList: true });
+})()`;
+const HINT_ON_PAGE = "[...document.querySelectorAll('.toast')].some((t) => t.textContent.startsWith('The browser is asking for the microphone again'))";
+const HINT_SHOWN = "[...document.querySelectorAll('.toast:not(.leaving)')].some((t) => t.textContent.startsWith('The browser is asking for the microphone again'))";
+/** A take (the browser's permission in `state`, when given) held until its clock reads 0:01, then dropped with ✕. */
+async function takeWith(page: Page, state?: string): Promise<void> {
+  if (state) await page.eval(`window.micState = ${JSON.stringify(state)}`);
+  await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
+  await page.waitFor(recording);
+  await page.click(`#session .chat-footer ${LIVE_ROW} .dict-x`);
+  await page.waitFor(`!${row("dict-x")} && ${mic} && !${mic}.disabled`);
+}
+
 describe("page: dictation", SKIP, () => {
   setupPage();
   const engines: { stop(): void }[] = [];
@@ -434,6 +452,63 @@ describe("page: dictation", SKIP, () => {
         await page.waitFor(`!${row("dict-x")} && ${mic} && !${mic}.disabled`);
         assert.equal(await page.eval<string>(`${box}.value`), "", "nothing written");
         assert.deepEqual(page.errors.splice(0), [`Failed to load resource: the server responded with a status of 503 (Service Unavailable) ${await page.eval<string>("location.origin")}/api/dictation/warm`]);
+      },
+      atWork,
+      { speech: engineFor(fake.home) },
+    );
+  });
+
+  it("says how to keep the microphone for good while the browser asks again for one it gave the page", async () => {
+    const fake = fakeWhisper();
+    await ownDesk(
+      async (page) => {
+        await page.eval(FAKE_MIC);
+        await page.eval(`navigator.permissions.query = async ({ name }) => ({ name, state: window.micState })`);
+        await page.eval(HINTS);
+        await openPanel(page);
+        await page.waitFor(mic);
+        await takeWith(page, "prompt");
+        assert.equal(await page.eval<number>("window.hints"), 0, "the first prompt in this browser is only the browser's");
+        assert.equal(await page.eval<string | null>("localStorage.getItem('agent-desk:mic-granted')"), "yes");
+        await takeWith(page, "granted");
+        assert.equal(await page.eval<number>("window.hints"), 0, "a grant kept asks nothing");
+        // The browser's prompt stays open until it is answered: getUserMedia waits for window.answer.
+        await page.eval(`(() => {
+          const real = navigator.mediaDevices.getUserMedia;
+          navigator.mediaDevices.getUserMedia = (c) => new Promise((done) => (window.answer = () => done(real(c))));
+        })()`);
+        await page.eval("window.micState = 'prompt'");
+        await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
+        await page.waitFor(`${HINT_SHOWN} && typeof window.answer === 'function'`);
+        await page.eval("new Promise((done) => setTimeout(done, 4500))");
+        assert.equal(await page.eval<boolean>(HINT_SHOWN), true, "the hint outlasts a toast's time while the prompt is open");
+        await page.eval("window.answer()");
+        await page.waitFor(recording);
+        await page.waitFor(`!${HINT_ON_PAGE}`);
+        assert.equal(await page.eval<number>("window.hints"), 1, "said once, beside the browser's prompt");
+        await page.click(`#session .chat-footer ${LIVE_ROW} .dict-x`);
+        await page.waitFor(`!${row("dict-x")} && ${mic} && !${mic}.disabled`);
+      },
+      atWork,
+      { speech: engineFor(fake.home) },
+    );
+  });
+
+  it("records and says nothing when the browser cannot query the microphone's permission", async () => {
+    const fake = fakeWhisper();
+    await ownDesk(
+      async (page) => {
+        await page.eval(FAKE_MIC);
+        await page.eval("localStorage.setItem('agent-desk:mic-granted', 'yes')");
+        await page.eval(HINTS);
+        await openPanel(page);
+        await page.waitFor(mic);
+        // A browser without the "microphone" name rejects the query.
+        await page.eval(`navigator.permissions.query = () => Promise.reject(new TypeError("'microphone' is not a valid PermissionName"))`);
+        await takeWith(page);
+        await page.eval("Object.defineProperty(navigator, 'permissions', { value: undefined })");
+        await takeWith(page);
+        assert.equal(await page.eval<number>("window.hints"), 0, "only the browser's own prompt");
       },
       atWork,
       { speech: engineFor(fake.home) },

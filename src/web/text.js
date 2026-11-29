@@ -466,6 +466,7 @@ export const TEXT = {
     nothing: "Nothing was heard: try again closer to the microphone",
     denied: "This page may not use the microphone: allow it in the browser's settings for this site",
     noMic: "No microphone found on this device",
+    forgotten: "The browser is asking for the microphone again: to stop it asking, choose to remember the decision for good in its prompt, or allow it in this site's settings",
     /** @param {string} why */
     failed: (why) => `Dictation failed: ${why}`,
     /** @param {string} text */

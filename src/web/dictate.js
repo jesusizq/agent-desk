@@ -5,7 +5,7 @@ import { h, icon, onKept } from "./dom.js";
 import { TEXT } from "./text.js";
 import { boxesOf, loadConversation } from "./conversation.js";
 import { COARSE } from "./layout.js";
-import { toast, toastError } from "./pieces.js";
+import { heldToast, toast, toastError } from "./pieces.js";
 import { getJson, OfflineError, postForm, postJson } from "./server.js";
 import { data, metricsOf, page, S, ui } from "./state.js";
 import { HIDDEN } from "./input-rules.js";
@@ -36,6 +36,8 @@ const START_MS = 30_000;
 const LINK_MS = 30_000;
 /** The longest the audio thread takes to hand over its last samples: past it the recording goes without them. */
 const FLUSH_MS = 1000;
+/** Set once this browser gave the page the microphone: a prompt after that means the browser did not keep the grant. */
+const MIC_GRANTED_KEY = "agent-desk:mic-granted";
 /** The reason a take is given up by the developer or because its box went: said there, not as a failure. */
 const CANCELLED = new DOMException("the recording was cancelled", "AbortError");
 
@@ -335,6 +337,8 @@ async function record(key, sid, place) {
   /** The samples still on their way from the audio thread, awaited before the recording is made. */
   let flush = () => Promise.resolve();
   const controller = new AbortController();
+  /** Ends the hint said while the browser asks for the microphone again. */
+  let unasked = () => {};
   const release = () => {
     stream?.getTracks().forEach((track) => track.stop());
     if (released) return;
@@ -364,6 +368,7 @@ async function record(key, sid, place) {
     cancel: () => {
       if (ended) return;
       ended = true;
+      unasked();
       release();
       controller.abort(CANCELLED);
       take = null;
@@ -412,8 +417,10 @@ async function record(key, sid, place) {
     for (const s of samples) sum += s * s;
     t.peak = Math.max(t.peak, Math.min(1, Math.sqrt(sum / Math.max(1, samples.length)) * 6));
   };
+  if (localStorage.getItem(MIC_GRANTED_KEY)) unasked = sayWhileAsked();
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).finally(unasked);
+    localStorage.setItem(MIC_GRANTED_KEY, "yes");
     if (ended) return release();
     await context.resume();
     const source = context.createMediaStreamSource(stream);
@@ -452,6 +459,24 @@ async function record(key, sid, place) {
 }
 /** The warm-up of each recording, awaited before its transcript is asked for. @type {WeakMap<Take, Promise<unknown>>} */
 const warms = new WeakMap();
+
+/** Says, for as long as the browser asks again for the microphone it gave the page before, how to stop it asking;
+ *  the function returned ends it, or keeps it from showing. */
+function sayWhileAsked() {
+  let asking = true;
+  let leave = () => {};
+  // Through a promise: a browser without navigator.permissions, or one whose query throws, says nothing.
+  Promise.resolve()
+    .then(() => navigator.permissions?.query({ name: "microphone" }))
+    .then(
+      (status) => void (asking && status?.state === "prompt" && (leave = heldToast(TEXT.dictation.forgotten))),
+      () => {}, // a browser that cannot query the microphone's permission shows only its own prompt
+    );
+  return () => {
+    asking = false;
+    leave();
+  };
+}
 
 /** Why the microphone could not be used, as the developer can act on it. @param {unknown} error */
 function micError(error) {

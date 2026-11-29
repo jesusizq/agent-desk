@@ -59,6 +59,10 @@ export const planGauge = (w, cls) =>
   h("span", { class: cls, title: TEXT.plan(w.label, w.percent, w.resetsAt ? ago(new Date().toISOString(), w.resetsAt) : "") }, bar(w.percent), TEXT.planChip(w.label, w.percent, w.resetsAt ? clockAt(w.resetsAt) : ""));
 /** @param {string} msg */
 export function toast(msg) {
+  setTimeout(heldToast(msg), 3400);
+}
+/** A toast that stays until the function it returns is called. @param {string} msg @returns {() => void} */
+export function heldToast(msg) {
   const box = byId("toasts");
   const t = h("div", { class: "toast" }, msg);
   // A toast on screen stays at the edge it came in from, even when a window closes or the keyboard drops under it.
@@ -72,11 +76,14 @@ export function toast(msg) {
   if (box.matches(":popover-open")) box.hidePopover();
   box.showPopover();
   grow(t); // the toasts above it slide up instead of jumping
-  setTimeout(() => t.classList.add("leaving"), 3400);
-  setTimeout(() => {
-    t.remove();
-    if (!box.childElementCount && box.matches(":popover-open")) box.hidePopover();
-  }, 3600);
+  return () => {
+    if (t.classList.contains("leaving")) return;
+    t.classList.add("leaving");
+    setTimeout(() => {
+      t.remove();
+      if (!box.childElementCount && box.matches(":popover-open")) box.hidePopover();
+    }, 200);
+  };
 }
 /** A toast saying something failed, kept in the desk's error log too (errors.js), with what caused it. @param {string} msg @param {unknown} [cause] */
 export function toastError(msg, cause) {

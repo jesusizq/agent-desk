@@ -617,6 +617,19 @@ that one module, not the endpoints or the page.
    still on their way from the audio thread are kept; ✕ drops the take at any point. A microphone
    not started within 30 s is given up, and a recording whose box closes (the panel shut, the
    question answered elsewhere) is dropped.
+   The browser keeps the microphone's permission, and the page its `localStorage`, per origin, so
+   the desk is always the same one on each device: `http://127.0.0.1:7420` on the computer (unless
+   `--port` or `AGENT_DESK_PORT` says otherwise; `localhost` is another origin, with a permission of
+   its own) and `https://<AGENT_DESK_REMOTE_HOST>` from the tailnet (the phone's). Each take stops
+   its tracks, which revokes nothing: a grant the browser keeps is never asked again, across takes,
+   reloads and restarts. A grant the browser did not keep (one kept only until the site closes, as
+   Brave's preselected «Remember my decision: until I close this site» or Chrome's «Allow this
+   time», one that expired, or a permission reset to «Ask») is asked again: the page remembers in
+   `localStorage` (`agent-desk:mic-granted`) that this browser gave it the microphone, and when
+   `navigator.permissions` says `prompt` again it says, for as long as `getUserMedia` waits on the
+   browser's prompt, to remember the decision for good there or allow the microphone in the site's
+   settings. A browser that cannot query the microphone's permission shows only its own
+   prompt.
    The page waits on each call what `GET /api/dictation` says the desk may take, plus 30 s for the
    way there and back, then says the desk did not answer.
 2. The page makes a 16 kHz mono 16-bit PCM WAV itself (each sample the average of those it spans at
