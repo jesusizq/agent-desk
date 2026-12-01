@@ -8,7 +8,8 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import { compactSuggestionIn, latestCompactSuggestion, shellSuggestionIn } from "../adapters/claude-code/compact.ts";
 import { handleHook, type HookContext, readHookInput, recordHandoff, waitForAnswer } from "../adapters/claude-code/hooks.ts";
-import { COMPACT_INSTRUCTIONS_MAX, compactInstructionsLine, readSession, SHELL_SUGGESTION_MAX, shellSuggestionLine } from "../src/core/model.ts";
+import { COMPACT_INSTRUCTIONS_MAX, compactInstructionsLine, readSession, shellSuggestionLine } from "../src/core/model.ts";
+import { SHELL_LINE_MAX, type ShellLineProblem, shellLineProblem } from "../src/web/input-rules.js";
 import { TMUX_ACTIONS, tmuxKeys } from "../src/core/tmux.ts";
 import type { Store } from "../src/store/store.ts";
 import { tempHome, testStore } from "./helpers.ts";
@@ -217,7 +218,7 @@ describe("suggested compact instructions", () => {
   it("ask the developer for a shell command: the last one-line `! ` block of the reply that ends the turn, exactly as written", async () => {
     const run = "! python3 /tmp/agent-desk-rules.py";
     assert.equal(shellSuggestionIn(`Run this:\n\n${block("! ls")}\n\nthen:\n\n${block(run)}\n\n${block("/compact keep it")}`), run, "the last one");
-    for (const none of [block("!ls"), block("! ls\n! rm -rf ~"), block("! ls;"), block("! ls \\"), block("! a\x1b[2J"), block("! a  b"), block("ls"), block(`! ${"a".repeat(SHELL_SUGGESTION_MAX)}`), "`! ls` inline", "! ls"]) {
+    for (const none of [block("!ls"), block("! ls\n! rm -rf ~"), block("! ls;"), block("! ls \\"), block("! a\x1b[2J"), block("! a  b"), block("ls"), block(`! ${"a".repeat(SHELL_LINE_MAX)}`), "`! ls` inline", "! ls"]) {
       assert.equal(shellSuggestionIn(none), undefined, JSON.stringify(none));
     }
 
@@ -282,10 +283,42 @@ describe("suggested compact instructions", () => {
     assert.equal(store.getSession("cc-1")?.title, "still updated");
   });
 
+  it("decide a shell line by the one rule the page also says why with, as typing it would leave it", () => {
+    // What the rule replaced: the line as compactInstructionsLine left it. The shared rule keeps exactly the same lines.
+    const before = (v: string) => {
+      const t = v.trim();
+      if (t.length > SHELL_LINE_MAX || !/^! \S/.test(t)) return "";
+      return compactInstructionsLine(t) === t ? t : "";
+    };
+    const cases: [string, ShellLineProblem | null][] = [
+      ["! ls -la", null],
+      ["! echo ¿qué? → ✓", null],
+      [`! ${"a".repeat(SHELL_LINE_MAX - 2)}`, null],
+      [`! ${"a".repeat(SHELL_LINE_MAX - 1)}`, "long"],
+      ["! ls  -la", "spaces"],
+      ["!  ls", "spaces"],
+      ["! ls\t-la", "hidden"],
+      ["! ls\u00a0-la", "hidden"],
+      ["! ls\u3000-la", "hidden"],
+      ["! a\u202eb", "hidden"],
+      ["! a\u200bb", "hidden"],
+      ["! a\x03b", "hidden"],
+      ["! ls\nrm x", "hidden"],
+      ["! ls;", "end"],
+      ["! echo a\\", "end"],
+    ];
+    for (const [line, problem] of cases) {
+      assert.equal(shellLineProblem(line), problem, JSON.stringify(line));
+      assert.equal(shellSuggestionLine(line), problem === null ? line : "", JSON.stringify(line));
+      assert.equal(shellSuggestionLine(line), before(line), `${JSON.stringify(line)}: the same as before`);
+    }
+    for (const v of ["", "ls", "!ls", "! ", " ! ls ", "\t! ls\n", "! ls ;", "! ; ;", "! ls \\ "]) assert.equal(shellSuggestionLine(v), before(v), JSON.stringify(v));
+  });
+
   it("type a shell command the session asked for as one line, only when it is one", () => {
     assert.deepEqual(tmuxKeys("shell", "! python3 /tmp/x.py"), [["-l", "--", "! python3 /tmp/x.py "], ["Enter"]]);
     // The longest, with the space after it: in pieces of at most 400, as /compact's, never one burst a prompt takes as a paste.
-    for (const wide of [`! echo ${"abcdefgh ".repeat(43)}abcdef`, `! ${"a".repeat(SHELL_SUGGESTION_MAX - 2)}`]) {
+    for (const wide of [`! echo ${"abcdefgh ".repeat(43)}abcdef`, `! ${"a".repeat(SHELL_LINE_MAX - 2)}`]) {
       assert.equal(shellSuggestionLine(wide), wide);
       const keys = tmuxKeys("shell", wide);
       assert.deepEqual(keys.at(-1), ["Enter"]);

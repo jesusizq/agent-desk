@@ -13,6 +13,24 @@ export const HIDDEN = new RegExp(`[${CONTROL_CHARS}${INVISIBLE_CHARS}]`, "gu");
 /** `re`'s flags with `g`, for a pattern built from it that replaces every match (a second `g` throws). @param {RegExp} re */
 export const everyMatchFlags = (re) => (re.global ? re.flags : `${re.flags}g`);
 
+/** The most characters of a shell command a session suggests the developer run in its terminal: one typed piece. */
+export const SHELL_LINE_MAX = 400;
+/** @typedef {"long" | "hidden" | "spaces" | "end"} ShellLineProblem */
+/**
+ * Why a one-line `! ` command would not be typed into a terminal exactly as written; null when it would.
+ * It types nothing but itself only without control, invisible or non-space blank characters and without
+ * two spaces in a row (all of which a typed line drops or collapses), and without a last `;` (tmux reads it
+ * as the end of its command) or `\` (a prompt may read it and Enter as a new line).
+ * @param {string} line the command, trimmed @returns {ShellLineProblem | null}
+ */
+export function shellLineProblem(line) {
+  if (line.length > SHELL_LINE_MAX) return "long";
+  if (CONTROL.test(line) || INVISIBLE.test(line) || /[^\S ]/.test(line)) return "hidden";
+  if (line.includes("  ")) return "spaces";
+  if (/[;\\]$/.test(line)) return "end";
+  return null;
+}
+
 /** The longest link to a local preview the desk takes. */
 export const LOCAL_URL_MAX = 2000;
 /** The start of an address on this machine: http(s) to its loopback, by name or number. */

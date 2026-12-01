@@ -3,7 +3,7 @@ import { bool, compact, type Fields, fields, InputError, int, isoTime, list, loc
 import { id } from "./ids.ts";
 import type { PlanHistory, PlanWindowHistory } from "./limits.ts";
 import { ATTACHED_IMAGES_MAX } from "../web/image-rules.js";
-import { CONTROL, INVISIBLE, SAVED_REPLIES_MAX, SAVED_REPLY_MAX } from "../web/input-rules.js";
+import { CONTROL, INVISIBLE, SAVED_REPLIES_MAX, SAVED_REPLY_MAX, SHELL_LINE_MAX, shellLineProblem } from "../web/input-rules.js";
 import { answeredInTerminal, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_REASON_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, REVIEW_TITLE_MAX } from "../web/review-rules.js";
 import {
   AGENT_STATES,
@@ -123,25 +123,22 @@ function readCompactInstructions(value: unknown, where: string): { text: string;
 
 function readShellSuggestion(value: unknown, where: string): { text: string; at: string } | undefined {
   const f = fields(value, where);
-  const t = nonEmpty(f.text, `${where}.text`, SHELL_SUGGESTION_MAX);
+  const t = nonEmpty(f.text, `${where}.text`, SHELL_LINE_MAX);
   const at = isoTime(f.at, `${where}.at`);
   // Absent once the rule was tightened after it was kept: unlike instructions it cannot be reworded, and
   // a refusal here would fail every later update of the session.
   return shellSuggestionLine(t) === t ? { text: t, at } : undefined;
 }
 
-/** The most characters of a shell command a session suggests the developer run in its terminal: one typed piece. */
-export const SHELL_SUGGESTION_MAX = 400;
 
 /**
  * A shell command for the terminal's `!` prefix, exactly as written, when it is one line that starts
- * with `! ` and that compactInstructionsLine leaves unchanged (no control or invisible characters, no
- * trailing `;` or `\`); "" otherwise, so the page never shows a command other than the one typed.
+ * with `! ` and types nothing but itself (shellLineProblem, which the page also uses to say why a block
+ * does not run); "" otherwise, so the page never shows a command other than the one typed.
  */
 export function shellSuggestionLine(value: string): string {
   const t = value.trim();
-  if (t.length > SHELL_SUGGESTION_MAX || !/^! \S/.test(t)) return "";
-  return compactInstructionsLine(t) === t ? t : "";
+  return t.startsWith("! ") && shellLineProblem(t) === null ? t : "";
 }
 
 /** The most instructions a compaction is given, in characters. */

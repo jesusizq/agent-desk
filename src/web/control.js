@@ -8,6 +8,7 @@ import { post, run } from "./server.js";
 import { asksOf, data, isLive, ON_THIS_MACHINE, ui } from "./state.js";
 import { stamp } from "./format.js";
 import { COARSE } from "./layout.js";
+import { SHELL_LINE_MAX, shellLineProblem } from "./input-rules.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Metrics} Metrics */
@@ -124,9 +125,46 @@ function markedCommand(shell) {
 }
 
 /**
+ * Why the desk cannot type `line`, a one-line `! ` block of the session's last reply, into its terminal; null
+ * when nothing on the page tells why (the session no longer asks for it, or its tool never says it asks).
+ * @param {Session} s @param {string} line @returns {{ why: string, how?: string } | null}
+ */
+function shellBlocked(s, line) {
+  const t = TEXT.control.blocked;
+  // A session that is over first: tmux would not help it.
+  if (s.state === "ended") return { why: t.ended };
+  if (!isLive(s)) return { why: t.gone };
+  if (!s.tmux) return { why: t.tmux, how: t.tmuxHow };
+  const problem = shellLineProblem(line);
+  if (problem) return { why: problem === "long" ? t.long(SHELL_LINE_MAX) : t[problem] };
+  if (s.state !== "waiting") return { why: t.waiting };
+  if (data.checking.includes(s.id)) return { why: t.checking };
+  return null;
+}
+
+/**
+ * A `! ` block the desk cannot run, in the look of one it can: the command, Copy, and why it does not run.
+ * @param {string} line @param {{ why: string, how?: string }} blocked
+ */
+function blockedCommand(line, { why, how }) {
+  return h(
+    "div",
+    { class: "shell-run blocked", "data-key": "shell-run" },
+    h("pre", { class: "shell-cmd", "data-copy": "" }, line),
+    h(
+      "div",
+      { class: "shell-foot" },
+      h("button", { class: "secondary", type: "button", "data-key": "shell-copy", onclick: (/** @type {Event} */ e) => e.currentTarget instanceof Element && copy(line, e.currentTarget) }, icon("copy"), TEXT.copy),
+      h("span", { class: "shell-why" }, why),
+    ),
+    how ? h("p", { class: "shell-how faint" }, how) : null,
+  );
+}
+
+/**
  * Makes the code block holding the shell command the session asks for runnable (runnableCommand),
  * in the reply that ended its turn and while it waits live in tmux, its turn-end checks done; once sent,
- * until its outcome has shown.
+ * until its outcome has shown. The `! ` block of that reply it asks to run, when the desk cannot run it, says why (shellBlocked).
  * @param {Session} s @param {Node[]} view @param {() => void} redraw
  */
 export function runnableShell(s, view, redraw) {
@@ -135,11 +173,21 @@ export function runnableShell(s, view, redraw) {
   const firing = ui.fired?.key === shownShell.key && shownShell.key.startsWith(`${s.id} shell `) ? shownShell.text : "";
   const sent = sentOf(s, "shell");
   const shell = asked || firing || (sent?.text ?? "");
-  if (!shell) return view;
   // The session's own last reply, which asked for it: a block the developer or an agent wrote never runs.
   const reply = view.filter((n) => n instanceof Element && n.matches(".msg.from-session:not(.step)")).at(-1);
-  const block = reply instanceof Element ? [...reply.querySelectorAll("pre[data-copy]")].reverse().find((b) => b.textContent === shell) : undefined;
-  if (!block) return view;
+  const blocks = reply instanceof Element ? [...reply.querySelectorAll("pre[data-copy]")].reverse() : [];
+  const block = shell ? blocks.find((b) => b.textContent === shell) : undefined;
+  if (!block) {
+    // The block its tool took as the request, else the reply's only one-line `! ` block (its tool skips one it
+    // could not type): one of several, such as git's "! [rejected]" lines, was not asked to be run.
+    const lines = blocks.filter((b) => /^! [^\n]*$/.test((b.textContent ?? "").trim()));
+    const suggested = s.shellSuggestion?.text;
+    const asks = suggested ? lines.find((b) => (b.textContent ?? "").trim() === suggested) : lines.length === 1 ? lines[0] : undefined;
+    const line = (asks?.textContent ?? "").trim();
+    const blocked = asks ? shellBlocked(s, line) : null;
+    if (asks && blocked) asks.replaceWith(blockedCommand(line, blocked));
+    return view;
+  }
   // Sent: the server dropped the command, so the block keeps the key it was fired under.
   if (asked || firing) block.replaceWith(runnableCommand(s, shell, redraw, asked ? `${s.id} shell ${s.shellSuggestion?.at ?? ""}` : shownShell.key));
   else if (sent) {

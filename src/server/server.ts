@@ -9,7 +9,7 @@ import { FRESH_COMMAND, sendTmuxAction, TMUX_ACTIONS, type TmuxAction } from "..
 import { ID_PATTERN, id } from "../core/ids.ts";
 import { planForecasts } from "../core/limits.ts";
 import { sessionBranches } from "../core/branches.ts";
-import { type Agent, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, type Question, readSavedReplies, reviewNote, type Session, SHELL_SUGGESTION_MAX, type SessionBranches } from "../core/model.ts";
+import { type Agent, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, type Question, readSavedReplies, reviewNote, type Session, type SessionBranches } from "../core/model.ts";
 import { MACHINE, type MachineSources, machineWarnings } from "../core/machine.ts";
 import { agentsAtLoadGate } from "../project/busy.ts";
 import { OPTIONS_TEXT_MAX, optionsText } from "../core/options.ts";
@@ -21,7 +21,7 @@ import { whisperEngine, whisperHome } from "./whisper.ts";
 import { describeError, reasonOf, RecurringFailure } from "../store/error-log.ts";
 import { isCode } from "../store/fsx.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
-import { SEEN_IDS_MAX } from "../web/input-rules.js";
+import { SEEN_IDS_MAX, SHELL_LINE_MAX } from "../web/input-rules.js";
 import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
 import { reviewDocument, reviewHeaders, reviewNeedsYou, roundKey } from "../web/review-rules.js";
 import { AlreadyDelivered, type ArchiveLimits, HeldElsewhere, heldOf, MissingError, readReviewChange, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
@@ -234,7 +234,7 @@ const ACTIONS: Record<string, Action> = {
     // What the page showed on the button: what is typed is what the session stored, sent only while it is still that.
     const shown = optional(f.instructions, "instructions", (v, w) => text(v, w, COMPACT_INSTRUCTIONS_MAX)) ?? "";
     if (shown !== "" && action !== "compact") throw new InputError(`only compact takes instructions, not ${action}`);
-    const shownCommand = optional(f.command, "command", (v, w) => text(v, w, SHELL_SUGGESTION_MAX)) ?? "";
+    const shownCommand = optional(f.command, "command", (v, w) => text(v, w, SHELL_LINE_MAX)) ?? "";
     if (shownCommand !== "" && action !== "fresh" && action !== "shell") throw new InputError(`only fresh and shell take a command, not ${action}`);
     const s = store.getSession(target);
     if (!s?.tmux || !s.process || sessionFinished(s)) {

@@ -440,7 +440,8 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         assert.equal(await page.eval<number>("document.querySelectorAll('#session .shell-run').length"), 0, "none stored: every block only copies");
 
         store.updateSession("asks-run", (s) => ({ ...s, shellSuggestion: { text: run, at } }));
-        const block = "#session .conversation .msg.from-session .shell-run";
+        const block = "#session .conversation .msg.from-session .shell-run:not(.blocked)";
+        const why = "document.querySelector('#session .shell-run.blocked .shell-why')?.textContent";
         await page.waitFor(`document.querySelector('${block}')`);
         assert.equal(await page.eval<number>("document.querySelectorAll('#session .shell-run').length"), 1);
         assert.equal(await page.eval<string>(`document.querySelector('${block} .shell-cmd').textContent`), run, "the block itself, its command shown");
@@ -531,14 +532,16 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
 
         const unlisten = store.listen("asks-run", process.pid, { checks: true, turn: true });
         await page.waitFor(`!document.querySelector('${block}')`);
-        assert.equal(await page.eval<number>("document.querySelectorAll('#session .shell-run').length"), 0, "never while the checks at its turn's end still run");
+        assert.equal(await page.eval<number>("document.querySelectorAll('#session .shell-run:not(.blocked)').length"), 0, "never while the checks at its turn's end still run");
+        assert.equal(await page.eval<string>(why), "Its checks are still running", "and it says so");
         unlisten();
         await page.waitFor(`document.querySelector('${block} [data-key=shell]')`);
         const alive = store.getSession("asks-run")?.process;
         assert.ok(alive);
         store.updateSession("asks-run", (s) => ({ ...s, process: { ...alive, start: `${alive.start}0` } })); // its process is gone, the record says waiting
         await page.waitFor(`!document.querySelector('${block}')`);
-        assert.equal(await page.eval<number>("document.querySelectorAll('#session .shell-run').length"), 0, "never on a session whose process is gone");
+        assert.equal(await page.eval<number>("document.querySelectorAll('#session .shell-run:not(.blocked)').length"), 0, "never on a session whose process is gone");
+        assert.equal(await page.eval<string>(why), "Its process is gone");
         store.updateSession("asks-run", (s) => ({ ...s, process: alive }));
         await page.waitFor(`document.querySelector('${block} [data-key=shell]')`);
 
@@ -546,11 +549,82 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         await page.waitFor(`!document.querySelector('${block}')`);
         await page.click("#session .conversation .msg.from-session pre[data-copy]", "sed -i", 2);
         await new Promise((r) => setTimeout(r, 400));
-        assert.equal(await page.eval<number>("document.querySelectorAll('#session .shell-run').length"), 0, "never while the session works");
+        assert.equal(await page.eval<number>("document.querySelectorAll('#session .shell-run:not(.blocked)').length"), 0, "never while the session works");
+        assert.equal(await page.eval<string>(why), "The session is not waiting for you");
         assert.deepEqual(await page.eval<unknown[]>("window.sentKeys"), [{ action: "shell", command: run }], "sent once in all");
         await page.press("Escape");
       } finally {
         store.updateSession("asks-run", (s) => ({ ...s, state: "ended" }));
+      }
+    });
+
+    it("says why a `! ` line of its reply does not run from the desk, in the look of one that does, with Copy", async () => {
+      const own = procInfo(process.pid);
+      assert.ok(own?.start);
+      const sid = "cannot-run";
+      const reply = (line: string) => store.addMessage({ sessionId: sid, from: "session", text: `Run this:\n\n\`\`\`\n${line}\n\`\`\`` });
+      store.upsertSession({ id: sid, provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "cannot run its command", state: "waiting", process: { pid: process.pid, start: own.start, ancestors: [] } });
+      reply("! du -sh traces");
+      await browser.send("Browser.grantPermissions", { origin: base, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+      try {
+        const page = await open();
+        await page.click(".scard", "cannot run its command");
+        const blocked = "document.querySelector('#session .msg.from-session .shell-run.blocked')";
+        await page.waitFor(blocked);
+        assert.deepEqual(
+          await page.eval(`[${blocked}.querySelector('.shell-cmd').textContent, ${blocked}.querySelector('.shell-why').textContent, ${blocked}.querySelector('.shell-how').textContent, !!${blocked}.querySelector('[data-key=shell]')]`),
+          ["! du -sh traces", "This session is not in tmux, so the desk cannot type into it", "Start the session inside tmux to run commands from the desk (see the README's tmux section).", false],
+          "the command, why it does not run and how it could; no Run",
+        );
+        await page.click("#session .shell-run.blocked [data-key=shell-copy]");
+        await page.waitFor(`${blocked}.querySelector('[data-key=shell-copy] > .said.over')?.textContent === 'Copied'`);
+        assert.equal(await page.eval<string>("navigator.clipboard.readText()"), "! du -sh traces");
+        // A session that is over says so before tmux: starting it in tmux would not run the line.
+        const alive = { pid: process.pid, start: own.start, ancestors: [] };
+        store.updateSession(sid, (s) => ({ ...s, process: { ...alive, start: `${own.start}0` } }));
+        await page.waitFor(`${blocked}?.querySelector('.shell-why').textContent === 'Its process is gone'`);
+        store.updateSession(sid, (s) => ({ ...s, state: "ended" }));
+        await page.waitFor(`${blocked}?.querySelector('.shell-why').textContent === 'The session has ended'`);
+        store.updateSession(sid, (s) => ({ ...s, state: "waiting", process: alive }));
+        await page.waitFor(`${blocked}?.querySelector('.shell-why').textContent.includes('not in tmux')`);
+        // In tmux, a line the desk cannot type as written says what in it stops it.
+        store.updateSession(sid, (s) => ({ ...s, tmux: { socket: "/tmp/tmux-1000/default", pane: "%3", clients: [] } }));
+        for (const [line, why] of [
+          ["! du  -sh traces", "It has two spaces in a row"],
+          [`! echo ${"x".repeat(400)}`, "It is longer than 400 characters"],
+          ["! du\u00a0-sh traces", "It has a character the desk cannot type"],
+          ["! du -sh traces;", "It ends in “;” or “\\”, which the terminal would not take as typed"],
+        ] as const) {
+          reply(line);
+          await page.waitFor(`${blocked}?.querySelector('.shell-cmd').textContent === ${JSON.stringify(line)}`);
+          assert.equal(await page.eval<string>(`${blocked}.querySelector('.shell-why').textContent`), why, JSON.stringify(line));
+          assert.equal(await page.eval<boolean>(`!!${blocked}.querySelector('.shell-how')`), false, "how is said only of tmux");
+        }
+        // A line it can type, at a session that cannot take it now.
+        reply("! du -sh traces");
+        store.updateSession(sid, (s) => ({ ...s, state: "working" }));
+        await page.waitFor(`${blocked}?.querySelector('.shell-why').textContent === 'The session is not waiting for you'`);
+        store.updateSession(sid, (s) => ({ ...s, state: "waiting" }));
+        const unlisten = store.listen(sid, process.pid, { checks: true, turn: true });
+        await page.waitFor(`${blocked}?.querySelector('.shell-why').textContent === 'Its checks are still running'`);
+        unlisten();
+        // Nothing left to say once it could run: a session that no longer asks for it shows a plain block.
+        await page.waitFor(`!${blocked} && document.querySelector('#session .msg.from-session pre[data-copy]')?.textContent === '! du -sh traces'`);
+        // Several one-line `! ` blocks (git's output, say) ask for none of them, unless its tool took one as the request.
+        const plain = "[...[...document.querySelectorAll('#session .msg.from-session')].at(-1).querySelectorAll('pre[data-copy]')].map((p) => p.textContent).join('|')";
+        store.updateSession(sid, ({ tmux: _tmux, ...s }) => s);
+        store.addMessage({ sessionId: sid, from: "session", text: "The push was refused:\n\n```\n! [rejected]   main -> main\n```\n\n```\n! [rejected]   dev -> dev\n```" });
+        await page.waitFor(`${plain} === '! [rejected]   main -> main|! [rejected]   dev -> dev'`);
+        assert.equal(await page.eval<boolean>(`!!${blocked}`), false, "no command look");
+        reply("! du -sh traces\n```\n\n```\n! du -sh logs");
+        store.updateSession(sid, (s) => ({ ...s, shellSuggestion: { text: "! du -sh logs", at: new Date().toISOString() } }));
+        await page.waitFor(`${blocked}?.querySelector('.shell-cmd').textContent === '! du -sh logs'`);
+        assert.equal(await page.eval<number>("document.querySelectorAll('#session .msg.from-session .shell-run').length"), 1, "only the one its tool took");
+        store.updateSession(sid, (s) => ({ ...s, state: "ended" }));
+        await page.waitFor(`${blocked}?.querySelector('.shell-why').textContent === 'The session has ended'`);
+        await page.press("Escape");
+      } finally {
+        store.updateSession(sid, (s) => ({ ...s, state: "ended" }));
       }
     });
 

@@ -327,6 +327,20 @@ export const TEXT = {
     shellNotAscii: "Each character outside ASCII shows its code after it: some look like others.",
     shellGo: "Run",
     shellCancel: "Cancel",
+    /** Why a `! ` block of the reply does not run from the desk. */
+    blocked: {
+      tmux: "This session is not in tmux, so the desk cannot type into it",
+      tmuxHow: "Start the session inside tmux to run commands from the desk (see the README's tmux section).",
+      /** @param {number} max */
+      long: (max) => `It is longer than ${max} characters`,
+      spaces: "It has two spaces in a row",
+      hidden: "It has a character the desk cannot type",
+      end: "It ends in “;” or “\\”, which the terminal would not take as typed",
+      ended: "The session has ended",
+      gone: "Its process is gone",
+      waiting: "The session is not waiting for you",
+      checking: "Its checks are still running",
+    },
     /** A key short enough that "Send" would double its button. @param {string} what */
     confirmShort: (what) => `${what}?`,
     session: "Session",

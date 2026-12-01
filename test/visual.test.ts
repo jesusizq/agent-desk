@@ -403,6 +403,14 @@ describe("what the page looks like", { skip: skipped() }, () => {
         await page.waitFor(`document.querySelector('#msg-focus.editing textarea')?.value.startsWith('Use the same lock') && ${STILL}`);
       },
     },
+    // Its reply's `! ` line cannot run from the desk (the session is not in tmux): the block says why.
+    ...desktop("session-command-blocked", {
+      activity: true,
+      show: async (page) => {
+        await page.click(".scard", "checkout redesign");
+        await page.waitFor(`${arrived("session")} && document.querySelector('#session .shell-run.blocked') && ${STILL}`);
+      },
+    }),
     { name: "phone-activity", device: "phone", theme: "light", activity: true, show: (page) => openActivity(page, false) },
     { name: "phone-activity-open", device: "phone", theme: "dark", activity: true, show: (page) => openActivity(page, true) },
     {
