@@ -968,16 +968,16 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     assert.deepEqual(await drag("drop", [shot]), { prevented: true, lit: false, border: resting }, "dropped: the browser opens nothing");
     await page.waitFor(`${thumbs} === 1 && document.querySelector('#session .attached img').complete`);
 
-    // Beside a wide box the saved replies lie between the pictures and the text: crossing them, the box stays lit.
+    // The box's pictures, text and buttons are one composer: crossing from one part to another, it stays lit.
     await drag("dragover", [shot]);
     assert.equal(
       await page.eval(`(() => {
-        const img = document.querySelector("#session .chat-footer .attached img"), chip = document.querySelector("#session .chat-footer .replies .chip");
-        img.dispatchEvent(new DragEvent("dragleave", { relatedTarget: chip, bubbles: true }));
+        const img = document.querySelector("#session .chat-footer .attached img"), pencil = document.querySelector("#session .chat-footer .send-cell > .send-col .reply-edit");
+        img.dispatchEvent(new DragEvent("dragleave", { relatedTarget: pencil, bubbles: true }));
         return img.closest(".compose").classList.contains("drop-over");
       })()`),
       true,
-      "from a picture to the saved replies: still lit",
+      "from a picture to the box's buttons: still lit",
     );
     await drag("dragleave", []);
 

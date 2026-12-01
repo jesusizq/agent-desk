@@ -15,12 +15,14 @@ const REPLIES = ["sigue", "haz commit y push", "revísalo con un subagente"];
 const box = "document.querySelector('#session .chat-footer textarea')";
 const chips = "[...document.querySelectorAll('#session .replies button.reply')]";
 const chip = (text: string) => `${chips}.find((b) => b.title === ${JSON.stringify(text)})`;
+/** The button that opens the editor, among the panel box's live buttons. */
+const edit = "#session .chat-footer .send-cell > .send-col .reply-edit";
 
 /** The session's panel open on its conversation, its chips drawn. */
 async function openPanel(page: Page, phone = false): Promise<void> {
   if (phone) await page.tap(".tabbar button", "Sessions");
   await page.click(".scard", "saved replies at work");
-  await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes' && document.querySelector('#session .replies .reply-edit') && ${STILL}`);
+  await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes' && document.querySelector('${edit}') && ${STILL}`);
 }
 const editor = "document.querySelector('#replies-edit textarea')";
 const editorError = "(document.querySelector('#replies-edit .replies-error')?.textContent ?? '')";
@@ -51,6 +53,7 @@ describe("page: saved replies", SKIP, () => {
     await ownDesk(async (page) => {
       await page.waitFor(cards);
       assert.equal(await page.eval<number>(rows), 0, "none saved: no row on any card");
+      assert.equal(await page.eval<number>("document.querySelectorAll('#view .answer .reply-edit').length"), 0, "nor a button to save them");
     }, atWork);
     // The demo's questions come from sessions at work, here with adapters that take nothing mid-turn: none can take a reply now.
     const deaf = (own: Store) => {
@@ -63,6 +66,8 @@ describe("page: saved replies", SKIP, () => {
         // Taking messages mid-turn, its session takes the answer at its next step: the card offers them.
         own.updateSession("demo-iva", (s) => ({ ...s, takesMessagesWhileWorking: true }));
         await page.waitFor(`${rows} > 0`);
+        assert.equal(await page.eval<number>("document.querySelectorAll('#view .answer .replies .reply-edit').length"), 0, "the chips row holds the replies only");
+        assert.ok(await page.eval<number>("document.querySelectorAll('#view .answer .send-cell > .send-col .reply-edit').length") > 0, "the button that edits them is among the box's buttons");
         // A permission prompt or a choice dialog of that same session is no reply: only its hook settles it.
         for (const q of [
           own.ask({ sessionId: "demo-iva", kind: "permission", text: "Bash: rm -rf dist", options: ["Allow", "Deny"] }),
@@ -80,12 +85,38 @@ describe("page: saved replies", SKIP, () => {
     );
   });
 
+  for (const phone of [false, true]) {
+    it(`${phone ? "on a phone" : "on a computer"}, edits the replies from a pencil right of the attach button, taking no row of its own`, async () => {
+      const own = phone ? ownPhone : ownDesk;
+      const place = `(() => {
+        const add = document.querySelector('#session .chat-footer .send-cell > .send-col .add-image').getBoundingClientRect();
+        const pen = document.querySelector('${edit}');
+        const r = pen.getBoundingClientRect();
+        return { row: Math.abs(r.top - add.top) < 2, right: r.left >= add.right, text: pen.textContent, title: pen.title, rows: document.querySelectorAll('#session .chat-footer .replies').length };
+      })()`;
+      await own(
+        async (page) => {
+          await openPanel(page, phone);
+          assert.deepEqual(await page.eval(place), { row: true, right: true, text: "", title: "Save replies…", rows: 0 }, "none saved: an icon in the box's row, no row above the box");
+        },
+        (o) => atWork(o),
+      );
+      await own(
+        async (page) => {
+          await openPanel(page, phone);
+          assert.deepEqual(await page.eval(place), { row: true, right: true, text: "", title: "Edit replies", rows: 1 }, "saved: the chips keep their row, the pencil stays in the box's");
+        },
+        (o) => atWork(o, REPLIES),
+      );
+    });
+  }
+
   it("saves the replies in the editor, one per line, and shows the desk's refusal there with the text kept", async () => {
     await ownDesk(
       async (page, own) => {
         await openPanel(page);
-        assert.equal(await page.eval<string>("document.querySelector('#session .replies .reply-edit').textContent"), "Save replies…", "with none saved, one chip to save them");
-        await page.click("#session .replies .reply-edit");
+        assert.equal(await page.eval<string>(`document.querySelector('${edit}').getAttribute('aria-label')`), "Save replies…", "with none saved, a button to save them");
+        await page.click(edit);
         await page.waitFor(arrived("replies-edit"));
         const editor = "document.querySelector('#replies-edit textarea')";
         assert.equal(await page.eval<boolean>(`document.activeElement === ${editor}`), true, "the box takes the focus");
@@ -94,9 +125,9 @@ describe("page: saved replies", SKIP, () => {
         await page.waitFor(`!document.getElementById('replies-edit').open && ${chips}.length === 3`);
         assert.deepEqual(await page.eval<string[]>(`${chips}.map((b) => b.title)`), REPLIES, "trimmed, in order, a duplicate and an empty line dropped");
         assert.deepEqual(own.savedReplies([]).replies, REPLIES, "kept on the desk, for every device");
-        assert.equal(await page.eval<string>("document.querySelector('#session .replies .reply-edit').getAttribute('aria-label')"), "Edit replies");
+        assert.equal(await page.eval<string>(`document.querySelector('${edit}').getAttribute('aria-label')`), "Edit replies");
 
-        await page.click("#session .replies .reply-edit");
+        await page.click(edit);
         await page.waitFor(arrived("replies-edit"));
         assert.equal(await page.eval<string>(`${editor}.value`), REPLIES.join("\n"), "the editor opens on the replies saved");
         const many = Array.from({ length: 21 }, (_, i) => `reply ${i}`).join("\n");
@@ -121,7 +152,7 @@ describe("page: saved replies", SKIP, () => {
     await ownDesk(
       async (page, own) => {
         await openPanel(page);
-        await page.click("#session .replies .reply-edit");
+        await page.click(edit);
         await page.waitFor(arrived("replies-edit"));
         await setEditor(page, "sigue\n\n  haz commit y push  \n\nrm\u202e -rf");
         await page.click("#replies-edit button.primary", "Save");
@@ -140,7 +171,7 @@ describe("page: saved replies", SKIP, () => {
       async (page, own) => {
         await openPanel(page);
         for (const [text, refused] of [[Array.from({ length: 21 }, (_, i) => `reply ${i}`).join("\n"), true], ["sigue\nsigue tú", false]] as const) {
-          await page.click("#session .replies .reply-edit");
+          await page.click(edit);
           await page.waitFor(arrived("replies-edit"));
           await setEditor(page, text);
           await holdRequest(page, "PUT", "/api/replies");
@@ -170,7 +201,7 @@ describe("page: saved replies", SKIP, () => {
     await ownDesk(
       async (page, own) => {
         await openPanel(page);
-        await page.click("#session .replies .reply-edit");
+        await page.click(edit);
         await page.waitFor(arrived("replies-edit"));
         own.saveReplies(["from the phone"], 1);
         await setEditor(page, "sigue\nfrom the laptop");
@@ -242,7 +273,7 @@ describe("page: saved replies", SKIP, () => {
         await openPanel(page);
         assert.equal(await page.eval<boolean>(`${box}.getAttribute('aria-disabled') === 'true'`), true, "the box cannot send now");
         assert.deepEqual(await page.eval<boolean[]>(`${chips}.map((c) => c.disabled)`), [true, true, true], "nor can the replies");
-        assert.equal(await page.eval<boolean>("document.querySelector('#session .replies .reply-edit').disabled"), false, "editing them needs no session");
+        assert.equal(await page.eval<boolean>(`document.querySelector('${edit}').disabled`), false, "editing them needs no session");
         await page.eval(`${chip("sigue")}.click()`);
         await pause(300);
         assert.deepEqual(own.takeInbox(SID), [], "a click sends nothing");

@@ -8,7 +8,7 @@ import { headline } from "./format.js";
 import { COARSE, fitBox, ONE_COLUMN } from "./layout.js";
 import { dot, toast } from "./pieces.js";
 import { imageUrl, post, routeOf, run, saveDrafts, uploadImage } from "./server.js";
-import { repliesRow, shownReplies } from "./replies.js";
+import { editRepliesButton, repliesRow, shownReplies } from "./replies.js";
 import { canDictate, micButton, recordingRow, recordingSizes } from "./dictate.js";
 import { data, midTurn, page, S, ui } from "./state.js";
 import { ATTACHED_IMAGES_MAX } from "./image-rules.js";
@@ -272,10 +272,8 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
   const busy = ui.sending.has(key);
   // A permission's box holds a reason to deny it: a saved reply is not one.
   // Calm: a question's card shows them only when there are some and it can take one now; the panel's own box always, so its foot never jumps.
-  const replies =
-    !decide && (key.startsWith("message-") || (off === null && shownReplies().length > 0))
-      ? repliesRow({ disabled: off !== null || busy || uploading, send: (e, reply) => send(e, reply, !byFinger(e), true), insert })
-      : null;
+  const savesReplies = !decide && (key.startsWith("message-") || (off === null && shownReplies().length > 0));
+  const replies = savesReplies ? repliesRow({ disabled: off !== null || busy || uploading, send: (e, reply) => send(e, reply, !byFinger(e), true), insert }) : null;
   // Beside a wide box the saved replies are drawn between its images and its text, above a phone's rounded box:
   // the page holds them in the order drawn, which the Tab key follows. The text box keeps its parent in both.
   const wide = !ONE_COLUMN.matches;
@@ -348,6 +346,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
           h("button", { class: "icon-btn add-image", title: TEXT.attachImage, "aria-label": TEXT.attachImage, disabled: off !== null, onclick: pickFiles }, icon("image", "i i-image"), icon("plus", "i i-plus")),
         ]
       : null,
+    savesReplies ? editRepliesButton() : null,
     h("span", { class: "spacer" }),
     micButton(key, sid, off !== null || busy, live),
     h(

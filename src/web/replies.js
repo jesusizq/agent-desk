@@ -46,11 +46,12 @@ export function loadReplies() {
 }
 
 /**
- * The saved replies above a reply box, then the chip that edits them. A tap or click sends a reply
- * exactly as saved (`send`); a long press or right-click hands it to `insert`, to change before sending.
+ * The saved replies above a reply box, none when there are none: a tap or click sends a reply exactly as
+ * saved (`send`); a long press or right-click hands it to `insert`, to change before sending.
  * @param {{ disabled: boolean, send: (e: Event, reply: string) => void, insert: (reply: string) => void }} how
  */
 export function repliesRow({ disabled, send, insert }) {
+  if (!saved.length) return null;
   const chips = saved.map((reply) =>
     h(
       "button",
@@ -72,13 +73,13 @@ export function repliesRow({ disabled, send, insert }) {
       h("span", {}, reply),
     ),
   );
-  const edit = h(
-    "button",
-    { class: `chip reply-edit${saved.length ? " icon-only" : ""}`, type: "button", "data-key": "edit", "aria-haspopup": "dialog", title: TEXT.replies.edit, "aria-label": saved.length ? TEXT.replies.edit : null, onclick: openEditor },
-    icon("pencil"),
-    saved.length ? null : TEXT.replies.add,
-  );
-  return h("div", { class: "replies", role: "group", "aria-label": TEXT.replies.row }, chips, edit);
+  return h("div", { class: "replies", role: "group", "aria-label": TEXT.replies.row }, chips);
+}
+
+/** The button that opens the saved replies' editor, among the reply box's buttons: an icon, named by its title. */
+export function editRepliesButton() {
+  const name = saved.length ? TEXT.replies.edit : TEXT.replies.add;
+  return h("button", { class: "icon-btn reply-edit", type: "button", "data-key": "edit-replies", "aria-haspopup": "dialog", title: name, "aria-label": name, onclick: openEditor }, icon("pencil"));
 }
 
 /** @typedef {{ text: string, rev: number, error: string | null, saving: boolean }} Editor */

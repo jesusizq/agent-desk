@@ -674,9 +674,8 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 .replies > .chip { padding: 3px 10px; max-width: 16em; color: var(--text); cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .replies > .chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .replies > .chip[disabled] { color: var(--muted); cursor: default; }
-.replies > .reply-edit { color: var(--faint); }
-.replies > .reply-edit .i { width: 13px; height: 13px; }
-.replies > .reply-edit.icon-only { padding-inline: 8px; }
+/* Its editor opens from the box's buttons, beside the one that attaches images: an icon that takes no line of its own. */
+.answer .send-col .reply-edit { color: var(--muted); }
 .replies-error { margin: -6px 0 0; color: var(--danger); font-size: 0.8125rem; line-height: 1.45; }
 .answer .opts .tick { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-right: 8px; vertical-align: -1px; border: 1.5px solid var(--border-strong); border-radius: 4px;
   transition: background-color var(--dur-2), border-color var(--dur-2); }
@@ -1126,7 +1125,7 @@ dialog.sess .dhead .find-open[aria-pressed="true"] { border-color: color-mix(in 
   .answer .send-col { align-self: stretch; align-items: center; }
   .answer .send-col .spacer { display: block; flex: 1; }
   .answer .send-col > button { width: 44px; height: 44px; min-height: 44px; min-width: 44px; padding: 0; border-radius: 999px; justify-content: center; }
-  .answer .send-col .mic { border-color: transparent; }
+  .answer .send-col :is(.mic, .reply-edit) { border-color: transparent; }
   .answer .add-image .i-image { display: none; }
   .answer .add-image .i-plus { display: inline-block; width: 20px; height: 20px; }
   .answer .send .send-lbl { display: none; }
