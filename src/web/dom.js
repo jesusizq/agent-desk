@@ -260,6 +260,8 @@ const ICONS = {
   history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
   pencil: '<path d="M12 20h9"/><path d="M16.4 3.6a2 2 0 0 1 2.9 2.9L7 18.8 3 20l1.2-4z"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/>',
+  trash: '<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/>',
+  reply: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
 };
 /** @typedef {keyof typeof ICONS} IconName */
 
@@ -378,13 +380,15 @@ export function byId(id) {
   return el;
 }
 
+/** Every box of a draft on the page: the panel, the inbox's card and the arrival bubble can each show a question. @param {string} key */
+export const boxesOf = (key) => /** @type {HTMLTextAreaElement[]} */ ([...document.querySelectorAll(`textarea[data-key="${CSS.escape(key)}"]`)]);
 /** Where the page keeps what is being written on this device; a device behind the PIN drops it when its unlock ends. */
 export const DRAFTS_KEY = "agent-desk:drafts";
 /** Where the page keeps, per review, the changes not saved to the desk yet and where it was scrolled; dropped with the drafts. */
 export const REVIEWS_KEY = "agent-desk:reviews";
 
 /** The page's windows (index.html): a backdrop click, going back to Needs you and the arrival bubble treat them alike. */
-export const WINDOWS = /** @type {const} */ (["result", "session", "zoom", "review", "review-send", "strip-alerts", "replies-edit"]);
+export const WINDOWS = /** @type {const} */ (["result", "session", "zoom", "review", "review-send", "strip-alerts", "replies-edit", "msg-focus"]);
 
 /**
  * The head of an open window, under which a bubble or toast comes in from the top. A sheet gives none:
@@ -398,4 +402,87 @@ export function dialog(id) {
   const el = byId(id);
   if (!(el instanceof HTMLDialogElement)) throw new Error(`#${id} is not a dialog`);
   return el;
+}
+
+// A finger held still on an element, or a right-click on it: what a chip or a message does instead of its tap.
+
+/** A finger that moves farther than this is scrolling, not pressing. */
+const SLOP_PX = 10;
+/** The event an element gets when it is held or right-clicked: `onhold` in h()'s attributes. */
+const HOLD = "hold";
+
+/** The finger on an element until it lifts, moves or has held long enough. @type {{ x: number, y: number, timer: number, el: Element, feel: boolean } | null} */
+let press = null;
+/** The element a long press or right-click just fired on: the click that follows is not a tap. @type {EventTarget | null} */
+let held = null;
+/** The element a finger's long press just fired on: the browser's own long-press menu event that may follow is not a second hold. @type {EventTarget | null} */
+let fingerHeld = null;
+
+function pressEnd() {
+  if (!press) return;
+  clearTimeout(press.timer);
+  if (press.feel) press.el.classList.remove("pressing");
+  press = null;
+}
+
+/**
+ * The handlers that fire `hold` on an element a finger holds still for `ms`, or a right-click hits;
+ * the browser's own menu opens on it only over text selected in it. With `feel`, it gives under the finger and buzzes once held.
+ * @param {number} ms @param {{ feel?: boolean }} [how]
+ */
+export function holdable(ms, { feel = false } = {}) {
+  return {
+    /** @param {Event} e */
+    onpointerdown: (e) => {
+      held = null;
+      fingerHeld = null;
+      pressEnd();
+      const el = e.currentTarget;
+      if (!(e instanceof PointerEvent) || e.pointerType === "mouse" || !e.isPrimary || !(el instanceof Element)) return;
+      const timer = setTimeout(() => {
+        pressEnd();
+        held = el;
+        fingerHeld = el;
+        if (feel) navigator.vibrate?.(12);
+        // To the element's handler of the latest drawing: the page may have redrawn under the finger.
+        el.dispatchEvent(new Event(HOLD));
+      }, ms);
+      press = { x: e.clientX, y: e.clientY, timer, el, feel };
+      if (feel) el.classList.add("pressing");
+    },
+    /** @param {Event} e */
+    onpointermove: (e) => {
+      if (press && e instanceof PointerEvent && Math.hypot(e.clientX - press.x, e.clientY - press.y) > SLOP_PX) pressEnd();
+    },
+    onpointerup: pressEnd,
+    onpointercancel: pressEnd,
+    /** @param {Event} e */
+    oncontextmenu: (e) => {
+      const el = e.currentTarget;
+      if (!(el instanceof Element)) return;
+      if (fingerHeld === el) {
+        e.preventDefault();
+        fingerHeld = null; // the long press fired already
+        return;
+      }
+      // Text selected in it: the browser's own menu, to copy that selection.
+      const selection = getSelection();
+      if (selection && !selection.isCollapsed && selection.containsNode(el, true)) return;
+      e.preventDefault();
+      pressEnd();
+      held = el;
+      el.dispatchEvent(new Event(HOLD));
+    },
+  };
+}
+
+/**
+ * Whether a click on the element ends a long press or right-click on it, which did its work: forgets
+ * it. A click from the keys (detail 0) is the developer's own, never the end of a press.
+ * @param {Event} e
+ */
+export function afterHold(e) {
+  const after = held === e.currentTarget;
+  held = null;
+  return after && e instanceof MouseEvent && e.detail !== 0;
 }

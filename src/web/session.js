@@ -9,6 +9,7 @@ import { shownReplies } from "./replies.js";
 import { shownMic } from "./dictate.js";
 import { controlSection, forgetButton, runnableShell } from "./control.js";
 import { conversationView, loadConversation, outgoingView, sentWhileWorking } from "./conversation.js";
+import { sentShows } from "./sent.js";
 import { ago, duration, firstLine, gb, stamp } from "./format.js";
 import { closeFind, find, findBar, openFind, paintFind } from "./find.js";
 import { fromEnd as distanceToEnd, followPanel, NEAR_END, toEndButton } from "./follow.js";
@@ -234,8 +235,11 @@ export function openSession(sid) {
   paintFind();
 }
 
-/** What a session has said and whether it works: when it changes, its conversation is fetched again. @param {Session} s */
-const heard = (s) => `${s.state} ${s.lastMessage?.at ?? ""} ${s.messageCount ?? 0}`;
+/**
+ * What a session has said and whether it works, and what the desk sent it that waits in its inbox (changed
+ * on another device, its text is new): when it changes, its conversation is fetched again. @param {Session} s
+ */
+const heard = (s) => JSON.stringify([s.state, s.lastMessage?.at ?? "", s.messageCount ?? 0, data.undelivered.filter((u) => u.sessionId === s.id).map((u) => [u.messageId, u.editedAt])]);
 
 /** Redraws the open session panel with the latest data, keeping the box being typed in. */
 export function renderPanel() {
@@ -295,6 +299,7 @@ function panelShows(s) {
     shownReplies(), // the chips above the box
     ONE_COLUMN.matches, // where they sit: beside a wide box, between its images and its text
     shownMic(), // the mic beside it
+    sentShows(s.id), // the ticks of what the desk sent, a copy said in place, a correction above the box
     Math.floor(Date.now() / 60_000), // times shown as "for 5 min"
   ]);
 }

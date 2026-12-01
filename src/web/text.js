@@ -243,6 +243,8 @@ export const TEXT = {
     /** @param {string} [name] */
     fromAgent: (name) => (name ? `Agent report: ${name}` : "Agent report"),
     delivered: "Delivered",
+    /** On the desk, not taken by its session yet. */
+    waiting: "Sent: the session takes it at its next step",
     /** @param {string} error */
     notSent: (error) => `Not sent: ${error}`,
     retry: "Retry",
@@ -251,6 +253,37 @@ export const TEXT = {
     hideEarlier: "Hide earlier messages",
     none: "Nothing earlier recorded.",
     toEnd: "Go to the latest message",
+  },
+  sent: {
+    copy: "Copy",
+    copied: "Copied",
+    edit: "Edit",
+    delete: "Delete",
+    correct: "Send correction",
+    edited: "edited",
+    actions: "What to do with this message",
+    read: "The session already read it: it can no longer change",
+    // The state does not tell these apart: a held entry is listed not editable until it is let go.
+    fixed: "It cannot change now: it answers a permission, a dialog or a review, or another device is changing it",
+    noBox: "From its conversation, once no question waits",
+    editTitle: "Edit message",
+    cancel: "Cancel",
+    save: "Save",
+    empty: "Empty: use Delete to remove it",
+    busy: "Being changed on another device, or taken by the session, right now: try again in a moment",
+    unsure: "Not known yet whether the session took it: try again in a moment",
+    notCopied: "Not copied",
+    deleteWhy: "The session will never see it.",
+    deleteConfirm: "Delete message",
+    correctionTo: "Correction to",
+    /** What the reply box's correction shows after "Correction to"; the message sent starts with both. @param {string} original */
+    quoted: (original) => `«${original}»:`,
+    /** The message a correction sends, exactly as its quote and box show it. @param {string} original @param {string} text */
+    correction: (original, text) => (text ? `Correction to «${original}»: ${text}` : `Correction to «${original}»:`),
+    dropCorrection: "Drop the correction",
+    raced: "It reached the session before your change: what you wrote goes as a correction.",
+    racedNoBox: "It reached the session before your change: send what you wrote as a correction from its conversation.",
+    racedAway: "It reached the session before your change: what you wrote waits as a correction in its conversation.",
   },
   swipe: {
     /** @param {string} name */

@@ -23,6 +23,7 @@ import { follow } from "./live.js";
 import { refresh } from "./server.js";
 import { loadReplies } from "./replies.js";
 import { loadDictation } from "./dictate.js";
+import { renderSentMenu } from "./sent.js";
 import { openSession, renderPanel } from "./session.js";
 import { EDGE_PX, sessionSwipe } from "./swipe.js";
 import { keepSavedDesk } from "./saved.js";
@@ -92,6 +93,7 @@ function render(how) {
   renderPanel();
   renderReview();
   renderArrival();
+  renderSentMenu();
 }
 Object.assign(page, { render, renderView, renderPanel, noticeArrivals, renewPush });
 

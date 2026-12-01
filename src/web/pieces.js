@@ -90,13 +90,20 @@ export function toastError(msg, cause) {
   toast(msg);
   logError(msg, cause);
 }
-/** @param {string} text */
-export function copy(text) {
+/**
+ * Copies `text`; copied, `done` says so, by default in a toast; not copied, `failed` says so, by default in
+ * a toast, and the error log keeps why either way. @param {string} text @param {() => void} [done] @param {() => void} [failed]
+ */
+export function copy(text, done, failed) {
   const lines = text.split("\n");
   const shown = (lines[0] ?? "").length > 80 || lines.length > 1 ? `${(lines[0] ?? "").slice(0, 79)}…` : text;
   navigator.clipboard.writeText(text).then(
-    () => toast(TEXT.copied(shown)),
-    (/** @type {Error} */ e) => toastError(e.message, e),
+    () => (done ? done() : toast(TEXT.copied(shown))),
+    (/** @type {Error} */ e) => {
+      if (!failed) return toastError(e.message, e);
+      failed();
+      logError(e.message, e);
+    },
   );
 }
 /**

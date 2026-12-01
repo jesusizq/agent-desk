@@ -35,7 +35,7 @@ function skipped(): string | false {
 type Renderer = { chrome: string; fonts: string[] };
 type Device = "desktop" | "phone";
 type Theme = "light" | "dark";
-type Screen = { name: string; device: Device; theme: Theme; quiet?: boolean; marked?: boolean; show?: (page: Page) => Promise<void> };
+type Screen = { name: string; device: Device; theme: Theme; quiet?: boolean; marked?: boolean; sent?: boolean; show?: (page: Page) => Promise<void> };
 
 const STILL = "document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity)";
 const arrived = (id: string) => `document.getElementById('${id}').open && !document.getElementById('${id}').getAnimations().length`;
@@ -107,7 +107,7 @@ const desktop = (name: string, extra: Omit<Screen, "name" | "device" | "theme"> 
 describe("what the page looks like", { skip: skipped() }, () => {
   let browser: Browser;
   let busy: Store;
-  let urls: { busy: string; quiet: string; marked: string };
+  let urls: { busy: string; quiet: string; marked: string; sent: string };
   let closers: (() => Promise<void>)[] = [];
   /** Compares two PNGs in Chrome itself, which decodes and encodes them without a PNG library. */
   let lab: Page;
@@ -138,9 +138,15 @@ describe("what the page looks like", { skip: skipped() }, () => {
     // And one the desk drew itself from a session's options data, with its screenshots.
     const drawn = renderOptionsPage("Pay button variant", PAY_OPTIONS, path.join(import.meta.dirname, "../scripts/demo-images"));
     marked.publishReview({ sessionId: "demo-checkout", title: "Pay button variant", html: drawn.html });
-    const servers = [await serve(busy), await serve(quiet), await serve(marked)];
+    // The busy desk and two messages sent from the desk to a session at work: one it took, one still waiting on the desk.
+    const sent = demoStore();
+    sent.updateSession("demo-checkout", (s) => ({ ...s, takesMessagesWhileWorking: true }));
+    sent.messageFromDesk("demo-checkout", "Keep the summary sticky while the cart scrolls.");
+    sent.takeInbox("demo-checkout");
+    sent.messageFromDesk("demo-checkout", "Use the same lock as takeInbox for the summary writes.");
+    const servers = [await serve(busy), await serve(quiet), await serve(marked), await serve(sent)];
     closers = servers.map((s) => s.close);
-    urls = { busy: servers[0]?.base ?? "", quiet: servers[1]?.base ?? "", marked: servers[2]?.base ?? "" };
+    urls = { busy: servers[0]?.base ?? "", quiet: servers[1]?.base ?? "", marked: servers[2]?.base ?? "", sent: servers[3]?.base ?? "" };
     browser = await Browser.launch(chrome ?? "");
     lab = await browser.newPage(64, 64);
     renderer = await measureRenderer();
@@ -171,7 +177,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
   });
 
   /** The desk as `device` shows it, in `theme`, drawn and at rest. */
-  async function open(device: Device, theme: Theme, quiet = false, marked = false): Promise<Page> {
+  async function open(device: Device, theme: Theme, quiet = false, marked = false, sent = false): Promise<Page> {
     const size = SIZES[device];
     const page = await browser.newPage(size.width, size.height);
     pages.push(page);
@@ -183,7 +189,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
     await page.send("Emulation.setTimezoneOverride", { timezoneId: "Europe/Madrid" });
     await page.send("Emulation.setLocaleOverride", { locale: "en-GB" });
     await page.send("Page.addScriptToEvaluateOnNewDocument", { source: FIRST_VISIT });
-    await page.goto((quiet ? urls.quiet : marked ? urls.marked : urls.busy) + "/");
+    await page.goto((quiet ? urls.quiet : marked ? urls.marked : sent ? urls.sent : urls.busy) + "/");
     await page.waitFor(quiet ? "document.querySelector('.board.quiet .all-clear')" : "document.querySelector('.next') && document.querySelectorAll('.scard').length === 3");
     await page.waitFor(`document.documentElement.dataset.theme === '${theme}'`);
     // Inherited by every box: a blinking caret would make two captures differ.
@@ -363,6 +369,19 @@ describe("what the page looks like", { skip: skipped() }, () => {
     { name: "phone-review-options", device: "phone", theme: "light", marked: true, show: (page) => markOptions(page, true) },
     ...desktop("review-drawn", { marked: true, show: (page) => openDrawn(page, false) }),
     { name: "phone-review-drawn", device: "phone", theme: "dark", marked: true, show: (page) => openDrawn(page, true) },
+    { name: "phone-sent-menu", device: "phone", theme: "light", sent: true, show: (page) => holdSent(page, "same lock") },
+    { name: "phone-sent-menu-read", device: "phone", theme: "dark", sent: true, show: (page) => holdSent(page, "sticky") },
+    {
+      name: "phone-sent-edit",
+      device: "phone",
+      theme: "light",
+      sent: true,
+      show: async (page) => {
+        await holdSent(page, "same lock");
+        await page.tap("#msg-focus .mf-menu button", "Edit");
+        await page.waitFor(`document.querySelector('#msg-focus.editing textarea')?.value.startsWith('Use the same lock') && ${STILL}`);
+      },
+    },
     {
       name: "phone-display-menu",
       device: "phone",
@@ -373,6 +392,17 @@ describe("what the page looks like", { skip: skipped() }, () => {
       },
     },
   ];
+
+  /** The busy desk's checkout session open on a phone, and the menu of the message from the desk whose text holds `text`, opened as a right-click does. */
+  async function holdSent(page: Page, text: string): Promise<void> {
+    await page.tap(".tabbar button", "Sessions");
+    await page.waitFor(STILL);
+    await page.tap(".scard", "checkout redesign");
+    const bubble = `[...document.querySelectorAll('#session .msg.sent')].find((m) => m.textContent.includes(${JSON.stringify(text)}))`;
+    await page.waitFor(`${arrived("session")} && ${bubble} && ${STILL}`);
+    await page.eval(`${bubble}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+    await page.waitFor(`document.querySelector('#msg-focus.open .mf-menu button') && ${STILL}`);
+  }
 
   /** The review's id in the line shown is drawn at random by each demo store: one fixed id in its place keeps the screen the same. */
   const sameId = (page: Page) => page.eval("(() => { const line = document.querySelector('#review-send .rv-line-text'); line.textContent = line.textContent.replace(/agent-desk review rv-[\\w-]+/, 'agent-desk review rv-demo'); })()");
@@ -428,7 +458,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
   for (const screen of screens) {
     it(screen.name, async (t) => {
       if (mismatch) return t.skip(mismatch);
-      const page = await open(screen.device, screen.theme, screen.quiet, screen.marked);
+      const page = await open(screen.device, screen.theme, screen.quiet, screen.marked, screen.sent);
       await screen.show?.(page);
       const actual = await capture(page, screen.device);
       const file = path.join(BASELINES, `${screen.name}.png`);

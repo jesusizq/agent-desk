@@ -1,7 +1,7 @@
 // @ts-check
 // Saved replies: the phrases the developer sends sessions again and again, kept on the desk for every
 // device and sent with one tap from above a reply box; and the sheet that changes them.
-import { dialog, h, icon, patch } from "./dom.js";
+import { afterHold, dialog, h, holdable, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
 import { toastError } from "./pieces.js";
 import { DeskError, getJson, OfflineError, postJson } from "./server.js";
@@ -10,8 +10,6 @@ import { SAVED_REPLIES_MAX, SAVED_REPLY_MAX } from "./input-rules.js";
 
 /** A finger held this long on a chip puts its reply in the box instead of sending it. */
 const LONG_PRESS_MS = 500;
-/** A finger that moves farther than this is scrolling the row, not pressing a chip. */
-const SLOP_PX = 10;
 
 /** The saved replies as the desk last gave them, and their revision there: a save from an older one is refused. @type {string[]} */
 let saved = [];
@@ -47,34 +45,6 @@ export function loadReplies() {
     });
 }
 
-/** The finger on a chip until it lifts, moves or has held long enough. @type {{ x: number, y: number, timer: number } | null} */
-let press = null;
-/** The chip whose reply a long press or right-click just put in the box: the click that follows sends nothing. @type {EventTarget | null} */
-let held = null;
-
-/** @param {Event} e */
-function pressStart(e) {
-  held = null;
-  pressEnd();
-  const chip = e.currentTarget;
-  if (!(e instanceof PointerEvent) || e.pointerType === "mouse" || !e.isPrimary || !chip) return;
-  const timer = setTimeout(() => {
-    press = null;
-    held = chip;
-    // To the chip's handler of the latest drawing: the page may have redrawn under the finger.
-    chip.dispatchEvent(new Event("replyhold"));
-  }, LONG_PRESS_MS);
-  press = { x: e.clientX, y: e.clientY, timer };
-}
-/** @param {Event} e */
-function pressMove(e) {
-  if (press && e instanceof PointerEvent && Math.hypot(e.clientX - press.x, e.clientY - press.y) > SLOP_PX) pressEnd();
-}
-function pressEnd() {
-  if (press) clearTimeout(press.timer);
-  press = null;
-}
-
 /**
  * The saved replies above a reply box, then the chip that edits them. A tap or click sends a reply
  * exactly as saved (`send`); a long press or right-click hands it to `insert`, to change before sending.
@@ -93,24 +63,10 @@ export function repliesRow({ disabled, send, insert }) {
         disabled,
         // The focus stays in the box, as the Send button leaves it.
         onmousedown: (e) => e.preventDefault(),
-        onpointerdown: pressStart,
-        onpointermove: pressMove,
-        onpointerup: pressEnd,
-        onpointercancel: pressEnd,
-        onreplyhold: () => insert(reply),
-        oncontextmenu: (e) => {
-          e.preventDefault();
-          if (held === e.currentTarget) return; // the long press put it in already
-          pressEnd();
-          held = e.currentTarget;
-          insert(reply);
-        },
+        ...holdable(LONG_PRESS_MS),
+        onhold: () => insert(reply),
         onclick: (e) => {
-          const after = held === e.currentTarget;
-          held = null;
-          // A click from the keys (detail 0) is the developer's own, never the end of a long press.
-          if (after && e instanceof MouseEvent && e.detail !== 0) return;
-          send(e, reply);
+          if (!afterHold(e)) send(e, reply);
         },
       },
       h("span", {}, reply),

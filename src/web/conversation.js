@@ -1,6 +1,6 @@
 // @ts-check
 // A session's conversation: fetched, drawn as a chat, and what is sent to it on its way.
-import { h, icon, mdBlocks } from "./dom.js";
+import { boxesOf, h, mdBlocks } from "./dom.js";
 import { LIVE_ROW } from "./answer-parts.js";
 import { TEXT } from "./text.js";
 import { hm } from "./format.js";
@@ -10,12 +10,11 @@ import { imageDeleted, imageUrl, post, routeOf, run, saveDrafts } from "./server
 import { data, page, ui } from "./state.js";
 import { ATTACHED_IMAGES_MAX } from "./image-rules.js";
 import { zoom } from "./zoom.js";
+import { holdsMenu, liftedNow, sentMeta, ticks } from "./sent.js";
 
 /** @typedef {import("../core/protocol.ts").ConversationEntry} ConversationEntry */
 /** @typedef {import("./state.js").Outgoing} Outgoing */
 
-/** Every box of a draft on the page: the panel, the inbox's card and the arrival bubble can each show a question. @param {string} key */
-export const boxesOf = (key) => /** @type {HTMLTextAreaElement[]} */ ([...document.querySelectorAll(`textarea[data-key="${CSS.escape(key)}"]`)]);
 /**
  * Shown on the boxes and buttons on the page at once, not at the next drawing: a panel being
  * scrolled puts its redraw off, and the text must not look unsent meanwhile.
@@ -221,12 +220,14 @@ export function conversationView(list, whileWorking = new Set()) {
     if (m.compaction) return h("div", { class: "cmark", role: "note", "data-key": m.id }, h("span", {}, TEXT.conversation.compacted(hm(m.at), m.compaction.trigger)));
     const who = author(m);
     const mark = m.from === "developer" && whileWorking.has(m.id) ? ` · ${TEXT.conversation.whileWorking}` : "";
+    // Sent from the desk: its ticks, and a long press or right-click opens what can be done with it.
+    const desk = m.from === "developer" && m.via === "desk";
     return h(
       "div",
-      { class: `msg from-${m.from}${m.step ? " step" : ""}`, "data-key": m.id },
+      { class: `msg from-${m.from}${m.step ? " step" : ""}${desk ? ` sent${liftedNow(m.id) ? " mf-src" : ""}` : ""}`, "data-key": m.id, ...(desk ? holdsMenu(m) : {}) },
       m.text.trim() ? h("div", { class: "md" }, mdBlocks(m.text, { breaks: m.from === "developer" })) : null,
       m.images?.length ? attachedImages(m.images) : null,
-      h("div", { class: "msg-meta" }, who ? [who, " · "] : null, hm(m.at), mark, m.via === "desk" ? deliveredMark() : null),
+      desk ? sentMeta(m, who, mark) : h("div", { class: "msg-meta" }, who ? [who, " · "] : null, hm(m.at), mark),
     );
   };
   /** @param {string} key @param {string} label */
@@ -250,9 +251,6 @@ export function conversationView(list, whileWorking = new Set()) {
   return out;
 }
 
-/** The desk delivered it to the session's inbox, which hands it over at once. */
-const deliveredMark = () => h("span", { class: "delivered", role: "img", "aria-label": TEXT.conversation.delivered, title: TEXT.conversation.delivered }, icon("check"));
-
 /**
  * What was sent from this conversation and is not in it yet, as the developer's last messages:
  * sending, delivered, or not sent, with the error, Retry and Edit. @param {string} sid
@@ -270,7 +268,7 @@ export function outgoingView(sid) {
           "div",
           { class: "msg-meta", role: "status" },
           TEXT.conversation.youDesk,
-          o.state === "sending" ? [" · ", TEXT.sending] : o.state === "sent" && o.sentAt ? [" · ", hm(new Date(o.sentAt).toISOString()), deliveredMark()] : null,
+          o.state === "sending" ? [" · ", TEXT.sending] : o.state === "sent" && o.sentAt ? [" · ", hm(new Date(o.sentAt).toISOString()), ticks(false)] : null,
         ),
         o.state === "failed"
           ? h(

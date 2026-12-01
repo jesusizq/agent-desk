@@ -467,7 +467,7 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         assert.equal(await page.eval<string>(`document.querySelector('${block} .shell-foot').innerText`), "Run in its terminal…\nor double-click the command", "what runs it said under it");
         assert.deepEqual(
           await page.eval<[string, string][]>("[...document.querySelectorAll('#session .conversation pre[data-copy]')].map((b) => [b.closest('.msg').className, b.textContent])"),
-          [["msg from-session", "! ls"], ["msg from-developer", run], ["msg from-peer", run], ["msg from-session step", run]],
+          [["msg from-session", "! ls"], ["msg from-developer sent", run], ["msg from-peer", run], ["msg from-session step", run]],
           "the other block, and the line where the developer, a peer or a step wrote it, only copy",
         );
         await page.eval(`(() => { window.sentKeys = []; const real = window.fetch; window.fetch = (route, init) => String(route).endsWith('/keys') ? (window.sentKeys.push(JSON.parse(init.body)), Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }))) : real(route, init); })()`);

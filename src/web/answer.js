@@ -1,8 +1,9 @@
 // @ts-check
 // What a question asks and the box that answers it: options, text and images, delivered verbatim.
-import { h, icon, md, mdBlocks, onKept } from "./dom.js";
+import { boxesOf, h, icon, md, mdBlocks, onKept } from "./dom.js";
 import { TEXT } from "./text.js";
-import { boxesOf, conversationView, deliver, landed, leftTheBox, loadConversation, markSending } from "./conversation.js";
+import { conversationView, deliver, landed, leftTheBox, loadConversation, markSending } from "./conversation.js";
+import { correctionOf, dropCorrection } from "./sent.js";
 import { headline } from "./format.js";
 import { COARSE, fitBox, ONE_COLUMN } from "./layout.js";
 import { dot, toast } from "./pieces.js";
@@ -120,12 +121,17 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
     // run() redraws only once an upload settles: "Attaching…" must show while it is on its way.
     page.render();
   };
+  /** What the box sends: what it holds, after the correction it carries whenever the quote shows one (images alone too); nothing for an empty box. */
+  const typed = () => {
+    const c = correctionOf(key);
+    return c && (box.value.trim() || attached.length) ? TEXT.sent.correction(c.original, box.value) : box.value;
+  };
   /**
    * @param {Event} e @param {string} [text] what to send: the box's text unless a decision says otherwise
    * @param {boolean} [focusNext] answered, the next question's box takes the focus (by keys or a mouse, never under a finger: it would raise the keyboard)
    * @param {boolean} [alone] a saved reply: its text only, without the images attached, and a message's box keeps what it holds
    */
-  const send = (e, text = decide ? denial(decide, box.value) : box.value, focusNext = e instanceof KeyboardEvent, alone = false) => {
+  const send = (e, text = decide ? denial(decide, box.value) : typed(), focusNext = e instanceof KeyboardEvent, alone = false) => {
     const images = alone ? [] : attached;
     // Read now, not as last drawn: a second click before the redraw must not send twice.
     if (off || (!text.trim() && images.length === 0) || ui.sending.has(key) || (ui.uploading.get(key) ?? 0) > 0) return;
@@ -135,6 +141,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
     const from = (e.currentTarget instanceof Element ? e.currentTarget : box).closest("#arrival, #session")?.id ?? "desk";
     const delivered = () => {
       if (!keepsBox) {
+        dropCorrection(key);
         ui.drafts.delete(key);
         ui.draftImages.delete(key);
         saveDrafts();
@@ -148,8 +155,12 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
     if (answer) box.blur();
     if (from === "session") {
       // In the conversation, as a chat app: the text leaves the box for a bubble that says how its delivery goes.
-      const fromBox = !keepsBox && text === box.value;
-      if (fromBox) empty();
+      const fromBox = !keepsBox && text === typed();
+      if (fromBox) {
+        // The draft becomes the message as sent, its correction's words included: a failure hands it back whole.
+        if (dropCorrection(key)) ui.drafts.set(key, text);
+        empty();
+      }
       deliver({ id: `out-${++outgoingSeq}`, key, sid, text, images, state: "sending", before: 0, fromBox }, delivered);
       return;
     }
@@ -400,6 +411,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
         )
       : null,
     wide ? null : replies,
+    correctionView(key),
     // What is sent, in one piece: its images, its text and the buttons that add to it and send it (on a phone, one rounded box).
     h(
       "div",
@@ -432,6 +444,20 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
         images ? ` ${TEXT.pasteImages}` : "",
       ],
     ),
+  );
+}
+
+/** The correction a box carries, quoted above it with the words its message starts with, and the way to drop it. @param {string} key */
+function correctionView(key) {
+  const c = correctionOf(key);
+  if (!c) return null;
+  const t = TEXT.sent;
+  return h(
+    "div",
+    { class: "correction", "data-key": "correction" },
+    h("div", { class: "corr-text" }, h("b", {}, t.correctionTo), " ", t.quoted(c.original)),
+    c.why ? h("div", { class: "corr-why", role: "status" }, c.why) : null,
+    h("button", { type: "button", class: "corr-x", title: t.dropCorrection, "aria-label": t.dropCorrection, onclick: () => (dropCorrection(key), page.render()) }, icon("x")),
   );
 }
 

@@ -1,9 +1,9 @@
 // @ts-check
 // Dictation: the mic beside a reply box records what the developer says, the desk's local speech engine
 // makes it text, and the text goes into the box at the caret, to read and send as anything typed.
-import { h, icon, onKept } from "./dom.js";
+import { boxesOf, h, icon, onKept } from "./dom.js";
 import { TEXT } from "./text.js";
-import { boxesOf, loadConversation } from "./conversation.js";
+import { loadConversation } from "./conversation.js";
 import { COARSE } from "./layout.js";
 import { heldToast, toast, toastError } from "./pieces.js";
 import { getJson, OfflineError, postForm, postJson } from "./server.js";

@@ -53,9 +53,11 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       "it says at once, in the conversation, that the message is on its way, without resizing the box",
     );
     await page.waitFor(`${mine}.length === 1 && ${mine}[0].querySelector('.msg-meta .delivered') && !${box}.readOnly && !${button}.hasAttribute("aria-busy")`);
-    assert.equal(await page.eval<string>(`${mine}[0].querySelector('.delivered').getAttribute('aria-label')`), "Delivered", "its tick is read out");
+    assert.equal(await page.eval<string>(`${mine}[0].querySelector('.delivered').getAttribute('aria-label')`), "Sent: the session takes it at its next step", "its one tick is read out");
+    await page.waitFor(`${mine}.length === 1 && !${mine}[0].classList.contains('out') && !${mine}[0].querySelector('.delivered.taken')`); // the conversation itself now holds it, once, still waiting
     assert.deepEqual(store.takeInbox("mid-turn").map((e) => e.answer), ["and push it when the tests pass"], "sent once");
-    await page.waitFor(`${mine}.length === 1 && !${mine}[0].classList.contains('out')`); // the conversation itself now holds it, once
+    // Taken by the session: its second tick, read out as delivered.
+    await page.waitFor(`${mine}.length === 1 && ${mine}[0].querySelector('.delivered.taken')?.getAttribute('aria-label') === 'Delivered'`);
     assert.equal(await page.eval<number>("document.querySelectorAll('.toast').length"), 0, "no toast says it was sent");
   });
 
