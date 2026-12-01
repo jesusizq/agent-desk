@@ -6,10 +6,28 @@ import { after, before, describe, it } from "node:test";
 import { execFileSync } from "node:child_process";
 import { Browser, type Page } from "./browser.ts";
 import { Store } from "../src/store/store.ts";
-import { arrived, base, browser, cardOf, fetchNow, open, pages, setupPage, SKIP, STILL, store, worktrees } from "./page-harness.ts";
+import { arrived, base, browser, cardOf, DRAWN, fetchNow, open, pages, setupPage, SKIP, STILL, store, worktrees } from "./page-harness.ts";
 import { gitIn, landedRepo, runScript, serve, tempHome, waitingScript } from "./helpers.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { projectId, scanProject } from "../src/project/scan.ts";
+
+/**
+ * A desk page whose own notifications are kept in `window.raised` (title · body), as if hidden behind another
+ * window, the only time it raises them; `extra` runs first too. @param {string} [extra]
+ */
+async function noticing(extra = ""): Promise<Page> {
+  const page = await browser.newPage(1400, 900);
+  pages.push(page);
+  await page.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `${extra}
+      Object.defineProperty(document, "hidden", { get: () => true });
+      window.raised = [];
+      window.Notification = class { static permission = "granted"; constructor(title, o) { raised.push(title + " · " + (o?.body ?? "")); } };`,
+  });
+  await page.goto(base + "/");
+  await page.waitFor(DRAWN);
+  return page;
+}
 
 describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
   setupPage();
@@ -211,7 +229,7 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
 
   it("keeps an agent's failure loud only until its session ends a turn after it, then one failed row in its list", async () => {
     const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
-    const page = await open();
+    const page = await noticing();
     await page.eval("localStorage.setItem('agent-desk:failures', 'on')");
     const project = { name: "web-shop", dir: "/home/demo/Projects/web-shop" };
     // It failed at the start of an earlier turn; the session has ended turns since, so it has told of it.
@@ -227,8 +245,8 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     assert.deepEqual(await page.eval<string[]>(`[...${fresh}.querySelectorAll('.s-bad')].map((l) => l.textContent)`), ["Build agent · No space left on device"], "a failure of the turn at work stays loud");
     assert.equal(await page.eval<number>(`${told}.querySelectorAll('.s-bad').length`), 0, "a failure its session has told of is not");
     assert.ok(await page.eval<boolean>(`(() => { const cards = [...document.querySelectorAll('.scard')]; return cards.indexOf(${fresh}) < cards.indexOf(${told}); })()`), "nor does it raise its session");
-    await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Build agent'))");
-    assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Profile agent'))"), false, "and calls for no notice");
+    await page.waitFor("raised.some((t) => t.includes('Build agent'))");
+    assert.equal(await page.eval<boolean>("raised.some((t) => t.includes('Profile agent'))"), false, "and calls for no notice");
     await page.eval("localStorage.removeItem('agent-desk:failures')");
     await page.click(".scard", "told of its failure");
     const chip = await page.eval<{ text: string; bad: boolean; mark: boolean }>(`(() => {
@@ -490,29 +508,25 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
   });
 
   it("brings an unanswered question up once more after 15 minutes", async () => {
-    const page = await browser.newPage(1400, 900);
-    pages.push(page);
     // The page's 30 s tick runs every 200 ms here.
-    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: "const tick = window.setInterval; window.setInterval = (f, ms, ...a) => tick(f, ms === 30000 ? 200 : ms, ...a);" });
-    await page.goto(base + "/");
-    await page.waitFor("document.querySelector('.next')");
+    const page = await noticing("const tick = window.setInterval; window.setInterval = (f, ms, ...a) => tick(f, ms === 30000 ? 200 : ms, ...a);");
     const earlier = new Store(store.paths.home, () => new Date(Date.now() - 20 * 60_000));
     earlier.ask({ sessionId: "demo-pagos", kind: "question", text: "Still there?" });
-    await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.startsWith('Still waiting for you'))");
+    await page.waitFor("raised.some((t) => t.startsWith('Still waiting for you'))");
     await new Promise((r) => setTimeout(r, 600));
-    assert.equal(await page.eval<number>("[...document.querySelectorAll('.toast')].filter((t) => t.textContent.startsWith('Still waiting for you')).length"), 1, "once, not at every tick");
+    assert.equal(await page.eval<number>("raised.filter((t) => t.startsWith('Still waiting for you')).length"), 1, "once, not at every tick");
   });
 
   it("tells of a new failure only when failures are switched on", async () => {
-    const page = await open();
-    const failedToast = "[...document.querySelectorAll('.toast')].some((t) => t.textContent.startsWith('Failed in'))";
+    const page = await noticing();
+    const failedToast = "raised.some((t) => t.startsWith('Failed in'))";
     store.upsertAgent("demo-pagos", "quiet-failure", { goal: "First failure", state: "failed" });
     await page.waitFor("[...document.querySelectorAll('.scard')].some((c) => c.textContent.includes('failed'))");
     await new Promise((r) => setTimeout(r, 2000));
     assert.equal(await page.eval<boolean>(failedToast), false, "off by default");
     await page.eval("localStorage.setItem('agent-desk:failures', 'on')");
     store.upsertAgent("demo-pagos", "loud-failure", { goal: "Second failure", state: "failed" });
-    await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Second failure'))");
+    await page.waitFor("raised.some((t) => t.includes('Second failure'))");
     await page.eval("localStorage.removeItem('agent-desk:failures')");
   });
 
@@ -554,11 +568,17 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     await page.click(".qrow", "Shall I free the disk?");
     await page.waitFor(STILL); // the card grows out of its row: its code is clicked once in view
     await page.click(".next pre[data-copy]");
-    await page.waitFor("document.querySelector('.toast')?.textContent.startsWith('Copied: ! rm -rf build')");
+    // Said in the block itself: "Copied" in its corner, once however often it is clicked, and never copied with it.
+    await page.waitFor("document.querySelector('.next pre[data-copy] > .said')?.textContent === 'Copied'");
     assert.equal(await page.eval<string>("navigator.clipboard.readText()"), "! rm -rf build");
+    await page.click(".next pre[data-copy]");
+    await page.waitFor("navigator.clipboard.readText().then((t) => t === '! rm -rf build')");
+    assert.equal(await page.eval<number>("document.querySelectorAll('.next pre[data-copy] > .said').length"), 1, "a second click says it once");
+    assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0, "said in the block alone: no note under it, nothing on the status line");
     await page.click(".next code[data-copy]", "git worktree prune");
-    await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent === 'Copied: git worktree prune')");
+    await page.waitFor("document.querySelector('.next code[data-copy] > .said')?.textContent === 'Copied'");
     assert.equal(await page.eval<string>("navigator.clipboard.readText()"), "git worktree prune");
+    await page.waitFor("!document.querySelector('.next .said')", 4000); // gone after a moment
   });
 
   it("offers a project's pending handoffs from the strip, each with its age and its command copied with a click, and hides one past its end", async () => {
@@ -582,7 +602,7 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
       assert.match(rows[1] ?? "", /^A handoff with no objective/);
       assert.equal(await page.eval<number>("document.querySelectorAll('#session .resume b').length"), 0);
       await page.click("#session .resume button", "/load 1");
-      await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent === 'Copied: /load 1')");
+      await page.waitFor("[...document.querySelectorAll('#session .resume button')].find((b) => b.textContent.includes('/load 1')).querySelector('.said.over')?.textContent === 'Copied'");
       assert.equal(await page.eval<string>("navigator.clipboard.readText()"), "/load 1");
     } finally {
       store.putResumes({ ...resumes, notes: [] });

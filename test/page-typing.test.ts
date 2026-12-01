@@ -188,7 +188,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     assert.deepEqual(await texts(), ["fix the build", "Fixed and tested.", "Now running the e2e suite."], "the latest run, still being written, stays open");
     assert.equal(await page.eval<string>("document.querySelector('#session .act-sum').textContent"), "2 messages");
     await page.click("#session .act-line");
-    await page.waitFor("document.querySelector('#session .act-item')?.getClientRects().length && document.querySelector('#session .act-line').getAttribute('aria-expanded') === 'true'");
+    await page.waitFor("document.querySelector('#session .act-line').getAttribute('aria-expanded') === 'true' && !document.querySelector('#session .act-tl').getAnimations().length");
     assert.match(await page.eval<string>("document.querySelector('#session .act-item').textContent"), /2 messages while it worked/);
     await page.click("#session .act-item");
     await page.waitFor("document.querySelectorAll('#session .msg.step').length === 3");
@@ -211,7 +211,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     assert.equal(await page.eval<string>("document.querySelector('#session .act-sum').textContent"), "1 agent report");
     await page.click("#session .act-line");
     const fold = "[...document.querySelectorAll('#session .act-item')].find((b) => b.getAttribute('aria-label').startsWith('Agent report: Review the zoom · '))";
-    await page.waitFor(`${fold}?.getClientRects().length`);
+    await page.waitFor(`${fold} && !document.querySelector('#session .act-tl').getAnimations().length`);
     assert.equal(await page.eval<string>(`${fold}.getAttribute('aria-expanded')`), "false");
     await page.click("#session .act-item", "Review the zoom");
     await page.waitFor("document.querySelector('#session .msg.from-agent .md')?.textContent === 'No critical findings.'");
@@ -400,8 +400,10 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       }
     });
 
-    it("beside a wide box, Tab goes through the images, the saved replies and the text in the order drawn, and a phone's width keeps the text box", async () => {
+    it("beside a wide box, Tab goes through the images, the saved replies and the text in the order drawn, and a phone's width keeps the text box", async (t) => {
       store.upsertSession({ id: "wide-keys", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "keys beside a wide box", takesMessagesWhileWorking: true });
+      const { rev } = store.saveReplies(["sigue", "haz commit y push"], store.savedReplies([]).rev);
+      t.after(() => void store.saveReplies([], rev));
       const page = await open();
       await page.click(".scard", "keys beside a wide box");
       await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
@@ -487,7 +489,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       }
     });
 
-    it("under a keyboard that covers the page, as iOS's, turns compact, sits on the keyboard, and toasts come from the top", async () => {
+    it("under a keyboard that covers the page, as iOS's, turns compact and sits on the keyboard", async () => {
       const done = asking("compact", "compact under the keyboard");
       try {
         const page = await phone(390, 844, coveringKeyboard(844));
@@ -504,13 +506,6 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
         assert.deepEqual(fit, { chips: "none", kind: "none", onKeyboard: 8, roomLeft: true }, "the composer, the box and its buttons, sits on the keyboard");
         await page.tap("#session .opts button", "Green");
         await page.waitFor("[...document.querySelectorAll('#session .msg.from-developer')].some((m) => m.textContent.includes('Green') && m.querySelector('.delivered'))");
-        await page.eval("import('/pieces.js').then((m) => m.toast('Copied: another session'))");
-        await page.waitFor("document.querySelector('.toast')?.textContent.includes('another session')");
-        assert.deepEqual(
-          await page.eval("(() => { const t = document.querySelector('.toast').getBoundingClientRect(); return [t.top >= document.querySelector('#session .dhead').getBoundingClientRect().bottom, t.bottom < 508 / 2]; })()"),
-          [true, true],
-          "under the window's head, so its title, Go and Close stay in sight, and far from the box",
-        );
         await page.press("Escape");
       } finally {
         done();
@@ -565,27 +560,6 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       });
     }
 
-    it("raises no toast for a new message on a phone, and keeps a toast where it came in when the window it came over closes", async () => {
-      store.upsertSession({ id: "toast-edge", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "a toast's edge", takesMessagesWhileWorking: true });
-      store.upsertSession({ id: "toast-edge-other", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "finishing elsewhere", state: "working" });
-      const page = await phone();
-      await openPanel(page, "a toast's edge");
-      const at = new Date().toISOString();
-      store.updateSession("toast-edge-other", (s) => ({ ...s, state: "waiting", lastMessage: { text: "Finished over there.", at } }));
-      await page.eval("import('/state.js').then((m) => { window.deskState = m; })");
-      await page.waitFor(`deskState.data.sessions.find((s) => s.id === 'toast-edge-other')?.lastMessage?.at === '${at}'`);
-      await page.eval("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
-      assert.equal(await page.eval<number>("document.querySelectorAll('.toast').length"), 0, "on a phone, a session's new message raises no toast");
-      // A toast answering a tap still comes, over the window from the top.
-      await page.eval("import('/pieces.js').then((m) => m.toast('Copied: finishing elsewhere'))");
-      const toast = "[...document.querySelectorAll('.toast')].find((t) => t.textContent.includes('finishing elsewhere'))";
-      await page.waitFor(`${toast} && !${toast}.getAnimations().length`);
-      const top = await page.eval<number>(`${toast}.getBoundingClientRect().top`);
-      assert.ok(top < 844 / 2, "over the window, it comes from the top");
-      await page.press("Escape");
-      await page.waitFor("!document.getElementById('session').open");
-      assert.equal(await page.eval<number>(`${toast}.getBoundingClientRect().top`), top, "the window gone, it stays there until it leaves");
-    });
   });
 
   it("keeps the large card's shape when its session starts or stops listening", async () => {

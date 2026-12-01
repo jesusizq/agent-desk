@@ -68,7 +68,8 @@ export function onKept(fresh, fn) {
  * by tag and first class. Out of the page even for a moment, the box being typed in would lose what
  * iOS's keyboard holds for it (the autocorrect's context and the paste menu): a kept node never leaves.
  * Children marked `data-leaving` (an exit still animating, motion.js) are left alone, and so are those
- * marked `data-visitor`: another part of the page put them there (the arrival bubble of arrivals.js, over a window).
+ * marked `data-visitor`: another part of the page put them there (the arrival bubble of arrivals.js, over a window),
+ * but for one following its host (followHost), which moves and leaves with it.
  * An element marked `data-own` keeps its children: its own code writes them between redraws (a dictation's wave).
  * @param {Element} root @param {Child[]} kids
  */
@@ -85,9 +86,15 @@ const leftAlone = (n) => n instanceof Element && (n.hasAttribute("data-leaving")
 /** @param {Node} n */
 const kind = (n) => (n instanceof Element ? (n.getAttribute("class") ?? "").split(" ")[0] : "");
 
+/** Visitors put right after an element of their parent, and that element: a redraw moves them with it, or takes them away with it. @type {WeakMap<Node, Element>} */
+const hosts = new WeakMap();
+/** Keeps `visitor`, a `data-visitor` node just after `host`, after it through redraws, and gone when they remove it. @param {Element} visitor @param {Element} host */
+export const followHost = (visitor, host) => void hosts.set(visitor, host);
+
 /** @param {Element} live @param {ParentNode} fresh */
 function morphChildren(live, fresh) {
-  const olds = [...live.childNodes].filter((n) => !leftAlone(n));
+  const all = [...live.childNodes];
+  const olds = all.filter((n) => !leftAlone(n));
   /** @type {Map<string, ChildNode>} */
   const keyed = new Map();
   for (const n of olds) {
@@ -130,6 +137,12 @@ function morphChildren(live, fresh) {
     if (!m) live.insertBefore(f, anchor);
     else if (!stay.has(i)) move(live, m, anchor);
     anchor = m ?? f;
+  }
+  for (const n of all) {
+    const host = hosts.get(n);
+    if (!host) continue;
+    if (host.parentNode !== live) n.remove();
+    else if (host.nextSibling !== n) move(live, n, host.nextSibling);
   }
   for (const [f, m] of pairs) if (m) morph(m, f);
 }
@@ -264,6 +277,7 @@ const ICONS = {
   reply: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   agent: '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/>',
   chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/>',
 };
 /** @typedef {keyof typeof ICONS} IconName */
 
@@ -393,11 +407,62 @@ export const REVIEWS_KEY = "agent-desk:reviews";
 export const WINDOWS = /** @type {const} */ (["result", "session", "zoom", "review", "review-send", "strip-alerts", "replies-edit", "msg-focus"]);
 
 /**
- * The head of an open window, under which a bubble or toast comes in from the top. A sheet gives none:
+ * The head of an open window, under which a bubble comes in from the top. A sheet gives none:
  * its head is not at the screen's top, and coming in under it would cover the rows it holds.
  * @param {Element} d
  */
 export const windowHead = (d) => (d.matches(".sheet") ? null : d.querySelector(":scope > :is(.dhead, .rv-head)"));
+
+/** What onWindowChange calls, once the open windows' order is up to date. @type {(() => void)[]} */
+const windowWatchers = [];
+/** The open windows, the last opened last: the order they lie on top of each other, which the page's is not (#result comes before #session). */
+const opened = /** @type {HTMLDialogElement[]} */ ([]);
+let watchingWindows = false;
+
+/** Moves a window that opened to the end of `opened`, drops one that closed. @param {HTMLDialogElement} d */
+function windowMoved(d) {
+  const at = opened.indexOf(d);
+  if (at !== -1) opened.splice(at, 1);
+  if (d.open) opened.push(d);
+}
+
+/** Watches the windows, once, for their order and for onWindowChange. */
+function watchWindows() {
+  if (watchingWindows) return;
+  watchingWindows = true;
+  const watch = new MutationObserver((records) => {
+    for (const r of records) if (r.attributeName === "open" && r.target instanceof HTMLDialogElement) windowMoved(r.target);
+    for (const fn of windowWatchers) fn();
+  });
+  for (const id of WINDOWS) watch.observe(dialog(id), { attributes: true, attributeFilter: ["open"], childList: true });
+}
+
+/** Calls `fn` when a window opens, closes or has its content rebuilt. @param {() => void} fn */
+export function onWindowChange(fn) {
+  watchWindows();
+  windowWatchers.push(fn);
+}
+
+/** The window on top, if one is open over the desk: the last one opened that is still open. */
+export function topDialog() {
+  watchWindows();
+  // The watcher hears of a change only at the next microtask: in the code that made it, one closed since is dropped, one opened since is the newest.
+  for (const d of [...opened]) if (!d.open) windowMoved(d);
+  for (const d of document.querySelectorAll("dialog[open]")) if (d instanceof HTMLDialogElement && !opened.includes(d)) opened.push(d);
+  return opened.at(-1);
+}
+
+/**
+ * Whether the developer can see `el` where it is: on the page, laid out (not in a closed window or a hidden
+ * part), not hidden and not inert (a bubble on its way out). One drawn as its children alone (`display:
+ * contents`, a composer) has no box of its own: it is in sight while one of them is. @param {Element} el @returns {boolean}
+ */
+export function inSight(el) {
+  if (!el.isConnected || el.closest("[inert]")) return false;
+  const style = getComputedStyle(el);
+  if (style.display === "contents") return [...el.children].some(inSight);
+  return el.getClientRects().length > 0 && style.visibility !== "hidden";
+}
 
 /** @param {string} id @returns {HTMLDialogElement} */
 export function dialog(id) {

@@ -361,13 +361,40 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 .boot-failed { position: fixed; inset: 50% 16px auto; transform: translateY(-50%); z-index: 20; max-width: 30rem; margin: 0 auto; padding: 18px 20px; display: grid; gap: 12px; justify-items: start;
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); }
 .boot-failed p { margin: 0; }
-#toasts { position: fixed; inset: auto auto 26px 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; z-index: 10; pointer-events: none;
-  margin: 0; padding: 0; border: 0; background: none; overflow: visible; }
-#toasts:not(:popover-open) { display: none; }
-.toast { background: var(--text); color: var(--bg); border-radius: 6px; padding: 8px 13px; font-size: 0.8125rem; box-shadow: var(--shadow-lg);
-  max-width: min(560px, 92vw); animation: tin var(--dur-3) var(--ease-out); }
-@keyframes tin { from { opacity: 0; transform: translateY(var(--toast-from, 6px)); } }
-.toast.leaving { opacity: 0; transform: translateY(calc(var(--toast-from, 6px) * .66)); transition: opacity var(--dur-2) ease-in, transform var(--dur-2) ease-in; }
+/* What the page says of what it did, in the element that did it (pieces.js): "Copied" over a button or in a block's corner,
+   and a note under the element when it failed or left something out. No balloon floats over the page. */
+:has(> .said) { position: relative; }
+.said { position: absolute; top: 6px; right: 6px; z-index: 1; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; pointer-events: none;
+  font: 600 0.75rem/1.5 var(--sans); color: var(--accent-text); background: var(--accent); white-space: nowrap; }
+.said svg.i { width: 12px; height: 12px; stroke-width: 2.6; }
+.said.over { inset: 50% auto auto 50%; translate: -50% -50%; min-width: calc(100% + 2px); min-height: calc(100% + 2px); justify-content: center; border-radius: inherit; padding: 0 8px; }
+.said-note { flex-basis: 100%; grid-column: 1 / -1; margin: 4px 0 0; font-size: 0.8125rem; line-height: 1.45; color: var(--muted); cursor: default; overflow: hidden; }
+.said-note.bad { color: var(--danger); }
+@media (prefers-reduced-motion: no-preference) {
+  .said { animation: said-in var(--dur-3) var(--ease-out); }
+  .said, .said-note { transition: opacity var(--dur-2) ease-in, scale var(--dur-2) ease-in; }
+}
+@keyframes said-in { from { opacity: 0; scale: .85; } }
+.said.leaving, .said-note.leaving { opacity: 0; scale: .96; }
+/* The status line: the desk out of reach (with Reconnect), or a failure or notice no element stands for, until dismissed.
+   Over a window that does not draw it, it shows at the window's top, above a picture's stage. */
+.status-over { position: relative; z-index: 2; }
+.status-line { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; min-width: 0; }
+.status-line .status-text { min-width: 0; }
+.status-line[data-key^="said"] { flex-wrap: nowrap; align-items: flex-start; }
+.status-line[data-key^="said"] .status-text { flex: 0 1 auto; padding-top: 2px; }
+.status-line.bad .status-text { color: var(--danger); }
+.status-line.bad .status-text::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--danger); vertical-align: 1px; }
+.status-x { height: 24px; width: 24px; padding: 0; justify-content: center; border-color: transparent; background: none; color: var(--faint); }
+.status-x svg.i { width: 13px; height: 13px; }
+.reconnect { display: inline-flex; align-items: center; gap: 5px; text-decoration: none; white-space: nowrap; }
+.reconnect svg.i { width: 13px; height: 13px; }
+.reconnect[aria-busy="true"] { cursor: progress; }
+@media (prefers-reduced-motion: no-preference) {
+  .reconnect[aria-busy="true"] svg.i { animation: spin .8s linear infinite; }
+  .reconnect-still { animation: rv-rise var(--dur-3) var(--ease-out); }
+}
+.reconnect-still { color: var(--faint); }
 /* A question that came out of sight: a small bubble at the screen's edge, answered there or taken to Needs you.
    Over a window it comes from the top, under the window's head (arrivals.js measures it), clear of its title and of the box at its foot;
    over a sheet, from the screen's top, clear of the sheet's rows. */
@@ -391,7 +418,6 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 .age.warm { color: var(--doing); }
 .age.hot { color: var(--danger); }
 @media (prefers-reduced-motion: reduce) {
-  .toast { animation: none; }
   .e-live { animation: none; }
 }
 
@@ -676,7 +702,7 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 .replies > .chip[disabled] { color: var(--muted); cursor: default; }
 /* Its editor opens from the box's buttons, beside the one that attaches images: an icon that takes no line of its own. */
 .answer .send-col .reply-edit { color: var(--muted); }
-.replies-error { margin: -6px 0 0; color: var(--danger); font-size: 0.8125rem; line-height: 1.45; }
+.replies-form .sheet-error { margin-top: -6px; }
 .answer .opts .tick { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-right: 8px; vertical-align: -1px; border: 1.5px solid var(--border-strong); border-radius: 4px;
   transition: background-color var(--dur-2), border-color var(--dur-2); }
 .answer .opts button[aria-pressed="true"] .tick { background: var(--accent); border-color: var(--accent); }
@@ -699,7 +725,7 @@ a.primary, a.secondary, a.row-go { text-decoration: none; }
 .offline { color: var(--muted); }
 .offline b { color: var(--text); font-weight: 600; }
 .offline b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--blocked); vertical-align: 1px; }
-.offline-line { font-size: 0.8125rem; margin-bottom: 8px; }
+.panel-status { font-size: 0.8125rem; margin-bottom: 8px; }
 .rrow .rbody { min-width: 0; }
 :is(button, a).primary[disabled], button.secondary[disabled], .answer .send-col .icon-btn[disabled] { opacity: .5; cursor: not-allowed; }
 .md { display: flex; flex-direction: column; gap: 8px; line-height: 1.55; }
@@ -827,7 +853,7 @@ dialog[open]::backdrop { background: rgb(10 12 18 / .38); backdrop-filter: blur(
 .skel-msg.mine { align-self: flex-end; width: min(40%, 280px); height: 40px; border-radius: 14px 14px 4px 14px; }
 
 @media (prefers-reduced-motion: reduce) {
-  dialog, dialog::backdrop, .scard, .slist, .rrow, .qrow, .toast.leaving, .bar i, .mini i { transition: none; }
+  dialog, dialog::backdrop, .scard, .slist, .rrow, .qrow, .bar i, .mini i { transition: none; }
   .scard:hover, .rrow:hover, .qrow:hover { transform: none; }
   :is(button, a).primary:active, :is(button, a).secondary:active, .answer .opts button:active, .icon-btn:active { transform: none; }
   .skel, .answer .send[aria-busy="true"] .spin, .arm.armed::after { animation: none; }
@@ -918,7 +944,8 @@ button.secondary.danger.arm.armed { background: var(--danger); border-color: var
 .msg-meta.copied .meta-main { opacity: 0; }
 .msg-meta.copied .meta-copied { opacity: 1; }
 .msg-meta .meta-copied.failed { color: var(--danger); }
-.msg-meta .meta-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Read by a screen reader, never seen. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Held, it gives under the finger; the browser's own callout and selection would fight its menu. */
 .msg.sent { -webkit-touch-callout: none; transition: transform var(--dur-2) var(--ease-out); }
 .msg.sent.pressing { transform: scale(.97); }
@@ -1040,7 +1067,6 @@ dialog.sess .dhead .find-open[aria-pressed="true"] { border-color: color-mix(in 
 /* ---------- Phones and touch: portrait (narrow) and landscape (short); desktop rules above stay as they are ---------- */
 .seg[hidden] { display: none; }
 .zstage { touch-action: none; } /* zoom.js pans and pinches the image itself */
-#toasts { bottom: calc(46px + env(safe-area-inset-bottom)); }
 
 @media (max-width: 700px), (max-height: 500px) {
   header.top { padding: max(6px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left)); gap: 8px; }
@@ -1062,8 +1088,8 @@ dialog.sess .dhead .find-open[aria-pressed="true"] { border-color: color-mix(in 
   /* Only what wants a look now (header.js): with none of it, the strip gives its room back. */
   .strip:empty { display: none; }
   /* Offline is read whole: it takes its own lines, and what follows wraps under it. */
-  .strip:has(.offline) { flex-wrap: wrap; }
-  .strip .offline { order: -2; flex: 1 1 100%; white-space: normal; }
+  .strip:has(.status-line) { flex-wrap: wrap; }
+  .strip .status-line { order: -2; flex: 1 1 100%; white-space: normal; }
   .strip > .chip { max-width: none; } /* it scrolls sideways: a chip is as wide as its text, never spilling out of its border */
   /* The chips keep one height, the buttons among them a finger's 44 px in an invisible margin filling the strip's
      padding, which its sideways scroll would otherwise clip and scroll by (7 px: it starts inside the chip's border).
@@ -1235,11 +1261,9 @@ dialog.sess .dhead .find-open[aria-pressed="true"] { border-color: color-mix(in 
   /* The plan windows over the rich cards take a row of their own under the name, each gauge whole. */
   .col-sessions > .col-head { flex-wrap: wrap; row-gap: 4px; }
   .col-sessions .head-aside { flex-basis: 100%; margin-left: 0; flex-wrap: wrap; gap: 4px 14px; }
-  #toasts { bottom: calc(var(--bar) + 12px + env(safe-area-inset-bottom)); left: 12px; right: 12px; width: auto; transform: none; align-items: stretch; }
-  .toast { max-width: none; padding: 12px 14px; font-size: 0.875rem; border-radius: 10px; }
   /* The strip (warnings, what is new to review) belongs with Inbox and Results; elsewhere it gives its room back,
      unless it says the desk is offline or what happened while the developer was away (shown on the desk only). */
-  body:not([data-view="desk"][data-tab="inbox"]):not([data-view="desk"][data-tab="review"]) .strip:not(:has(.offline, > .away)) { display: none; }
+  body:not([data-view="desk"][data-tab="inbox"]):not([data-view="desk"][data-tab="review"]) .strip:not(:has(.status-line, > .away)) { display: none; }
   /* The large card: kind and age on the first line, where it comes from on its own line below. */
   .next > .meta { flex-wrap: wrap; }
   .next > .meta > .where { order: 1; flex-basis: 100%; }
@@ -1310,14 +1334,6 @@ dialog.sess .dhead .find-open[aria-pressed="true"] { border-color: color-mix(in 
 :root[data-keyboard] dialog.sess .pchips { display: none; }
 /* The keyboard covers the home indicator: the box sits right on the keyboard. */
 :root[data-keyboard] .chat-footer { padding-bottom: 8px; }
-/* Over a window or above a keyboard, the bottom is where the box being typed in is: toasts come from the top
-   (pieces.js picks the edge as the first toast shows, and keeps it until the last one leaves). */
-#toasts[data-edge="top"] { top: calc(var(--viewport-top, 0px) + max(12px, env(safe-area-inset-top))); bottom: auto; --toast-from: -6px; }
-/* On a phone a window fills the screen: its toasts come in under its head (pieces.js measures it), never over its title and buttons;
-   a sheet's come in at the screen's top, above its rows. */
-@media (max-width: 700px), (max-height: 500px) {
-  #toasts[data-edge="top"] { top: max(calc(var(--viewport-top, 0px) + max(12px, env(safe-area-inset-top))), calc(var(--dialog-head, 0px) + 8px)); }
-}
 
 /* On a phone the bubble takes the screen's width above the tab bar; typed in, it sits on the keyboard as a
    composer does, and while another box is typed in it comes from the top, clear of that box. */
@@ -1581,6 +1597,9 @@ button.alert-row:active { background: color-mix(in srgb, var(--text) 6%, transpa
 .rv-answers .muted { font-size: 0.8125rem; margin: 8px 0 0; }
 .rv-keep { display: flex; gap: 10px; align-items: center; font-size: 0.875rem; }
 .rv-row { display: flex; gap: 10px; justify-content: flex-end; }
+.sheet-error { margin: 0; color: var(--danger); font-size: 0.8125rem; line-height: 1.45; }
+@media (prefers-reduced-motion: no-preference) { .sheet-error { animation: rv-rise var(--dur-3) var(--ease-out); } }
+.rv-status, .over-status { padding: 6px 14px; font-size: 0.8125rem; border-bottom: 1px solid var(--border); background: var(--surface); }
 .rv-row button { height: 38px; padding: 0 18px; border-radius: 8px; font: 600 0.875rem var(--sans); justify-content: center; gap: 8px; }
 .ha.rv-ha > span { display: block; max-height: 9.5em; overflow: auto; white-space: pre-wrap; font: 0.75rem/1.5 var(--mono); margin-top: 4px; }
 
@@ -1647,8 +1666,8 @@ dialog.msg-focus::backdrop, dialog.msg-focus[open]::backdrop { background: trans
   color: var(--text); font: 1rem/1.45 var(--sans); resize: none; outline: none; field-sizing: content; min-height: 64px; }
 .mf-edit .mf-round { width: 40px; height: 40px; flex: none; padding: 0; border-radius: 50%; display: grid; place-items: center; }
 .mf-edit .mf-round svg.i { width: 19px; height: 19px; }
-.mf-err { min-height: 1em; margin: 6px 4px 0; color: var(--danger); font-size: 0.78rem; }
-.mf-err:empty { margin: 0; min-height: 0; }
+.mf-edit .sheet-error, .mf-card .sheet-error { min-height: 1em; margin: 6px 4px 0; font-size: 0.78rem; line-height: inherit; }
+.mf-edit .sheet-error:empty, .mf-card .sheet-error:empty { margin: 0; min-height: 0; }
 .mf-plain { display: grid; place-items: center; padding: 4px; border: 0; background: none; color: var(--muted); cursor: pointer; }
 .mf-plain svg.i { width: 20px; height: 20px; }
 /* Deleting: a sheet slides up in the same blur to confirm it. */
@@ -1658,7 +1677,7 @@ dialog.msg-focus::backdrop, dialog.msg-focus[open]::backdrop { background: trans
 .mf-card, .mf-sheet .mf-cancel { background: color-mix(in srgb, var(--raise) 94%, transparent); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-radius: 16px; }
 .mf-card { overflow: hidden; text-align: center; }
 .mf-card > p:first-child { margin: 0; padding: 14px 16px; font-size: 0.8125rem; color: var(--muted); border-bottom: 1px solid color-mix(in srgb, var(--text) 9%, transparent); }
-.mf-card .mf-err { padding: 0 16px 10px; margin: 0; }
+.mf-card .sheet-error { padding: 0 16px 10px; margin: 0; }
 .mf-sheet button { display: block; width: 100%; padding: 14px; border: 0; background: none; color: var(--text); font: inherit; font-size: 1.0625rem; cursor: pointer; }
 .mf-sheet .mf-del { color: var(--danger); }
 .mf-sheet .mf-cancel { margin-top: 8px; font-weight: 600; }

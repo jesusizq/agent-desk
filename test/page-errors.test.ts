@@ -18,15 +18,20 @@ async function until(what: string, ok: () => boolean, ms = 10_000): Promise<void
 describe("page: errors kept in the desk's log", SKIP, () => {
   setupPage();
 
-  it("sends an uncaught error, a failed request and an error toast once each", () =>
+  it("sends an uncaught error, a failed request and a failure the status line says once each", () =>
     ownDesk(async (page, own) => {
-      await page.eval(`(() => {
-        dispatchEvent(new ErrorEvent("error", { message: "x is undefined", filename: location.origin + "/app.js", lineno: 3, colno: 7, error: new Error("x is undefined") }));
-        setTimeout(() => Promise.reject(new Error("rejected in the test")));
-        import("/server.js").then((m) => m.run(m.post("/api/sessions/no-such-session/forget")));
-        import("/pieces.js").then((m) => m.toastError("Could not save the review: the test said no"));
-      })()`);
-      await page.waitFor(`[...document.querySelectorAll("#toasts .toast")].some((t) => t.textContent === "Could not save the review: the test said no")`); // still shown, as before
+      // Each is said on the status line in turn, the latest in place of the one before: none is only in the log.
+      const line = "document.querySelector('#strip .status-line.bad .status-text')?.textContent ?? ''";
+      const failures = [
+        ['dispatchEvent(new ErrorEvent("error", { message: "x is undefined", filename: location.origin + "/app.js", lineno: 3, colno: 7, error: new Error("x is undefined") }))', "Page error: x is undefined"],
+        ['setTimeout(() => Promise.reject(new Error("rejected in the test")))', "Page error: rejected in the test"],
+        ['import("/server.js").then((m) => m.run(m.post("/api/sessions/no-such-session/forget")))', "no session no-such-session in the store"],
+        ['import("/pieces.js").then((m) => m.report("Could not save the review: the test said no"))', "Could not save the review: the test said no"],
+      ] as const;
+      for (const [cause, said] of failures) {
+        await page.eval(cause);
+        await page.waitFor(`(${line}).startsWith(${JSON.stringify(said)})`);
+      }
       await until("four page errors in the log", () => pageLines(own).length >= 4);
       await pause(2500); // another batch's time: nothing comes twice
       const lines = pageLines(own);
@@ -51,10 +56,10 @@ describe("page: errors kept in the desk's log", SKIP, () => {
           window.errorPosts++;
           return window.errorPosts === 1 ? Promise.reject(new TypeError("Failed to fetch")) : Promise.resolve(new Response("{}", { status: 500 }));
         };
-        import("/pieces.js").then((m) => m.toastError("Something failed in the test"));
+        import("/pieces.js").then((m) => m.report("Something failed in the test"));
       })()`);
       await page.waitFor("window.errorPosts === 1");
-      await page.eval(`import("/pieces.js").then((m) => m.toastError("Something else failed in the test"))`);
+      await page.eval(`import("/pieces.js").then((m) => m.report("Something else failed in the test"))`);
       await page.waitFor("window.errorPosts === 2");
       await pause(5000);
       assert.equal(await page.eval<number>("window.errorPosts"), 2, "a failure to send is never sent itself");
@@ -64,8 +69,8 @@ describe("page: errors kept in the desk's log", SKIP, () => {
   it("gathers the same error into one entry and sends at most 20 a minute", () =>
     ownDesk(async (page, own) => {
       await page.eval(`import("/pieces.js").then((m) => {
-        for (let i = 0; i < 5; i++) m.toastError("The same failure");
-        for (let i = 0; i < 30; i++) m.toastError("Failure " + i);
+        for (let i = 0; i < 5; i++) m.report("The same failure");
+        for (let i = 0; i < 30; i++) m.report("Failure " + i);
       })`);
       await until("the first minute's errors", () => pageLines(own).length >= 20);
       await pause(2500);
@@ -85,7 +90,7 @@ describe("page: errors kept in the desk's log", SKIP, () => {
     };
   })()`;
 
-  it("never logs a 409, a refused or locked answer or the desk out of reach, nor the toasts showing them", () =>
+  it("never logs a 409, a refused or locked answer or the desk out of reach, nor the line showing them", () =>
     ownDesk(async (page, own) => {
       await page.eval(stub(`{
         "/api/test-stale": () => Promise.resolve(new Response(JSON.stringify({ error: "the review changed since it was shown", stale: true, rev: 3 }), { status: 409 })),
@@ -137,7 +142,7 @@ describe("page: errors kept in the desk's log", SKIP, () => {
           window.sent.push({ keepalive: init.keepalive, bytes: new TextEncoder().encode(init.body).length, entries: JSON.parse(init.body).entries.length });
           return Promise.resolve(new Response("{}"));
         };
-        return import("/pieces.js").then((m) => { for (let i = 0; i < 19; i++) m.toastError(i + " " + "€".repeat(1990)); });
+        return import("/pieces.js").then((m) => { for (let i = 0; i < 19; i++) m.report(i + " " + "€".repeat(1990)); });
       })()`);
       await page.eval(`dispatchEvent(new Event("pagehide"))`);
       const [sent] = await page.eval<{ keepalive: boolean; bytes: number; entries: number }[]>("window.sent");
@@ -151,9 +156,9 @@ describe("page: errors kept in the desk's log", SKIP, () => {
       await page.eval(`import("/pieces.js").then((m) => {
         const real = Date.now;
         Date.now = () => real() - 57_000; // the minute began 57 s ago
-        m.toastError("Failure 0");
+        m.report("Failure 0");
         Date.now = real;
-        for (let i = 1; i < 25; i++) m.toastError("Failure " + i);
+        for (let i = 1; i < 25; i++) m.report("Failure " + i);
       })`);
       await until("the note of the 5 not sent", () => pageLines(own).some((l) => l.includes("5 more page errors in the minute before were not sent")), 15_000);
     }));

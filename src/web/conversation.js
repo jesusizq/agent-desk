@@ -5,7 +5,7 @@ import { LIVE_ROW } from "./answer-parts.js";
 import { TEXT } from "./text.js";
 import { hm } from "./format.js";
 import { SAVED_AT_HEADER } from "./headers.js";
-import { toastError } from "./pieces.js";
+import { report } from "./pieces.js";
 import { imageDeleted, imageUrl, post, routeOf, run, saveDrafts } from "./server.js";
 import { data, page, ui } from "./state.js";
 import { ATTACHED_IMAGES_MAX } from "./image-rules.js";
@@ -38,7 +38,7 @@ const deskCount = (sid, text) => (ui.conversations.get(sid) ?? []).filter((m) =>
 export const leftTheBox = (key) => [...ui.outbox.values()].some((o) => o.key === key && o.state === "sending" && o.fromBox);
 /**
  * Sends `out` from the session's conversation, where it shows at once; delivered, `onSent` runs. On
- * failure it stays in the conversation with the error, its text kept on the device, never in a toast.
+ * failure it stays in the conversation with the error, its text kept on the device.
  * @param {Outgoing} out @param {() => void} [onSent]
  */
 export function deliver(out, onSent) {
@@ -77,7 +77,7 @@ export function deliver(out, onSent) {
         saveDrafts();
       },
     )
-    .catch((/** @type {Error} */ e) => toastError(e.message, e))
+    .catch((/** @type {Error} */ e) => report(e.message, e))
     .finally(() => {
       ui.sending.delete(out.key);
       markSending(out.key, false);

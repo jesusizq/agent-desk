@@ -405,7 +405,8 @@ paint();
       store.changeReviewState(r.id, { ops: [], summary: "kept: 0, 1 (from the phone)" }, "remote");
       await page.click("#review-send button[type=submit]", "Send");
       await page.waitFor("document.querySelector('.rv-answers pre')?.textContent === 'kept: 0, 1 (from the phone)'");
-      await page.waitFor("[...document.querySelectorAll('#toasts .toast')].some((t) => t.textContent.includes('changed meanwhile'))");
+      // Said in the sheet that sent it, above its buttons.
+      await page.waitFor("document.querySelector('#review-send .sheet-error[role=alert]')?.textContent.includes('changed meanwhile')");
       assert.deepEqual(store.takeInbox("rv-stale"), [], "nothing sent from the older view");
       assert.equal(store.getReview(r.id)?.sends.length, 0);
       const refused = page.errors.findIndex((e) => /409 \(Conflict\) .*\/api\/reviews\/[\w-]+\/send$/.test(e));
@@ -441,18 +442,20 @@ paint();
       assert.equal(store.getReview(r.id)?.sends.at(-1)?.to, null);
       assert.ok(store.getReview(r.id)?.closedAt, "not kept: it leaves To review");
       await page.waitFor(`!${tile("Pricing table")}`);
+      // Its window gone, the status line says where the line goes.
+      await page.waitFor("document.querySelector('#strip .status-line[data-key=said-notice]:not(.bad) .status-text')?.textContent === 'Copied: paste it in the other conversation'");
     });
 
     it("switches to another conversation, saying why, when the session stops taking messages before Send", async () => {
-      const r = publish("rv-refused", "Toast texts", { state: "working", takesMessagesWhileWorking: true });
-      const page = await openReview("Toast texts");
+      const r = publish("rv-refused", "Refusal texts", { state: "working", takesMessagesWhileWorking: true });
+      const page = await openReview("Refusal texts");
       await page.click(".rv-send");
       await page.waitFor(`${arrived("review-send")} && document.querySelector('#review-send pre')`);
       store.updateSession("rv-refused", (s) => ({ ...s, takesMessagesWhileWorking: false }));
       await page.click("#review-send button[type=submit]", "Send");
       await page.waitFor("document.querySelector('#review-send input[value=other]')?.checked && document.querySelector('#review-send input[value=session]').disabled");
       assert.match(await page.eval<string>("document.querySelector('.rv-opt.off small').textContent"), /not taking messages/);
-      await page.waitFor("[...document.querySelectorAll('#toasts .toast')].some((t) => t.textContent.includes('not taking messages'))");
+      await page.waitFor("document.querySelector('#review-send .sheet-error[role=alert]')?.textContent.includes('not taking messages')");
       // The browser logs every refused request; this refusal is what the test is about.
       const refused = page.errors.findIndex((e) => /409 \(Conflict\) .*\/api\/reviews\/[\w-]+\/send$/.test(e));
       assert.ok(refused >= 0, `the desk refused the send (${page.errors.join("; ")})`);
@@ -534,11 +537,19 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       store.closeReview(r.id);
     });
 
-    it("shows what the page says in an alert as plain text", async () => {
-      const r = publish("rv-alert", "Alerting page", {}, `<!doctype html><html><head><title>alert</title></head><body><script>setTimeout(() => alert("<b>bold?</b> <img src=x onerror=alert(2)>"), 200);</script></body></html>`);
+    it("shows what the page says in an alert as plain text, never in place of a failure", async () => {
+      const r = publish("rv-alert", "Alerting page", {}, `<!doctype html><html><head><title>alert</title></head><body><script>setTimeout(() => alert("<b>bold?</b> <img src=x onerror=alert(2)>"), 1500);</script></body></html>`);
       const page = await openReview("Alerting page");
-      await page.waitFor("[...document.querySelectorAll('#toasts .toast')].some((t) => t.textContent.includes('<b>bold?</b>'))");
-      assert.equal(await page.eval<number>("document.querySelectorAll('#toasts .toast b, #toasts .toast img').length"), 0, "text, never markup");
+      await page.eval(`import("/pieces.js").then((m) => m.report("Could not save the review: the test said no"))`);
+      const line = (key: string) => `document.querySelector('#review .rv-status[data-key=${key}] .status-text')?.textContent`;
+      await page.waitFor(`${line("said")} === 'Could not save the review: the test said no'`);
+      // On the status line under the review's bar, which its window shows in place of the strip it covers.
+      await page.waitFor(`${line("said-notice")}?.includes('<b>bold?</b>')`);
+      assert.equal(await page.eval<number>("document.querySelectorAll('#review .status-line b, #review .status-line img').length"), 0, "text, never markup");
+      assert.equal(await page.eval<string>(line("said")), "Could not save the review: the test said no", "the page's notice leaves the failure in sight, on its own line");
+      await page.click("#review .status-line[data-key=said] .status-x");
+      await page.waitFor(`!${line("said")} && ${line("said-notice")}?.includes('<b>bold?</b>')`);
+      page.errors.splice(0); // the page's failure, logged as one
       store.closeReview(r.id);
     });
 
@@ -559,7 +570,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await page.waitFor("!document.getElementById('review').open");
       await page.eval(`(() => { window.openings = 0; const stub = window.fetch; window.fetch = (url, init) => (String(url).endsWith("/opened") && window.openings++, stub(url, init)); })()`);
       // Whatever the page said before (a failed save is said as kept, not as a failure) stays as it was: not said again, nor counted.
-      const said = "[...document.querySelectorAll('[data-key=said], .said-note')].map((n) => n.textContent).join('|')";
+      const said = "[...document.querySelectorAll('[data-key^=said], .said-note')].map((n) => n.textContent).join('|')";
       const before = await page.eval<string>(said);
       await openReview("Offline marks", page);
       await page.waitFor("window.openings === 1");
@@ -626,7 +637,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       assert.ok(store.getReview(r.id)?.closedAt, "closed");
       assert.equal(store.getReview(r.id)?.sends.length, 0, "never sent");
       assert.equal(store.getReview(r.id)?.openedAt, undefined, "never opened");
-      await page.waitFor("[...document.querySelectorAll('#toasts .toast')].some((t) => t.textContent === 'Closed «Unwanted variants»: it is in History')");
+      assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0, "its tile leaving says it; nothing else does");
       await page.click("#views button", "History");
       await page.waitFor("[...document.querySelectorAll('.hitem')].some((h) => h.querySelector('.k-review') && h.textContent.includes('Unwanted variants') && h.querySelector('.rv-hclosed')?.textContent === 'Closed')");
     });
@@ -703,7 +714,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
         await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
         for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
       }
-      const toasted = (text: string) => `[...document.querySelectorAll('#toasts .toast')].some((t) => t.textContent === ${JSON.stringify(text)})`;
+      const said = (text: string) => `document.querySelector('#review .rv-status[data-key^=said] .status-text')?.textContent === ${JSON.stringify(text)}`;
 
       it("opens a local preview the developer clicks in a tab of its own, and names any other address without opening it", async () => {
         const r = publish("rv-links", "Desk prototypes", {}, linksHtml());
@@ -715,7 +726,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
         await clickInFrame(page, "#win");
         await tabAt(`${liveBase}/w`);
         await clickInFrame(page, "#far");
-        await page.waitFor(toasted("This page links outside this computer; the desk opens only local previews: https://example.com/x"));
+        await page.waitFor(said("This page links outside this computer; the desk opens only local previews: https://example.com/x"));
         assert.deepEqual((await tabs()).filter((t) => t.url.includes("example.com")), [], "nothing opened");
         assert.equal(await page.eval<boolean>("!document.querySelector('.rv-strayed') && !document.querySelector('.rv-link')"), true, "the page stays, and the bar offers nothing to open");
         assert.equal(await page.inFrame<string>("/review/", "document.title"), "links", "the frame never left the page");
@@ -748,7 +759,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
           await openReview("Phone prototypes", page);
           const already = (await tabs()).length;
           await clickInFrame(page, "#live");
-          await page.waitFor(toasted(`Live at ${liveBase.slice("http://".length)}/r3/desk4.html (on the computer)`));
+          await page.waitFor(said(`Live at ${liveBase.slice("http://".length)}/r3/desk4.html (on the computer)`));
           assert.equal((await tabs()).length, already, "no tab to the phone's own localhost");
           assert.equal(await page.eval<boolean>("!document.querySelector('.rv-link')"), true);
           assert.deepEqual(page.errors, []);

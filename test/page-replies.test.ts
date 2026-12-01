@@ -25,7 +25,7 @@ async function openPanel(page: Page, phone = false): Promise<void> {
   await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes' && document.querySelector('${edit}') && ${STILL}`);
 }
 const editor = "document.querySelector('#replies-edit textarea')";
-const editorError = "(document.querySelector('#replies-edit .replies-error')?.textContent ?? '')";
+const editorError = "(document.querySelector('#replies-edit .sheet-error')?.textContent ?? '')";
 /** Sets the editor's text as typing it would. */
 const setEditor = (page: Page, text: string) => page.eval(`(() => { const b = ${editor}; b.value = ${JSON.stringify(text)}; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
 /** Holds the page's next request whose method and path are these until `window.release()`, so a test acts while it is on its way. */
@@ -133,8 +133,8 @@ describe("page: saved replies", SKIP, () => {
         const many = Array.from({ length: 21 }, (_, i) => `reply ${i}`).join("\n");
         await page.eval(`(() => { const b = ${editor}; b.value = ${JSON.stringify(many)}; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
         await page.click("#replies-edit button.primary", "Save");
-        await page.waitFor("document.querySelector('#replies-edit .replies-error')");
-        assert.match(await page.eval<string>("document.querySelector('#replies-edit .replies-error').textContent"), /at most 20 saved replies, got 21/, "the desk's reason, in the editor");
+        await page.waitFor("document.querySelector('#replies-edit .sheet-error')");
+        assert.match(await page.eval<string>("document.querySelector('#replies-edit .sheet-error').textContent"), /at most 20 saved replies, got 21/, "the desk's reason, in the editor");
         assert.equal(await page.eval<boolean>("document.getElementById('replies-edit').open"), true, "which stays open");
         assert.equal(await page.eval<string>(`${editor}.value`), many, "with the text as typed");
         assert.deepEqual(own.savedReplies([]).replies, REPLIES, "nothing changed on the desk");
@@ -166,7 +166,7 @@ describe("page: saved replies", SKIP, () => {
     );
   });
 
-  it("shows a refusal as a toast when the editor was closed while it saved, and nothing when that save went through", async () => {
+  it("says a refusal on the status line when the editor was closed while it saved, and nothing when that save went through", async () => {
     await ownDesk(
       async (page, own) => {
         await openPanel(page);
@@ -181,15 +181,17 @@ describe("page: saved replies", SKIP, () => {
           await page.waitFor("!document.getElementById('replies-edit').open");
           await page.eval("window.release()");
           if (refused) {
-            await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => /not saved: .*at most 20 saved replies, got 21/.test(t.textContent))");
+            const line = "document.querySelector('#session .status-line.bad[data-key^=said]')";
+            await page.waitFor(`/not saved: .*at most 20 saved replies, got 21/.test(${line}?.textContent ?? '')`);
             assert.deepEqual(own.savedReplies([]), { replies: REPLIES, rev: 1 }, "nothing changed on the desk");
             assert.deepEqual(page.errors.splice(0), [`Failed to load resource: the server responded with a status of 400 (Bad Request) ${await origin(page)}/api/replies`]);
-            await page.waitFor("!document.querySelector('.toast')");
+            await page.click("#session .status-line[data-key^=said] .status-x");
+            await page.waitFor(`!${line}`);
           } else {
             await page.waitFor(`${chips}.length === 2`);
             assert.deepEqual(own.savedReplies([]), { replies: ["sigue", "sigue tú"], rev: 2 });
             await pause(300);
-            assert.equal(await page.eval<number>("document.querySelectorAll('.toast').length"), 0, "saved: nothing to say");
+            assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0, "saved: nothing to say");
           }
         }
       },

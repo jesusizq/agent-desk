@@ -1,11 +1,11 @@
 // @ts-check
 // Talking to the desk server: the state fetched, writes with the secret, and the drafts kept on this device.
-import { DRAFTS_KEY, h, REVIEWS_KEY } from "./dom.js";
+import { DRAFTS_KEY, h, icon, patch, REVIEWS_KEY, topDialog, windowHead } from "./dom.js";
 import { LOCKED_HEADER, SAVED_AT_HEADER, SECRET_HEADER, UNLOCK_ENDS_HEADER } from "./headers.js";
 import { TEXT } from "./text.js";
 import { stamp } from "./format.js";
 import { logRequestError, passOver } from "./errors.js";
-import { toastError } from "./pieces.js";
+import { placeOf, report, saidLine, saidNow, sayAt } from "./pieces.js";
 import { data, ID, ON_THIS_MACHINE, page, S, secret, setData, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").DeskState} DeskState */
@@ -49,7 +49,7 @@ if (savedDrafts !== null) {
     for (const o of unsent.filter(isUnsent)) ui.outbox.set(o.id, { ...o, state: "failed", before: 0 });
   } catch (error) {
     localStorage.removeItem(DRAFTS_KEY);
-    toastError(TEXT.pageError(`saved drafts unreadable, dropped: ${/** @type {Error} */ (error).message}`), error);
+    report(TEXT.pageError(`saved drafts unreadable, dropped: ${/** @type {Error} */ (error).message}`), error);
   }
 }
 /** Drafts for a question already closed or a session already gone have nowhere to go. */
@@ -114,9 +114,80 @@ function offlineHead() {
   const when = ui.updatedAt ? TEXT.offline.updated(stamp(ui.updatedAt)) : null;
   return [ui.refused ? null : TEXT.offline.title, when].filter(Boolean).join(" · ");
 }
-export const offlineText = () => [offlineHead(), offlineReason()].filter(Boolean).join(" · ");
-/** The calm banner that says so, in the strip or a window. @param {string} cls */
-export const offlineNotice = (cls) => h("div", { class: `offline ${cls}`, role: "status" }, h("b", {}, offlineHead()), " ", h("span", { class: "why" }, offlineReason()));
+const offlineText = () => [offlineHead(), offlineReason()].filter(Boolean).join(" · ");
+
+/** Reconnect: trying now, or when it last found the desk still away (said for STILL_MS). */
+let reconnecting = { trying: false, failedAt: 0 };
+/** Its icon turns at least this long, so a desk that answers at once still shows it tried. */
+const TRYING_MS = 600;
+const STILL_MS = 4000;
+/** Asks the desk for its state now, as the poll would at its next tick: back, the line leaves and the page catches up. */
+/** @param {Event} e */
+function reconnect(e) {
+  if (reconnecting.trying) return;
+  reconnecting = { trying: true, failedAt: 0 };
+  // The line leaves with the button once the desk answers: the focus it held goes to the place it was in.
+  const button = e.currentTarget instanceof Element && e.currentTarget.contains(document.activeElement) ? e.currentTarget : null;
+  const place = button ? placeOf(button) : null;
+  page.render();
+  const shown = new Promise((r) => setTimeout(r, TRYING_MS));
+  run(
+    Promise.all([refresh(), shown]).then(() => {
+      reconnecting = { trying: false, failedAt: ui.offline ? Date.now() : 0 };
+      if (ui.offline) setTimeout(() => page.render(), STILL_MS + 20);
+      else if (place && button && (button.contains(document.activeElement) || !document.activeElement || document.activeElement === document.body)) place.focus({ preventScroll: true });
+    }),
+    () => (reconnecting.trying = false),
+  );
+}
+/** The calm line that says the desk does not answer and since when, with Reconnect. @param {string} cls */
+function offlineNotice(cls) {
+  const t = TEXT.offline;
+  const still = !reconnecting.trying && Date.now() - reconnecting.failedAt < STILL_MS;
+  return h(
+    "div",
+    { class: `offline status-line ${cls}`, role: "status", "data-key": "offline" },
+    h("span", { class: "status-text" }, h("b", {}, offlineHead()), " ", h("span", { class: "why" }, offlineReason())),
+    h(
+      "button",
+      { class: "linkish reconnect", type: "button", title: t.reconnectTitle, "aria-busy": reconnecting.trying ? "true" : null, onclick: reconnect },
+      icon("refresh"),
+      reconnecting.trying ? t.trying : t.reconnect,
+    ),
+    still ? h("span", { class: "reconnect-still" }, t.still) : null,
+  );
+}
+/**
+ * The one status line, in the strip or a window that covers it: the desk out of reach with Reconnect, and
+ * the last failure or notice no element of the page stands for. A window that draws it marks the element
+ * it is drawn in `data-status-line`. @param {string} cls
+ */
+export const statusLine = (cls) => [ui.offline ? offlineNotice(cls) : null, saidLine(cls)];
+
+/**
+ * The status line at the top of the window on top when that window does not draw it (a result, a picture,
+ * a sheet, a project's checkouts): a modal window covers the strip and keeps it out of reach. Drawn with the
+ * page, and when a window opens, closes or is rebuilt (onWindowChange).
+ */
+export function renderStatusOver() {
+  const top = topDialog();
+  const over = top && !top.querySelector("[data-status-line]") ? top : null;
+  for (const old of document.querySelectorAll(".status-over")) if (old.parentElement !== over) old.remove();
+  if (!over) return;
+  const line = statusLine("over-status");
+  let slot = over.querySelector(":scope > .status-over");
+  if (!line.flat().some(Boolean)) return void slot?.remove();
+  if (!slot) {
+    // A visitor: the window's own redraws leave it in place.
+    slot = h("div", { class: "status-over", "data-visitor": "" });
+    const head = windowHead(over);
+    if (head) head.after(slot);
+    else over.prepend(slot);
+  }
+  patch(slot, line);
+}
+/** What the status line shows, for what decides whether a window is drawn again. */
+export const statusShows = () => JSON.stringify([ui.offline && offlineText(), reconnecting, Date.now() - reconnecting.failedAt < STILL_MS, saidNow()]);
 
 /** The desk refused a request: its reason, its status, the rest of what it answered and whether the unlock ended (needsPin). */
 export class DeskError extends Error {
@@ -316,9 +387,12 @@ export function routeOf(key) {
   return kind === "answer" ? `/api/questions/${id}/answer` : `/api/sessions/${id}/message`;
 }
 
-/** Runs a page action; a failure is shown, never swallowed. @param {Promise<unknown>} p @param {() => void} [always] */
-export function run(p, always) {
-  p.catch((/** @type {Error} */ e) => toastError(e.message, e)).finally(() => {
+/**
+ * Runs a page action; a failure is said under `at`, the element it was started from, while the developer
+ * can see it, else on the status line (sayAt); never swallowed. @param {Promise<unknown>} p @param {() => void} [always] @param {Element | null} [at]
+ */
+export function run(p, always, at) {
+  p.catch((/** @type {Error} */ e) => void sayAt(at, e.message, { cause: e })).finally(() => {
     always?.();
     page.render();
   });

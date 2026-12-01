@@ -1,11 +1,11 @@
 // @ts-check
 // Arrivals: a question that comes out of sight is a small bubble at the screen's edge.
-import { byId, dialog, h, icon, md, patch, windowHead, WINDOWS } from "./dom.js";
+import { byId, h, icon, inSight, md, onWindowChange, patch, topDialog, windowHead } from "./dom.js";
 import { arrive, bump, fadeIn, retreat } from "./motion.js";
 import { TEXT } from "./text.js";
 import { askBody } from "./answer.js";
 import { headline } from "./format.js";
-import { COARSE, fitNewBoxes, inSight, ONE_COLUMN, showNeedsYou, topDialog } from "./layout.js";
+import { COARSE, fitNewBoxes, ONE_COLUMN, questionInSight, showNeedsYou } from "./layout.js";
 import { badge, kindOf, where } from "./pieces.js";
 import { answeredNow, inProject, itemByKey, S, ui } from "./state.js";
 
@@ -29,7 +29,7 @@ const arrivalHeld = () => ui.arrivalOpen || arrivalHovered || byId("arrival").ma
 function needsTarget() {
   const tab = document.querySelector("#tabbar > button:first-child");
   const target = ONE_COLUMN.matches ? (tab?.querySelector(".tcount") ?? tab) : byId("needs-pill");
-  return target && target.getClientRects().length && getComputedStyle(target).visibility !== "hidden" ? target : null;
+  return target && inSight(target) ? target : null;
 }
 
 /**
@@ -64,7 +64,7 @@ export function renderArrival() {
     if (answeredHere(item)) return true;
     if (!item.open.length) return false; // answered or dismissed elsewhere
     const lead = item.open[0];
-    if ((held && key === arrivalShown) || !lead || !inSight(lead)) return true;
+    if ((held && key === arrivalShown) || !lead || !questionInSight(lead)) return true;
     toNeeds = true; // now in sight where it lives
     return false;
   });
@@ -205,6 +205,5 @@ function goToArrival(item) {
   });
   document.addEventListener("visibilitychange", scheduleRetreat);
   // A window opening or closing changes where the bubble lives, and what is in sight.
-  const hosts = new MutationObserver(() => ui.arrivals.length && renderArrival());
-  for (const id of WINDOWS) hosts.observe(dialog(id), { attributes: true, attributeFilter: ["open"], childList: true });
+  onWindowChange(() => ui.arrivals.length && renderArrival());
 }

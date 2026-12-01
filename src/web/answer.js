@@ -6,7 +6,7 @@ import { conversationView, deliver, landed, leftTheBox, loadConversation, markSe
 import { correctionOf, dropCorrection } from "./sent.js";
 import { headline } from "./format.js";
 import { COARSE, fitBox, ONE_COLUMN } from "./layout.js";
-import { dot, toast } from "./pieces.js";
+import { composerOf, dot, sayUnderBox } from "./pieces.js";
 import { imageUrl, post, routeOf, run, saveDrafts, uploadImage } from "./server.js";
 import { editRepliesButton, repliesRow, shownReplies } from "./replies.js";
 import { canDictate, micButton, recordingRow, recordingSizes } from "./dictate.js";
@@ -107,17 +107,21 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
   };
   const attached = images && !leftTheBox(key) ? (ui.draftImages.get(key) ?? []) : [];
   const uploading = (ui.uploading.get(key) ?? 0) > 0;
-  /** @param {File[]} files */
-  const attach = (files) => {
+  /**
+   * @param {File[]} files @param {EventTarget | null} from where they were pasted, dropped or picked: what was
+   * left out, and a failed upload, are said under the box there
+   */
+  const attach = (files, from) => {
+    const at = from instanceof Element ? composerOf(from) : null;
     // Those still on their way count too: before they land, more must not pass the cap the server holds at Send.
     const room = ATTACHED_IMAGES_MAX - attached.length - (ui.uploading.get(key) ?? 0);
     for (const file of files.slice(0, Math.max(0, room))) {
       ui.uploading.set(key, (ui.uploading.get(key) ?? 0) + 1);
       // storable's errors name the file already; the server's refusal or a network error does not.
       const upload = (/** @type {Blob} */ blob) => uploadImage(blob).catch((error) => { throw new Error(`${file.name}: ${error instanceof Error ? error.message : String(error)}`, { cause: error }); });
-      run(storable(file).then(upload).then((id) => (ui.draftImages.set(key, [...(ui.draftImages.get(key) ?? []), id]), saveDrafts())), () => ui.uploading.set(key, (ui.uploading.get(key) ?? 1) - 1));
+      run(storable(file).then(upload).then((id) => (ui.draftImages.set(key, [...(ui.draftImages.get(key) ?? []), id]), saveDrafts())), () => ui.uploading.set(key, (ui.uploading.get(key) ?? 1) - 1), at);
     }
-    if (files.length > room) toast(TEXT.tooManyImages(ATTACHED_IMAGES_MAX));
+    if (files.length > room) sayUnderBox(from, TEXT.tooManyImages(ATTACHED_IMAGES_MAX));
     // run() redraws only once an upload settles: "Attaching…" must show while it is on its way.
     page.render();
   };
@@ -166,10 +170,14 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
     }
     ui.sending.add(key);
     markSending(key, true);
-    run(post(route, images.length ? { text, images } : { text }).then(delivered), () => {
-      ui.sending.delete(key);
-      markSending(key, false);
-    });
+    run(
+      post(route, images.length ? { text, images } : { text }).then(delivered),
+      () => {
+        ui.sending.delete(key);
+        markSending(key, false);
+      },
+      composerOf(box),
+    );
   };
   /** The options the box holds: one, or with `several` a list of them; null when it holds anything else. @param {string} value */
   const picked = (value) => {
@@ -251,7 +259,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
           const files = [...(clipboard?.files ?? [])].filter((f) => f.type.startsWith("image/") || (f.type === "" && !named));
           if (files.length === 0) return; // text is pasted as usual
           e.preventDefault();
-          attach(files);
+          attach(files, e.currentTarget);
         }
       : null,
   });
@@ -323,9 +331,9 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
           if (off !== null) return;
           const files = [...(e.dataTransfer?.files ?? [])];
           const left = files.filter((f) => !mayBeImage(f.type));
-          if (left.length > 0) toast(TEXT.notImages(left.map((f) => f.name).join(", ")));
+          if (left.length > 0) sayUnderBox(e.currentTarget, TEXT.notImages(left.map((f) => f.name).join(", ")));
           const dropped = files.filter((f) => mayBeImage(f.type));
-          if (dropped.length > 0) attach(dropped);
+          if (dropped.length > 0) attach(dropped, e.currentTarget);
         },
       }
     : {};
@@ -341,7 +349,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
   const idleRow = (live) => [
     images
       ? [
-          h("input", { type: "file", accept: KEPT_TYPES.join(","), multiple: true, hidden: true, onchange: (e) => e.currentTarget instanceof HTMLInputElement && attach([...(e.currentTarget.files ?? [])]) }),
+          h("input", { type: "file", accept: KEPT_TYPES.join(","), multiple: true, hidden: true, onchange: (e) => e.currentTarget instanceof HTMLInputElement && attach([...(e.currentTarget.files ?? [])], e.currentTarget) }),
           // A picture beside a desktop's box, a plus at the left of a phone's.
           h("button", { class: "icon-btn add-image", title: TEXT.attachImage, "aria-label": TEXT.attachImage, disabled: off !== null, onclick: pickFiles }, icon("image", "i i-image"), icon("plus", "i i-plus")),
         ]

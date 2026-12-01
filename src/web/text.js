@@ -199,8 +199,6 @@ export const TEXT = {
     /** @param {number} n */
     more: (n) => `+${n} more`,
   },
-  /** @param {string} where */
-  newMessage: (where) => `New message from ${where}`,
   newBadge: "New message",
   markUnread: "Mark unread",
   markUnreadHint: "Keep it as a new message until you open it again",
@@ -260,7 +258,6 @@ export const TEXT = {
   },
   sent: {
     copy: "Copy",
-    copied: "Copied",
     edit: "Edit",
     delete: "Delete",
     correct: "Send correction",
@@ -276,7 +273,6 @@ export const TEXT = {
     empty: "Empty: use Delete to remove it",
     busy: "Being changed on another device, or taken by the session, right now: try again in a moment",
     unsure: "Not known yet whether the session took it: try again in a moment",
-    notCopied: "Not copied",
     deleteWhy: "The session will never see it.",
     deleteConfirm: "Delete message",
     correctionTo: "Correction to",
@@ -315,7 +311,6 @@ export const TEXT = {
     confirm: (what) => `Send ${what}?`,
     /** The accessible name of /compact with the session's suggested instructions. @param {string} instructions */
     compactWith: (instructions) => `/compact with the session's suggested instructions: ${instructions.length > 200 ? `${instructions.slice(0, 199).replace(/[\ud800-\udbff]$/, "")}…` : instructions}`,
-    compactSent: "/compact with its suggested instructions",
     /** What a confirmed control shows on itself: on its way, then how it went. */
     fired: { sending: "Sending…", sent: "Sent", failed: "Not sent" },
     /** The mark of a command the desk already typed, until the session's next turn ends. @param {string} when */
@@ -332,22 +327,17 @@ export const TEXT = {
     shellNotAscii: "Each character outside ASCII shows its code after it: some look like others.",
     shellGo: "Run",
     shellCancel: "Cancel",
-    shellSent: "the shell command",
     /** A key short enough that "Send" would double its button. @param {string} what */
     confirmShort: (what) => `${what}?`,
-    /** @param {string} what @param {string} where */
-    sent: (what, where) => `Sent ${what} to ${where}.`,
     session: "Session",
     end: "End session",
     endConfirm: "End the session?",
     endHint: "Stops its process, as closing its terminal would.",
-    /** @param {string} where */
-    ended: (where) => `Asked ${where} to end. It closes in a moment.`,
+    /** What End says once the session was asked to end. */
+    ending: "Asked to end",
     forget: "Forget",
     forgetConfirm: "Forget it?",
     forgetHint: "Takes it off the desk now: what it still asks is dismissed; its results and decisions stay in History",
-    /** @param {string} where */
-    forgot: (where) => `Forgot ${where}. Its results and decisions stay in History.`,
   },
   /** @param {string} type */
   agentType: (type) => `${type} agent`,
@@ -555,6 +545,23 @@ export const TEXT = {
     device: "This device has no connection.",
     refused: "This device is not allowed on this desk: sign in to Tailscale with the owner's account.",
     computer: "Can't reach the computer: it may be off or asleep, or Tailscale may be off on this device.",
+    reconnect: "Reconnect",
+    reconnectTitle: "Try to reach the desk now",
+    trying: "Reconnecting…",
+    still: "Still offline",
+  },
+  /** What the page says in the element whose action it answers. */
+  said: {
+    copied: "Copied",
+    notCopied: "Not copied",
+    /** @param {string} why */
+    notCopiedWhy: (why) => `Not copied: ${why}`,
+  },
+  /** The status line: a failure or notice no element of the page stands for, until dismissed. */
+  status: {
+    dismiss: "Dismiss",
+    /** @param {number} n */
+    times: (n) => `(${n} times)`,
   },
   /** @param {string} m */
   pageError: (m) => `Page error: ${m}`,
@@ -579,8 +586,6 @@ export const TEXT = {
     pushDenied: "Notifications are not allowed for the desk: allow them in Settings → Notifications",
   },
   newResult: "New",
-  /** @param {string} t */
-  copied: (t) => `Copied: ${t}`,
   copy: "Copy",
   suggest: {
     /** @param {Metrics} m */
@@ -711,8 +716,6 @@ export const TEXT = {
     closeConfirm: "Close review?",
     closeShort: "Close?",
     closeHint: "Takes it out of To review without sending it; it stays in History",
-    /** @param {string} title */
-    closed: (title) => `Closed «${title}»: it is in History`,
     sheet: {
       title: "Send the review",
       /** @param {number} total */
@@ -739,9 +742,8 @@ export const TEXT = {
       cancel: "Cancel",
       go: "Send",
       copyLine: "Copy the line",
-      /** @param {string} where */
-      sent: (where) => `Sent to ${where}`,
-      copied: "Copied: paste it in the other conversation",
+      sentShort: "Sent",
+      copiedOther: "Copied: paste it in the other conversation",
       copyFailed: "Copy failed: select the line and copy it",
       changed: "The review changed meanwhile: check the line and send again",
     },

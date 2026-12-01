@@ -3,7 +3,7 @@
 // device and sent with one tap from above a reply box; and the sheet that changes them.
 import { afterHold, dialog, h, holdable, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
-import { toastError } from "./pieces.js";
+import { report, sheetError } from "./pieces.js";
 import { DeskError, getJson, OfflineError, postJson } from "./server.js";
 import { page } from "./state.js";
 import { SAVED_REPLIES_MAX, SAVED_REPLY_MAX } from "./input-rules.js";
@@ -41,7 +41,7 @@ export function loadReplies() {
     })
     .catch((/** @type {Error} */ e) => {
       // Offline the page says so already, and keeps the replies it has until the next fetch.
-      if (!(e instanceof OfflineError)) toastError(e.message, e);
+      if (!(e instanceof OfflineError)) report(e.message, e);
     });
 }
 
@@ -112,7 +112,7 @@ function drawEditor() {
         h("span", { class: "rv-eyebrow" }, t.field),
         h("textarea", { "data-key": "replies-text", rows: 8, placeholder: t.placeholder, readonly: ed.saving, oninput: (e) => (ed.text = /** @type {HTMLTextAreaElement} */ (e.target).value) }),
       ),
-      ed.error ? h("p", { class: "replies-error", role: "alert" }, ed.error) : null,
+      ed.error ? sheetError(ed.error) : null,
       h(
         "div",
         { class: "rv-row" },
@@ -129,7 +129,7 @@ function drawEditor() {
 /**
  * Saves one reply per line of the editor; refused, the reason shows in it and the text stays, its empty
  * lines and the spaces around each reply gone, so the line a refusal names is the one shown. Closed
- * before the desk answered, a refusal shows as a toast.
+ * before the desk answered, a refusal shows on the status line.
  */
 function saveEditor() {
   const ed = editing;
@@ -155,7 +155,7 @@ function saveEditor() {
         loadReplies();
       }
       if (onScreen(ed)) ed.error = e.message;
-      else toastError(TEXT.replies.notSaved(e.message), e);
+      else report(TEXT.replies.notSaved(e.message), e);
     })
     .finally(() => {
       ed.saving = false;

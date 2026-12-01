@@ -51,7 +51,7 @@ export function openProject(projectId) {
       { class: "dbody" },
       h("div", { class: "status" }, h("span", {}, t.summary(gb(p.totalBytes), grew > 1e8 ? gb(grew) : "", ago(p.measuredAt)))),
       merged.length
-        ? h("div", { class: "rsec" }, h("h4", {}, t.merged(base, merged.length, gb(sum(merged)))), rows(merged, (w) => (w.cherryPicked ? t.picked : "")), h("div", { class: "row wt-actions" }, h("button", { class: "secondary", onclick: () => copy(cleanup) }, icon("copy"), t.copyCleanup), h("span", { class: "faint" }, t.cleanupNote)))
+        ? h("div", { class: "rsec" }, h("h4", {}, t.merged(base, merged.length, gb(sum(merged)))), rows(merged, (w) => (w.cherryPicked ? t.picked : "")), h("div", { class: "row wt-actions" }, h("button", { class: "secondary", onclick: (/** @type {Event} */ e) => e.currentTarget instanceof Element && copy(cleanup, e.currentTarget) }, icon("copy"), t.copyCleanup), h("span", { class: "faint" }, t.cleanupNote)))
         : null,
       open.length ? h("div", { class: "rsec" }, h("h4", {}, t.open(open.length)), rows(open, (w) => (w.ahead !== undefined ? t.ahead(w.ahead) : ""))) : null,
       h("div", { class: "rsec" }, h("h4", {}, t.main), rows(main, (w) => w.branch ?? "")),
@@ -95,7 +95,7 @@ export function openResumes(projectId) {
           "div",
           { class: "arow resume" },
           h("span", { class: "awhat" }, h("span", { class: "agoal" }, n.title ?? t.untitled), h("span", { class: "adoing" }, t.written(ago(n.writtenAt), clockAt(n.expiresAt)))),
-          h("button", { class: "secondary", title: t.copy, onclick: () => copy(n.command) }, icon("copy"), h("code", {}, n.command)),
+          h("button", { class: "secondary", title: t.copy, onclick: (/** @type {Event} */ e) => e.currentTarget instanceof Element && copy(n.command, e.currentTarget) }, icon("copy"), h("code", {}, n.command)),
         ),
       ),
     );

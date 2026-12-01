@@ -58,7 +58,7 @@ describe("page: what was sent from the desk", SKIP, () => {
     await setEdit(page, "  ");
     assert.equal(await page.eval<string>("document.querySelector('#msg-focus .mf-lifted .md').textContent.trim()"), "", "the lifted message shows the text as typed");
     await page.click("#msg-focus .mf-round");
-    assert.equal(await page.eval<string>("document.querySelector('#msg-focus .mf-err').textContent"), "Empty: use Delete to remove it");
+    assert.equal(await page.eval<string>("document.querySelector('#msg-focus .sheet-error').textContent"), "Empty: use Delete to remove it");
     await setEdit(page, "use the inbox lock");
     await page.click("#msg-focus .mf-round");
     await page.waitFor(`!document.getElementById('msg-focus').open && ${bubble("use the inbox lock")}?.querySelector('.edited') && !${bubble("use the old lock")}`);
@@ -75,15 +75,17 @@ describe("page: what was sent from the desk", SKIP, () => {
     await openMenu(page, "drop the cache table");
     await page.click("#msg-focus .mf-menu button", "Copy");
     await page.waitFor(`window.copiedText === 'drop the cache table' && ${bubble("drop the cache table")}.querySelector('.msg-meta.copied .meta-copied')?.textContent === 'Copied'`);
-    assert.equal(await page.eval<string>(`${bubble("drop the cache table")}.querySelector('.meta-said[role=status]').textContent`), "Copied", "said to a screen reader too");
-    assert.equal(await page.eval<number>("document.querySelectorAll('.toast').length"), 0, "never in a toast");
-    await page.waitFor(`!${bubble("drop the cache table")}.querySelector('.msg-meta.copied') && ${bubble("drop the cache table")}.querySelector('.meta-said').textContent === ''`);
+    // Said to a screen reader too, through the page's one live region, in the window on top.
+    await page.waitFor("document.querySelector('#session > #said-aloud[aria-live=polite]')?.textContent === 'Copied'");
+    assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0, "never anywhere else");
+    await page.waitFor(`!${bubble("drop the cache table")}.querySelector('.msg-meta.copied')`);
     // Not copied, it says so in the same place.
     await page.eval("navigator.clipboard.writeText = async () => { throw new Error('the clipboard is busy'); }");
     await openMenu(page, "drop the cache table");
     await page.click("#msg-focus .mf-menu button", "Copy");
     await page.waitFor(`${bubble("drop the cache table")}.querySelector('.msg-meta.copied .meta-copied.failed')?.textContent === 'Not copied'`);
-    assert.equal(await page.eval<number>("document.querySelectorAll('.toast').length"), 0, "never in a toast");
+    await page.waitFor("document.getElementById('said-aloud').textContent === 'Not copied'");
+    assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0, "never anywhere else");
     await page.waitFor(`!${bubble("drop the cache table")}.querySelector('.msg-meta.copied')`);
     await openMenu(page, "drop the cache table");
     await page.click("#msg-focus .mf-menu button", "Delete");
@@ -127,7 +129,7 @@ describe("page: what was sent from the desk", SKIP, () => {
     await page.waitFor(`${bubble("deploy at five")}.querySelector('.delivered.taken')`);
     await page.click("#session .correction .corr-x");
     await page.waitFor(`!document.querySelector('#session .correction') && ${replyBox}.value === 'deploy at six'`);
-    assert.equal(await page.eval<number>("document.querySelectorAll('.toast').length"), 0, "said in the panel, never in a toast");
+    assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0, "said in the panel, nowhere else");
   });
 
   it("turns a delete the session beat back into the menu of a message it read", async () => {
@@ -181,7 +183,7 @@ describe("page: what was sent from the desk", SKIP, () => {
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(await page.eval<boolean>(menuOpen), true, "Escape waits for the answer");
     await page.eval("window.release()");
-    await page.waitFor("document.querySelector('#msg-focus .mf-err').textContent === 'Being changed on another device, or taken by the session, right now: try again in a moment'");
+    await page.waitFor("document.querySelector('#msg-focus .sheet-error').textContent === 'Being changed on another device, or taken by the session, right now: try again in a moment'");
     assert.equal(await page.eval<string>(editBox + ".value"), "bump the cache key twice", "what was typed stays");
     await page.click("#msg-focus .mf-round");
     await page.waitFor(`!${menuOpen} && ${bubble("bump the cache key twice")}?.querySelector('.edited')`);

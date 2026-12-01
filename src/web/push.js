@@ -31,7 +31,7 @@ export function pushRow(changed) {
   return switchRow(
     "push",
     TEXT.alerts.push,
-    (box) => run((box.checked ? subscribePush() : unsubscribePush()).then(() => ((pushOn = box.checked), changed())), changed),
+    (box) => run((box.checked ? subscribePush() : unsubscribePush()).then(() => ((pushOn = box.checked), changed())), changed, box.closest("label")),
     { checked: pushOn === true, disabled: !canPush || pushOn === null, hint: canPush ? TEXT.alerts.pushHint : TEXT.alerts.pushInstall, off: !canPush },
   );
 }

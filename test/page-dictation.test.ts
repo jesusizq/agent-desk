@@ -75,11 +75,12 @@ async function activate(page: Page): Promise<void> {
 const HINTS = `(() => {
   window.hints = 0;
   new MutationObserver((changes) => {
-    for (const c of changes) for (const n of c.addedNodes) if (n.textContent.startsWith('The browser is asking for the microphone again')) window.hints++;
-  }).observe(document.getElementById('toasts'), { childList: true });
+    for (const c of changes) for (const n of c.addedNodes) if (n instanceof Element && n.matches('.said-note') && n.textContent.startsWith('The browser is asking for the microphone again')) window.hints++;
+  }).observe(document.body, { childList: true, subtree: true });
 })()`;
-const HINT_ON_PAGE = "[...document.querySelectorAll('.toast')].some((t) => t.textContent.startsWith('The browser is asking for the microphone again'))";
-const HINT_SHOWN = "[...document.querySelectorAll('.toast:not(.leaving)')].some((t) => t.textContent.startsWith('The browser is asking for the microphone again'))";
+/** The hint is said under the box whose mic was pressed. */
+const HINT_ON_PAGE = "[...document.querySelectorAll('#session .answer > .said-note')].some((t) => t.textContent.startsWith('The browser is asking for the microphone again'))";
+const HINT_SHOWN = "[...document.querySelectorAll('#session .answer > .said-note:not(.leaving)')].some((t) => t.textContent.startsWith('The browser is asking for the microphone again'))";
 /** A take (the browser's permission in `state`, when given) held until its clock reads 0:01, then dropped with ✕. */
 async function takeWith(page: Page, state?: string): Promise<void> {
   if (state) await page.eval(`window.micState = ${JSON.stringify(state)}`);
@@ -250,7 +251,7 @@ describe("page: dictation", SKIP, () => {
         await page.click(`#session .chat-footer ${LIVE_ROW} .dict-x`);
         await page.waitFor(`!${row("dict-x")} && ${mic} && !${mic}.disabled && document.activeElement === ${box}`);
         assert.equal(await page.eval<string>(`${box}.value`), "Ya escrito", "the draft stays as it was");
-        assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Dictation'))"), false, "a cancel is not a failure");
+        assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.said-note, .status-line[data-key^=said]')].some((t) => t.textContent.includes('Dictation'))"), false, "a cancel is not a failure");
 
         // By keyboard: Enter on ✕ drops the take, and the focus goes back to the box rather than to whatever takes ✕'s place.
         await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
@@ -265,7 +266,8 @@ describe("page: dictation", SKIP, () => {
         await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
         await page.waitFor(row("dict-wave"));
         await page.press("Escape");
-        await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('The recording was dropped: its box closed'))");
+        // Its box gone, it is said on the status line.
+        await page.waitFor("document.querySelector('.status-line[data-key^=said]:not(.bad)')?.textContent.includes('The recording was dropped: its box closed')");
         // No take any more, so no mic is held for it (shownMic is what the views redraw on).
         assert.deepEqual(await page.eval<unknown[]>(`(async () => (await import("/dictate.js")).shownMic())()`), [true, null, null]);
         const writes = (await page.eval<string[]>("window.asked")).filter((r) => r.startsWith("POST"));
@@ -433,7 +435,7 @@ describe("page: dictation", SKIP, () => {
         await page.waitFor(`!${row("dict-wave")} && !${mic}.disabled && document.activeElement === ${mic}`, 1500);
         await new Promise((r) => setTimeout(r, 4500));
         assert.equal(await page.eval<string>(`${box}.value`), "", "the answer that came after the cancel was not written");
-        assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Dictation failed'))"), false, "a cancel is not a failure");
+        assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.said-note, .status-line[data-key^=said]')].some((t) => t.textContent.includes('Dictation failed'))"), false, "a cancel is not a failure");
       },
       atWork,
       { speech: engineFor(fake.home) },
@@ -448,7 +450,8 @@ describe("page: dictation", SKIP, () => {
         await openPanel(page);
         await page.waitFor(mic);
         await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
-        await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Dictation failed') && t.textContent.includes('no CUDA-capable device'))");
+        // Said under the box whose mic was pressed, read out as an alert.
+        await page.waitFor("[...document.querySelectorAll('#session .answer > .said-note.bad[role=alert]')].some((t) => t.textContent.includes('Dictation failed') && t.textContent.includes('no CUDA-capable device'))");
         await page.waitFor(`!${row("dict-x")} && ${mic} && !${mic}.disabled`);
         assert.equal(await page.eval<string>(`${box}.value`), "", "nothing written");
         assert.deepEqual(page.errors.splice(0), [`Failed to load resource: the server responded with a status of 503 (Service Unavailable) ${await page.eval<string>("location.origin")}/api/dictation/warm`]);
@@ -480,8 +483,8 @@ describe("page: dictation", SKIP, () => {
         await page.eval("window.micState = 'prompt'");
         await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
         await page.waitFor(`${HINT_SHOWN} && typeof window.answer === 'function'`);
-        await page.eval("new Promise((done) => setTimeout(done, 4500))");
-        assert.equal(await page.eval<boolean>(HINT_SHOWN), true, "the hint outlasts a toast's time while the prompt is open");
+        await page.eval("new Promise((done) => setTimeout(done, 8500))");
+        assert.equal(await page.eval<boolean>(HINT_SHOWN), true, "the hint outlasts a note's time while the prompt is open");
         await page.eval("window.answer()");
         await page.waitFor(recording);
         await page.waitFor(`!${HINT_ON_PAGE}`);

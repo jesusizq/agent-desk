@@ -19,7 +19,7 @@ const KEEPALIVE_BYTES = 60 * 1024;
 const waiting = new Map();
 /**
  * What was logged already, or is never to be: a failed request is logged where it failed, not again by
- * the toast that shows it. @type {WeakSet<object>}
+ * the line that shows it. @type {WeakSet<object>}
  */
 const handled = new WeakSet();
 let minuteStart = 0;
@@ -46,7 +46,7 @@ export function logRequestError(message, cause) {
   if (once(cause)) keep(message);
 }
 
-/** A failure that is not for the log (server.js, worthLogging): neither it, nor a toast showing it, nor an error wrapping it is sent. @param {unknown} cause */
+/** A failure that is not for the log (server.js, worthLogging): neither it, nor the line showing it, nor an error wrapping it is sent. @param {unknown} cause */
 export function passOver(cause) {
   if (typeof cause === "object" && cause !== null) handled.add(cause);
 }

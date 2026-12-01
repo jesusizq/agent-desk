@@ -5,7 +5,7 @@ import { boxesOf, h, icon, onKept } from "./dom.js";
 import { TEXT } from "./text.js";
 import { loadConversation } from "./conversation.js";
 import { COARSE } from "./layout.js";
-import { heldToast, toast, toastError } from "./pieces.js";
+import { inform, report, sayUnderBox } from "./pieces.js";
 import { getJson, OfflineError, postForm, postJson } from "./server.js";
 import { data, metricsOf, page, S, ui } from "./state.js";
 import { HIDDEN } from "./input-rules.js";
@@ -50,7 +50,7 @@ export function loadDictation() {
         throw new Error(`the desk's dictation answer is unreadable: ${JSON.stringify(body).slice(0, 80)}`);
       const next = { available: b.available, seconds: Number(b.seconds), promptTokens: Number(b.promptTokens), warmMs: Number(b.warmSeconds) * 1000, transcribeMs: Number(b.transcribeSeconds) * 1000 };
       const said = typeof b.problem === "string" ? b.problem : "";
-      if (said && said !== problem) toastError(TEXT.dictation.failed(said));
+      if (said && said !== problem) report(TEXT.dictation.failed(said));
       problem = said;
       const changed = next.available !== engine.available;
       engine = next;
@@ -58,12 +58,15 @@ export function loadDictation() {
     })
     .catch((/** @type {unknown} */ e) => {
       // Offline the page says so already; the mic stays as it was until the next fetch.
-      if (!(e instanceof OfflineError)) toastError(reasonOf(e), e);
+      if (!(e instanceof OfflineError)) report(reasonOf(e), e);
     });
 }
 
 /** @param {unknown} error */
 const reasonOf = (error) => (error instanceof Error ? error.message : String(error));
+
+/** Says `text` under the take's box (where its mic was tapped), or on the status line when it is gone (sayUnderBox). @param {Take} t @param {string} text @param {Parameters<typeof sayUnderBox>[2]} [how] */
+const sayForTake = (t, text, how) => sayUnderBox(boxesOf(t.key).find((b) => idPlaceOf(b) === t.place) ?? boxOf(t), text, how);
 
 /**
  * The recording under way, one at a time: whose box (`place`: the part of the page its mic was tapped in),
@@ -81,7 +84,7 @@ export const shownMic = () => [engine.available, take?.key, take?.phase];
 const clock = (ms) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
 /** The part of the page an element is in (the desk, the session panel…), the same across redraws. @param {Element} el */
-const placeOf = (el) => el.closest("[id]")?.id ?? "";
+const idPlaceOf = (el) => el.closest("[id]")?.id ?? "";
 
 /** The mic of the box `key`, or the parts of the row that records it, wherever the page shows that box. @param {string} key */
 const partsOf = (key) => document.querySelectorAll(`[data-mic="${CSS.escape(key)}"]`);
@@ -110,7 +113,7 @@ export function micButton(key, sid, off, live = true) {
       "aria-label": TEXT.dictation.start,
       disabled: off || take !== null,
       onmousedown: keepFocus,
-      onclick: (e) => void record(key, sid, e.currentTarget instanceof Element ? placeOf(e.currentTarget) : ""),
+      onclick: (e) => void record(key, sid, e.currentTarget instanceof Element ? idPlaceOf(e.currentTarget) : ""),
     },
     icon("mic"),
   );
@@ -171,7 +174,7 @@ function takeRow(key, phase, t) {
 function dropTake(t, e) {
   const x = e.currentTarget;
   const held = x === document.activeElement;
-  const place = x instanceof Element ? placeOf(x) : t.place; // read before the drop takes ✕ off the page
+  const place = x instanceof Element ? idPlaceOf(x) : t.place; // read before the drop takes ✕ off the page
   t.drop();
   if (held) boxOf(t, place)?.focus();
 }
@@ -343,7 +346,7 @@ async function record(key, sid, place) {
     stream?.getTracks().forEach((track) => track.stop());
     if (released) return;
     released = true;
-    context.close().catch((/** @type {unknown} */ e) => toastError(TEXT.dictation.failed(reasonOf(e)), e));
+    context.close().catch((/** @type {unknown} */ e) => report(TEXT.dictation.failed(reasonOf(e)), e));
   };
   /** @type {Take} */
   const t = {
@@ -382,17 +385,17 @@ async function record(key, sid, place) {
   // One clock for the take: its box still there, its start bounded, its length, its time and its waves' room (flow moves them).
   const watch = window.setInterval(() => {
     if (take !== t) return clearInterval(watch);
-    if (t.phase === "transcribing") return; // its text, the box gone meanwhile, is said in a toast (insert)
+    if (t.phase === "transcribing") return; // its text, the box gone meanwhile, is said on the status line (insert)
     const parts = [...partsOf(key)];
     // Shown, not only in the document: a closed panel keeps its content.
     if (!parts.some((b) => b.getClientRects().length > 0)) {
       t.cancel();
-      toast(TEXT.dictation.gone);
+      inform(TEXT.dictation.gone);
     } else if (t.phase === "starting" && Date.now() - t.started > START_MS) {
       t.cancel();
-      toastError(TEXT.dictation.slowStart(START_MS / 1000));
+      sayForTake(t, TEXT.dictation.slowStart(START_MS / 1000), { bad: true });
     } else if (t.phase === "recording" && Date.now() - t.started >= engine.seconds * 1000) {
-      toast(TEXT.dictation.longest(engine.seconds));
+      sayForTake(t, TEXT.dictation.longest(engine.seconds));
       t.finish();
     } else {
       showProgress(t, parts, !flowing);
@@ -404,7 +407,7 @@ async function record(key, sid, place) {
     // Nothing would come of the recording: it stops at once, and the next tap starts the engine again.
     if (controller.signal.aborted || t.phase === "transcribing") return; // cancelled, or said as its transcript's failure
     t.cancel();
-    toastError(TEXT.dictation.failed(reasonOf(e)), e);
+    sayForTake(t, TEXT.dictation.failed(reasonOf(e)), { bad: true, cause: e });
   });
   warms.set(t, warm);
   // The words of the conversation it answers bias the transcript: fetched now when the page lacks them.
@@ -417,7 +420,7 @@ async function record(key, sid, place) {
     for (const s of samples) sum += s * s;
     t.peak = Math.max(t.peak, Math.min(1, Math.sqrt(sum / Math.max(1, samples.length)) * 6));
   };
-  if (localStorage.getItem(MIC_GRANTED_KEY)) unasked = sayWhileAsked();
+  if (localStorage.getItem(MIC_GRANTED_KEY)) unasked = sayWhileAsked(t);
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).finally(unasked);
     localStorage.setItem(MIC_GRANTED_KEY, "yes");
@@ -454,22 +457,22 @@ async function record(key, sid, place) {
   } catch (error) {
     if (ended) return release(); // already stopped, and said why
     t.cancel();
-    toastError(micError(error), error);
+    sayForTake(t, micError(error), { bad: true, cause: error });
   }
 }
 /** The warm-up of each recording, awaited before its transcript is asked for. @type {WeakMap<Take, Promise<unknown>>} */
 const warms = new WeakMap();
 
-/** Says, for as long as the browser asks again for the microphone it gave the page before, how to stop it asking;
- *  the function returned ends it, or keeps it from showing. */
-function sayWhileAsked() {
+/** Says under the take's box, for as long as the browser asks again for the microphone it gave the page before, how
+ *  to stop it asking; the function returned ends it, or keeps it from showing. @param {Take} t */
+function sayWhileAsked(t) {
   let asking = true;
   let leave = () => {};
   // Through a promise: a browser without navigator.permissions, or one whose query throws, says nothing.
   Promise.resolve()
     .then(() => navigator.permissions?.query({ name: "microphone" }))
     .then(
-      (status) => void (asking && status?.state === "prompt" && (leave = heldToast(TEXT.dictation.forgotten))),
+      (status) => void (asking && status?.state === "prompt" && (leave = sayForTake(t, TEXT.dictation.forgotten, { ms: 0 }))),
       () => {}, // a browser that cannot query the microphone's permission shows only its own prompt
     );
   return () => {
@@ -497,10 +500,10 @@ async function transcribe(t, blocks, rate, signal) {
     if (signal.aborted) throw signal.reason; // cancelled while its answer was read
     const text = typeof body === "object" && body !== null && "text" in body && typeof body.text === "string" ? body.text : null;
     if (text === null) throw new Error(`the desk answered without a transcript: ${JSON.stringify(body).slice(0, 80)}`);
-    if (text === "") toast(TEXT.dictation.nothing);
+    if (text === "") sayForTake(t, TEXT.dictation.nothing);
     else insert(t, text);
   } catch (error) {
-    if (error !== CANCELLED) toastError(TEXT.dictation.failed(reasonOf(error)), error);
+    if (error !== CANCELLED) sayForTake(t, TEXT.dictation.failed(reasonOf(error)), { bad: true, cause: error });
   } finally {
     take = null;
     page.render();
@@ -513,13 +516,13 @@ async function transcribe(t, blocks, rate, signal) {
  */
 function boxOf(t, place = t.place) {
   const boxes = boxesOf(t.key).filter((b) => !b.readOnly);
-  return boxes.find((b) => placeOf(b) === place) ?? boxes.find((b) => b === document.activeElement) ?? boxes[0];
+  return boxes.find((b) => idPlaceOf(b) === place) ?? boxes.find((b) => b === document.activeElement) ?? boxes[0];
 }
 
 /** The text put in the box at its caret, spaced from what is around it, as if typed: never sent. @param {Take} t @param {string} text */
 function insert(t, text) {
   const box = boxOf(t);
-  if (!box) return toast(TEXT.dictation.noBox(text));
+  if (!box) return inform(TEXT.dictation.noBox(text)); // never logged: a transcript stays in memory only
   const start = box.selectionStart ?? box.value.length;
   const end = box.selectionEnd ?? start;
   const before = box.value.slice(0, start);

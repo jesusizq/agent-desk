@@ -58,7 +58,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     assert.deepEqual(store.takeInbox("mid-turn").map((e) => e.answer), ["and push it when the tests pass"], "sent once");
     // Taken by the session: its second tick, read out as delivered.
     await page.waitFor(`${mine}.length === 1 && ${mine}[0].querySelector('.delivered.taken')?.getAttribute('aria-label') === 'Delivered'`);
-    assert.equal(await page.eval<number>("document.querySelectorAll('.toast').length"), 0, "no toast says it was sent");
+    assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0, "nothing else says it was sent");
   });
 
   it("opens a question's box while its session works, puts the exact text in that session's inbox as its answer, and marks only that message", async () => {
@@ -332,9 +332,9 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     })()`);
     await fetchNow(page);
     await page.waitFor("document.querySelector('#strip .offline')?.textContent.includes('agent-desk serve')");
-    await page.waitFor("document.querySelector('#session .offline-line')?.textContent.includes('agent-desk serve')");
+    await page.waitFor("document.querySelector('#session .panel-status.offline')?.textContent.includes('agent-desk serve')");
     await page.eval("window.fetch = window.realFetch");
-    await page.waitFor("!document.querySelector('#strip .offline') && !document.querySelector('#session .offline-line')");
+    await page.waitFor("!document.querySelector('#strip .offline') && !document.querySelector('#session .panel-status.offline')");
   });
 
   it("shows a question as soon as it is asked, told by the desk's event stream, with no poll at all", async () => {
@@ -434,7 +434,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
         ["half a thought", "Offline", "true", true, "Offline: it can be sent once the desk answers again."],
         "the draft stays, nothing can be sent, and the box says why",
       );
-      assert.ok(await page.eval<boolean>("document.querySelector('#session').textContent.includes('desk stopping') && !!document.querySelector('#session .offline-line')"), "the last state stays in view, marked");
+      assert.ok(await page.eval<boolean>("document.querySelector('#session').textContent.includes('desk stopping') && !!document.querySelector('#session .panel-status.offline')"), "the last state stays in view, marked");
 
       back = createDeskServer(store, own.port);
       await new Promise<void>((r) => back?.listen(own.port, "127.0.0.1", r));
@@ -540,7 +540,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     const page = await browser.newPage(1400, 900);
     try {
       await page.goto(served.base + "/");
-      // Settled once the seen request's answer is read and no fetch of the state runs: a refusal's toast
+      // Settled once the seen request's answer is read and no fetch of the state runs: a refusal's note
       // is shown in the microtasks after, so a zero timeout comes after it.
       await page.eval(`import('/server.js').then((m) => {
         window.desk = m;
@@ -562,7 +562,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
         await page.eval("window.held.click()");
         await page.waitFor("window.seenRead && window.desk.requestsWaiting === 0");
         await page.eval("new Promise((done) => setTimeout(done, 0))");
-        assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.toast')].map((t) => t.textContent)"), [], `${button}: no toast says it is missing`);
+        assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.said-note, .status-line[data-key^=said]')].map((t) => t.textContent)"), [], `${button}: nothing says it is missing`);
         await page.waitFor(`!${tile}`);
       }
     } finally {
@@ -713,7 +713,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     assert.equal(await paste("makefile", true), true, "the browser pastes its name into the box");
     await page.waitFor(STILL);
     assert.deepEqual(await page.eval<string[]>("window.sent"), [], "nothing uploaded");
-    assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.toast')].map((t) => t.textContent)"), [], "and no toast says it cannot be read");
+    assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.said-note, .status-line[data-key^=said]')].map((t) => t.textContent)"), [], "and nothing says it cannot be read");
 
     assert.equal(await paste("png", false), false, "an untyped file pasted alone is taken by the box");
     await page.waitFor("document.querySelector('#session .chat-footer .attached img')?.complete");
@@ -741,7 +741,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     await drop(0);
     await page.waitFor("window.held.length === 6");
     await drop(6);
-    await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('At most 10 images'))");
+    await page.waitFor("[...document.querySelectorAll('#session .answer > .said-note')].some((t) => t.textContent.includes('At most 10 images'))");
     assert.equal(await page.eval<number>("window.held.length"), 10, "the six on their way leave room for four");
     await page.eval("window.release()");
     await page.waitFor("document.querySelectorAll('#session .chat-footer .attached img').length === 10");
@@ -799,7 +799,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     assert.deepEqual(await page.eval<string[]>("window.sent"), ["image/png"], "uploaded as a PNG, which the store keeps");
 
     await drop(["Captura rota.heic"], "junk");
-    await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Captura rota.heic: this browser cannot read image/heic; attach it as PNG or JPEG'))");
+    await page.waitFor("[...document.querySelectorAll('#session .answer > .said-note')].some((t) => t.textContent.includes('Captura rota.heic: this browser cannot read image/heic; attach it as PNG or JPEG'))");
     assert.equal(await page.eval<number>(thumbs), 1, "nothing attached for it");
     assert.deepEqual(await page.eval<string[]>("window.sent"), ["image/png"], "and nothing uploaded");
 
@@ -809,7 +809,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       data.items.add(new File([new Uint8Array(21 * 1024 * 1024).fill(7)], "IMG_0002.heic", { type: "image/heic" }));
       document.querySelector("#session .chat-footer textarea").dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
     })()`);
-    await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('IMG_0002.heic: this browser cannot read image/heic; attach it as PNG or JPEG'))");
+    await page.waitFor("[...document.querySelectorAll('#session .answer > .said-note')].some((t) => t.textContent.includes('IMG_0002.heic: this browser cannot read image/heic; attach it as PNG or JPEG'))");
     assert.equal(await page.eval<number>(thumbs), 1, "nothing attached for it");
 
     // A conversion is part of its upload: those still waiting to be converted count toward the 10 a message takes.
@@ -817,7 +817,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     await drop(Array.from({ length: 6 }, (_, i) => `shot-${i}.heic`), "bmp");
     await page.waitFor("window.held.length === 1");
     await drop(Array.from({ length: 6 }, (_, i) => `shot-${6 + i}.heic`), "bmp");
-    await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('At most 10 images'))");
+    await page.waitFor("[...document.querySelectorAll('#session .answer > .said-note')].some((t) => t.textContent.includes('At most 10 images'))");
     await page.waitFor(STILL);
     assert.equal(await page.eval<number>("window.held.length"), 1, "one decoded at a time, the rest waiting their turn");
     await page.eval("window.hold = false, window.release()");
@@ -908,7 +908,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       return lit;
     })()`);
     assert.equal(lit, true, "lit for a file with no type");
-    await page.waitFor(`${thumbs} === 3 && [...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('notes.pdf: not an image, left out'))`);
+    await page.waitFor(`${thumbs} === 3 && [...document.querySelectorAll('#session .answer > .said-note')].some((t) => t.textContent.includes('notes.pdf: not an image, left out'))`);
 
     // Larger than the store keeps: refused before its upload, by name.
     await page.eval(`(() => {
@@ -916,7 +916,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       data.items.add(new File([window.png, new Uint8Array(21 * 1024 * 1024)], "huge.png", { type: "image/png" }));
       ${box}.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
     })()`);
-    await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('huge.png: larger than 20 MB, the most the desk keeps; attach a smaller image'))");
+    await page.waitFor("[...document.querySelectorAll('#session .answer > .said-note')].some((t) => t.textContent.includes('huge.png: larger than 20 MB, the most the desk keeps; attach a smaller image'))");
     assert.equal(await page.eval<number>("window.sent.length"), 3, "nothing uploaded for it");
 
     // Refused by the desk at its upload (answered here as the desk answers one without an image/* type): the refusal names the file.
@@ -931,7 +931,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       data.items.add(new File([window.png], "refused.png", { type: "image/png" }));
       ${box}.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
     })()`);
-    await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('refused.png: expected the image itself, with an image/* Content-Type'))");
+    await page.waitFor("[...document.querySelectorAll('#session .answer > .said-note')].some((t) => t.textContent.includes('refused.png: expected the image itself, with an image/* Content-Type'))");
     assert.equal(await page.eval<number>(thumbs), 3, "nothing attached for it");
 
     await page.click("#session .chat-footer .primary");
@@ -1017,7 +1017,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
 
     const many = Array.from({ length: 10 }, (_, i): [string, string] => [`shot-${i}.jpg`, "image/jpeg"]);
     await drag("drop", many);
-    await page.waitFor(`${thumbs} === 10 && [...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('At most 10 images'))`);
+    await page.waitFor(`${thumbs} === 10 && [...document.querySelectorAll('#session .answer > .said-note')].some((t) => t.textContent.includes('At most 10 images'))`);
     await page.click("#session .chat-footer .primary");
     await page.waitFor("[...document.querySelectorAll('#session .msg.from-developer')].some((m) => m.querySelectorAll('.msg-imgs img').length === 10 && m.querySelector('.delivered'))");
     assert.equal(store.takeInbox("dropping")[0]?.images?.length, 10, "sent with the message, as pasted ones are");

@@ -3,9 +3,9 @@
 // it ended, each after a confirming click.
 import { dialog, h, icon } from "./dom.js";
 import { TEXT } from "./text.js";
-import { copy, copyClicked, toast } from "./pieces.js";
+import { copy, copyClicked } from "./pieces.js";
 import { post, run } from "./server.js";
-import { asksOf, data, isLive, label, ON_THIS_MACHINE, ui } from "./state.js";
+import { asksOf, data, isLive, ON_THIS_MACHINE, ui } from "./state.js";
 import { stamp } from "./format.js";
 import { COARSE } from "./layout.js";
 
@@ -50,34 +50,40 @@ function runnableCommand(s, shell, redraw, key) {
     ui.confirmShell = { key, at };
     setTimeout(() => ui.confirmShell?.at === at && redraw(), HOLD_MS);
     redraw();
+    // The first click's "Copied" goes: the block now asks to run the command, shown whole.
+    for (const mark of document.querySelectorAll(".shell-run.confirming .said")) mark.remove();
     /** @type {HTMLElement | null} */ (document.querySelector(".shell-run.confirming [data-key=shell-cancel]"))?.focus({ preventScroll: true });
   };
   if (openedAt) {
     const held = Date.now() - openedAt < HOLD_MS;
     const cancel = () => ((ui.confirmShell = null), redraw());
-    const go = () => {
+    /** @param {Event} e */
+    const go = (e) => {
       if (Date.now() - openedAt < HOLD_MS) return;
       ui.confirmShell = null;
-      fire(key, () => post(`/api/sessions/${s.id}/keys`, { action: "shell", command: shell }).then(() => toast(t.sent(t.shellSent, label(s)))), redraw);
+      // Its block stays on the page as the confirmation closes: a failure is said under it.
+      const block = e.currentTarget instanceof Element ? e.currentTarget.closest(".shell-run") : null;
+      fire(key, () => post(`/api/sessions/${s.id}/keys`, { action: "shell", command: shell }), redraw, block);
     };
     const marked = markedCommand(shell);
     return h(
       "div",
-      { class: "shell-run confirming", "data-key": "shell-run", role: "group", "aria-label": t.shellConfirm },
+      { class: "shell-run confirming", "data-key": "shell-run", "data-no-said": "", role: "group", "aria-label": t.shellConfirm },
       h("p", { class: "shell-ask" }, h("b", {}, t.shellConfirm), " ", t.shellCheck, marked.some((p) => typeof p !== "string") ? [" ", t.shellNotAscii] : null),
       h("pre", { class: "shell-cmd" }, marked),
       // Run at the far end, never where the clicks that opened it were: one more by habit finds Cancel or nothing.
       h("div", { class: "shell-foot" }, h("button", { class: "secondary", "data-key": "shell-cancel", onclick: cancel }, t.shellCancel), h("button", { class: "primary shell-go", "data-key": "shell-go", disabled: held, onclick: go }, t.shellGo)),
     );
   }
-  const clicked = () => {
+  /** @param {Event} e */
+  const clicked = (e) => {
     const now = Date.now();
     if (lastClick.key === key && now - lastClick.at < DOUBLE_MS) {
       lastClick = { key: "", at: 0 };
       return confirm();
     }
     lastClick = { key, at: now };
-    copyClicked(shell); // as every code block
+    if (e.currentTarget instanceof Element) copyClicked(e.currentTarget); // as every code block
   };
   const twice = COARSE.matches ? t.shellTapTwice : t.shellClickTwice;
   return h(
@@ -147,14 +153,15 @@ export function runnableShell(s, view, redraw) {
 /**
  * A button that acts only on a second click within 3 s, so a stray click does nothing. Armed in
  * `ui`, not in the button: what shows it redraws as the session changes.
- * @param {{ key: string, id: string, text: string, ask: string, act: () => Promise<unknown>, redraw: () => void, cls?: string, title?: string, idle?: import("./dom.js").Child, sentAt?: string }} b
+ * @param {{ key: string, id: string, text: string, ask: string, act: () => Promise<unknown>, redraw: () => void, cls?: string, title?: string, idle?: import("./dom.js").Child, sentAt?: string, done?: string }} b
  * `key`: one per record and action; `ask`: the armed button's question; `redraw`: draws what shows it;
  * `idle`: what it shows unarmed, when not `text` (which stays its accessible name); `sentAt`: when
- * what it sends was sent already, marked on it
+ * what it sends was sent already, marked on it; `done`: what it says once it went, when not "Sent"
  */
-export function armedButton({ key, id, text, ask, act, redraw, cls = "secondary", title, idle, sentAt }) {
+export function armedButton({ key, id, text, ask, act, redraw, cls = "secondary", title, idle, sentAt, done = TEXT.control.fired.sent }) {
   const armed = () => ui.armed?.key === key && ui.armed.until > Date.now();
-  const click = () => {
+  /** @param {Event} e */
+  const click = (e) => {
     if (!armed()) {
       const until = Date.now() + ARM_MS;
       ui.armed = { key, until };
@@ -166,17 +173,18 @@ export function armedButton({ key, id, text, ask, act, redraw, cls = "secondary"
       return redraw();
     }
     ui.armed = null;
-    fire(key, act, redraw);
+    fire(key, act, redraw, e.currentTarget instanceof Element ? e.currentTarget : null);
   };
   const on = armed();
   const fired = ui.fired?.key === key ? ui.fired.state : null;
+  const said = fired === "sent" ? done : fired ? TEXT.control.fired[fired] : "";
   // Every label shares one cell, so a tap changes the words, not the button's width under the pointer.
   return h(
     "button",
     {
       class: `${cls} arm${on ? " armed" : ""}${fired ? ` fired ${fired}` : ""}`,
       "data-key": id,
-      "aria-label": fired ? TEXT.control.fired[fired] : on ? ask : sentAt ? `${text} · ${TEXT.control.sentMarkHint(stamp(sentAt))}` : text,
+      "aria-label": fired ? said : on ? ask : sentAt ? `${text} · ${TEXT.control.sentMarkHint(stamp(sentAt))}` : text,
       "aria-busy": fired === "sending" ? "true" : null,
       title,
       onclick: fired === "sending" ? null : click,
@@ -186,7 +194,7 @@ export function armedButton({ key, id, text, ask, act, redraw, cls = "secondary"
       { class: "arm-lbl", "aria-hidden": "true" },
       h("span", { class: "arm-idle" }, idle ?? text, sentAt ? sentMark(sentAt) : null),
       h("span", { class: "arm-ask" }, ask),
-      fired ? h("span", { class: "arm-done" }, fired === "sent" ? icon("check") : null, TEXT.control.fired[fired]) : null,
+      fired ? h("span", { class: "arm-done" }, fired === "sent" ? icon("check") : null, said) : null,
     ),
   );
 }
@@ -195,10 +203,10 @@ const FIRED_MS = 2500;
 
 /**
  * Sends what a control was confirmed for. It shows on the control itself (`ui.fired`): sending, then
- * sent or not for FIRED_MS; a toast is easy to miss on a phone.
- * @param {string} key the control's @param {() => Promise<unknown>} act @param {() => void} redraw
+ * sent or not for FIRED_MS, and why not in a note under `at`, the element it was confirmed from.
+ * @param {string} key the control's @param {() => Promise<unknown>} act @param {() => void} redraw @param {Element | null} at
  */
-function fire(key, act, redraw) {
+function fire(key, act, redraw, at) {
   const fired = { key, state: /** @type {"sending" | "sent" | "failed"} */ ("sending") };
   ui.fired = fired;
   redraw();
@@ -213,9 +221,11 @@ function fire(key, act, redraw) {
       () => settle("sent"),
       (/** @type {Error} */ e) => {
         settle("failed");
-        throw e; // run() shows why in a toast
+        throw e; // run() says why under `at`
       },
     ),
+    undefined,
+    at,
   );
 }
 
@@ -227,10 +237,10 @@ function fire(key, act, redraw) {
 export function forgetButton(s, redraw, cls) {
   if (isLive(s)) return null;
   const t = TEXT.control;
+  // Forgotten, it leaves the desk: its card goes, and its panel closes.
   const act = () =>
     post(`/api/sessions/${encodeURIComponent(s.id)}/forget`, {}).then(() => {
       if (ui.panelSession === s.id) dialog("session").close();
-      toast(t.forgot(label(s)));
     });
   return armedButton({ key: `${s.id} forget`, id: "forget", text: t.forget, ask: t.forgetConfirm, act, redraw, cls, title: t.forgetHint });
 }
@@ -246,7 +256,7 @@ export function controlSection(s, m, redraw) {
   /** @param {string} id @param {string} text @param {string} ask the armed button's question @param {() => Promise<unknown>} act @param {string} [cls] */
   const confirmed = (id, text, ask, act, cls) => armedButton({ key: `${s.id} ${id}`, id, text, ask, act, redraw, cls });
   /** @param {string} action @param {string} text @param {string} [ask] */
-  const key = (action, text, ask = TEXT.control.confirm(text)) => confirmed(action, text, ask, () => post(`/api/sessions/${s.id}/keys`, { action }).then(() => toast(TEXT.control.sent(text, label(s)))));
+  const key = (action, text, ask = TEXT.control.confirm(text)) => confirmed(action, text, ask, () => post(`/api/sessions/${s.id}/keys`, { action }));
   // With the instructions the session suggested, the button shows the start of what it types; the
   // server types them only while they are still these.
   const instructions = s.compactInstructions?.text ?? "";
@@ -261,17 +271,17 @@ export function controlSection(s, m, redraw) {
         ask: TEXT.control.confirm("/compact"),
         title: `/compact ${instructions}`,
         idle: h("span", { class: "compact-with" }, h("span", {}, "/compact"), h("span", { class: "compact-preview" }, instructions)),
-        act: () => post(`/api/sessions/${s.id}/keys`, { action: "compact", instructions }).then(() => toast(TEXT.control.sent(TEXT.control.compactSent, label(s)))),
+        act: () => post(`/api/sessions/${s.id}/keys`, { action: "compact", instructions }),
         redraw,
         sentAt: compactSentAt,
       })
-    : armedButton({ key: `${s.id} compact`, id: "compact", text: "/compact", ask: TEXT.control.confirm("/compact"), redraw, sentAt: compactSentAt, act: () => post(`/api/sessions/${s.id}/keys`, { action: "compact" }).then(() => toast(TEXT.control.sent("/compact", label(s)))) });
+    : armedButton({ key: `${s.id} compact`, id: "compact", text: "/compact", ask: TEXT.control.confirm("/compact"), redraw, sentAt: compactSentAt, act: () => post(`/api/sessions/${s.id}/keys`, { action: "compact" }) });
   // What its adapter says starts the session afresh (a handoff), when it is not /compact itself; the server types it only while it is still this one.
   const fresh = m?.coldResume?.command;
   const freshSent = sentOf(s, "fresh");
   const freshKey =
     fresh && fresh !== "/compact"
-      ? armedButton({ key: `${s.id} fresh ${fresh}`, id: "fresh", text: fresh, ask: TEXT.control.confirm(fresh), title: TEXT.control.freshHint, redraw, sentAt: freshSent?.text === fresh ? freshSent.at : undefined, act: () => post(`/api/sessions/${s.id}/keys`, { action: "fresh", command: fresh }).then(() => toast(TEXT.control.sent(fresh, label(s)))) })
+      ? armedButton({ key: `${s.id} fresh ${fresh}`, id: "fresh", text: fresh, ask: TEXT.control.confirm(fresh), title: TEXT.control.freshHint, redraw, sentAt: freshSent?.text === fresh ? freshSent.at : undefined, act: () => post(`/api/sessions/${s.id}/keys`, { action: "fresh", command: fresh }) })
       : null;
   // The terminal shows a dialog (a permission prompt, a question with options) only while the
   // session has one open; the keys that answer it are offered only then.
@@ -301,7 +311,7 @@ export function controlSection(s, m, redraw) {
           h(
             "div",
             { class: "row wt-actions" },
-            confirmed("end", TEXT.control.end, TEXT.control.endConfirm, () => post(`/api/sessions/${s.id}/end`, {}).then(() => toast(TEXT.control.ended(label(s)))), "secondary danger"),
+            armedButton({ key: `${s.id} end`, id: "end", text: TEXT.control.end, ask: TEXT.control.endConfirm, act: () => post(`/api/sessions/${s.id}/end`, {}), redraw, cls: "secondary danger", done: TEXT.control.ending }),
             h("span", { class: "faint" }, TEXT.control.endHint),
           ),
         )
@@ -319,5 +329,5 @@ function attachLine({ socket, pane }) {
   const plain = /\/tmux-\d+\/default$/.test(socket);
   if (!plain && !/^[\w./-]+$/.test(socket)) return null;
   const command = `tmux ${plain ? "" : `-S ${socket} `}attach -t ${pane}`;
-  return h("div", { class: "attach" }, h("span", {}, TEXT.control.attach), h("code", {}, command), h("button", { class: "secondary", onclick: () => copy(command) }, icon("copy"), TEXT.copy));
+  return h("div", { class: "attach" }, h("span", {}, TEXT.control.attach), h("code", {}, command), h("button", { class: "secondary", onclick: (/** @type {Event} */ e) => e.currentTarget instanceof Element && copy(command, e.currentTarget) }, icon("copy"), TEXT.copy));
 }

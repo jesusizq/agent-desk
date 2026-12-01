@@ -65,7 +65,7 @@ function nextCard(item) {
       { class: "actions" },
       goLink(s, "linkish go-link", icon("go"), TEXT.goTo, canAnswer ? null : h("kbd", {}, "⏎")),
       h("span", { class: "spacer" }),
-      h("button", { class: "linkish faint", title: TEXT.dismissTitle, onclick: () => run(Promise.all(item.open.map((q) => post(`/api/questions/${q.id}/dismiss`)))) }, TEXT.dismiss),
+      h("button", { class: "linkish faint", title: TEXT.dismissTitle, onclick: (/** @type {Event} */ e) => run(Promise.all(item.open.map((q) => post(`/api/questions/${q.id}/dismiss`))), undefined, /** @type {Element} */ (e.currentTarget)) }, TEXT.dismiss),
     ),
   );
 }
@@ -216,7 +216,7 @@ function resultTile(r) {
 /** The × that marks a result seen without opening it, beside what opens it (style.css shows it on hover, always on touch). @param {Result} r */
 function dismissButton(r) {
   const label = TEXT.dismissResult;
-  return h("button", { class: "rdismiss icon-btn", "aria-label": label, title: label, onclick: (/** @type {Event} */ e) => (e.stopPropagation(), run(markResultsSeen([r]))) }, icon("x"));
+  return h("button", { class: "rdismiss icon-btn", "aria-label": label, title: label, onclick: (/** @type {Event} */ e) => (e.stopPropagation(), run(markResultsSeen([r]), undefined, e.currentTarget instanceof Element ? e.currentTarget.closest(".rtile-wrap") : null)) }, icon("x"));
 }
 
 /**
@@ -230,7 +230,7 @@ function reviewColumn() {
   if (!list.length && !reviews.length) return column("review", null, emptyState("no-results", TEXT.emptyResults, { action: earlier }), { quiet: true });
   const results = list.length ? h("div", { class: "rtiles", "data-list": true, "data-key": "results" }, list.map(resultTile)) : null;
   // On a phone the strip leaves what is new to this tab, which marks seen what it lists: not failures, not other projects.
-  const aside = list.length && ONE_COLUMN.matches ? h("button", { class: "linkish", onclick: () => run(markResultsSeen(list)) }, TEXT.markSeen) : null;
+  const aside = list.length && ONE_COLUMN.matches ? h("button", { class: "linkish", onclick: (/** @type {Event} */ e) => run(markResultsSeen(list), undefined, e.currentTarget instanceof Element ? e.currentTarget.closest(".col-head") : null) }, TEXT.markSeen) : null;
   if (!reviews.length) return column("review", list.length, results, { quiet: true, aside });
   return column(
     "review",

@@ -74,7 +74,7 @@ describe("page: answering what a session asks", SKIP, () => {
         assert.equal(await page.eval<boolean>("document.querySelector('.next .send-hint').textContent.includes('exactly as written')"), false);
         await page.click(".next .allow");
         await page.waitFor("document.querySelector('.next.resolved .resolved-line')?.textContent.includes('Allowed')");
-        assert.equal(await page.eval<number>("document.querySelectorAll('.toast').length"), 0, "the card says it, no toast");
+        assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0, "the card says it, nothing else does");
         assert.deepEqual(await answers("permitting", 1), ["Allow"]);
 
         prompt("Bash: make deploy");
@@ -375,11 +375,14 @@ describe("page: answering what a session asks", SKIP, () => {
         const seen = await page.eval<{ display: string; motions: number } | null>(`new Promise((done) => {
           const first = document.querySelector('.next');
           const read = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
-          // Every failure shows a toast, through the action's promise or, uncaught, by the page's own handler.
-          window.measureFailures = { thrown: 0, toasts: [] };
-          new MutationObserver((records) => {
-            for (const r of records) for (const n of r.addedNodes) if (n.textContent.includes('measure failed')) measureFailures.toasts.push(n.textContent);
-          }).observe(document.getElementById('toasts'), { childList: true });
+          // Every failure is said and logged, through the action's promise or, uncaught, by the page's own handler: the log's entries count them.
+          window.measureFailures = { thrown: 0, logged: [] };
+          const real = window.fetch;
+          window.fetch = (url, init) => {
+            if (new URL(String(url), location.href).pathname !== '/api/errors') return real(url, init);
+            for (const e of JSON.parse(init.body).entries) if (e.message.includes('measure failed')) for (let i = 0; i < e.count; i++) measureFailures.logged.push(e.message.split('\\n')[0]);
+            return Promise.resolve(new Response('{}'));
+          };
           const thrown = () => measureFailures.thrown > 0;
           ((card) => { ${DISMISS}; })(first);
           const end = performance.now() + 5000;
@@ -406,13 +409,14 @@ describe("page: answering what a session asks", SKIP, () => {
         assert.ok(seen, "the second card's redraw measured the board while the first card folded");
         assert.deepEqual({ display: seen.display, moving: seen.motions > 0 }, { display: "", moving: true }, "the folding card shows and goes on folding");
         // A redraw from the event stream fails as an uncaught rejection, reported in a task after that frame.
-        await page.waitFor("measureFailures.toasts.length === measureFailures.thrown");
-        const toasts = await page.eval<string[]>("measureFailures.toasts");
+        await page.waitFor("measureFailures.logged.length === measureFailures.thrown", 8000);
+        const logged = await page.eval<string[]>("measureFailures.logged");
+        assert.match(await page.eval<string>("document.querySelector('#strip .status-line.bad .status-text')?.textContent ?? ''"), /measure failed/, "and said on the status line");
         // Uncaught, it is also an error of the page's, which reaches the test once the browser sends it: only then is it set aside.
-        const uncaught = toasts.filter((t) => t.startsWith("Page error:")).length;
+        const uncaught = logged.filter((t) => t.startsWith("Page error:")).length;
         const reported = () => page.errors.filter((e) => e.includes("measure failed"));
         for (const end = Date.now() + 5000; reported().length < uncaught && Date.now() < end; ) await page.eval("new Promise((r) => setTimeout(r, 50))");
-        assert.equal(reported().length, uncaught, `each failure the page did not catch is reported, once: ${JSON.stringify({ toasts, errors: page.errors })}`);
+        assert.equal(reported().length, uncaught, `each failure the page did not catch is reported, once: ${JSON.stringify({ logged, errors: page.errors })}`);
         page.errors.splice(0, page.errors.length, ...page.errors.filter((e) => !e.includes("measure failed")));
       } finally {
         done();

@@ -75,7 +75,6 @@ export const ui = {
   /** @type {Map<string, number>} images of each draft still on their way to the store */ uploading: new Map(),
   /** @type {Set<string>} attached images the desk answered it does not have: deleted, their session ended a day before */ deletedImages: new Set(),
   /** @type {Set<string> | null} questions and review rounds (roundKey) already told of */ known: null,
-  /** @type {Map<string, string> | null} when each session last said something, to notice new messages */ heardAt: null,
   /** @type {Map<string, string>} the message each session was last marked read for; a failure is not retried in a loop */ readFor: new Map(),
   /** what the session panel showed when it was last drawn */ panelDrawn: "",
   /** when the developer last scrolled or touched the session panel */ panelTouchedAt: 0,

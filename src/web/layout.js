@@ -1,7 +1,7 @@
 // @ts-check
 // Where things are on the screen: one column or two, what is in sight, the boxes' height, the edges
 // that hide more, the keyboard over the page.
-import { dialog, WINDOWS } from "./dom.js";
+import { dialog, topDialog, WINDOWS } from "./dom.js";
 import { LIVE_ROW } from "./answer-parts.js";
 import { inProject, page, ui } from "./state.js";
 
@@ -16,12 +16,10 @@ export function revealNext(block = "nearest") {
   if (ONE_COLUMN.matches) document.querySelector(".next")?.scrollIntoView({ block });
 }
 
-/** The window on top, if one is open over the desk. */
-export const topDialog = () => /** @type {HTMLDialogElement | undefined} */ ([...document.querySelectorAll("dialog[open]")].at(-1));
 /** The session's panel is open on top, on its conversation: what the session asks appears there. @param {string} sid */
 export const panelShowsConversation = (sid) => topDialog()?.id === "session" && ui.panelSession === sid && ui.panelPart === null;
 /** The question shows where it lives: in its session's open panel, or under Needs you with nothing over it. @param {Question} q */
-export function inSight(q) {
+export function questionInSight(q) {
   if (panelShowsConversation(q.sessionId)) return true;
   return !topDialog() && ui.view === "desk" && (!ONE_COLUMN.matches || ui.tab === "inbox") && inProject(q.sessionId);
 }

@@ -4,7 +4,7 @@
 import { boxesOf, dialog, fill, h, holdable, icon, mdBlocks, svgEl } from "./dom.js";
 import { TEXT } from "./text.js";
 import { hm } from "./format.js";
-import { copy, toast, toastError } from "./pieces.js";
+import { copy, inform, report, SAID_MS, sayAloud, sheetError } from "./pieces.js";
 import { DeskError, postJson, refresh, run, saveDrafts } from "./server.js";
 import { data, page, ui } from "./state.js";
 import { reducedMotion } from "./motion.js";
@@ -14,8 +14,6 @@ import { reducedMotion } from "./motion.js";
 
 /** A finger held this long on a message opens its menu: shorter than a chip's, as a chat app's. */
 const HOLD_MS = 420;
-/** How long a copied message says so in place of its time. */
-const COPIED_MS = 1600;
 /** The reverse of the overlay's opening, before it leaves the page (style.css's closing transitions). */
 const CLOSE_MS = 200;
 /** A deleted message shrinking away. */
@@ -44,20 +42,19 @@ export function ticks(taken) {
 let copied = { id: "", until: 0, ok: true };
 /**
  * The meta line of a message from the desk: who, "edited", when, `mark` and its ticks, and "Copied" (or
- * "Not copied") over them for a moment after a copy, said once to a screen reader by its own status line.
+ * "Not copied") over them for a moment after a copy, said aloud once (sayAloud).
  * @param {ConversationEntry} m @param {string | null} who @param {string} mark
  */
 export function sentMeta(m, who, mark) {
   const now = copied.id === m.id && Date.now() < copied.until;
   // Kept as it was while it fades out, so the text never changes under the fade.
   const ok = copied.id !== m.id || copied.ok;
-  const said = ok ? TEXT.sent.copied : TEXT.sent.notCopied;
+  const said = ok ? TEXT.said.copied : TEXT.said.notCopied;
   return h(
     "div",
     { class: `msg-meta${now ? " copied" : ""}` },
     h("span", { class: "meta-main" }, who ? [who, " · "] : null, m.editedAt ? h("i", { class: "edited" }, `${TEXT.sent.edited} `) : null, hm(m.at), mark, ticks(takenOf(m))),
     h("span", { class: `meta-copied${ok ? "" : " failed"}`, "aria-hidden": "true" }, icon(ok ? "check" : "x"), said),
-    h("span", { class: "meta-said", role: "status" }, now ? said : ""),
   );
 }
 
@@ -351,13 +348,14 @@ function copyIt() {
   /** @param {boolean} ok */
   const say = (ok) =>
     closed.then(() => {
-      copied = { id, until: Date.now() + COPIED_MS, ok };
+      copied = { id, until: Date.now() + SAID_MS, ok };
       ui.panelTouchedAt = 0;
       page.render();
-      setTimeout(() => page.render(), COPIED_MS + 20);
+      sayAloud(ok ? TEXT.said.copied : TEXT.said.notCopied);
+      setTimeout(() => page.render(), SAID_MS + 20);
     });
-  // Called at the tap itself: a browser lets a page write the clipboard only then. Said in the message, never in a toast.
-  copy(text, () => say(true), () => say(false));
+  // Called at the tap itself: a browser lets a page write the clipboard only then. Said in the message itself.
+  copy(text, say);
 }
 
 /** Refused because the session took the message first: the only refusal that says so. @param {unknown} e */
@@ -368,11 +366,11 @@ const refusal = (e) => (e instanceof DeskError && e.status === 409 ? TEXT.sent.b
 const route = (questionId, what) => `/api/questions/${encodeURIComponent(questionId)}/${what}`;
 /**
  * A refusal or failure of a change: in the overlay while it is open for that message, else (closed from
- * elsewhere meanwhile) in a toast, never lost. @param {Focus} f @param {unknown} e
+ * elsewhere meanwhile) on the status line, never lost. @param {Focus} f @param {unknown} e
  */
 function failed(f, e) {
   if (focus === f) editError(refusal(e));
-  else toastError(refusal(e), e);
+  else report(refusal(e), e);
 }
 /** While a change is on its way: its button says so, and nothing closes the overlay under it. @param {Focus} f @param {boolean} on */
 function setBusy(f, on) {
@@ -410,7 +408,7 @@ function startEdit() {
     { class: "mf-edit", onsubmit: (e) => (e.preventDefault(), save(f, box)) },
     h("div", { class: "mf-edit-head" }, h("span", {}, t.editTitle), h("button", { type: "button", class: "mf-plain", title: t.cancel, "aria-label": t.cancel, onclick: () => closeMenu() }, icon("x"))),
     h("div", { class: "mf-edit-row" }, box, h("button", { type: "submit", class: "primary mf-round", title: t.save, "aria-label": t.save }, icon("check"))),
-    h("div", { class: "mf-err", role: "alert" }),
+    sheetError(""),
   );
   layer.append(bar);
   const menu = menuOf();
@@ -430,7 +428,7 @@ function preview(f, text) {
 }
 /** @param {string} text */
 function editError(text) {
-  const el = layer.querySelector(".mf-err");
+  const el = layer.querySelector(".sheet-error");
   if (el) el.textContent = text;
 }
 /** @param {Focus} f @param {HTMLTextAreaElement} box */
@@ -469,7 +467,7 @@ function raced(f, text) {
   if (!box && focus === f) return editError(TEXT.sent.racedNoBox);
   closeNow(f);
   correctIn(f, text, TEXT.sent.raced);
-  if (!box) toast(TEXT.sent.racedAway); // closed from elsewhere meanwhile: kept as its session's draft
+  if (!box) inform(TEXT.sent.racedAway); // closed from elsewhere meanwhile: kept as its session's draft
 }
 /** The bubble just changed, once. @param {HTMLElement} el */
 function flash(el) {
@@ -491,7 +489,7 @@ function confirmDelete() {
     h(
       "div",
       { class: "mf-sheet", role: "group", "aria-label": t.deleteConfirm },
-      h("div", { class: "mf-card" }, h("p", {}, t.deleteWhy), h("button", { type: "button", class: "mf-del", onclick: () => remove(f) }, t.deleteConfirm), h("p", { class: "mf-err", role: "alert" })),
+      h("div", { class: "mf-card" }, h("p", {}, t.deleteWhy), h("button", { type: "button", class: "mf-del", onclick: () => remove(f) }, t.deleteConfirm), sheetError("")),
       h("button", { type: "button", class: "mf-cancel", onclick: () => closeMenu() }, t.cancel),
     ),
   );

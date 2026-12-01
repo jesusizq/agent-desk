@@ -9,7 +9,7 @@ import { markCut, ONE_COLUMN } from "./layout.js";
 import { dialogHead, projectMark } from "./pieces.js";
 import { mergedOf, openProject, openResumes, pendingNotes, projectsInView, resumesInView, sum, worthWarning } from "./projects.js";
 import { markResultsSeen } from "./result.js";
-import { offlineNotice, run } from "./server.js";
+import { run, statusLine } from "./server.js";
 import { openSession } from "./session.js";
 import { CONTEXT_WARN, data, inbox, inProject, isLive, isNew, label, metricsOf, onDesk, openItems, openReviews, page, toReview, ui } from "./state.js";
 
@@ -189,10 +189,10 @@ export function renderStrip() {
   const line = phone ? null : !ui.loaded ? h("span", { class: "skel", "aria-hidden": "true" }) : h("span", { class: "muted" }, summary);
   patch(
     byId("strip"),
-    ui.offline ? offlineNotice("strip-offline") : null,
+    statusLine("strip-status"),
     away ?? line,
     // Marks exactly what the line counts, failures included: no result of a project out of view.
-    !phone && fresh.length ? h("button", { class: "linkish", onclick: () => run(markResultsSeen(fresh)) }, TEXT.markSeen) : null,
+    !phone && fresh.length ? h("button", { class: "linkish", onclick: (/** @type {Event} */ e) => run(markResultsSeen(fresh), undefined, /** @type {Element} */ (e.currentTarget)) }, TEXT.markSeen) : null,
     phone ? null : h("span", { class: "spacer" }),
     // First of the chips on a phone, whose strip scrolls sideways: in sight however many warnings follow.
     alertsShown.length

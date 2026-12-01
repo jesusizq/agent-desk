@@ -159,7 +159,7 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
     );
   });
 
-  it("on a phone, keeps the Alerts sheet's rows clear of a new question and a toast, follows its warnings while open, and closes on Escape, its backdrop or when they all go", async () => {
+  it("on a phone, keeps the Alerts sheet's rows clear of a new question, follows its warnings while open, and closes on Escape, its backdrop or when they all go", async () => {
     const machine = sickMachine();
     await ownPhone(
       async (page, own) => {
@@ -174,16 +174,10 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
         const asked = own.ask({ sessionId: "demo-pagos", kind: "question", text: "Over the alerts?" });
         const bubble = "document.getElementById('arrival')";
         await page.waitFor(`${bubble}.matches(':popover-open') && !${bubble}.inert && !${bubble}.getAnimations().length`);
-        await page.eval("import('/pieces.js').then((m) => m.toast('Copied'))");
-        await page.waitFor("document.querySelector('.toast') && !document.querySelector('.toast').getAnimations().length");
-        const clear = await page.eval<Record<string, boolean>>(`(() => {
-          const rows = document.querySelector('#strip-alerts .alert-list').getBoundingClientRect();
-          const above = (el) => el.getBoundingClientRect().bottom <= rows.top;
-          return { bubble: above(${bubble}), toast: above(document.querySelector('.toast')) };
-        })()`);
-        assert.deepEqual(clear, { bubble: true, toast: true }, "neither covers the rows about to be tapped");
+        const clear = await page.eval<boolean>(`${bubble}.getBoundingClientRect().bottom <= document.querySelector('#strip-alerts .alert-list').getBoundingClientRect().top`);
+        assert.equal(clear, true, "it does not cover the rows about to be tapped");
         own.dismiss(asked.id);
-        await page.waitFor(`!${bubble}.matches(':popover-open') && !document.querySelector('.toast')`);
+        await page.waitFor(`!${bubble}.matches(':popover-open')`);
         await page.press("Escape");
         await page.waitFor(`!${sheet}.open`);
         await openAlerts();
@@ -273,9 +267,11 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
       await page.tap(".col-review .col-head button", "Mark all as seen");
       await page.waitFor("window.marks.length === 1");
       await page.eval("releaseState()");
-      await page.waitFor("document.querySelector('.toast')");
+      const note = "document.querySelector('.col-review .col-head + .said-note.bad')";
+      await page.waitFor(note);
       assert.deepEqual(await page.eval("window.marks"), [{ route: "/api/results/seen", ids: 3 }], "one request for what the tab lists");
-      assert.equal(await page.eval<string>("document.querySelector('.toast').textContent"), "1 of 3 results could not be marked seen: disk full", "the one refused, counted; the one gone has nothing left to mark");
+      assert.equal(await page.eval<string>(`${note}.textContent`), "1 of 3 results could not be marked seen: disk full", "under the head whose button it answers: the one refused, counted; the one gone has nothing left to mark");
+      assert.equal(await page.eval<string>(`${note}.getAttribute('role')`), "alert");
       await page.waitFor("[...document.querySelectorAll('.col-review .rtile-wrap .rt')].map((t) => t.textContent).join() === 'Three pay button variants'"); // only the refused one left to mark
       assert.deepEqual(
         own.listResults().filter((r) => !r.seenAt && r.status !== "failed").map((r) => r.title),

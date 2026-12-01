@@ -1,7 +1,7 @@
 // @ts-check
 // The desk page: follows the store through the local server and renders it. All strings live in text.js.
 // This entry draws the view and wires the page; each area lives in its own module.
-import { byId, dialog, patch, WINDOWS } from "./dom.js";
+import { byId, dialog, onWindowChange, patch, WINDOWS } from "./dom.js";
 import { animateLists, fadeIn, stopLists } from "./motion.js";
 import { TEXT } from "./text.js";
 import { renderAlerts } from "./alerts.js";
@@ -14,13 +14,13 @@ import { focusHistorySearch, historyView } from "./history.js";
 import { fitNewBoxes, followKeyboard, markCuts, ONE_COLUMN, showNeedsYou, watchCuts } from "./layout.js";
 import { noticeArrivals, remindWaiting } from "./notice.js";
 import { renewPush, watchPush } from "./push.js";
-import { headerMenu, sessionLink, toast, toastError } from "./pieces.js";
+import { headerMenu, inform, report, sessionLink } from "./pieces.js";
 import { describeError } from "./error-rules.js";
 import { logError } from "./errors.js";
 import { openResult } from "./result.js";
 import { openReview, renderReview } from "./review.js";
 import { follow } from "./live.js";
-import { refresh } from "./server.js";
+import { refresh, renderStatusOver } from "./server.js";
 import { loadReplies } from "./replies.js";
 import { loadDictation } from "./dictate.js";
 import { renderSentMenu } from "./sent.js";
@@ -94,18 +94,20 @@ function render(how) {
   renderReview();
   renderArrival();
   renderSentMenu();
+  renderStatusOver();
 }
 Object.assign(page, { render, renderView, renderPanel, noticeArrivals, renewPush });
 
 // ---------- Wiring ----------
 watchCuts();
+onWindowChange(renderStatusOver);
 // A page error is shown, never left in the console only.
 // Browsers inject scripts of their own (Firefox and Brave for iOS: reader mode), and WebKit reports
 // their errors against the page's address; only errors from the page's own script files are its own.
 addEventListener("error", (e) => {
-  if (e.filename.startsWith(`${location.origin}/`) && e.filename.endsWith(".js")) toastError(TEXT.pageError(e.message), e.error ?? `at ${e.filename}:${e.lineno}:${e.colno}`);
+  if (e.filename.startsWith(`${location.origin}/`) && e.filename.endsWith(".js")) report(TEXT.pageError(e.message), e.error ?? `at ${e.filename}:${e.lineno}:${e.colno}`);
 });
-addEventListener("unhandledrejection", (e) => toastError(TEXT.pageError(e.reason instanceof Error ? e.reason.message : describeError(e.reason)), e.reason));
+addEventListener("unhandledrejection", (e) => report(TEXT.pageError(e.reason instanceof Error ? e.reason.message : describeError(e.reason)), e.reason));
 
 // Files dropped where no reply box takes them would open in place of the desk: refused there.
 // A box's own handlers run first, on the way up, and take a drag of images by preventing it.
@@ -269,7 +271,7 @@ addEventListener("hashchange", () => route());
 // The device keeps the last desk it saw, shown when the computer is off or asleep (sw.js). Some
 // browsers (third-party ones on iOS) have no service workers: the desk works there without it.
 if ("serviceWorker" in navigator) {
-  keepSavedDesk((reason) => toast(TEXT.noSavedDesk(reason))).catch((/** @type {Error} */ e) => toastError(TEXT.pageError(e.message), e));
+  keepSavedDesk((reason) => inform(TEXT.noSavedDesk(reason))).catch((/** @type {Error} */ e) => report(TEXT.pageError(e.message), e));
   // A notification tapped while the app is open (sw.js).
   navigator.serviceWorker.addEventListener("message", (e) => {
     // A failure of the worker, which has no way of its own to the desk's error log.

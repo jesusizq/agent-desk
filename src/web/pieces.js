@@ -1,12 +1,12 @@
 // @ts-check
-// Small pieces shared by every part of the page: marks, links to sessions, toasts, switches and menus.
-import { byId, h, icon, windowHead } from "./dom.js";
+// Small pieces shared by every part of the page: marks, links to sessions, what the page says of what it did, switches and menus.
+import { byId, followHost, h, icon, inSight, topDialog } from "./dom.js";
 import { logError } from "./errors.js";
 import { LOCAL_ORIGIN } from "./input-rules.js";
-import { grow } from "./motion.js";
+import { grow, reducedMotion } from "./motion.js";
 import { TEXT } from "./text.js";
 import { ago, clockAt, color, heat, providerMark } from "./format.js";
-import { CONTEXT_WARN, ID, isLive, label, ON_THIS_MACHINE, projectColor, sessionName } from "./state.js";
+import { CONTEXT_WARN, ID, isLive, label, ON_THIS_MACHINE, page, projectColor, sessionName } from "./state.js";
 import { suggestionOf } from "./suggest.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
@@ -57,68 +57,248 @@ export function bar(v) {
 /** A plan window: how full it is, and when it resets. @param {PlanWindow} w @param {string} cls */
 export const planGauge = (w, cls) =>
   h("span", { class: cls, title: TEXT.plan(w.label, w.percent, w.resetsAt ? ago(new Date().toISOString(), w.resetsAt) : "") }, bar(w.percent), TEXT.planChip(w.label, w.percent, w.resetsAt ? clockAt(w.resetsAt) : ""));
-/** @param {string} msg */
-export function toast(msg) {
-  setTimeout(heldToast(msg), 3400);
+// ---------- What the page says of what it did: in the element that caused it, or on the status line ----------
+
+/** How long a confirmation shows in its element, and a note under it. */
+export const SAID_MS = 1600;
+const NOTE_MS = 8000;
+/** Marks put in an element by `sayIn` and `noteAfter`: a redraw leaves them alone (dom.js), and their text is not the element's. */
+const SAID = ".said, .said-note";
+
+/** What an element shows as its own text, without what the page said in it for a moment. @param {Element} el */
+export function ownText(el) {
+  if (!el.querySelector(SAID)) return el.textContent ?? "";
+  const copy = /** @type {Element} */ (el.cloneNode(true));
+  for (const said of copy.querySelectorAll(SAID)) said.remove();
+  return copy.textContent ?? "";
 }
-/** A toast that stays until the function it returns is called. @param {string} msg @returns {() => void} */
-export function heldToast(msg) {
-  const box = byId("toasts");
-  const t = h("div", { class: "toast" }, msg);
-  // A toast on screen stays at the edge it came in from, even when a window closes or the keyboard drops under it.
-  if (!box.childElementCount) {
-    const head = [...document.querySelectorAll("dialog[open]")].map(windowHead).filter(Boolean).at(-1);
-    box.style.setProperty("--dialog-head", `${head ? Math.round(head.getBoundingClientRect().bottom) : 0}px`);
-    box.dataset.edge = document.querySelector("dialog[open]") || document.documentElement.hasAttribute("data-keyboard") ? "top" : "bottom";
-  }
-  box.append(t);
-  // Re-shown each time so it sits above any open dialog in the browser's top layer.
-  if (box.matches(":popover-open")) box.hidePopover();
-  box.showPopover();
-  grow(t); // the toasts above it slide up instead of jumping
-  return () => {
-    if (t.classList.contains("leaving")) return;
-    t.classList.add("leaving");
-    setTimeout(() => {
-      t.remove();
-      if (!box.childElementCount && box.matches(":popover-open")) box.hidePopover();
-    }, 200);
+
+let aloudFrame = 0;
+let aloudClear = 0;
+/**
+ * Says `text` to a screen reader, politely, through the page's one live region (index.html), which lives in
+ * the window on top: a modal window keeps everything outside it from a screen reader. A node born with
+ * role=status is not read reliably; one region written to is. @param {string} text
+ */
+export function sayAloud(text) {
+  // A window rebuilt whole while it held the region took it with it: made again, never lost.
+  const region = document.getElementById("said-aloud") ?? h("div", { id: "said-aloud", class: "sr-only", "aria-live": "polite", "data-visitor": "" });
+  const host = topDialog() ?? document.body;
+  if (region.parentElement !== host) host.append(region);
+  region.textContent = "";
+  cancelAnimationFrame(aloudFrame);
+  clearTimeout(aloudClear);
+  // Written a frame after it was emptied, so the same text twice is read twice; emptied later, so it is not read again on a later visit.
+  aloudFrame = requestAnimationFrame(() => {
+    region.textContent = text;
+    // Timed from the writing: a hidden tab runs no frame until it is shown again, but runs its timers.
+    aloudClear = setTimeout(() => (region.textContent = ""), NOTE_MS);
+  });
+}
+
+/**
+ * Confirms in `host` what it just did ("Copied ✓"): a mark over a button, in the corner of anything else,
+ * that comes in, stays a moment and goes; another one replaces it. @param {Element} host @param {string} text
+ */
+export function sayIn(host, text) {
+  // A block now asking something else (a command shown whole to confirm) takes no late mark from an earlier click.
+  if (host.closest("[data-no-said]")) return;
+  host.querySelector(":scope > .said")?.remove();
+  const over = host instanceof HTMLButtonElement || host.classList.contains("chip");
+  const mark = h("span", { class: `said${over ? " over" : ""}`, "data-visitor": "" }, icon("check"), text);
+  host.append(mark);
+  if (!over && !reducedMotion()) host.animate([{ boxShadow: "0 0 0 0 transparent" }, { boxShadow: "0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent)", offset: 0.3 }, { boxShadow: "0 0 0 0 transparent" }], { duration: 700, easing: "ease-out" });
+  setTimeout(() => {
+    mark.classList.add("leaving");
+    setTimeout(() => mark.remove(), 220);
+  }, SAID_MS);
+  // Last: what is seen is whole and goes in time, whatever becomes of reading it out.
+  sayAloud(text);
+}
+
+/**
+ * Says under `host` what came of it: a failure (`bad`, read out at once) or what was left out. It opens
+ * from no height, stays NOTE_MS or, with `ms` 0, until the function returned is called, and a tap takes it
+ * away; another one under the same host replaces it. @param {Element} host @param {string} text
+ * @param {{ bad?: boolean, ms?: number }} [how] @returns {() => void} takes it away
+ */
+export function noteAfter(host, text, { bad = true, ms = NOTE_MS } = {}) {
+  const next = host.nextElementSibling;
+  if (next?.matches(".said-note")) next.remove();
+  const note = h("div", { class: `said-note${bad ? " bad" : ""}`, role: bad ? "alert" : null, "data-visitor": "" }, h("span", {}, text));
+  const gone = () => {
+    if (!note.isConnected || note.classList.contains("leaving")) return;
+    note.classList.add("leaving");
+    setTimeout(() => note.remove(), 220);
   };
+  note.addEventListener("click", gone);
+  host.after(note);
+  followHost(note, host);
+  grow(note);
+  if (bad && !reducedMotion()) host.animate([{ translate: "0" }, { translate: "-3px" }, { translate: "3px" }, { translate: "-2px" }, { translate: "0" }], { duration: 320, easing: "ease-out" });
+  if (ms > 0) setTimeout(gone, ms);
+  if (!bad) sayAloud(text);
+  return gone;
 }
-/** A toast saying something failed, kept in the desk's error log too (errors.js), with what caused it. @param {string} msg @param {unknown} [cause] */
-export function toastError(msg, cause) {
-  toast(msg);
-  logError(msg, cause);
+
+/** The composer of the reply box `el` is part of (answer.js): its images, text and buttons as one piece. @param {Element} el */
+export const composerOf = (el) => el.closest(".answer")?.querySelector(":scope > .compose") ?? null;
+/**
+ * Says `text` under `at` while the developer can see it there, else on the status line: a failure (`bad`)
+ * goes to the error log too, with its `cause`. @param {Element | null | undefined} at @param {string} text
+ * @param {{ bad?: boolean, cause?: unknown, ms?: number }} [how] @returns {() => void} takes it away
+ */
+export function sayAt(at, text, { bad = true, cause, ms } = {}) {
+  // A modal window hides what is under it without marking it [inert]: there `at` is laid out, yet unseen.
+  const top = topDialog();
+  if (!at || !inSight(at) || (top && !top.contains(at))) return tell(text, bad, cause);
+  if (bad) logError(text, cause);
+  return noteAfter(at, text, { bad, ...(ms === undefined ? {} : { ms }) });
 }
 /**
- * Copies `text`; copied, `done` says so, by default in a toast; not copied, `failed` says so, by default in
- * a toast, and the error log keeps why either way. @param {string} text @param {() => void} [done] @param {() => void} [failed]
+ * Says `text` under the reply box `from` is part of (its composer), or on the status line when that box is
+ * out of sight (sayAt). @param {EventTarget | null | undefined} from @param {string} text
+ * @param {{ bad?: boolean, cause?: unknown, ms?: number }} [how] @returns {() => void} takes it away
  */
-export function copy(text, done, failed) {
-  const lines = text.split("\n");
-  const shown = (lines[0] ?? "").length > 80 || lines.length > 1 ? `${(lines[0] ?? "").slice(0, 79)}…` : text;
+export const sayUnderBox = (from, text, { bad = false, ...how } = {}) => sayAt(from instanceof Element ? composerOf(from) : null, text, { bad, ...how });
+
+/** Why the last try of a sheet or an editor failed, in it above its buttons: read out as it is written. @param {string} text */
+export const sheetError = (text) => h("p", { class: "sheet-error", role: "alert", "data-key": "sheet-error" }, text);
+
+/** @typedef {{ text: string, count: number }} Said */
+/**
+ * What the status line says besides the connection, with no element behind it: the last failure, and the
+ * last notice on a line of its own, so a notice (one a review page sent among them) never hides a failure.
+ * @type {{ failure: Said | null, notice: Said | null }}
+ */
+const said = { failure: null, notice: null };
+let drawing = false;
+/** Redrawn once the modules are wired, and once for a burst: a failure while drawing must not draw again and again. */
+function redrawSoon() {
+  if (drawing) return;
+  drawing = true;
+  setTimeout(() => {
+    drawing = false;
+    page.render();
+  });
+}
+/**
+ * A failure no element of the page stands for (a background fetch, a page error): said on the status line
+ * until dismissed, and kept in the desk's error log (errors.js) with what caused it. @param {string} msg @param {unknown} [cause]
+ */
+export function report(msg, cause) {
+  tell(msg, true, cause);
+}
+/**
+ * Something to know that no element on the page stands for, said on the status line until dismissed; not an
+ * error, never logged. @param {string} msg @returns {() => void} takes it away
+ */
+export const inform = (msg) => tell(msg, false);
+/** @param {string} text @param {boolean} bad @param {unknown} [cause] @returns {() => void} takes it away (untell), unless something else was said since */
+function tell(text, bad, cause) {
+  if (bad) logError(text, cause);
+  const slot = bad ? "failure" : "notice";
+  const now = said[slot];
+  // The same again is counted in place, not drawn again: a failure each drawing meets must not loop through the drawing.
+  if (now?.text === text) {
+    now.count++;
+    showCount(slot, now);
+    return untell(slot, now);
+  }
+  const entry = { text, count: 1 };
+  said[slot] = entry;
+  redrawSoon();
+  return untell(slot, entry);
+}
+/**
+ * Takes away, once, what was said in `slot` as `entry`: one of its count when it was said again since, and
+ * nothing when something else was said since. @param {"failure" | "notice"} slot @param {Said} entry
+ */
+function untell(slot, entry) {
+  let taken = false;
+  return () => {
+    if (taken || said[slot] !== entry) return;
+    taken = true;
+    if (entry.count > 1) {
+      entry.count--;
+      return showCount(slot, entry);
+    }
+    said[slot] = null;
+    page.render();
+  };
+}
+/** Writes `entry`'s count on the status lines that show it. @param {"failure" | "notice"} slot @param {Said} entry */
+function showCount(slot, entry) {
+  for (const n of document.querySelectorAll(`.status-line[data-key="${slotKey(slot)}"] .status-count`)) n.textContent = countText(entry);
+}
+/** @param {"failure" | "notice"} slot */
+const slotKey = (slot) => (slot === "failure" ? "said" : "said-notice");
+/** @param {Said} s */
+const countText = (s) => (s.count > 1 ? ` ${TEXT.status.times(s.count)}` : "");
+/** What the status line says, for what decides whether it is drawn again. */
+export const saidNow = () => [said.failure, said.notice];
+/**
+ * The status line's own part: the failure, then the notice, each with a count when it repeated and the way to
+ * dismiss it, which leaves the focus on the window's title (or the strip) when it held it. @param {string} cls
+ */
+export function saidLine(cls) {
+  const t = TEXT.status;
+  return /** @type {const} */ (["failure", "notice"]).map((slot) => {
+    const s = said[slot];
+    if (!s) return null;
+    const bad = slot === "failure";
+    /** @param {Event} e */
+    const dismiss = (e) => {
+      if (e.currentTarget instanceof Element && e.currentTarget.contains(document.activeElement)) placeOf(e.currentTarget)?.focus({ preventScroll: true });
+      said[slot] = null;
+      page.render();
+    };
+    return h(
+      "div",
+      { class: `status-line ${cls}${bad ? " bad" : ""}`, role: bad ? "alert" : "status", "data-key": slotKey(slot) },
+      h("span", { class: "status-text" }, s.text, h("span", { class: "faint status-count" }, countText(s))),
+      h("button", { class: "icon-btn status-x", type: "button", title: t.dismiss, "aria-label": t.dismiss, onclick: dismiss }, icon("x")),
+    );
+  });
+}
+/**
+ * Where the focus goes when `el`, which holds it, leaves the page: the title of its window (else its first
+ * button), or the strip. @param {Element} el
+ */
+export function placeOf(el) {
+  const d = el.closest("dialog");
+  const to = d ? (d.querySelector("[autofocus]") ?? d.querySelector("button:not(:disabled)")) : byId("strip");
+  return to instanceof HTMLElement ? to : null;
+}
+
+/**
+ * Copies `text`, and says how it went in `at`: the element it was copied from, which shows "Copied" for a
+ * moment or a note that it was not; or a function told whether it was. The error log keeps why it was not.
+ * @param {string} text @param {Element | ((ok: boolean) => void)} at
+ */
+export function copy(text, at) {
   navigator.clipboard.writeText(text).then(
-    () => (done ? done() : toast(TEXT.copied(shown))),
+    () => (typeof at === "function" ? at(true) : sayIn(at, TEXT.said.copied)),
     (/** @type {Error} */ e) => {
-      if (!failed) return toastError(e.message, e);
-      failed();
+      if (typeof at !== "function") return void sayAt(at, TEXT.said.notCopiedWhy(e.message), { cause: e });
       logError(e.message, e);
+      at(false);
     },
   );
 }
 /**
- * What a click on a command or path does: copies it, unless the click ended a text selection, which
- * it leaves alone. @param {string} text @returns {boolean} whether it copied
+ * What a click on a command or path does: copies its text, saying so in it, unless the click ended a text
+ * selection, which it leaves alone. @param {Element} el @returns {boolean} whether it copied
  */
-export function copyClicked(text) {
+export function copyClicked(el) {
   if (!document.getSelection()?.isCollapsed) return false;
-  copy(text);
+  copy(ownText(el), el);
   return true;
 }
 // A command or path in session text is copied with a click, before the card around it opens.
 document.addEventListener("click", (e) => {
   const code = e.target instanceof Element ? e.target.closest("[data-copy]") : null;
-  if (code && copyClicked(code.textContent ?? "")) e.stopPropagation();
+  if (code && copyClicked(code)) e.stopPropagation();
 }, true);
 /**
  * A link to a local preview. From another device localhost is that device, so the preview is only
@@ -181,7 +361,7 @@ export function suggestionChip(s, m, { bare = false } = {}) {
   const suggestion = suggestionOf(m, isLive(s));
   if (!m || !suggestion) return null;
   const { command, reason } = suggestion;
-  return h("button", { class: "chip warn", title: TEXT.suggest[reason](m), onclick: (/** @type {Event} */ e) => (e.stopPropagation(), copy(command)) }, icon("copy"), bare ? command : TEXT.suggestChip(suggestion, m));
+  return h("button", { class: "chip warn", title: TEXT.suggest[reason](m), onclick: (/** @type {Event} */ e) => (e.stopPropagation(), e.currentTarget instanceof Element && copy(command, e.currentTarget)) }, icon("copy"), bare ? command : TEXT.suggestChip(suggestion, m));
 }
 
 /** The menus' switches, made once and updated in place: a change keeps the focus on its box. @type {Map<string, { label: HTMLLabelElement, box: HTMLInputElement, hint: HTMLElement }>} */

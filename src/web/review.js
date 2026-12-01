@@ -3,11 +3,12 @@
 // the window in a sandboxed frame, under a slim bar; what the page saves goes to the desk, so the
 // review goes on from any device, days later, and its answers are sent to the session from here.
 import { dialog, h, icon, patch, REVIEWS_KEY } from "./dom.js";
+import { logError } from "./errors.js";
 import { TEXT } from "./text.js";
 import { ago, dayLabel } from "./format.js";
 import { armedButton } from "./control.js";
-import { localLink, projectMark, shortUrl, toast, toastError } from "./pieces.js";
-import { DeskError, getJson, OfflineError, post, postJson, refresh, run, unlockEnded } from "./server.js";
+import { inform, localLink, projectMark, report, sayIn, sheetError, shortUrl } from "./pieces.js";
+import { DeskError, getJson, OfflineError, post, postJson, refresh, run, statusLine, unlockEnded } from "./server.js";
 import { data, ID, isLive, label, ON_THIS_MACHINE, page, projectColor, S, takesMessages, ui } from "./state.js";
 import { LOCAL_URL, LOCAL_URL_MAX } from "./input-rules.js";
 import { latestRoundAt, parseProgress, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine, roundUnopened } from "./review-rules.js";
@@ -56,7 +57,7 @@ function kept() {
     return /** @type {Record<string, Kept>} */ (Object.fromEntries(Object.entries(v).filter(([id]) => ID.test(id))));
   } catch (error) {
     localStorage.removeItem(REVIEWS_KEY);
-    toastError(TEXT.pageError(`saved review changes unreadable, dropped: ${/** @type {Error} */ (error).message}`), error);
+    report(TEXT.pageError(`saved review changes unreadable, dropped: ${/** @type {Error} */ (error).message}`), error);
     return {};
   }
 }
@@ -144,7 +145,9 @@ async function flush(id) {
     } else {
       const why = /** @type {Error} */ (error).message;
       status.set(id, { error: why });
-      toastError(TEXT.review.notSaved(why), error);
+      // Its window's bar says so while it is open; closed, the status line does.
+      if (current?.id === id) logError(TEXT.review.notSaved(why), error);
+      else report(TEXT.review.notSaved(why), error);
       keep(id, (k) => ({ ...k, ops: pending.has(id) ? k.ops : undefined, progress: undefined, summary: undefined }));
     }
   } finally {
@@ -306,7 +309,7 @@ function drawView() {
   const line = h("i", {});
   line.style.width = `${percentOf(current.progress ?? r.progress)}%`;
   // The bar is redrawn; the frame is only ever placed, as moving it would load the page again.
-  const head = d.querySelector(":scope > .rv-head") ?? d.appendChild(h("div", { class: "rv-head" }));
+  const head = d.querySelector(":scope > .rv-head") ?? d.appendChild(h("div", { class: "rv-head", "data-status-line": "" }));
   for (const f of d.querySelectorAll(":scope > iframe")) if (f !== current.frame || current.strayed) f.remove();
   const away = d.querySelector(":scope > .rv-strayed");
   if (current.strayed && !away) d.append(h("div", { class: "rv-strayed", role: "status" }, h("p", {}, t.strayed), h("button", { class: "primary", onclick: reloadPage }, t.reopen)));
@@ -349,6 +352,8 @@ function drawView() {
       ),
     ),
     h("div", { class: "rv-line" }, line),
+    // The window covers the strip: the status line shows under its bar.
+    statusLine("rv-status"),
   );
 }
 
@@ -434,7 +439,7 @@ addEventListener("message", (e) => {
   const m = /** @type {Record<string, unknown>} */ (e.data);
   if (typeof m !== "object" || m === null || m.agentDesk !== 1) return;
   const id = current.id;
-  const bad = (/** @type {string} */ what) => toastError(TEXT.review.badMessage(what));
+  const bad = (/** @type {string} */ what) => report(TEXT.review.badMessage(what));
   switch (m.type) {
     case "set":
       if (!text(m.key, REVIEW_KEY_MAX) || !text(m.value, REVIEW_STATE_MAX)) return bad(`a value for "${String(m.key).slice(0, 40)}" too large or not text`);
@@ -478,7 +483,7 @@ addEventListener("message", (e) => {
     }
     case "notice":
       if (!text(m.text, NOTICE_MAX)) return bad("a notice too long");
-      return toast(/** @type {string} */ (m.text));
+      return inform(/** @type {string} */ (m.text));
     case "open":
       if (!text(m.url, LOCAL_URL_MAX) || !URL.canParse(/** @type {string} */ (m.url))) return bad("a link that is not a web address");
       return openLink(/** @type {string} */ (m.url));
@@ -495,8 +500,8 @@ addEventListener("message", (e) => {
  */
 function openLink(url) {
   if (!current) return;
-  if (!LOCAL_URL.test(url)) return toast(TEXT.review.outside(url));
-  if (!ON_THIS_MACHINE) return toast(TEXT.onComputer(shortUrl(url)));
+  if (!LOCAL_URL.test(url)) return inform(TEXT.review.outside(url));
+  if (!ON_THIS_MACHINE) return inform(TEXT.onComputer(shortUrl(url)));
   // With noopener, open() returns null even when it opens: the click's activation says whether it may.
   if (navigator.userActivation?.isActive) {
     window.open(url, "_blank", "noopener,noreferrer");
@@ -535,7 +540,7 @@ function sessionRefusal(r) {
 /**
  * The sheet's choices while it is open, and the revision of the answers it shows; its note stays for
  * the same review until it is sent.
- * @type {{ id: string, to: "session" | "other", keep: boolean, refused: string | null, open: boolean, rev: number, note: string } | null}
+ * @type {{ id: string, to: "session" | "other", keep: boolean, refused: string | null, open: boolean, rev: number, note: string, error: string | null } | null}
  */
 let sheet = null;
 /** What the sheet showed when it was last drawn. */
@@ -555,7 +560,7 @@ function openSend() {
       shown.options = saved.options ?? "";
       const refused = sessionRefusal(r);
       const p = r.progress;
-      if (!sheet?.open) sheet = { id: r.id, to: refused ? "other" : "session", keep: !(p && p.done >= p.total), refused, open: true, rev: saved.rev, note: sheet?.id === r.id ? sheet.note : "" };
+      if (!sheet?.open) sheet = { id: r.id, to: refused ? "other" : "session", keep: !(p && p.done >= p.total), refused, open: true, rev: saved.rev, note: sheet?.id === r.id ? sheet.note : "", error: null };
       else sheet.rev = saved.rev;
       drawSheet();
       const d = dialog("review-send");
@@ -621,6 +626,8 @@ function drawSheet() {
       h("div", { class: "rv-msg" }, h("span", { class: "rv-eyebrow" }, choice.to === "session" ? t.sessionLine : t.otherLine), h("pre", { class: "rv-line-text" }, line)),
       h("details", { class: "rv-answers", open: true }, h("summary", {}, t.answers), answers ? h("pre", {}, answers) : h("p", { class: "muted" }, t.noSummary(current.data.size))),
       h("label", { class: "rv-keep" }, h("input", { type: "checkbox", checked: choice.keep, onchange: (e) => (choice.keep = /** @type {HTMLInputElement} */ (e.target).checked) }), t.keep),
+      // Why the last Send did not go, in the sheet that sent it.
+      choice.error ? sheetError(choice.error) : null,
       h(
         "div",
         { class: "rv-row" },
@@ -647,8 +654,9 @@ function submit(r, line) {
   const d = dialog("review-send");
   // Copied at the click itself, while the browser still counts it as the developer's.
   const copied = choice.to === "other" ? navigator.clipboard.writeText(line) : null;
-  run(
-    (async () => {
+  choice.error = null;
+  drawSheet();
+  (async () => {
       if (copied) await copied.catch(() => Promise.reject(new Error(t.copyFailed)));
       // What the page changed last goes first: the line the desk then builds must be the one shown.
       await flushNow(r.id);
@@ -678,16 +686,28 @@ function submit(r, line) {
         }
         throw error;
       }
-      toast(copied ? t.copied : t.sent(label(S(r.sessionId))));
       choice.note = "";
       d.close();
+      // Kept open, its Send button says it went; closed, its tile in History says when and where, and the status
+      // line where the copied line goes.
+      const button = dialog("review").querySelector(".rv-send");
+      if (choice.keep && button) sayIn(button, copied ? TEXT.said.copied : t.sentShort);
       if (!choice.keep) {
         await post(`/api/reviews/${r.id}/close`);
         dialog("review").close();
+        if (copied) inform(t.copiedOther);
       }
       await refresh();
-    })(),
-  );
+  })()
+    .catch((/** @type {Error} */ e) => {
+      logError(e.message, e);
+      // Its sheet closed meanwhile: said on the status line, which the review's bar shows too.
+      if (d.open && sheet === choice) {
+        choice.error = e.message;
+        drawSheet();
+      } else report(e.message, e);
+    })
+    .finally(() => page.render());
 }
 
 // ---------- Closing ----------
@@ -703,8 +723,8 @@ function closeButton(r, cls, idle, ask, redraw) {
     flushNow(r.id)
       .then(() => post(`/api/reviews/${encodeURIComponent(r.id)}/close`))
       .then(() => {
+        // Closed, it leaves To review for History, and its window closes.
         if (current?.id === r.id) dialog("review").close();
-        toast(t.closed(r.title));
       });
   return armedButton({ key: `${r.id} close`, id: "rv-close", text: t.closeTitle, ask, act, redraw, cls: `${cls} arm-swap`, title: t.closeHint, idle });
 }

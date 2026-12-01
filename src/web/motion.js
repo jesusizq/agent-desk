@@ -519,7 +519,7 @@ function slide(el, from, to, t) {
   if (dy > 0.5) el.animate([{ zIndex: 1 }, { zIndex: 1 }], { duration: t.move, id: MOTION });
 }
 
-/** An element just added to a column (a toast): it opens from no height, so the ones beside it glide. @param {HTMLElement} el */
+/** An element just added to a column (a note under what it answers): it opens from no height, so the ones beside it glide. @param {HTMLElement} el */
 export function grow(el) {
   const list = el.parentElement;
   if (reducedMotion() || !list) return;

@@ -1,27 +1,18 @@
 // @ts-check
-// What is new since the last fetch: questions, review rounds, failures and messages, told by sound, toast and notification.
-import { byId, dialog } from "./dom.js";
+// What is new since the last fetch: questions, review rounds, failures and messages, told by sound, badges and notification.
+import { byId } from "./dom.js";
 import { bump } from "./motion.js";
 import { TEXT } from "./text.js";
 import { failedUnseen } from "./agents.js";
 import { alertOn, chime, notify } from "./alerts.js";
-import { inSight, ONE_COLUMN, panelShowsConversation } from "./layout.js";
-import { toast } from "./pieces.js";
+import { panelShowsConversation, questionInSight } from "./layout.js";
 import { openResult } from "./result.js";
 import { openReview } from "./review.js";
 import { roundKey } from "./review-rules.js";
 import { openSession } from "./session.js";
-import { asksOf, data, itemKey, itemOf, label, needsYou, page, reviewSource, S, ui, unread } from "./state.js";
+import { data, itemKey, itemOf, label, needsYou, page, reviewSource, S, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Question} Question */
-
-/**
- * A toast nobody asked for. On a phone it covers the screen being worked on, and the badges, the bubble and the
- * system notification already tell of it: none there. A toast answering a tap still shows. @param {string} msg
- */
-const tell = (msg) => {
-  if (!ONE_COLUMN.matches) toast(msg);
-};
 
 /** What a notification of a question opens: its item, large on the desk. @param {Question} q */
 const showOnDesk = (q) => () => {
@@ -38,7 +29,6 @@ export function noticeArrivals() {
     // What already waits long when the page opens is in sight: no reminder for it.
     for (const q of open) if (Date.now() - Date.parse(q.askedAt) >= REMIND_MS) ui.reminded.add(q.id);
     ui.failuresSeen = new Set(failures());
-    noticeMessages(); // what each session last said when the page opened: only what follows is new
     return;
   }
   noticeFailures();
@@ -61,7 +51,7 @@ export function noticeArrivals() {
     call();
     // Where it is already in sight, it comes in there; elsewhere a small bubble tells of it.
     if (panelShowsConversation(q.sessionId)) ui.panelArrival = itemKey(q);
-    else if (!inSight(q)) ui.arrivals = [...ui.arrivals.filter((k) => k !== itemKey(q)), itemKey(q)];
+    else if (!questionInSight(q)) ui.arrivals = [...ui.arrivals.filter((k) => k !== itemKey(q)), itemKey(q)];
     notify(TEXT.newQuestion(where), q.text, q.id, showOnDesk(q));
   }
   // A review's new round calls as a question does; its row in Needs you, not a bubble, holds it.
@@ -72,7 +62,6 @@ export function noticeArrivals() {
     call();
     notify(TEXT.newReview(reviewSource(r), r.rounds.length), r.title, key, () => openReview(r.id));
   }
-  noticeMessages();
 }
 
 // A question unanswered this long is brought up once more, in case the first call was missed.
@@ -83,7 +72,6 @@ export function remindWaiting() {
     if (q.status !== "open" || ui.reminded.has(q.id) || Date.now() - Date.parse(q.askedAt) < REMIND_MS) continue;
     for (const x of itemOf(q).questions) ui.reminded.add(x.id);
     const where = label(S(q.sessionId));
-    tell(TEXT.reminder(where));
     chime();
     notify(TEXT.reminder(where), q.text, `again-${q.id}`, showOnDesk(q));
   }
@@ -104,25 +92,8 @@ function noticeFailures() {
     const agent = kind === "a" ? data.agents.find((x) => x.sessionId === a && x.name === b) : undefined;
     const sid = result?.sessionId ?? agent?.sessionId ?? "";
     const what = result?.title ?? agent?.goal ?? agent?.name ?? "";
-    tell(TEXT.failedAlert(what, label(S(sid))));
     chime();
     notify(TEXT.failedAlert(what, label(S(sid))), result?.summary ?? agent?.activity ?? "", key, () => (result ? openResult(result) : openSession(sid)));
   }
 }
 
-/**
- * A session that finished and wrote something new, without asking (questions are noticed above),
- * gets a toast (not on a phone), unless its panel is open and in view; no desktop notification, as it needs no answer.
- */
-function noticeMessages() {
-  const first = ui.heardAt === null;
-  const heardAt = (ui.heardAt ??= new Map());
-  for (const s of data.sessions) {
-    const at = s.lastMessage?.at;
-    if (!at || heardAt.get(s.id) === at) continue;
-    heardAt.set(s.id, at);
-    if (first || !unread(s) || asksOf(s.id).length > 0) continue;
-    if (ui.panelSession === s.id && dialog("session").open && !document.hidden) continue;
-    tell(TEXT.newMessage(label(s)));
-  }
-}

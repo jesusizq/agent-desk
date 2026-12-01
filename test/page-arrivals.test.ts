@@ -36,7 +36,7 @@ describe("page: arrivals, time away, forgetting and the question's card", SKIP, 
       return page;
     }
 
-    it("in the asking session's open panel, comes into its conversation: no bubble, no toast, the focus left where it was", async () => {
+    it("in the asking session's open panel, comes into its conversation: no bubble, nothing said elsewhere, the focus left where it was", async () => {
       const done = listening("arrive-panel", "asks in its panel");
       try {
         const page = await open();
@@ -49,7 +49,7 @@ describe("page: arrivals, time away, forgetting and the question's card", SKIP, 
         assert.equal(await page.eval<number>("rose"), 1, "it comes into the panel's foot with a motion");
         await new Promise((r) => setTimeout(r, 400));
         assert.deepEqual(
-          await page.eval(`[${bubble}.matches(':popover-open'), document.querySelectorAll('.toast').length, document.activeElement === document.querySelector('#session .dhead .icon-btn')]`),
+          await page.eval(`[${bubble}.matches(':popover-open'), document.querySelectorAll('.said-note, .status-line[data-key^=said]').length, document.activeElement === document.querySelector('#session .dhead .icon-btn')]`),
           [false, 0, true],
         );
         await page.press("Escape");
@@ -64,7 +64,7 @@ describe("page: arrivals, time away, forgetting and the question's card", SKIP, 
       try {
         await page.waitFor("[...document.querySelectorAll('.qrow')].some((r) => r.textContent.includes('Arriving in plain sight?'))");
         await new Promise((r) => setTimeout(r, 400));
-        assert.deepEqual(await page.eval(`[${bubble}.matches(':popover-open'), document.querySelectorAll('.toast').length]`), [false, 0]);
+        assert.deepEqual(await page.eval(`[${bubble}.matches(':popover-open'), document.querySelectorAll('.said-note, .status-line[data-key^=said]').length]`), [false, 0]);
       } finally {
         store.dismiss(asked.id);
       }
@@ -85,7 +85,7 @@ describe("page: arrivals, time away, forgetting and the question's card", SKIP, 
         assert.match(await page.eval<string>(`${bubble}.querySelector('[role=status]').textContent`), /^web-shop›.*asks out of sightWhich pay button ships\?$/, "it says where and what, read out politely");
         const head = await page.eval<number>("document.querySelector('#result .dhead').getBoundingClientRect().bottom");
         assert.ok((await page.eval<number>(`${bubble}.getBoundingClientRect().top`)) >= head, "under the window's head");
-        assert.equal(await page.eval<number>("document.querySelectorAll('.toast').length"), 0, "no toast");
+        assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0, "nothing said elsewhere");
         await page.click("#arrival .arr-expand");
         await page.waitFor("document.querySelector('#arrival .arr-body textarea')");
         assert.match(await page.eval<string>("document.querySelector('#arrival .arr-body').textContent"), /Which pay button ships\?.*Variant B tested best on phones\./, "the whole question, with what was said around it");
@@ -98,7 +98,7 @@ describe("page: arrivals, time away, forgetting and the question's card", SKIP, 
         await page.waitFor("document.querySelector('#arrival .resolved-line')?.textContent.includes('Answered')");
         assert.deepEqual(store.takeInbox("arrive-out").map((e) => e.answer), ["B"], "delivered as picked, to the session that asked");
         await page.waitFor(`!${bubble}.matches(':popover-open')`);
-        assert.deepEqual(await page.eval(`[document.getElementById('result').open, document.querySelectorAll('.toast').length]`), [true, 0], "the window stays; no toast");
+        assert.deepEqual(await page.eval(`[document.getElementById('result').open, document.querySelectorAll('.said-note, .status-line[data-key^=said]').length]`), [true, 0], "the window stays; nothing said elsewhere");
         await page.press("Escape");
       } finally {
         done();
@@ -200,9 +200,9 @@ describe("page: arrivals, time away, forgetting and the question's card", SKIP, 
     const failed = "document.querySelector('#session .msg.out.failed')";
     await page.waitFor(failed);
     assert.deepEqual(
-      await page.eval(`[${failed}.querySelector('.md').textContent, ${failed}.querySelector('.unsent-why').textContent, document.querySelector('#session .chat-footer textarea').value, document.querySelectorAll('.toast').length]`),
+      await page.eval(`[${failed}.querySelector('.md').textContent, ${failed}.querySelector('.unsent-why').textContent, document.querySelector('#session .chat-footer textarea').value, document.querySelectorAll('.said-note, .status-line[data-key^=said]').length]`),
       ["deploy after lunch", "Not sent: the desk is busy", "", 0],
-      "the message stays where it was sent, saying why, with no toast; the box is free",
+      "the message stays where it was sent, saying why, nowhere else; the box is free",
     );
     assert.equal(store.takeInbox("unsent").length, 0);
     // Never lost: a reload shows it again, not sent.
@@ -382,8 +382,9 @@ describe("page: arrivals, time away, forgetting and the question's card", SKIP, 
       assert.equal(store.getSession("to-forget")?.endedAsking, true, "one click does nothing yet");
       // Its 3 s countdown runs as a transform, which page.click waits out: the second click comes at once, as a person's does.
       await page.eval("document.querySelector('.scard [data-key=forget]').click()");
+      // Its card leaving the desk is what says it was forgotten: nothing else is said.
       await page.waitFor(`!${card}`);
-      await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Forgot web-shop › ended and forgotten'))");
+      assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0);
       assert.ok(store.listResults().find((r) => r.id === result.id)?.seenAt, "its result went to History");
       assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.rtile')].some((t) => t.textContent.includes('Left behind'))"), false);
       await page.click("#views button", "History");

@@ -370,26 +370,6 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       }
     });
 
-    it("slides a toast up when another arrives below it", async () => {
-      for (const n of [1, 2]) store.upsertSession({ id: `toasting-${n}`, provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: `toast ${n}`, state: "working" });
-      const finish = (n: number) => store.updateSession(`toasting-${n}`, (s) => ({ ...s, state: "waiting", lastMessage: { text: `Finished ${n}.`, at: new Date().toISOString() } }));
-      const page = await open();
-      finish(1);
-      await page.waitFor(`document.querySelectorAll('.toast').length === 1 && ${STILL}`);
-      await page.eval("window.tops = []; (function f() { const t = document.querySelector('.toast'); if (t) tops.push(Math.round(t.getBoundingClientRect().top)); if (tops.length < 120) requestAnimationFrame(f); })()");
-      finish(2);
-      try {
-        await page.waitFor(`document.querySelectorAll('.toast').length === 2 && ${STILL}`);
-        const tops = await page.eval<number[]>("tops");
-        const start = tops[0] ?? 0;
-        const end = tops.at(-1) ?? 0;
-        assert.ok(end < start - 20, `the first toast went up: ${start} → ${end}`);
-        assert.ok(new Set(tops.filter((t) => t < start && t > end)).size >= 2, `through the places between: ${tops.join(" ")}`);
-      } finally {
-        for (const n of [1, 2]) store.updateSession(`toasting-${n}`, (s) => ({ ...s, state: "ended" }));
-      }
-    });
-
     it("slides the context bar to its new width, and keeps a control's confirmation through a redraw", async () => {
       // This test's own process stands for the session's: the End button is clicked once only, so it never ends it.
       const own = procInfo(process.pid);
@@ -433,7 +413,7 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         const counts = await page.eval<{ most: number; total: number }>("window.stateFetches");
         assert.equal(counts.most, 1, "never two at once: they would share the link and neither arrive");
         assert.ok(counts.total <= 4, `what changed meanwhile asked once after each, not once per change: ${counts.total} fetches`);
-        assert.equal(await page.eval<boolean>("document.documentElement.classList.contains('offline') || !!document.querySelector('.strip-offline')"), false, "slow is not offline");
+        assert.equal(await page.eval<boolean>("document.documentElement.classList.contains('offline') || !!document.querySelector('.strip-status.offline')"), false, "slow is not offline");
       } finally {
         store.updateSession("flight", (x) => ({ ...x, state: "ended" }));
       }
@@ -476,8 +456,8 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
 
         await browser.send("Browser.grantPermissions", { origin: base, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
         await page.click(`${block} .shell-cmd`);
-        await page.waitFor(`[...document.querySelectorAll('.toast')].some((t) => t.textContent === ${JSON.stringify(`Copied: ${run.slice(0, 79)}…`)})`);
-        assert.equal(await page.eval<string>("navigator.clipboard.readText()"), run);
+        await page.waitFor(`document.querySelector('${block} .shell-cmd > .said')?.textContent === 'Copied'`);
+        assert.equal(await page.eval<string>("navigator.clipboard.readText()"), run, "the command alone, not what the block says over it");
         await new Promise((r) => setTimeout(r, 700));
         assert.equal(await page.eval<boolean>(`!!${confirming}`), false, "one click only copies it");
 
@@ -738,13 +718,13 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         await page.waitFor(`${fresh}.querySelector('.sent-mark')`);
         assert.match(await page.eval<string>(`${fresh}.getAttribute('aria-label')`), /^\/ahorro:handoff · Already sent from the desk/, "it keeps saying it was sent until the session's next turn ends");
         assert.equal(await page.eval<boolean>(`!!${button}.querySelector('.sent-mark')`), false, "only on the command sent");
-        // A refused send says so on the button too, why in a toast.
+        // A refused send says so on the button, and why right under it.
         await page.eval(`(() => { const stub = window.fetch; window.fetch = (route, init) => String(route).endsWith('/keys') ? Promise.resolve(new Response(JSON.stringify({ error: 'the pane is gone' }), { status: 400, headers: { 'Content-Type': 'application/json' } })) : stub(route, init); })()`);
         await page.click("#session [data-key=fresh]");
         await page.eval(`${fresh}.click()`);
         await page.waitFor(`${fresh}.classList.contains('failed')`);
         assert.equal(await page.eval<string>(`${fresh}.innerText`), "Not sent");
-        await page.waitFor("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('the pane is gone'))");
+        await page.waitFor(`${fresh}.nextElementSibling?.matches('.said-note.bad') && ${fresh}.nextElementSibling.textContent.includes('the pane is gone')`);
         await page.press("Escape");
       } finally {
         store.updateSession("suggests", (s) => ({ ...s, state: "ended" }));

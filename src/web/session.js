@@ -18,7 +18,7 @@ import { badge, bar, dialogHead, dot, goLink, kindOf, localLink, planGauge, sugg
 import { LOCAL_ORIGIN } from "./input-rules.js";
 import { mergedOf, openProject, projectOf } from "./projects.js";
 import { openResult } from "./result.js";
-import { imageUrl, offlineNotice, offlineText, post, run } from "./server.js";
+import { imageUrl, post, renderStatusOver, run, statusLine, statusShows } from "./server.js";
 import { coldResume } from "./suggest.js";
 import { asksOf, compactingNow, data, isLive, isNew, itemsOf, label, metricsOf, midTurn, S, sessionName, ui, unread } from "./state.js";
 
@@ -233,6 +233,9 @@ export function openSession(sid) {
   }
   followPanel();
   paintFind();
+  // A part drawn in the conversation's place has no status line of its own, and the way back draws it again: a
+  // change within the window, which onWindowChange does not see.
+  renderStatusOver();
 }
 
 /**
@@ -293,7 +296,7 @@ function panelShows(s) {
     [...ui.draftImages, ...ui.uploading, ...ui.sending], // the box below: images attached, a message on its way
     ui.deletedImages.size, // attached images the desk answered it does not have, drawn as placeholders
     [...ui.outbox.values()].filter((o) => o.sid === s.id).map((o) => [o.id, o.state, o.error]),
-    ui.offline && offlineText(),
+    statusShows(), // the status line: the desk out of reach, Reconnect, a failure said there
     [...ui.stepsOpen],
     [...ui.contextOpen],
     shownReplies(), // the chips above the box
@@ -336,9 +339,9 @@ export function chat(s) {
     ),
     h(
       "div",
-      { class: "chat-footer" },
+      { class: "chat-footer", "data-status-line": "" },
       // The window covers the strip that says it elsewhere.
-      ui.offline ? offlineNotice("offline-line") : null,
+      statusLine("panel-status"),
       asking && lead
         ? h(
             "div",
