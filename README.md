@@ -66,8 +66,8 @@ with `AGENT_DESK_HOME`). Product specification in [AGENTS.md](AGENTS.md); protoc
   dependencies; Node's compile cache, in the store, keeps them stripped between runs. The commands use the `node` on `PATH` when it is recent enough, else the newest one
   installed with nvm, so a project that pins an older Node does not break the hooks.
 - An AI tool with an adapter (today: Claude Code), for sessions to report to the desk.
-- Optional: VS Code (for "Go to session"), tmux (for sending keys to a session), Tailscale (for the
-  phone).
+- Optional: VS Code (for "Go to session"), tmux (for the desk to type into a session: keys,
+  `/compact`, `! ` commands), Tailscale (for the phone).
 
 ## Install on your computer
 
@@ -174,8 +174,8 @@ nothing is answered without you. Details in [docs/protocol.md](docs/protocol.md#
 
 What you send again and again ("go on", "commit and push") is saved once as a **saved reply**: a
 chip above every box that writes to a session, the same on the phone and the computer. A tap sends
-it as written; a long press or right-click puts it in the box to change first. **Edit replies**
-changes them, one per line, 20 at most.
+it as written; a long press or right-click puts it in the box to change first. The pencil beside the
+box's attach button (**Save replies…**, then **Edit replies**) changes them, one per line, 20 at most.
 
 **Dictation**, optional: `scripts/setup-whisper` installs whisper.cpp with CUDA and its
 large-v3-turbo model outside every repository (`~/.local/share/agent-desk-whisper`, or
@@ -221,11 +221,37 @@ local preview (`localhost`), so a session can offer live prototypes that screens
 option's `url` in `--options` becomes "Open live ↗"); on the phone it says it runs on the computer,
 and a link to anywhere else is not opened. Details in [docs/protocol.md](docs/protocol.md#reviews).
 
-## Send keys to a session (tmux)
+## Type into a session (tmux)
 
-Sessions that run inside tmux get a **Terminal** section in their window, under **More**. Its buttons
-send `/compact`, Escape, Enter and 1–5 to the session's terminal, which answers the dialogs that only
-the terminal can answer. Each button asks for a second click before it sends anything. When the
+The desk types into a session's terminal (keys, `/compact`, a `! ` command) only when the session
+runs inside tmux. Any terminal that runs tmux works: VS Code's, another terminal app, or an ssh or
+mosh connection to the machine. To start every session in tmux, add to `~/.bashrc` a function that
+opens a new tmux session for `claude` when it is launched outside one, and runs it as usual inside one:
+
+```bash
+claude() { if [ -z "$TMUX" ] && command -v tmux >/dev/null; then tmux new-session -c "$PWD" "$HOME/.local/bin/claude" "$@"; else command claude "$@"; fi; }
+```
+
+It names Claude Code's binary where its installer puts it (`~/.local/bin/claude`); another tool or
+another path (`type -P claude` prints it, even with the function defined) goes in its place.
+
+To make every VS Code terminal a tmux session that ends when its tab closes, add to VS Code's user
+settings instead:
+
+```json
+"terminal.integrated.profiles.linux": {
+  "tmux": { "path": "tmux", "args": ["new-session", ";", "set-option", "destroy-unattached", "on", ";", "set-option", "mouse", "on"] }
+},
+"terminal.integrated.defaultProfile.linux": "tmux"
+```
+
+Sessions started either way from then on take what the desk types; one already running outside tmux
+does not.
+
+A session in tmux gets a **Terminal** section in its window, under **More**. Its buttons send
+`/compact`, Escape, Enter and 1–5 to the session's terminal, which answers the dialogs that only the
+terminal can answer. Each button asks for a second click before it sends anything, then says on
+itself whether it went, and why not under it. When the
 session suggested instructions for its compaction (a code block of its reply that starts with
 `/compact `), the `/compact` button shows their start and types them after `/compact`, as one line
 without control characters, in pieces of at most 400 characters (a prompt takes a longer burst as a
@@ -247,24 +273,20 @@ the block still copies it. A block the developer, another session or an agent wr
 between its tool calls, never runs. Claude Code runs a `! ` line in the shell without its permission
 checks, so Run is the only check: read the line first. The server
 types it only while the session waits (typed mid-turn it would wait in the terminal's queue) and the
-checks at its turn's end have ended (one may still send it back to work; the page hides Run until
-then), only when it equals the session's stored line exactly (no control or invisible characters, no
+checks at its turn's end have ended (one may still send it back to work), only when it equals the
+session's stored line exactly (no control or invisible characters, no blank but single spaces, no
 trailing `;` or `\`, at most 400 characters) and what the page showed, and once: starting to type it
 (even if tmux then fails part way), the developer writing to the session, the next turn's end or the
 session starting again (resumed, compacted) removes it. Verified on 2026-11-20 with Claude Code in tmux:
 `! echo … > file`, typed this way, ran and wrote the file.
 
-To make every VS Code terminal a tmux session that ends when its tab closes, add to VS Code's user
-settings:
-
-```json
-"terminal.integrated.profiles.linux": {
-  "tmux": { "path": "tmux", "args": ["new-session", ";", "set-option", "destroy-unattached", "on", ";", "set-option", "mouse", "on"] }
-},
-"terminal.integrated.defaultProfile.linux": "tmux"
-```
-
-Sessions opened in those terminals from then on can receive keys.
+A `! ` line the desk cannot run keeps the same look, with Copy and the reason in one line: the
+session ended or its process is gone, it is not in tmux, the line has two spaces in a row, is
+longer than 400 characters, has a character the desk cannot type or ends in `;` or `\`, the session
+is not waiting, or its checks are still running. That look goes to the line the session's adapter
+took as its request, or, when it took none, to the reply's only one-line `! ` block: one of several
+(git's `! [rejected]` lines) stays plain. The server and the page decide what a line can type with
+one rule (`shellLineProblem` in `src/web/input-rules.js`).
 
 ## From your phone (Tailscale)
 
@@ -305,7 +327,8 @@ this computer adds neither, so the desk cannot tell it apart.
    24 hours on that device. After five wrong PINs, the desk refuses every attempt for 15 minutes.
 
 While the unlock lasts, the phone keeps the last desk it saw and shows it, read only, when the
-computer does not answer. When the unlock ends the phone deletes that copy, even if it is offline
+computer does not answer, under an Offline line that says since when; its **Reconnect** asks the
+desk again at once. When the unlock ends the phone deletes that copy, even if it is offline
 then: a lost phone holds the desk for 24 hours at most. The computer itself keeps its copy.
 
 From the phone you can answer questions, allow or deny permission prompts, and send keys to tmux
