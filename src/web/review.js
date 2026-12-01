@@ -342,7 +342,7 @@ function drawView() {
             h("button", { onclick: reloadPage }, t.update),
           )
         : null,
-      current.link ? h("span", { class: "rv-link", "data-key": "link", title: t.linkTitle }, localLink(current.link, [h("span", {}, t.openLink(shortUrl(current.link))), icon("go")], "chip")) : null,
+      current.link ? h("span", { class: "rv-link", "data-key": "link", title: t.linkTitle }, localLink(current.link, [h("span", {}, t.openLink(shortUrl(current.link))), icon("go")], { cls: "chip" })) : null,
       r.closedAt ? null : closeButton(r, "secondary danger rv-close-bar", [icon("archive"), h("span", { class: "lbl" }, t.close)], t.closeConfirm, drawView),
       h(
         "button",

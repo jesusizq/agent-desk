@@ -302,11 +302,14 @@ document.addEventListener("click", (e) => {
 }, true);
 /**
  * A link to a local preview. From another device localhost is that device, so the preview is only
- * named there, as running on the computer. @param {string} url @param {Child} content @param {string} [cls]
+ * named there, as running on the computer: by the content itself, unlinked, when it `names` what runs
+ * there; else (an invitation to open it) by its address. @param {string} url @param {Child} content
+ * @param {{ cls?: string, names?: boolean }} [how]
  */
-export function localLink(url, content, cls) {
+export function localLink(url, content, { cls, names = false } = {}) {
   if (ON_THIS_MACHINE || !LOCAL_ORIGIN.test(url)) return h("a", { class: cls, href: url, target: "_blank", rel: "noopener noreferrer" }, content);
-  return h("span", { class: "faint", title: url }, TEXT.onComputer(shortUrl(url)));
+  const onComputer = TEXT.onComputer(shortUrl(url));
+  return names ? h("span", { class: "faint", title: onComputer }, content) : h("span", { class: "faint", title: url }, onComputer);
 }
 /** A local preview's address as the developer reads it: no scheme, no last slash. @param {string} url */
 export const shortUrl = (url) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");

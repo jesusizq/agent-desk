@@ -35,7 +35,7 @@ function skipped(): string | false {
 type Renderer = { chrome: string; fonts: string[] };
 type Device = "desktop" | "phone";
 type Theme = "light" | "dark";
-type Screen = { name: string; device: Device; theme: Theme; quiet?: boolean; marked?: boolean; sent?: boolean; activity?: boolean; show?: (page: Page) => Promise<void> };
+type Screen = { name: string; device: Device; theme: Theme; quiet?: boolean; marked?: boolean; sent?: boolean; activity?: boolean; servers?: boolean; show?: (page: Page) => Promise<void> };
 
 const STILL = "document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity)";
 const arrived = (id: string) => `document.getElementById('${id}').open && !document.getElementById('${id}').getAnimations().length`;
@@ -107,7 +107,7 @@ const desktop = (name: string, extra: Omit<Screen, "name" | "device" | "theme"> 
 describe("what the page looks like", { skip: skipped() }, () => {
   let browser: Browser;
   let busy: Store;
-  let urls: { busy: string; quiet: string; marked: string; sent: string; activity: string };
+  let urls: { busy: string; quiet: string; marked: string; sent: string; activity: string; servers: string };
   let closers: (() => Promise<void>)[] = [];
   /** Compares two PNGs in Chrome itself, which decodes and encodes them without a PNG library. */
   let lab: Page;
@@ -155,9 +155,14 @@ describe("what the page looks like", { skip: skipped() }, () => {
       { from: "agent", sender: "e2e: checkout suite", text: "The suite failed: the disk is full." },
     ] as const) activity.addMessage({ sessionId: "demo-checkout", ...m });
     activity.addMessage({ sessionId: "demo-checkout", from: "session", text: "The e2e run failed: the **disk is full**. See what the traces take:\n\n```\n! du -sh test-results/traces\n```" });
-    const servers = [await serve(busy), await serve(quiet), await serve(marked), await serve(sent), await serve(activity)];
+    // The busy desk with five local servers on the checkout session: its rich card shows two and folds the rest.
+    const withServers = demoStore();
+    for (const [name, port] of [["next dev", 3000], ["python3 -m http.server", 8000], ["@storybook/cli dev", 6007]] as const) {
+      withServers.addService({ sessionId: "demo-checkout", name, url: `http://localhost:${port}` });
+    }
+    const servers = [await serve(busy), await serve(quiet), await serve(marked), await serve(sent), await serve(activity), await serve(withServers)];
     closers = servers.map((s) => s.close);
-    urls = { busy: servers[0]?.base ?? "", quiet: servers[1]?.base ?? "", marked: servers[2]?.base ?? "", sent: servers[3]?.base ?? "", activity: servers[4]?.base ?? "" };
+    urls = { busy: servers[0]?.base ?? "", quiet: servers[1]?.base ?? "", marked: servers[2]?.base ?? "", sent: servers[3]?.base ?? "", activity: servers[4]?.base ?? "", servers: servers[5]?.base ?? "" };
     browser = await Browser.launch(chrome ?? "");
     lab = await browser.newPage(64, 64);
     renderer = await measureRenderer();
@@ -188,7 +193,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
   });
 
   /** The desk as `device` shows it, in `theme`, drawn and at rest. */
-  async function open(device: Device, theme: Theme, quiet = false, marked = false, sent = false, activity = false): Promise<Page> {
+  async function open(device: Device, theme: Theme, quiet = false, marked = false, sent = false, activity = false, withServers = false): Promise<Page> {
     const size = SIZES[device];
     const page = await browser.newPage(size.width, size.height);
     pages.push(page);
@@ -200,7 +205,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
     await page.send("Emulation.setTimezoneOverride", { timezoneId: "Europe/Madrid" });
     await page.send("Emulation.setLocaleOverride", { locale: "en-GB" });
     await page.send("Page.addScriptToEvaluateOnNewDocument", { source: FIRST_VISIT });
-    await page.goto((quiet ? urls.quiet : marked ? urls.marked : sent ? urls.sent : activity ? urls.activity : urls.busy) + "/");
+    await page.goto((quiet ? urls.quiet : marked ? urls.marked : sent ? urls.sent : activity ? urls.activity : withServers ? urls.servers : urls.busy) + "/");
     await page.waitFor(quiet ? "document.querySelector('.board.quiet .all-clear')" : "document.querySelector('.next') && document.querySelectorAll('.scard').length === 3");
     await page.waitFor(`document.documentElement.dataset.theme === '${theme}'`);
     // Inherited by every box: a blinking caret would make two captures differ.
@@ -323,11 +328,10 @@ describe("what the page looks like", { skip: skipped() }, () => {
       name: "phone-sessions",
       device: "phone",
       theme: "light",
-      show: async (page) => {
-        await page.tap(".tabbar button", "Sessions");
-        await page.waitFor(`document.querySelector('.tabbar button[aria-pressed="true"]')?.textContent.includes('Sessions') && ${STILL}`);
-      },
+      show: showSessions,
     },
+    // Five local servers on the checkout card: two shown, the rest folded.
+    { name: "phone-sessions-servers", device: "phone", theme: "dark", servers: true, show: showSessions },
     {
       name: "phone-session-branches",
       device: "phone",
@@ -487,6 +491,12 @@ describe("what the page looks like", { skip: skipped() }, () => {
   }
   let heard = 0;
 
+  /** A phone's Sessions tab, at rest. */
+  async function showSessions(page: Page): Promise<void> {
+    await page.tap(".tabbar button", "Sessions");
+    await page.waitFor(`document.querySelector('.tabbar button[aria-pressed="true"]')?.textContent.includes('Sessions') && ${STILL}`);
+  }
+
   /** A demo review open, its page drawn in its frame. */
   async function openReview(page: Page, title: string, touch = false): Promise<void> {
     if (touch) {
@@ -501,7 +511,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
   for (const screen of screens) {
     it(screen.name, async (t) => {
       if (mismatch) return t.skip(mismatch);
-      const page = await open(screen.device, screen.theme, screen.quiet, screen.marked, screen.sent, screen.activity);
+      const page = await open(screen.device, screen.theme, screen.quiet, screen.marked, screen.sent, screen.activity, screen.servers);
       await screen.show?.(page);
       const actual = await capture(page, screen.device);
       const file = path.join(BASELINES, `${screen.name}.png`);

@@ -14,8 +14,8 @@ import { ago, duration, firstLine, gb, stamp } from "./format.js";
 import { closeFind, find, findBar, openFind, paintFind } from "./find.js";
 import { fromEnd as distanceToEnd, followPanel, NEAR_END, toEndButton } from "./follow.js";
 import { fitNewBoxes, ONE_COLUMN, showNeedsYou } from "./layout.js";
-import { badge, bar, dialogHead, dot, goLink, kindOf, localLink, planGauge, suggestionChip, where } from "./pieces.js";
-import { LOCAL_ORIGIN } from "./input-rules.js";
+import { badge, bar, dialogHead, dot, goLink, kindOf, planGauge, suggestionChip, where } from "./pieces.js";
+import { serviceChip } from "./services.js";
 import { mergedOf, openProject, projectOf } from "./projects.js";
 import { openResult } from "./result.js";
 import { imageUrl, post, renderStatusOver, run, statusLine, statusShows } from "./server.js";
@@ -85,7 +85,8 @@ export function panelPart(s, m, d) {
     return h("div", { class: "stack" }, data.results.filter((r) => r.sessionId === s.id).map((r) => resultRow(r, () => d.close())));
   }
   if (ui.panelPart === "services") {
-    return h("div", { class: "links" }, data.services.filter((v) => v.sessionId === s.id).map((v) => h("span", { title: TEXT.svcSince(ago(v.startedAt)) }, h("span", { class: "up" }), `${v.name} `, localLink(v.url, v.url.replace(LOCAL_ORIGIN, "")))));
+    // The panel unfolds them at the developer's asking: all of them, none folded again.
+    return h("div", { class: "links s-svcs" }, data.services.filter((v) => v.sessionId === s.id).map((v) => serviceChip(v)));
   }
   if (ui.panelPart === "more") return morePart(s, m);
   return null;

@@ -641,6 +641,9 @@ export const TEXT = {
   noAgents: "No agents recorded.",
   /** @param {string} t */
   svcSince: (t) => `up for ${t}`,
+  /** @param {number} n */
+  svcMore: (n) => `+${n} more`,
+  svcFewer: "Show fewer",
   unnamed: "session",
   history: {
     title: "History",

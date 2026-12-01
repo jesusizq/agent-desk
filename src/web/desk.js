@@ -7,8 +7,8 @@ import { answersNow, askBody, decisionOf } from "./answer.js";
 import { forgetButton } from "./control.js";
 import { ago, firstLine, headline, heat, hm, stamp } from "./format.js";
 import { markCuts, ONE_COLUMN, revealNext } from "./layout.js";
-import { badge, bar, beacon, dot, emptyState, goLink, kindOf, localLink, planGauge, projectMark, suggestionChip, tagIcon, where } from "./pieces.js";
-import { LOCAL_ORIGIN } from "./input-rules.js";
+import { badge, bar, beacon, dot, emptyState, goLink, kindOf, planGauge, projectMark, suggestionChip, tagIcon, where } from "./pieces.js";
+import { cardServices, forgetGoneFolds } from "./services.js";
 import { latestRoundAt } from "./review-rules.js";
 import { markResultsSeen, openResult } from "./result.js";
 import { openReview, reviewCardLine, reviewTile } from "./review.js";
@@ -386,7 +386,7 @@ function workLine(s, m) {
   const parts = [
     ctx !== undefined || chip ? h("span", { class: "s-gauge" }, ctx !== undefined ? bar(ctx) : null, chip ?? TEXT.context(ctx ?? 0)) : null,
     // A preview opens in its own tab, not the session.
-    ...services.map((v) => h("span", { class: "s-live", title: TEXT.svcSince(ago(v.startedAt)), onclick: stopClick }, h("span", { class: "up" }), localLink(v.url, `${v.name} ${v.url.replace(LOCAL_ORIGIN, "")}`))),
+    cardServices(s.id, services),
     branch ? h("span", { class: "s-where", title: branch }, branch) : null,
   ].filter(Boolean);
   return parts.length ? h("div", { class: "s-work" }, parts) : null;
@@ -435,6 +435,7 @@ function sessionsColumn(rich, quiet) {
  * one part at a time, chosen in the tab bar, its Sessions tab always with the room for rich cards.
  */
 export function board() {
+  forgetGoneFolds();
   const box = inbox();
   const resolved = resolvedItem();
   const quiet = !box.count && !resolved && !ONE_COLUMN.matches;

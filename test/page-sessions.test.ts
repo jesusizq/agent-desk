@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { PNG, serve, tempHome } from "./helpers.ts";
 import { Store } from "../src/store/store.ts";
-import { arrived, base, browser, cardOf, DRAWN, elsewhere, fetchNow, open, pages, setupPage, SKIP, STILL, store } from "./page-harness.ts";
+import { writeJson } from "../src/store/fsx.ts";
+import { arrived, base, browser, cardOf, DRAWN, elsewhere, fetchNow, open, ownPhone, pages, setupPage, SKIP, STILL, store } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 describe("page: sessions, the unlock, the connection and the event stream", SKIP, () => {
@@ -1030,6 +1031,101 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       assert.equal((await drag("drop", [shot])).prevented, true);
     } finally {
       store.dismiss(asked.id);
+    }
+  });
+
+  it("names each local server by its program and port, and past three shows two on the card, the rest unfolding in place", async () => {
+    await ownPhone(
+      async (page, own) => {
+        await page.tap(".tabbar button", "Sessions");
+        const card = cardOf("checkout redesign");
+        const chips = `[...${card}.querySelectorAll('.s-live')]`;
+        const more = `${card}.querySelector('.svc-more')`;
+        await page.waitFor(more);
+        assert.deepEqual(await page.eval<string[]>(`${chips}.map((c) => c.textContent.trim())`), ["vite dev :5173", "storybook :6006"]);
+        assert.match(await page.eval<string>(`${chips}[0].title`), /^vite dev · http:\/\/localhost:5173\/?\nup for /);
+        assert.deepEqual(await page.eval<string[]>(`[${more}.textContent, ${more}.getAttribute('aria-expanded')]`), ["+3 more", "false"]);
+        await page.tap(".svc-more", "more");
+        await page.waitFor(`${chips}.length === 5 && ${more}.getAttribute('aria-expanded') === 'true'`);
+        assert.equal(await page.eval<boolean>("document.getElementById('session').open"), false, "the click stays off the card, which opens the session");
+        own.addService({ sessionId: "demo-checkout", name: "hugo server", url: "http://localhost:1313" });
+        await page.waitFor(`${chips}.length === 6`);
+        await page.tap(".svc-more", "Show fewer");
+        await page.waitFor(`${chips}.length === 2 && ${more}.textContent === '+4 more'`);
+        await page.eval(`${more}.focus()`);
+        await page.press("Enter");
+        assert.equal(await page.eval<boolean>("document.getElementById('session').open"), false, "Enter on it stays off the card too");
+      },
+      (own) => {
+        for (const [name, port] of [["next dev", 3000], ["python3 -m http.server", 8000], ["@storybook/cli dev", 6007]] as const) own.addService({ sessionId: "demo-checkout", name, url: `http://localhost:${port}` });
+      },
+    );
+  });
+
+  it("rises in only the servers an unfold reveals, names what it unfolds, and folds a card again once it has stopped folding", async () => {
+    await ownPhone(
+      async (page, own) => {
+        await page.tap(".tabbar button", "Sessions");
+        const card = cardOf("checkout redesign");
+        const chips = `[...${card}.querySelectorAll('.s-live')]`;
+        const more = `${card}.querySelector('.svc-more')`;
+        const rising = () => page.eval<string[]>(`${chips}.filter((c) => c.classList.contains('late')).map((c) => c.textContent.trim())`);
+        await page.waitFor(more);
+        assert.equal(await page.eval<boolean>(`document.getElementById(${more}.getAttribute('aria-controls')) === ${card}.querySelector('.s-svcs')`), true, "the button names the list it unfolds");
+        await page.tap(".svc-more", "more");
+        await page.waitFor(`${chips}.length === 5`);
+        assert.deepEqual(await rising(), ["next dev :3000", "python3 -m http.server :8000", "@storybook/cli dev :6007"]);
+        // A server listed first pushes storybook, already shown, past the first two.
+        writeJson(own.paths.service("svc-0first"), { id: "svc-0first", sessionId: "demo-checkout", name: "hugo server", url: "http://localhost:1313", startedAt: new Date().toISOString() });
+        await page.waitFor(`${chips}.length === 6`);
+        assert.deepEqual(await page.eval<string[]>(`${chips}.slice(0, 3).map((c) => c.textContent.trim())`), ["hugo server :1313", "vite dev :5173", "storybook :6006"]);
+        assert.deepEqual(await rising(), ["next dev :3000", "python3 -m http.server :8000", "@storybook/cli dev :6007"], "storybook keeps still");
+        for (const name of ["hugo server", "next dev", "python3 -m http.server"]) own.removeService("demo-checkout", name);
+        await page.waitFor(`${chips}.length === 3 && !${more}`);
+        own.addService({ sessionId: "demo-checkout", name: "next dev", url: "http://localhost:3000" });
+        await page.waitFor(`${more}?.textContent === '+2 more'`);
+        assert.deepEqual([await page.eval<number>(`${chips}.length`), await page.eval<string>(`${more}.getAttribute('aria-expanded')`)], [2, "false"], "folded again");
+        // A session the desk no longer has takes its card's fold with it: back, its card folds afresh.
+        await page.tap(".svc-more", "more");
+        await page.waitFor(`${more}?.getAttribute('aria-expanded') === 'true'`);
+        const file = own.paths.session("demo-checkout");
+        const saved = fs.readFileSync(file, "utf8");
+        fs.rmSync(file);
+        await page.waitFor(`!${card}`);
+        fs.writeFileSync(file, saved, { mode: 0o600 });
+        await page.waitFor(`${card}?.querySelector('.svc-more')?.getAttribute('aria-expanded') === 'false'`);
+        assert.equal(await page.eval<number>(`${chips}.length`), 2, "folded afresh");
+      },
+      (own) => {
+        for (const [name, port] of [["next dev", 3000], ["python3 -m http.server", 8000], ["@storybook/cli dev", 6007]] as const) own.addService({ sessionId: "demo-checkout", name, url: `http://localhost:${port}` });
+      },
+    );
+  });
+
+  it("from another device, names each local server on its card and in its panel, unlinked, as on the computer", async () => {
+    const away = await elsewhere();
+    // A phone, whose cards have the room to show each session's servers.
+    const page = await browser.newPage(390, 844);
+    try {
+      await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+      await page.goto(away.url);
+      await page.waitFor(DRAWN);
+      await page.tap(".tabbar button", "Sessions");
+      const card = cardOf("checkout redesign");
+      const named = (list: string) => page.eval<[string, string, boolean][]>(`[...${list}.querySelectorAll('.s-live')].map((c) => [c.textContent.trim(), c.querySelector('.faint')?.title, !c.querySelector('a')])`);
+      await page.waitFor(`${card}?.querySelector('.s-live')`);
+      const remote = [["vite dev :5173", "Live at localhost:5173 (on the computer)", true], ["storybook :6006", "Live at localhost:6006 (on the computer)", true]];
+      assert.deepEqual(await named(card), remote);
+      await page.tap(".scard", "checkout redesign");
+      await page.waitFor(arrived("session"));
+      // Its chip row scrolls sideways, this chip past the screen's edge.
+      await page.eval("[...document.querySelectorAll('#session .pchips .chip')].find((c) => c.textContent.includes('2 live')).click()");
+      await page.waitFor("document.querySelector('#session .links.s-svcs')");
+      assert.deepEqual(await named("document.querySelector('#session .links.s-svcs')"), remote);
+      assert.deepEqual(page.errors, []);
+    } finally {
+      await page.close();
+      await away.close();
     }
   });
 

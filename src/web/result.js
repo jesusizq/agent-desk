@@ -87,7 +87,7 @@ export function openResult(r, { markSeen = true } = {}) {
       d,
       [badge(r.status === "failed" ? "failed" : "result"), where(s), h("span", { class: "sep" }, "·"), h("span", { class: "num" }, stamp(r.at))],
       r.title,
-      r.url ? localLink(r.url, [icon("link"), TEXT.openLive], "secondary") : null,
+      r.url ? localLink(r.url, [icon("link"), TEXT.openLive], { cls: "secondary" }) : null,
       goLink(s, "primary", icon("go"), TEXT.goTo),
     ),
     h(

@@ -235,7 +235,9 @@ body.resizing { cursor: col-resize; user-select: none; }
 .s-agent-at { color: var(--faint); font-size: 0.75rem; white-space: nowrap; }
 .s-agents > .s-more { padding: 2px 0 0 21px; }
 .s-work { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 0.75rem; color: var(--muted); }
-.s-work > span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.s-work > span, .s-svcs > .s-live { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+/* Its own element only so a click on a server stays off the card: its servers lay out as the line's own pieces. */
+.s-work > .s-svcs { display: contents; }
 .s-work .chip { font-size: 0.75rem; }
 /* A quiet desk's plan windows, once for every session, in the Sessions head. */
 .col-sessions .head-aside { display: inline-flex; align-items: center; gap: 14px; color: var(--muted); }
@@ -243,6 +245,9 @@ body.resizing { cursor: col-resize; user-select: none; }
 .s-live a { color: var(--accent); text-decoration: none; }
 .s-live a:hover { text-decoration: underline; text-underline-offset: 2px; }
 .s-live .up { margin-right: 0; }
+.svc-name { display: inline-block; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
+.svc-more { font-size: 0.75rem; }
+@media (prefers-reduced-motion: no-preference) { .s-live.late { animation: rv-rise var(--dur-2) var(--ease-out); } }
 .s-work > .s-where { display: block; flex-basis: 100%; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* A quiet desk's one line in place of Needs you: what is clear, whole (it wraps rather than cut). */
 .all-clear { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 9px 14px; border: 1px solid var(--border); border-radius: 10px;
@@ -258,6 +263,9 @@ body.resizing { cursor: col-resize; user-select: none; }
 .links { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 0.75rem; }
 .links a { color: var(--accent); text-decoration: none; font-family: var(--mono); }
 .links a:hover { text-decoration: underline; }
+/* A session's servers in its panel read as on its card. */
+.links.s-svcs { gap: 6px 16px; }
+.s-svcs a { font-family: inherit; }
 .up, .down { width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 4px; vertical-align: 1px; }
 .up { background: var(--done); } .down { background: var(--blocked); }
 
