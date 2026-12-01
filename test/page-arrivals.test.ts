@@ -427,6 +427,11 @@ describe("page: arrivals, time away, forgetting and the question's card", SKIP, 
     })()`);
     await page.waitFor("document.querySelector('#session .attached')?.textContent.includes('Attaching')");
     assert.equal(await page.eval<boolean>(asks), true, "an image on its way: the browser asks first");
+    // Its place held by a thumbnail a light sweeps, the words shining with three pulsing dots; none of it moves for reduced motion.
+    const moving = "(() => { const a = document.querySelector('#session .attached'); const thumb = a.querySelector('.thumb.loading'); return [a.querySelectorAll('.thumb.loading').length, thumb.getAnimations({ subtree: true }).length > 0 || getComputedStyle(thumb, '::after').animationName === 'sweep', getComputedStyle(a.querySelector('.attaching-text')).animationName, [...a.querySelectorAll('.attaching-dots i')].map((i) => getComputedStyle(i).animationName)]; })()";
+    assert.deepEqual(await page.eval(moving), [1, true, "shine", ["dot", "dot", "dot"]]);
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    assert.deepEqual(await page.eval(moving), [1, false, "none", ["none", "none", "none"]]);
   });
 
   describe("a window's first focus", () => {

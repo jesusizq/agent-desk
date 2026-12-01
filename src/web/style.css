@@ -632,6 +632,22 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 .answer .thumb img { height: 64px; max-width: 160px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); display: block; background: #fff; }
 .answer .thumb .icon-btn { position: absolute; top: -7px; right: -7px; height: 22px; width: 22px; padding: 0; justify-content: center; border-radius: 999px; }
 .answer .thumb .icon-btn svg.i { width: 12px; height: 12px; }
+/* An image on its way: its place held by a thumbnail a light sweeps across, and "Attaching" shining with three dots. */
+.answer .thumb.loading { width: 64px; height: 64px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); overflow: hidden; }
+.answer .thumb.loading::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--accent) 22%, transparent) 50%, transparent 80%); transform: translateX(-100%); }
+.attaching { display: inline-flex; align-items: center; gap: 4px; font-size: 0.8125rem; font-weight: 500; color: var(--faint); }
+.attaching-dots { display: inline-flex; gap: 3px; }
+.attaching-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); opacity: .4; }
+@media (prefers-reduced-motion: no-preference) {
+  .answer .thumb.loading::after { animation: sweep 1.4s var(--ease-out) infinite; }
+  .attaching-text { color: transparent; background: linear-gradient(90deg, var(--faint) 0%, var(--faint) 35%, var(--accent) 50%, var(--faint) 65%, var(--faint) 100%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text; animation: shine 1.8s linear infinite; }
+  .attaching-dots i { animation: dot 1.2s ease-in-out infinite; }
+  .attaching-dots i:nth-child(2) { animation-delay: .15s; }
+  .attaching-dots i:nth-child(3) { animation-delay: .3s; }
+}
+@keyframes sweep { to { transform: translateX(100%); } }
+@keyframes shine { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+@keyframes dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
 .answer .send-hint { grid-column: 1 / -1; margin-top: -2px; font-size: 0.75rem; }
 .answer .opts button { border: 1px solid var(--border); background: var(--surface); border-radius: 7px; padding: 6px 10px; font: inherit; cursor: pointer; color: var(--text); }
 .answer .opts button kbd { margin-right: 6px; font-size: 0.6875rem; padding: 0 4px; }

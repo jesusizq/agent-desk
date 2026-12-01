@@ -428,7 +428,9 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
                 h("button", { class: "icon-btn", title: TEXT.removeImage, "aria-label": TEXT.removeImage, onclick: () => (ui.draftImages.set(key, attached.filter((x) => x !== id)), saveDrafts(), page.render()) }, icon("x")),
               ),
             ),
-            uploading ? h("span", { class: "faint" }, TEXT.attaching) : null,
+            // Each image on its way holds its place with a thumbnail a light sweeps; the words shine as if thinking.
+            Array.from({ length: ui.uploading.get(key) ?? 0 }, () => h("span", { class: "thumb loading", "aria-hidden": "true" })),
+            uploading ? h("span", { class: "attaching", role: "status" }, h("span", { class: "attaching-text" }, TEXT.attaching), h("span", { class: "attaching-dots", "aria-hidden": "true" }, h("i", {}), h("i", {}), h("i", {}))) : null,
           )
         : null,
       wide ? replies : null,

@@ -158,7 +158,7 @@ export const TEXT = {
   attachedImage: "Attached image",
   imageDeleted: "Image deleted",
   removeImage: "Remove this image",
-  attaching: "Attaching…",
+  attaching: "Attaching",
   /** @param {number} n */
   tooManyImages: (n) => `At most ${n} images per message; the rest were left out.`,
   /** @param {string} name @param {string} type */
