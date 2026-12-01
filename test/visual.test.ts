@@ -132,6 +132,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
     const quiet = demoStore();
     for (const q of quiet.listQuestions()) if (q.status === "open") quiet.dismiss(q.id);
     for (const r of quiet.listResults()) if (!r.seenAt) quiet.markResultSeen(r.id);
+    // A review round not opened yet needs the developer: opened, the reviews wait at their pace.
+    for (const r of quiet.listReviews()) quiet.markReviewOpened(r.id);
     // The busy desk and one more review, whose page marks its options for the desk's controls.
     const marked = demoStore();
     marked.publishReview({ sessionId: "demo-checkout", title: "Empty cart headline", html: MARKED_PAGE });
@@ -298,6 +300,16 @@ describe("what the page looks like", { skip: skipped() }, () => {
       },
     }),
     { name: "phone-needs-you", device: "phone", theme: "light" },
+    {
+      name: "phone-needs-you-review",
+      device: "phone",
+      theme: "light",
+      show: async (page) => {
+        // Below the questions, the review round not opened yet with its Open button, which a phone shows too.
+        await page.eval(`document.querySelector('.col-needs [data-key^="row-rv-"] .rv-open').scrollIntoView({ block: 'center' })`);
+        await page.waitFor(STILL);
+      },
+    },
     {
       name: "phone-sessions",
       device: "phone",

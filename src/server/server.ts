@@ -23,7 +23,7 @@ import { isCode } from "../store/fsx.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX } from "../web/input-rules.js";
 import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
-import { reviewDocument, reviewHeaders } from "../web/review-rules.js";
+import { reviewDocument, reviewHeaders, reviewNeedsYou, roundKey } from "../web/review-rules.js";
 import { AlreadyDelivered, type ArchiveLimits, HeldElsewhere, heldOf, MissingError, readReviewChange, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
 import { type FeedOptions, StateFeed } from "./feed.ts";
 import { PAGE_ERRORS_BODY_LIMIT, PageErrors, readPageErrors } from "./page-errors.ts";
@@ -136,6 +136,7 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
     machine: machineWarnings(snap.problems, machine),
     planForecasts: planForecasts(store.planHistory(snap.problems), now),
     branches: branches.map((b) => b.shown),
+    reviewAlertsSince: store.reviewAlertsSince(snap.problems),
     build: BUILD,
   };
 }
@@ -281,6 +282,8 @@ const ACTIONS: Record<string, Action> = {
 
 export function createDeskServer(store: Store, port: number, remote: Access["remote"] = remoteFromEnv(process.env), feedOptions: Partial<FeedOptions> = {}, machine: MachineSources = MACHINE, speech: SpeechEngine = NO_SPEECH): Server {
   const secret = store.secret();
+  // The desk's start: rounds published before a desk first counted reviews stay quiet. A file it cannot read is named at every state (deskState).
+  store.reviewAlertsSince([]);
   const access: Access = remote ? { port, remote } : { port };
   const unlock = new RemoteUnlock(store.paths.pin, secret);
   let history: DeskHistory | undefined;
@@ -690,21 +693,26 @@ function stopWithTheDesk(speech: SpeechEngine): void {
 const PUSH_EVERY_MS = 5_000;
 
 /**
- * Tells the subscribed phones when a new question opens: only how many wait, never what they say.
- * Questions open when the desk starts were already there to see. Returns the check, for tests.
+ * Tells the subscribed phones when a new question opens or a review's new round is published: only
+ * how many wait, never what they say. What waits when the desk starts was already there to see.
+ * Returns the check, for tests.
  */
-export function pushNewQuestions(store: Store, push: Push, post: typeof fetch = fetch): () => Promise<void> {
-  const shown = () => {
+export function pushWhatNeedsYou(store: Store, push: Push, post: typeof fetch = fetch): () => Promise<void> {
+  const waiting = () => {
     // Unreadable files are named on the page (deskState); the phones need only the count of the rest.
     const problems: string[] = [];
     const held = store.heldQuestions(undefined, problems);
-    return store.openQuestions(undefined, problems).filter((q) => !held.has(q.id));
+    const questions = store.openQuestions(undefined, problems).filter((q) => !held.has(q.id)).map((q) => q.id);
+    // A review counts by its latest round: each new one is new again until the developer opens it.
+    const since = store.reviewAlertsSince(problems);
+    const rounds = store.listReviews(problems).filter((r) => reviewNeedsYou(r, since)).map(roundKey);
+    return [...questions, ...rounds];
   };
-  const known = new Set(shown().map((q) => q.id));
+  const known = new Set(waiting());
   return async () => {
-    const open = shown();
-    const fresh = open.filter((q) => !known.has(q.id));
-    for (const q of open) known.add(q.id);
+    const open = waiting();
+    const fresh = open.filter((key) => !known.has(key));
+    for (const key of open) known.add(key);
     if (fresh.length === 0 || push.subscriptions().length === 0) return;
     for (const problem of await push.send(JSON.stringify({ count: open.length }), post)) store.errors.report("server", problem);
   };
@@ -727,7 +735,7 @@ export function startServer(store: Store, port: number): Promise<Server> {
   stopWithTheDesk(speech);
   const server = createDeskServer(store, port, undefined, undefined, undefined, speech);
   const push = new Push(store.paths.push);
-  const checkPush = pushNewQuestions(store, push);
+  const checkPush = pushWhatNeedsYou(store, push);
   const planFailure = new RecurringFailure();
   setInterval(() => {
     const failed = (what: string) => (error: unknown) => store.errors.report("server", `${what} failed`, error);

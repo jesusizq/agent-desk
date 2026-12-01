@@ -24,6 +24,8 @@ export class StorePaths {
   /** The VAPID key and the phones subscribed to push. */
   get push() { return path.join(this.home, "push.json"); }
   get plan() { return path.join(this.home, "plan.json"); }
+  /** When review rounds began to call the developer (Store.reviewAlertsSince). */
+  get reviewAlerts() { return path.join(this.home, "review-alerts.json"); }
   /** The developer's saved replies, the same on every device. */
   get replies() { return path.join(this.home, "replies.json"); }
   get sessionsDir() { return path.join(this.home, "sessions"); }

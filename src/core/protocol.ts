@@ -648,6 +648,8 @@ export type DeskState = {
   machine: MachineWarning[];
   projects: ProjectScan[];
   reviews: Review[];
+  /** Only a round published at or after this time calls the developer while unopened (reviewNeedsYou). */
+  reviewAlertsSince: string;
   /** Projects with work left for a new conversation; a note past its `expiresAt` is not shown. */
   resumes: ProjectResumes[];
   /** Each running session's branches, from its project's last scan. */

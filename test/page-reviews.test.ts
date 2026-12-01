@@ -61,10 +61,49 @@ paint();
       assert.match(text, /New/, "not opened yet");
       assert.equal(await page.eval<string>(`${tile("Hero copy")}.querySelector('.rv-meter i').style.width`), "40%");
       assert.match(await page.eval<string>(`${cardOf("Hero copy session")}.querySelector('.rv-sline').textContent`), /Review · hero copy\s*2 of 5/);
-      // Not a question: Needs you does not count it, To review does.
-      assert.equal(await page.eval<boolean>("document.querySelector('.col-needs').textContent.includes('Hero copy')"), false);
+      // Its round not opened yet, Needs you lists it too, until it is opened.
+      const row = `document.querySelector('.col-needs [data-key="row-rv-${first.id}"]')`;
+      assert.equal(await page.eval<boolean>(`${row}?.textContent.includes('Hero copy') === true`), true);
       store.closeReview(first.id);
-      await page.waitFor(`!${tile("Hero copy")} && !${cardOf("Hero copy session")}?.querySelector('.rv-sline')`);
+      await page.waitFor(`!${tile("Hero copy")} && !${cardOf("Hero copy session")}?.querySelector('.rv-sline') && !${row}`);
+    });
+
+    it("lists a round not opened yet in Needs you, with a button to open it, until it is opened on any device; its next round again", async () => {
+      // Hidden, with notifications allowed: a new round notifies as a question does.
+      const page = await browser.newPage(1400, 900);
+      pages.push(page);
+      await page.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `Object.defineProperty(document, "hidden", { get: () => true });
+          window.raised = [];
+          window.Notification = class { static permission = "granted"; constructor(title, o) { raised.push(title + " · " + o.body); } };`,
+      });
+      await page.goto(base + "/");
+      await page.waitFor(DRAWN);
+      const count = () => page.eval<number>("Number(/^\\((\\d+)\\)/.exec(document.title)?.[1] ?? 0)");
+      const before = await count();
+      const r = publish("rv-needs", "Logo variants");
+      const row = `document.querySelector('.col-needs [data-key="row-rv-${r.id}"]')`;
+      await page.waitFor(`${row}?.textContent.includes('Logo variants')`);
+      assert.match(await page.eval<string>(`${row}.textContent`), /Review\s*Logo variants.*web-shop › Logo variants session.*Open/);
+      assert.equal(await count(), before + 1, "counted with the questions");
+      assert.ok(await page.eval<boolean>(`!!${tile("Logo variants")}`), "and in To review");
+      assert.deepEqual(await page.eval<string[]>("raised"), ["New review from web-shop › Logo variants session · Logo variants"]);
+      // Its button opens it: it leaves Needs you and stays in To review, at the developer's pace.
+      await page.click(`[data-key="row-rv-${r.id}"] .rv-open`, "Open");
+      await page.waitFor(`${arrived("review")} && document.querySelector('#review iframe')`);
+      for (const end = Date.now() + 5000; store.getReview(r.id)?.openedAt === undefined && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+      assert.ok(store.getReview(r.id)?.openedAt, "the opening reached the store");
+      await page.click(".rv-back");
+      await page.waitFor(`!document.getElementById('review').open && !${row} && !!${tile("Logo variants")}`);
+      assert.equal(await count(), before);
+      // A next round needs the developer again; opened on another device, it leaves here too.
+      store.publishReview({ sessionId: "rv-needs", title: "Logo variants", html: reviewHtml(2) });
+      await page.waitFor(`${row}?.textContent.includes('Round 2')`);
+      assert.equal((await page.eval<string[]>("raised")).at(-1), "Review round 2 from web-shop › Logo variants session · Logo variants");
+      store.markReviewOpened(r.id);
+      await page.waitFor(`!${row}`);
+      assert.equal(await count(), before);
+      store.closeReview(r.id);
     });
 
     it("marks a review New again, saying so, when a newer round replaced what the developer saw", async () => {
@@ -122,6 +161,14 @@ paint();
       await openReview("Pricing table", page);
       for (const end = Date.now() + 5000; (store.getReview(r.id)?.openedAt ?? "") < round2 && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
       assert.ok((store.getReview(r.id)?.openedAt ?? "") >= round2, "the click opens the newer round");
+      // Opened again, the store is told whatever the page's copy says: a newer round may not have reached the page yet.
+      const openedFirst = store.getReview(r.id)?.openedAt;
+      await page.click(".rv-name");
+      await page.press("Escape");
+      await page.waitFor(`!document.getElementById('review').open && !${tile("Pricing table")}?.textContent.includes('New')`);
+      await openReview("Pricing table", page);
+      await page.waitFor("window.writes.filter((w) => w.endsWith('/opened')).length === 2 && window.writing === 0");
+      assert.equal(store.getReview(r.id)?.openedAt, openedFirst, "the store keeps the round's first opening");
       // A link to it opened in a new tab is the developer's opening too.
       const linked = publish("rv-linked", "Shipping copy");
       const tab = await browser.newPage(1400, 900);
@@ -155,6 +202,9 @@ paint();
       await page.goto(base + "/");
       await page.waitFor(tile("Footer links"));
       assert.match(await page.eval<string>(`${tile("Footer links")}.querySelector('.rv-foot').textContent`), /^Untouched since /);
+      // Published before the desk first counted reviews: New in To review, never in Needs you.
+      assert.match(await page.eval<string>(`${tile("Footer links")}.querySelector('.rv-badges').textContent`), /New/);
+      assert.equal(await page.eval<boolean>(`!!document.querySelector('.col-needs [data-key="row-rv-${r.id}"]')`), false);
       await page.waitFor("[...document.querySelectorAll('.away [data-key=\"reviews\"] .away-line')].some((l) => l.textContent.includes('Footer links · untouched since'))");
       await page.click(".away .away-line", "Footer links");
       await page.waitFor(arrived("review"));
@@ -503,6 +553,18 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')");
       assert.match(await page.eval<string>("localStorage.getItem('agent-desk:reviews')"), /"op":"set","key":"answers"/);
       assert.deepEqual(store.reviewState(r.id).data, {}, "nothing reached the desk");
+      // Opened again meanwhile: its opening is tried, and as this copy shows it opened already, its failure is no news.
+      await page.click(".rv-name");
+      await page.press("Escape");
+      await page.waitFor("!document.getElementById('review').open");
+      await page.eval(`(() => { window.openings = 0; const stub = window.fetch; window.fetch = (url, init) => (String(url).endsWith("/opened") && window.openings++, stub(url, init)); })()`);
+      // Whatever the page said before (a failed save is said as kept, not as a failure) stays as it was: not said again, nor counted.
+      const said = "[...document.querySelectorAll('[data-key=said], .said-note')].map((n) => n.textContent).join('|')";
+      const before = await page.eval<string>(said);
+      await openReview("Offline marks", page);
+      await page.waitFor("window.openings === 1");
+      await new Promise((done) => setTimeout(done, 300));
+      assert.equal(await page.eval<string>(said), before, "the failed opening is said nowhere");
       await page.eval("window.fetch = window.realFetch");
       await fetchNow(page);
       await page.waitFor("!(localStorage.getItem('agent-desk:reviews') ?? '').includes('\"ops\"')");

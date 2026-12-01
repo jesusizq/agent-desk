@@ -20,7 +20,7 @@ and step away. When you come back, one browser tab shows:
   see it live.
 - **Pages to review at your pace:** a page a session made for you to choose from (proposals,
   variants, a checklist) opens whole on the desk, keeps your answers across devices and days, and
-  goes back to the session with one click.
+  goes back to the session with one click. A new round calls you as a question does until you open it.
 - **What is happening now:** each session, its agents (recorded by hooks as they launch, resume and
   stop, never by the model), what each one is doing, which are blocked, which wait at a
   `load-gate.sh` for the machine's load to drop, and which failed, the local
@@ -48,7 +48,7 @@ and step away. When you come back, one browser tab shows:
 
 It costs almost nothing: a short set of instructions per session; everything else is done
 by deterministic hooks that never go through the model. No cloud and no telemetry: nothing leaves
-your machine except an opt-in push telling a locked phone how many questions wait. It never writes
+your machine except an opt-in push telling a locked phone how many questions and new review rounds wait. It never writes
 into the projects it follows (no files, no rules, no commits).
 
 It knows nothing about any one AI tool: each tool reports through a thin adapter (`adapters/<tool>/`)
@@ -206,7 +206,7 @@ screenshots and which it recommends; `agent-desk review --help` has the format) 
 the page in its own look, phone first, images zoomed with a tap. A page the session writes itself
 that marks each option with `data-agent-desk-option="<label>"` (and each question with
 `data-agent-desk-group="<question>"`) gets the desk's own Choose, Iterate and Discard on every option
-and None of these on every question, with no code of its own. It shows in To review, never in Needs you. The page opens whole on the desk inside a sandbox with no
+and None of these on every question, with no code of its own. It shows in To review, and in Needs you (with a chime, a notification and a push) until you open its latest round on any device. The page opens whole on the desk inside a sandbox with no
 origin and no network: its own scripts and styles run, the images beside it are inlined when it is
 published (only those inside its folder), and nothing else loads. What it keeps in `localStorage`
 is kept on the desk instead, so you can go on from the phone or days later, and the next round
@@ -320,7 +320,7 @@ service of the phone's browser, outside the tailnet.
 - **iPhone:** in Safari, Share → Add to Home Screen, then open the desk from that icon.
 - **Android:** open the desk in Chrome or Firefox. Not yet tried on a real Android phone.
 
-Then turn on "Notifications" in the bell menu. When a question or permission prompt opens, the desk
+Then turn on "Notifications" in the bell menu. When a question or permission prompt opens, or a review round is published, the desk
 sends the push service a notification saying only how many wait ("2 need you"), encrypted for the
 phone (RFC 8291) and signed with this install's key (`push.json` in the store). It is the desk's only
 outbound call, and only to `*.push.apple.com`, `fcm.googleapis.com` or
@@ -329,7 +329,7 @@ Each notification replaces the previous one, so the lock screen holds one with t
 
 A device gets notifications only while its PIN is in. When its 24 hours end it is told once, they
 stop, and they start again when the PIN is entered. Tapping a notification opens "Needs you", and the app's icon shows how
-many questions were open at the last notification, corrected when the app is open.
+many needed you at the last notification, corrected when the app is open.
 
 ### The terminal itself, from the phone (Termius)
 

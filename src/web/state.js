@@ -2,7 +2,7 @@
 // What the page knows: the desk's state as last fetched, the page's own state, and the lookups on them.
 import { color, distinctColors } from "./format.js";
 import { TEXT } from "./text.js";
-import { inToReview } from "./review-rules.js";
+import { inToReview, latestRoundAt, reviewNeedsYou } from "./review-rules.js";
 
 /** @typedef {import("../core/protocol.ts").DeskState} DeskState */
 /** @typedef {import("../core/protocol.ts").Session} Session */
@@ -49,7 +49,7 @@ export const secret = document.querySelector('meta[name="agent-desk-secret"]')?.
 /** @typedef {"agents" | "results" | "services" | "more"} PanelPart */
 
 /** @type {DeskState} */
-export let data = { sessions: [], questions: [], agents: [], results: [], services: [], metrics: [], seen: undefined, problems: [], now: new Date().toISOString(), gone: [], listening: [], checking: [], awaited: [], undelivered: [], disk: [], machine: [], planForecasts: [], projects: [], resumes: [], reviews: [], branches: [], build: "" };
+export let data = { sessions: [], questions: [], agents: [], results: [], services: [], metrics: [], seen: undefined, problems: [], now: new Date().toISOString(), gone: [], listening: [], checking: [], awaited: [], undelivered: [], disk: [], machine: [], planForecasts: [], projects: [], resumes: [], reviews: [], reviewAlertsSince: "", branches: [], build: "" };
 /** @type {Map<string, string>} */
 let projectColors = new Map();
 /** @param {DeskState} next */
@@ -74,7 +74,7 @@ export const ui = {
   /** @type {Map<string, string[]>} ids of the images attached to each draft */ draftImages: new Map(),
   /** @type {Map<string, number>} images of each draft still on their way to the store */ uploading: new Map(),
   /** @type {Set<string>} attached images the desk answered it does not have: deleted, their session ended a day before */ deletedImages: new Set(),
-  /** @type {Set<string> | null} */ known: null,
+  /** @type {Set<string> | null} questions and review rounds (roundKey) already told of */ known: null,
   /** @type {Map<string, string> | null} when each session last said something, to notice new messages */ heardAt: null,
   /** @type {Map<string, string>} the message each session was last marked read for; a failure is not retried in a loop */ readFor: new Map(),
   /** what the session panel showed when it was last drawn */ panelDrawn: "",
@@ -167,6 +167,15 @@ export const endedUnseen = (s) => s.state === "ended" && s.endedAsking === true 
 
 /** Reviews a session published and the developer has not closed, in the projects shown, as the desk orders them (newest round first). */
 export const openReviews = () => data.reviews.filter((r) => inToReview(r) && (ui.project === null || r.project.name === ui.project));
+/** Where a review comes from, as the page names it: its session, or its project once the session left the store. @param {Review} r */
+export const reviewSource = (r) => {
+  const s = S(r.sessionId);
+  return s ? label(s) : r.project.name;
+};
+/** Its latest round calls the developer until opened, by the desk's cut-off (reviewNeedsYou). @param {Review} r */
+export const needsYou = (r) => reviewNeedsYou(r, data.reviewAlertsSince);
+/** Open reviews whose latest round the developer has not opened yet, oldest first: they wait in Needs you until opened. */
+export const unopenedReviews = () => openReviews().filter(needsYou).sort((a, b) => latestRoundAt(a).localeCompare(latestRoundAt(b)));
 /** At work, a session whose adapter delivers mid-turn gets a message from the desk at its next step. @param {Session} s */
 export const midTurn = (s) => s.state === "working" && s.takesMessagesWhileWorking === true && isLive(s);
 /** A message from the desk reaches the session now: it listens for one, or takes them while it works. @param {Session} s */
@@ -193,12 +202,13 @@ export function itemByKey(key) {
 
 /**
  * Everything that waits for the developer, in the order to deal with it: questions and permission
- * prompts oldest first, then failures not looked at yet. A session that finished with a report and
- * asked nothing is not here: its card under Sessions marks the message as new.
+ * prompts oldest first, then review rounds not opened yet, then failures not looked at yet. A session
+ * that finished with a report and asked nothing is not here: its card under Sessions marks the message as new.
  */
 export function inbox() {
   const questions = openQuestions();
+  const reviews = unopenedReviews();
   const failures = data.results.filter((r) => inProject(r.sessionId) && isNew(r) && r.status === "failed").sort((a, b) => a.at.localeCompare(b.at));
   // Counted by question, as a phone's push counts them: questions asked together wait for an answer each.
-  return { items: itemsOf(questions), failures, count: questions.length + failures.length };
+  return { items: itemsOf(questions), reviews, failures, count: questions.length + reviews.length + failures.length };
 }

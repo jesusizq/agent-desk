@@ -3,7 +3,8 @@ import { createDecipheriv, createECDH, createPublicKey, type ECDH, hkdfSync, ver
 import * as fs from "node:fs";
 import { describe, it } from "node:test";
 import { encrypt, Push, subscription } from "../src/server/push.ts";
-import { pushEndedUnlocks, pushNewQuestions } from "../src/server/server.ts";
+import { pushEndedUnlocks, pushWhatNeedsYou } from "../src/server/server.ts";
+import { Store } from "../src/store/store.ts";
 import { addSession, testStore } from "./helpers.ts";
 
 const b64 = (s: string) => Buffer.from(s, "base64url");
@@ -138,7 +139,7 @@ describe("push", () => {
       bodies.push((init.body as Buffer).length);
       return new Response(null, { status: 201 });
     }) as typeof fetch;
-    const check = pushNewQuestions(store, push, post);
+    const check = pushWhatNeedsYou(store, push, post);
     store.ask({ sessionId: "s1", kind: "question", text: "Nobody subscribed yet" });
     await check();
     assert.equal(bodies.length, 0, "no subscription: nothing sent");
@@ -159,6 +160,46 @@ describe("push", () => {
     assert.equal(store.heldQuestions().has(writing.id), false);
   });
 
+  it("counts a review round not opened yet as a question, pushes each new round once, and drops it once opened", async () => {
+    const page = "<!doctype html><title>Cards</title><p>cards</p>";
+    // A round left unopened before the desk first counted reviews never counts.
+    const before = testStore();
+    addSession(before);
+    before.publishReview({ sessionId: "s1", title: "From before", html: page });
+    fs.rmSync(before.paths.reviewAlerts);
+    let t = Date.parse("2026-11-20T08:00:00.000Z");
+    const store = new Store(before.paths.home, () => new Date((t += 1000)));
+    const already = store.publishReview({ sessionId: "s1", title: "Already there", html: page });
+    const push = new Push(store.paths.push);
+    const ua = createECDH("prime256v1");
+    const device = phone(APPLE, ua);
+    push.subscribe(subscription(device), Date.now() + 3600_000);
+    const payloads: unknown[] = [];
+    const post = (async (_url: string, init: RequestInit) => {
+      payloads.push(opened(init.body as Buffer, ua, b64(device.keys.auth)));
+      return new Response(null, { status: 201 });
+    }) as typeof fetch;
+    const check = pushWhatNeedsYou(store, push, post);
+    await check();
+    assert.deepEqual(payloads, [], "a round unopened when the desk started was already there to see");
+    const review = store.publishReview({ sessionId: "s1", title: "Proposals", html: page });
+    await check();
+    await check();
+    assert.deepEqual(payloads, [{ count: 2 }], "told once, counting the round left unopened from before");
+    store.markReviewOpened(already.id);
+    store.markReviewOpened(review.id);
+    store.ask({ sessionId: "s1", kind: "question", text: "Ready?" });
+    await check();
+    assert.deepEqual(payloads.at(-1), { count: 1 }, "opened rounds no longer count");
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: page });
+    await check();
+    assert.deepEqual(payloads.slice(1), [{ count: 1 }, { count: 2 }], "its next round is new again");
+    store.closeReview(review.id);
+    store.ask({ sessionId: "s1", kind: "question", text: "And now?" });
+    await check();
+    assert.deepEqual(payloads.at(-1), { count: 2 }, "a closed review counts no more");
+  });
+
   it("starts, and keeps telling the phones how many questions wait, while a session file is unreadable", async () => {
     const store = testStore();
     addSession(store);
@@ -172,7 +213,7 @@ describe("push", () => {
       payloads.push(opened(init.body as Buffer, ua, b64(device.keys.auth)));
       return new Response(null, { status: 201 });
     }) as typeof fetch;
-    const check = pushNewQuestions(store, push, post);
+    const check = pushWhatNeedsYou(store, push, post);
     store.ask({ sessionId: "s1", kind: "question", text: "Ready?" });
     await check();
     assert.deepEqual(payloads, [{ count: 1 }]);
@@ -185,7 +226,7 @@ describe("push", () => {
     push.subscribe(subscription(phone()), Date.now() + 3600_000);
     push.subscribe(subscription(phone("https://web.push.apple.com/ended")), Date.now() - 1000);
     const post = (async () => new Response("the service is down", { status: 500 })) as typeof fetch;
-    const check = pushNewQuestions(store, push, post);
+    const check = pushWhatNeedsYou(store, push, post);
     store.ask({ sessionId: "s1", kind: "question", text: "Ready?" });
     const said: string[] = [];
     const write = process.stderr.write;

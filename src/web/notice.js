@@ -1,5 +1,5 @@
 // @ts-check
-// What is new since the last fetch: questions, failures and messages, told by sound, toast and notification.
+// What is new since the last fetch: questions, review rounds, failures and messages, told by sound, toast and notification.
 import { byId, dialog } from "./dom.js";
 import { bump } from "./motion.js";
 import { TEXT } from "./text.js";
@@ -8,8 +8,10 @@ import { alertOn, chime, notify } from "./alerts.js";
 import { inSight, ONE_COLUMN, panelShowsConversation } from "./layout.js";
 import { toast } from "./pieces.js";
 import { openResult } from "./result.js";
+import { openReview } from "./review.js";
+import { roundKey } from "./review-rules.js";
 import { openSession } from "./session.js";
-import { asksOf, data, itemKey, itemOf, label, page, S, ui, unread } from "./state.js";
+import { asksOf, data, itemKey, itemOf, label, needsYou, page, reviewSource, S, ui, unread } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Question} Question */
 
@@ -30,8 +32,9 @@ const showOnDesk = (q) => () => {
 
 export function noticeArrivals() {
   const open = data.questions.filter((q) => q.status === "open");
+  const rounds = data.reviews.filter(needsYou);
   if (ui.known === null) {
-    ui.known = new Set(open.map((q) => q.id));
+    ui.known = new Set([...open.map((q) => q.id), ...rounds.map(roundKey)]);
     // What already waits long when the page opens is in sight: no reminder for it.
     for (const q of open) if (Date.now() - Date.parse(q.askedAt) >= REMIND_MS) ui.reminded.add(q.id);
     ui.failuresSeen = new Set(failures());
@@ -40,6 +43,12 @@ export function noticeArrivals() {
   }
   noticeFailures();
   let chimed = false;
+  // What arrived together chimes once; the pill bumps at each.
+  const call = () => {
+    if (!chimed) chime();
+    chimed = true;
+    bump(byId("needs-pill"));
+  };
   /** @type {Set<string>} */
   const told = new Set();
   for (const q of open) {
@@ -49,13 +58,19 @@ export function noticeArrivals() {
     if (told.has(itemKey(q))) continue;
     told.add(itemKey(q));
     const where = label(S(q.sessionId));
-    if (!chimed) chime();
-    chimed = true;
-    bump(byId("needs-pill"));
+    call();
     // Where it is already in sight, it comes in there; elsewhere a small bubble tells of it.
     if (panelShowsConversation(q.sessionId)) ui.panelArrival = itemKey(q);
     else if (!inSight(q)) ui.arrivals = [...ui.arrivals.filter((k) => k !== itemKey(q)), itemKey(q)];
     notify(TEXT.newQuestion(where), q.text, q.id, showOnDesk(q));
+  }
+  // A review's new round calls as a question does; its row in Needs you, not a bubble, holds it.
+  for (const r of rounds) {
+    const key = roundKey(r);
+    if (ui.known.has(key)) continue;
+    ui.known.add(key);
+    call();
+    notify(TEXT.newReview(reviewSource(r), r.rounds.length), r.title, key, () => openReview(r.id));
   }
   noticeMessages();
 }

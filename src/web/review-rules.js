@@ -118,3 +118,24 @@ export function answeredInTerminal(review) {
  * @param {Pick<Review, "closedAt" | "answered" | "rounds" | "sends">} review @returns {boolean}
  */
 export const inToReview = (review) => !review.closedAt && !answeredInTerminal(review);
+
+/** When its latest round was published. @param {Pick<Review, "rounds">} review @returns {string} */
+export const latestRoundAt = (review) => review.rounds.at(-1)?.at ?? "";
+
+/**
+ * Not opened on the desk since its latest round was published: "New" in To review until then.
+ * @param {Pick<Review, "openedAt" | "rounds">} review @returns {boolean}
+ */
+export const roundUnopened = (review) => !review.openedAt || review.openedAt < latestRoundAt(review);
+
+/**
+ * Waits for the developer as a question does, in Needs you, on the page's alerts and the phone's push:
+ * in To review with its latest round not opened yet, published at or after `since` (the store's
+ * reviewAlertsSince, so the rounds left unopened before reviews called stay quiet). Once opened it
+ * waits at their pace.
+ * @param {Pick<Review, "closedAt" | "answered" | "rounds" | "sends" | "openedAt">} review @param {string} since @returns {boolean}
+ */
+export const reviewNeedsYou = (review, since) => inToReview(review) && roundUnopened(review) && latestRoundAt(review) >= since;
+
+/** Its latest round, as the alerts tell it apart: each new round is told of again. @param {Pick<Review, "id" | "rounds">} review */
+export const roundKey = (review) => `review ${review.id} ${review.rounds.at(-1)?.n ?? 0}`;

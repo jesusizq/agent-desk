@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import { handleHook, type HookContext, readHookInput } from "../adapters/claude-code/hooks.ts";
 import { notPublished, openedPages } from "../adapters/claude-code/pages.ts";
 import type { Store } from "../src/store/store.ts";
+import { reviewNeedsYou } from "../src/web/review-rules.js";
 import { PNG, tempHome, testStore } from "./helpers.ts";
 
 const PAGE = '<!doctype html><html><head><title>Propuestas &amp; variantes\n  del checkout</title></head><body><img src="shot.png"><p>3 options</p></body></html>';
@@ -65,6 +66,10 @@ describe("pages opened in the browser", () => {
     assert.equal(review?.title, "Propuestas & variantes del checkout", "the page's <title>, as it reads");
     assert.deepEqual(review?.rounds.map((r) => [r.n, r.page, r.sessionId]), [[1, page, "cc-1"]]);
     assert.match(store.reviewPage(review?.id ?? "")?.html ?? "", /<img src="data:image\/png;base64,/, "inlined as agent-desk review --page inlines it");
+    const needsYou = () => reviewNeedsYou(store.listReviews()[0] ?? assert.fail(), store.reviewAlertsSince([]));
+    assert.equal(needsYou(), true, "it calls the developer in Needs you, on the page's alerts and the phone's push, as any review does");
+    store.markReviewOpened(review?.id ?? "");
+    assert.equal(needsYou(), false);
     // Opened again this turn, changed or not, it is not published again.
     fs.writeFileSync(page, PAGE.replace("3 options", "4 options"));
     handleHook(bash(dir, `xdg-open ${page}`), c);
@@ -74,6 +79,7 @@ describe("pages opened in the browser", () => {
     handleHook(event(dir, "UserPromptSubmit", { prompt: "go on" }), c);
     handleHook(bash(dir, `xdg-open file://${page}`), c);
     assert.deepEqual(store.listReviews()[0]?.rounds.map((r) => r.n), [1, 2], "the page changed since round 1");
+    assert.equal(needsYou(), true, "its next round calls again");
     handleHook(event(dir, "Stop", { last_assistant_message: "Done." }), c);
     handleHook(bash(dir, `xdg-open ${page}`), c);
     assert.deepEqual(store.listReviews()[0]?.rounds.map((r) => r.n), [1, 2], "unchanged since its latest round: no round that looks new");

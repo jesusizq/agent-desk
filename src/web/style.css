@@ -1393,6 +1393,8 @@ dialog.sess .dhead .find-open[aria-pressed="true"] { border-color: color-mix(in 
 
 /* ---------- Reviews: a page a session made, to review at the developer's pace ---------- */
 .k-review { --c: var(--todo); }
+/* In Needs you, a round not opened yet: its Open button shows on every device, the row's one action */
+.qrow .row-go.rv-open { display: inline-flex; opacity: 1; }
 /* In To review: the reviews first, each a calm tile with how far along it is */
 .rv-list { display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 8px; }
 .rv-group { font: 650 0.6875rem var(--sans); color: var(--faint); text-transform: uppercase; letter-spacing: .05em; margin: 4px 2px 0; }

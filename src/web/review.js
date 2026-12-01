@@ -10,7 +10,7 @@ import { localLink, projectMark, shortUrl, toast, toastError } from "./pieces.js
 import { DeskError, getJson, OfflineError, post, postJson, refresh, run, unlockEnded } from "./server.js";
 import { data, ID, isLive, label, ON_THIS_MACHINE, page, projectColor, S, takesMessages, ui } from "./state.js";
 import { LOCAL_URL, LOCAL_URL_MAX } from "./input-rules.js";
-import { parseProgress, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine } from "./review-rules.js";
+import { latestRoundAt, parseProgress, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine, roundUnopened } from "./review-rules.js";
 
 /** @typedef {import("../core/protocol.ts").Review} Review */
 /** `options`: what the options marked in the page read as, built by the desk (src/core/options.ts). @typedef {{ data: Record<string, string>, summary?: string, options?: string, rev: number }} Saved */
@@ -37,7 +37,7 @@ const countOf = (p) => (p ? TEXT.review.count(p.done, p.total) : TEXT.review.not
 /** @param {{ done: number, total: number } | undefined} p */
 const percentOf = (p) => (p && p.total > 0 ? Math.min(100, Math.round((100 * p.done) / p.total)) : 0);
 /** When the developer last did something with it: a change, else its latest round. @param {Review} r */
-export const touchedAt = (r) => [r.updatedAt, r.rounds.at(-1)?.at, r.openedAt].filter((x) => typeof x === "string").sort().at(-1) ?? "";
+export const touchedAt = (r) => [r.updatedAt, latestRoundAt(r), r.openedAt].filter((x) => typeof x === "string").sort().at(-1) ?? "";
 /** Open and left alone for two days or more. @param {Review} r */
 export const untouched = (r) => !r.closedAt && Date.now() - Date.parse(touchedAt(r)) >= UNTOUCHED_MS;
 /** The other device, as the desk tells them apart. */
@@ -245,7 +245,16 @@ export function openReview(id, { fromRoute = false, restored = false } = {}) {
   const frame = newFrame(id);
   current = { id, frame, known: false, seen: r.updatedAt, data: new Map(), edits: 0, summary: "", options: "", progress: r.progress, sync: false, collecting: 0, strayed: false, link: null };
   const shown = current;
-  if (!restored && unseenRound(r)) run(post(`/api/reviews/${id}/opened`));
+  if (!restored) {
+    // Even when this copy shows it opened: a newer round may be published but not fetched yet (the store keeps the first opening).
+    const opened = !roundUnopened(r);
+    run(
+      post(`/api/reviews/${id}/opened`).catch((error) => {
+        // Offline, the opening this copy shows is kept already: nothing to tell.
+        if (!(opened && error instanceof OfflineError)) throw error;
+      }),
+    );
+  }
   drawView();
   if (!d.open) d.showModal();
   // Changes kept from before go first: the page then loads with them.
@@ -705,9 +714,6 @@ const stop = (e) => e.stopPropagation();
 
 // ---------- On the desk ----------
 
-/** Not opened on the desk since its latest round was published ("New" until then). @param {Review} r */
-const unseenRound = (r) => !r.openedAt || r.openedAt < (r.rounds.at(-1)?.at ?? "");
-
 /** Where the last change was made, from this device's side. @param {Review} r */
 function changedOn(r) {
   const w = TEXT.review.where;
@@ -727,7 +733,7 @@ function sentLine(r) {
 export function reviewTile(r) {
   const t = TEXT.review;
   const s = S(r.sessionId);
-  const fresh = unseenRound(r);
+  const fresh = roundUnopened(r);
   const latest = r.rounds.at(-1);
   const bar = h("i", {});
   bar.style.width = `${percentOf(r.progress)}%`;

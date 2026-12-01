@@ -10,7 +10,7 @@ import { renderOptionsPage } from "../src/cli/review-options.ts";
 import { inlinePage, pageTitle } from "../src/cli/review-page.ts";
 import { InputError } from "../src/core/check.ts";
 import { readReview, REVIEW_ROUNDS_KEPT, reviewStatus } from "../src/core/model.ts";
-import { inToReview, OPTIONS_KEY, parseProgress, reviewCsp, reviewDocument, REVIEW_STATE_MAX, reviewLine } from "../src/web/review-rules.js";
+import { inToReview, OPTIONS_KEY, parseProgress, reviewCsp, reviewDocument, REVIEW_STATE_MAX, reviewLine, reviewNeedsYou, roundKey } from "../src/web/review-rules.js";
 import { optionsText, readOptionMarks } from "../src/core/options.ts";
 import { readReviewChange, StaleReview, Store, Undeliverable } from "../src/store/store.ts";
 import { Browser, findChrome } from "./browser.ts";
@@ -20,6 +20,25 @@ const run = promisify(execFile);
 const WORKER = path.join(import.meta.dirname, "fixtures", "worker.ts");
 const SHIM = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "web", "review-shim.js"), "utf8");
 const PAGE = "<!doctype html><html><head><title>Cards</title></head><body><p>12 cards</p></body></html>";
+
+/** The store's reviewAlertsSince, read with no problem. */
+function alertsSince(store: Store): string {
+  const problems: string[] = [];
+  const since = store.reviewAlertsSince(problems);
+  assert.deepEqual(problems, []);
+  return since;
+}
+
+let alertsWrites = 0;
+/**
+ * Writes `text` in the store's review-alerts.json with a time of its own: written within one clock tick (and a
+ * file made anew may get the inode just freed), it would keep its stamp and the store would not read it again.
+ */
+function replaceAlerts(store: Store, text: string): void {
+  fs.writeFileSync(store.paths.reviewAlerts, text);
+  const at = new Date(Date.UTC(2026, 0, 1) + ++alertsWrites * 1000);
+  fs.utimesSync(store.paths.reviewAlerts, at, at);
+}
 
 function withReview(title = "Proposals"): { store: Store; id: string } {
   const store = testStore();
@@ -41,6 +60,110 @@ describe("reviews in the store", () => {
     assert.notEqual(store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE }).id, id, "a closed review is not continued");
     store.upsertSession({ id: "s2", provider: "Test", project: { name: "other", dir: "/work/other" } });
     assert.notEqual(store.publishReview({ sessionId: "s2", title: "Proposals", html: PAGE }).id, id, "nor one of another project");
+  });
+
+  it("needs the developer until its latest round is opened, and again at each new round, never once closed", () => {
+    const { store, id } = withReview();
+    const review = () => store.getReview(id) ?? assert.fail();
+    const needsYou = () => reviewNeedsYou(review(), alertsSince(store));
+    assert.equal(needsYou(), true, "published and never opened");
+    const first = roundKey(review());
+    const opened = store.markReviewOpened(id).openedAt;
+    assert.equal(needsYou(), false, "opened: it waits at the developer's pace");
+    assert.equal(store.markReviewOpened(id).openedAt, opened, "opening it again keeps the first opening");
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    assert.equal(needsYou(), true, "its next round needs the developer again");
+    assert.notEqual(roundKey(review()), first, "and is told apart from the round before");
+    assert.ok((store.markReviewOpened(id).openedAt ?? "") > (opened ?? ""), "opening the new round marks it");
+    assert.equal(needsYou(), false);
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    store.closeReview(id);
+    assert.equal(needsYou(), false, "closed unopened, it no longer needs anyone");
+  });
+
+  it("calls only for the rounds published from when the desk first counted them, the earlier ones left New in To review", () => {
+    const { store, id } = withReview("Before");
+    // A store from before reviews called the developer: no cut-off, and a desk now starting on it.
+    fs.rmSync(store.paths.reviewAlerts);
+    let t = Date.parse("2026-11-20T08:00:00.000Z");
+    const later = new Store(store.paths.home, () => new Date((t += 1000)));
+    const since = alertsSince(later);
+    assert.equal(since, "2026-11-20T08:00:01.000Z");
+    assert.equal(fs.statSync(store.paths.reviewAlerts).mode & 0o777, 0o600);
+    assert.equal(alertsSince(new Store(store.paths.home)), since, "written once, every later desk reads it");
+    const old = later.getReview(id) ?? assert.fail();
+    assert.equal(reviewNeedsYou(old, since), false, "left unopened before: it stays quiet");
+    assert.equal(inToReview(old), true, "and waits in To review");
+    assert.equal(old.openedAt, undefined, "still New: no opening is made up for it");
+    assert.equal(reviewNeedsYou(later.publishReview({ sessionId: "s1", title: "Before", html: PAGE }), since), true, "its next round calls");
+    assert.equal(reviewNeedsYou(later.publishReview({ sessionId: "s1", title: "After", html: PAGE }), since), true, "as a new review does");
+    // A store without it gets it at its first publish, before that round's time.
+    const fresh = testStore();
+    addSession(fresh);
+    const first = fresh.publishReview({ sessionId: "s1", title: "First", html: PAGE });
+    assert.equal(reviewNeedsYou(first, alertsSince(fresh)), true);
+  });
+
+  it("names a review-alerts.json it cannot read, counts from when it found it so, and still publishes", () => {
+    const { store, id } = withReview("Unreadable");
+    fs.writeFileSync(store.paths.reviewAlerts, '{ "since": "yesterday" }');
+    let t = Date.parse("2026-11-20T08:00:00.000Z");
+    const desk = new Store(store.paths.home, () => new Date((t += 1000)));
+    const problems: string[] = [];
+    const since = desk.reviewAlertsSince(problems);
+    assert.equal(since, "2026-11-20T08:00:01.000Z", "the desk's start: what was published before stays quiet");
+    assert.equal(problems.length, 1);
+    assert.match(problems[0] ?? "", /review-alerts\.json: since \(delete the file .*\): expected a UTC ISO time/, "it names the file and the fix");
+    assert.equal(reviewNeedsYou(desk.getReview(id) ?? assert.fail(), since), false);
+    const next = desk.publishReview({ sessionId: "s1", title: "Unreadable", html: PAGE });
+    assert.equal(fs.readFileSync(store.paths.reviewAlerts, "utf8"), '{ "since": "yesterday" }', "publishing never reads it, nor writes over it");
+    const again: string[] = [];
+    assert.equal(desk.reviewAlertsSince(again), since, "the same cut-off, kept in memory only");
+    assert.equal(again.length, 1, "and named again while the file stays as it is");
+    assert.equal(reviewNeedsYou(next, since), true, "a round published since calls");
+    // Deleted, as the reason says: written afresh at the next look.
+    fs.rmSync(store.paths.reviewAlerts);
+    const fixed = alertsSince(desk);
+    assert.ok(fixed > since, `written now (${fixed})`);
+    assert.equal(JSON.parse(fs.readFileSync(store.paths.reviewAlerts, "utf8")).since, fixed);
+  });
+
+  it("reads review-alerts.json again once it changes, its time as the page compares it", () => {
+    const { store } = withReview();
+    alertsSince(store);
+    replaceAlerts(store, '{ "since": "2026-11-20T08:00:00Z" }');
+    assert.equal(alertsSince(store), "2026-11-20T08:00:00.000Z", "a new file is read again, and its time written as every round's is");
+  });
+
+  it("keeps the cut-off it read while review-alerts.json breaks, and the one read last after it is mended and breaks again", () => {
+    const { store } = withReview();
+    let t = Date.parse("2026-11-25T08:00:00.000Z");
+    const desk = new Store(store.paths.home, () => new Date((t += 1000)));
+    const write = (text: string) => replaceAlerts(store, text);
+    write('{ "since": "2026-11-20T08:00:00Z" }');
+    assert.equal(alertsSince(desk), "2026-11-20T08:00:00.000Z");
+    const broken: string[] = [];
+    write("{ broken");
+    assert.equal(desk.reviewAlertsSince(broken), "2026-11-20T08:00:00.000Z", "read before it broke: the rounds since keep calling, none before start to");
+    assert.equal(broken.length, 1, "and it is named");
+    write('{ "since": "2026-11-21T08:00:00Z" }');
+    assert.equal(alertsSince(desk), "2026-11-21T08:00:00.000Z", "mended: read again");
+    write("{ broken again");
+    assert.equal(desk.reviewAlertsSince([]), "2026-11-21T08:00:00.000Z", "broken again: the cut-off read last, not the one kept from the first break");
+  });
+
+  it("takes no lock to read a review-alerts.json it cannot read, only to write a missing one", () => {
+    const { store } = withReview();
+    fs.writeFileSync(store.paths.reviewAlerts, "{ broken");
+    // Held by a live process (this one): taking it would wait for it and then fail.
+    fs.writeFileSync(path.join(path.dirname(store.paths.reviewAlerts), `.${path.basename(store.paths.reviewAlerts)}.lock`), `${process.pid}.held`);
+    const problems: string[] = [];
+    const started = Date.now();
+    new Store(store.paths.home).reviewAlertsSince(problems);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0] ?? "", /review-alerts\.json/);
+    assert.doesNotMatch(problems[0] ?? "", /lock/, "only the file's own fault is named");
+    assert.ok(Date.now() - started < 1000, "and nothing waited for the lock");
   });
 
   it("takes what is typed to the waiting session as its latest round's answer once it was opened, until a next round or a send", () => {

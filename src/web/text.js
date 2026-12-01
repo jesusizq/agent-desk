@@ -187,6 +187,8 @@ export const TEXT = {
   answered: "Answered",
   /** @param {string} where */
   newQuestion: (where) => `New question in ${where}`,
+  /** @param {string} where @param {number} round */
+  newReview: (where, round) => (round > 1 ? `Review round ${round} from ${where}` : `New review from ${where}`),
   arrival: {
     label: "New question",
     expand: "Expand",
@@ -570,7 +572,7 @@ export const TEXT = {
     failures: "Failures too",
     failuresHint: "Also notify when an agent or a result fails",
     push: "Notifications",
-    pushHint: "On this phone, even when it is locked, while the desk's PIN is in: how many questions wait, never what they say",
+    pushHint: "On this phone, even when it is locked, while the desk's PIN is in: how many questions and new reviews wait, never what they say",
     pushInstall: "Add the desk to the Home Screen first (Share → Add to Home Screen), then open it from there",
     pushDenied: "Notifications are not allowed for the desk: allow them in Settings → Notifications",
   },

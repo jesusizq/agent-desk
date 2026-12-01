@@ -31,7 +31,8 @@ agent updates, and answering means finding the right terminal and scrolling back
 - **Reviews.** A page a session made for the developer to review or choose from (proposals, design
   variants) opens whole on the desk, on the computer and the phone; its progress is kept on the desk
   across devices and days without holding the session, and goes back when the developer sends it, to
-  the session that asked or to any later one, with its answers kept as decisions.
+  the session that asked or to any later one, with its answers kept as decisions. A new round tells
+  the developer, as a question does, until it is opened; then it waits at their pace.
 - **Work in progress.** Per session: the agents running, what each one does, its branch and commit,
   how long it has run, what it waits for, and when it stopped or failed.
 - **History.** Past decisions with their answers, past results, searchable.

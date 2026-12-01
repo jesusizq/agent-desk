@@ -57,7 +57,7 @@ import {
   stateBytes,
 } from "../core/model.ts";
 import { optionsText, readOptionMarks } from "../core/options.ts";
-import { OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine } from "../web/review-rules.js";
+import { latestRoundAt, OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine, roundUnopened } from "../web/review-rules.js";
 import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, moveInto, readJson, sleep, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import { StorePaths } from "./paths.ts";
 import { ErrorLog, reasonOf } from "./error-log.ts";
@@ -229,14 +229,14 @@ function recordIds(dir: string): string[] {
 }
 
 type ReadRecord = { ino: bigint; size: bigint; mtimeNs: bigint; value: unknown };
-type FolderStamp = { ino: bigint; mtimeNs: bigint; ctimeNs: bigint };
+type FsStamp = { ino: bigint; mtimeNs: bigint; ctimeNs: bigint };
 /**
  * A folder's times have the clock's coarse granularity, so a change within the same tick as the last one
  * may keep them: only a folder quiet this long before it was listed is trusted unchanged while they are.
  */
 const FOLDER_QUIET_NS = 5_000_000_000n;
 
-const sameFolder = (a: FolderStamp, b: FolderStamp) => a.ino === b.ino && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
+const sameStamp = (a: FsStamp, b: FsStamp) => a.ino === b.ino && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 
 /** Images a live record shows; `sessionId`, the session they were sent to, when its end lets them go. */
 type ImageShowing = { readonly sessionId?: string; readonly images: readonly string[] };
@@ -271,11 +271,15 @@ export class Store {
   /** Where the failures of the server, the page, the CLI and the hooks are kept (`logs/errors.log`). */
   readonly errors: ErrorLog;
   private readonly now: Clock;
+  /** reviewAlertsSince as last read, with the file it was read from: read again once that file changes. */
+  private alertsSince: { since: string; file: FsStamp } | undefined;
+  /** reviewAlertsSince while its file cannot be read: the cut-off read before, else when it was first found so (the desk's start, if it was then). */
+  private alertsFallback: string | undefined;
   /**
    * Records read before, by folder and file name, reused while their file is unchanged, and the whole
    * folder's while it is (`folder`: read with no failure and quiet then) (readAll).
    */
-  private readonly readCache = new Map<string, { reader: unknown; files: Map<string, ReadRecord>; folder?: FolderStamp }>();
+  private readonly readCache = new Map<string, { reader: unknown; files: Map<string, ReadRecord>; folder?: FsStamp }>();
 
   constructor(home: string, now: Clock = () => new Date()) {
     this.paths = new StorePaths(home);
@@ -1678,7 +1682,41 @@ export class Store {
         problems.push((error as Error).message);
       }
     }
-    return out.sort((a, b) => (b.rounds.at(-1)?.at ?? "").localeCompare(a.rounds.at(-1)?.at ?? "") || b.id.localeCompare(a.id));
+    return out.sort((a, b) => latestRoundAt(b).localeCompare(latestRoundAt(a)) || b.id.localeCompare(a.id));
+  }
+
+  /**
+   * From when a review's unopened round calls the developer (reviewNeedsYou): written once, at the
+   * first desk start or publish on a store without it, so the rounds published before stay quiet. A
+   * file that cannot be read is named in `problems` and counts from the cut-off read before it, else from
+   * when it was found so, never earlier; its lock is taken only to write a missing one.
+   */
+  reviewAlertsSince(problems: string[]): string {
+    const file = this.paths.reviewAlerts;
+    try {
+      const known = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+      if (this.alertsSince && known && sameStamp(this.alertsSince.file, known)) return this.alertsSince.since;
+      if (!known) this.startReviewAlerts();
+      // Its stamp before its text: a file replaced in between is read again next time, never cached as new.
+      const stat = fs.statSync(file, { bigint: true });
+      const raw = readJson(file);
+      if (raw === undefined) throw new Error(`${file}: removed while it was read; it is written again at the next look`);
+      const since = new Date(isoTime(fields(raw, file).since, `${file}: since (delete the file to count the reviews published from then)`)).toISOString();
+      this.alertsSince = { since, file: { ino: stat.ino, mtimeNs: stat.mtimeNs, ctimeNs: stat.ctimeNs } };
+      this.alertsFallback = undefined;
+      return since;
+    } catch (error) {
+      problems.push(reasonOf(error));
+      return (this.alertsFallback ??= this.alertsSince?.since ?? this.stamp());
+    }
+  }
+
+  /** Writes review-alerts.json now when the store has none; never reads one already there. Takes its lock. */
+  private startReviewAlerts(): void {
+    const file = this.paths.reviewAlerts;
+    withLock(file, () => {
+      if (!fs.existsSync(file)) writeJson(file, { since: this.stamp() });
+    });
   }
 
   /**
@@ -1700,6 +1738,8 @@ export class Store {
       return withLock(this.paths.review(reviewId), () => {
         const current = existing && this.getReview(reviewId);
         const n = (current?.rounds.at(-1)?.n ?? 0) + 1;
+        // Taken before the round's stamp: a store without the cut-off gets it now, and this round counts.
+        this.startReviewAlerts();
         const round = compact({ n, at: this.stamp(), sessionId: session.id, bytes, page: input.page });
         const next = readReview(
           current
@@ -1787,7 +1827,7 @@ export class Store {
 
   /** The developer opened it on the desk: it, and its latest round, are no longer new. */
   markReviewOpened(reviewId: string): Review {
-    return this.updateReview(reviewId, (r) => (r.openedAt && r.openedAt >= (r.rounds.at(-1)?.at ?? "") ? r : { ...r, openedAt: this.stamp() }));
+    return this.updateReview(reviewId, (r) => (roundUnopened(r) ? { ...r, openedAt: this.stamp() } : r));
   }
 
   /**
@@ -2920,7 +2960,7 @@ export class Store {
     const listedAt = BigInt(Date.now()) * 1_000_000n;
     const folder = fs.statSync(dir, { bigint: true, throwIfNoEntry: false });
     // Every write renames a file into its folder (writeAtomic), which changes the folder's times.
-    if (known && folder && before?.folder && sameFolder(before.folder, folder)) return [...known.values()].map((r) => r.value as T);
+    if (known && folder && before?.folder && sameStamp(before.folder, folder)) return [...known.values()].map((r) => r.value as T);
     let failed = false;
     const files = new Map<string, ReadRecord>();
     for (const name of listJson(dir)) {

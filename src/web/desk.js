@@ -9,17 +9,19 @@ import { ago, firstLine, headline, heat, hm, stamp } from "./format.js";
 import { markCuts, ONE_COLUMN, revealNext } from "./layout.js";
 import { badge, bar, beacon, dot, emptyState, goLink, kindOf, localLink, planGauge, projectMark, suggestionChip, tagIcon, where } from "./pieces.js";
 import { LOCAL_ORIGIN } from "./input-rules.js";
+import { latestRoundAt } from "./review-rules.js";
 import { markResultsSeen, openResult } from "./result.js";
-import { reviewCardLine, reviewTile } from "./review.js";
+import { openReview, reviewCardLine, reviewTile } from "./review.js";
 import { imageUrl, post, run } from "./server.js";
 import { baseBranchOf } from "./projects.js";
 import { openSession } from "./session.js";
-import { answeredNow, asksOf, compactingNow, data, endedUnseen, inbox, inProject, isLive, isNew, itemKey, itemOf, label, metricsOf, onDesk, openReviews, page, projectColor, S, sessionName, toReview, ui, unread } from "./state.js";
+import { answeredNow, asksOf, compactingNow, data, endedUnseen, inbox, inProject, isLive, isNew, itemKey, itemOf, label, metricsOf, onDesk, openReviews, page, projectColor, reviewSource, S, sessionName, toReview, ui, unread } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Question} Question */
 /** @typedef {import("../core/protocol.ts").Agent} Agent */
 /** @typedef {import("../core/protocol.ts").Result} Result */
+/** @typedef {import("../core/protocol.ts").Review} Review */
 /** @typedef {import("../core/protocol.ts").Metrics} Metrics */
 /** @typedef {import("./state.js").Item} Item */
 /** @typedef {import("./dom.js").Child} Child */
@@ -119,6 +121,21 @@ function questionRow(item) {
   });
 }
 
+/** A review round published and not opened yet: opening it moves it to To review alone, at the developer's pace. @param {Review} r */
+function reviewRow(r) {
+  const at = latestRoundAt(r);
+  const open = () => openReview(r.id);
+  return inboxRow({
+    key: `rv-${r.id}`,
+    mark: beacon(at),
+    line: [badge("review"), " ", h("b", {}, r.title)],
+    meta: [reviewSource(r), r.rounds.length > 1 ? TEXT.review.round(r.rounds.length) : ""].filter(Boolean).join(" · "),
+    when: h("span", { class: `age${heat(at)}`, title: stamp(at) }, ago(at)),
+    go: h("button", { class: "row-go rv-open", onclick: (/** @type {Event} */ e) => (e.stopPropagation(), open()) }, TEXT.review.open),
+    open,
+  });
+}
+
 /** A failure not looked at yet: opening it, or its ×, moves it to the history. @param {Result} r */
 function failureRow(r) {
   return inboxRow({
@@ -143,14 +160,14 @@ function resolvedItem() {
  * quiet desk, one line that says so.
  * @param {ReturnType<typeof inbox>} box @param {Item | undefined} resolved @param {boolean} quiet
  */
-function inboxColumn({ items, failures, count }, resolved, quiet) {
+function inboxColumn({ items, reviews, failures, count }, resolved, quiet) {
   if (quiet) {
     ui.sel = null;
     return column("needs", null, allClearLine(), { list: true, headless: true });
   }
   const selected = items.find((it) => it.key === ui.sel) ?? resolved ?? items[0];
   ui.sel = selected?.key ?? null;
-  const rows = [...items.filter((it) => it !== selected).map(questionRow), ...failures.map(failureRow)];
+  const rows = [...items.filter((it) => it !== selected).map(questionRow), ...reviews.map(reviewRow), ...failures.map(failureRow)];
   const reviewEmpty = !data.results.some((r) => inProject(r.sessionId) && isNew(r));
   // Earlier results are offered once, by To review.
   const clear = emptyState("allclear", TEXT.allClear(reviewEmpty, openReviews().length), { mark: dot("done") });

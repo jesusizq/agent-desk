@@ -227,7 +227,7 @@ async function stamped(res) {
   return new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers });
 }
 
-// A push says only how many questions wait (src/server/push.ts); what they ask is read in the desk.
+// A push says only how many questions and new review rounds wait (src/server/push.ts); what they are is read in the desk.
 sw.addEventListener("push", (e) => {
   /** @type {{ count?: unknown, pinEnded?: unknown }} */
   let message = {};
