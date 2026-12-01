@@ -12,7 +12,7 @@ import { sessionStatus } from "../../src/project/refresh.ts";
 import { failureText, reasonOf } from "../../src/store/error-log.ts";
 import { isCode, withLock } from "../../src/store/fsx.ts";
 import type { InboxEntry } from "../../src/core/protocol.ts";
-import type { AgentFields, Store, TurnCheck } from "../../src/store/store.ts";
+import { type AgentFields, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
 import { publishOpenedPages } from "./pages.ts";
 import { inHandoffs, refreshResumes, resumesIdOf, sweepStaleResumes } from "./resumes.ts";
 import { readTally, type Tally, tallyTranscript } from "./usage.ts";
@@ -126,7 +126,7 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
           state: "working" as const,
           activityAt: at,
           title: s.title ?? (titleFrom(prompt) || undefined),
-          sentWhileWorking: s.state === "working" ? [...(s.sentWhileWorking ?? []), { text: bounded(prompt, 2000), at }].slice(-SENT_KEPT) : s.sentWhileWorking,
+          sentWhileWorking: s.state === "working" ? withSent(s.sentWhileWorking, prompt, at) : s.sentWhileWorking,
         }),
       );
       store.addMessage({ sessionId: sid, from: "developer", text: readablePrompt(prompt), via: "terminal" });
@@ -135,7 +135,7 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
       if (!wasWorking && !prompt.trimStart().startsWith("/")) store.answerReviewsInTerminal(sid, problems);
       // An answer given on the page but not yet delivered is overtaken by what was typed; a message
       // sent from the page while the session works still reaches it, at its next step.
-      if (!wasWorking) store.withdrawInbox(sid, prompt);
+      if (!wasWorking) store.withdrawInbox(sid, prompt, problems);
       // The developer wrote: the end that replaced an item stood, so that item answers nothing, unless
       // its unread round refused it (the prompt then comes mid-turn), keeping that item for the prompt.
       settleEarlierEnd(sid, store, refusedUnread(sid, transcript, store, problems), problems);
@@ -209,7 +209,7 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
     }
 
     case "SessionEnd":
-      store.withdrawInbox(sid);
+      store.withdrawInbox(sid, undefined, problems);
       const asking = store.openQuestions(sid, problems).length > 0;
       store.closeOpen(sid, { status: "dismissed", problems });
       syncPermissionMarker(store, problems);
@@ -236,7 +236,7 @@ function retireContinued(input: Common, ctx: HookContext, problems: string[]): v
     if (s.id === input.sessionId || s.state === "ended" || (s.project.worktree ?? s.project.dir) !== dir) continue;
     const continuedAs = continuedElsewhere(path.join(path.dirname(transcript), `${s.id}.jsonl`), input.sessionId);
     if (continuedAs === undefined) continue;
-    store.withdrawInbox(s.id);
+    store.withdrawInbox(s.id, undefined, problems);
     store.closeOpen(s.id, { status: "dismissed", problems });
     for (const agent of store.listAgents(s.id)) {
       if (agent.state === "working") store.updateAgent(s.id, agent.name, { state: "done", activity: "The session continued elsewhere" });
@@ -839,7 +839,6 @@ function optionLabel(item: string, limit: LabelLimit): { label: string; describe
 }
 
 const MESSAGE_MAX = 8000;
-const SENT_KEPT = 10;
 const bounded = (value: string, max: number) => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
 /** The same text once Markdown marks, case, spacing and punctuation are set aside. */
 const sameWords = (a: string, b: string) => {
@@ -1973,7 +1972,7 @@ export async function waitForAnswer(sessionId: string, store: Store, options: Wa
   let armed = false;
   let mine: string | undefined;
   const settle = end && endOfTurn(sessionId, store, end);
-  const out = await whileListening(sessionId, store, options, () => {
+  const out = await whileListening(sessionId, store, options, (problems) => {
     mine ??= store.listeners(sessionId).find((l) => l.pid === process.pid)?.since ?? new Date(now()).toISOString();
     const session = store.getSession(sessionId);
     if (!session || session.state === "ended") return { code: 0 };
@@ -1984,7 +1983,7 @@ export async function waitForAnswer(sessionId: string, store: Store, options: Wa
     // read now may be a newer end's (a prompt typed mid-turn cuts this end's own), and the answers are its.
     if (store.listeners(sessionId).some((l) => l.turn && l.pid !== process.pid && l.since > (mine ?? ""))) return { code: 0 };
     if (settle?.() === "reopened") return { code: 0 }; // a Stop hook sent it back to work: the turn goes on
-    const answers = store.takeInbox(sessionId, forTheTurn(store));
+    const answers = store.takeInbox(sessionId, forTheTurn(store), problems);
     if (answers.length > 0) {
       const message = answers.map((a) => deliveryText(a, imageFiles(store, a.images))).join("\n\n");
       try {
@@ -2079,21 +2078,32 @@ function endOfTurn(sessionId: string, store: Store, end: EndOfTurn): (() => Turn
  * Listens for the session's answers while `step` finds none: each poll it returns the hook's output,
  * or undefined to wait on. Past the deadline, or aborted, the wait ends deciding nothing. `checks`:
  * the listener also reads how the checks of the turn's end ended, until it calls `checksRead`; `turn`:
- * it waits on the turn's answers (waitForAnswer), not on a permission prompt or a dialog.
+ * it waits on the turn's answers (waitForAnswer), not on a permission prompt or a dialog. What a step
+ * could not do on the way (`problems`, each told once) goes in the output's failure, kept in the error
+ * log, never in what Claude reads.
  */
-async function whileListening(sessionId: string, store: Store, options: WaitOptions, step: () => HookOutput | undefined, how: { checks?: boolean; turn?: boolean; questions?: string[] } = {}): Promise<HookOutput> {
+async function whileListening(sessionId: string, store: Store, options: WaitOptions, step: (problems: string[]) => HookOutput | undefined, how: { checks?: boolean; turn?: boolean; questions?: string[] } = {}): Promise<HookOutput> {
   const now = options.now ?? Date.now;
+  const problems = new Set<string>();
   const release = store.listen(sessionId, process.pid, how);
   try {
     while (now() < options.deadline && !options.signal?.aborted) {
-      const out = step();
-      if (out) return out;
+      const found: string[] = [];
+      const out = step(found);
+      for (const p of found) problems.add(p);
+      if (out) return withFailures(out, problems);
       await new Promise((r) => setTimeout(r, options.pollMs));
     }
-    return { code: 0 };
+    return withFailures({ code: 0 }, problems);
   } finally {
     release();
   }
+}
+
+/** `out` with `problems` added to its failure. */
+function withFailures(out: HookOutput, problems: Iterable<string>): HookOutput {
+  const failure = [out.failure, ...problems].filter(Boolean).join("; ");
+  return failure ? { ...out, failure } : out;
 }
 
 /** What a PermissionRequest hook hands Claude Code: the decision taken on the desk. */
@@ -2178,10 +2188,10 @@ function closeDialog(sessionId: string, toolResponse: unknown, store: Store, pro
  */
 export async function waitForDialog(sessionId: string, dialog: Dialog, store: Store, options: WaitOptions): Promise<HookOutput> {
   const answers: Record<string, string> = {};
-  return whileListening(sessionId, store, options, () => {
+  return whileListening(sessionId, store, options, (problems) => {
     for (const q of dialog.questions) {
       if (q.text in answers) continue;
-      const [entry] = store.takeInbox(sessionId, (qid) => qid === q.id);
+      const [entry] = store.takeInbox(sessionId, (qid) => qid === q.id, problems);
       if (entry) answers[q.text] = entry.answer;
       else if (store.getQuestion(q.id)?.status !== "open") return { code: 0 };
     }
@@ -2199,8 +2209,8 @@ export const DENY = "Deny";
  * decides) when the prompt is settled elsewhere or the wait ends.
  */
 export async function waitForPermission(sessionId: string, questionId: string, store: Store, options: WaitOptions): Promise<HookOutput> {
-  return whileListening(sessionId, store, options, () => {
-    const [answer] = store.takeInbox(sessionId, (qid) => qid === questionId);
+  return whileListening(sessionId, store, options, (problems) => {
+    const [answer] = store.takeInbox(sessionId, (qid) => qid === questionId, problems);
     if (answer) {
       return permissionDecision(
         answer.answer === ALLOW
@@ -2219,15 +2229,16 @@ export async function waitForPermission(sessionId: string, questionId: string, s
  */
 export function deliverWhileWorking(input: Common, store: Store): HookOutput {
   if (bySubAgent(input)) return { code: 0 };
-  const entries = store.takeInbox(input.sessionId, forTheTurn(store));
-  if (entries.length === 0) return { code: 0 };
+  const problems: string[] = [];
+  const entries = store.takeInbox(input.sessionId, forTheTurn(store), problems);
+  if (entries.length === 0) return withFailures({ code: 0 }, problems);
   const additionalContext = entries
     // An answer names the question it answers, as at the turn's end: a bare "No" would read as about the work at hand.
     .map((e) => (e.message ? `Message from agent-desk: the developer wrote this to you on the desk page while you worked. Act on it as if they had typed it in the terminal now. Verbatim:\n${e.answer}${attachedText(imageFiles(store, e.images))}` : deliveryText(e, imageFiles(store, e.images))))
     .join("\n\n");
   // additionalContext is not shown in the terminal; a synchronous hook's systemMessage is, and Claude does not read it.
   const systemMessage = entries.map(shownInTerminal).join("\n");
-  return { code: 0, stdout: JSON.stringify({ systemMessage, hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } }) };
+  return withFailures({ code: 0, stdout: JSON.stringify({ systemMessage, hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } }) }, problems);
 }
 
 /** The line the terminal shows the developer for what the desk handed the session: their text verbatim. */

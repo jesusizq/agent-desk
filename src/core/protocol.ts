@@ -149,7 +149,8 @@ export const ANSWER_SOURCES = [...ANSWER_CHANNELS, "review"] as const;
  * the developer's next message in the terminal, which may be about something else; an answer given
  * to that very question (on the desk, or in the provider's own dialog) is certain and has none.
  */
-export type Answer = { text: string; at: string; via: (typeof ANSWER_SOURCES)[number]; images?: string[]; probable?: boolean };
+/** `editedAt`: when the developer last changed an answer from the desk before it reached the session. */
+export type Answer = { text: string; at: string; via: (typeof ANSWER_SOURCES)[number]; images?: string[]; probable?: boolean; editedAt?: string };
 
 /** The questions asked together: `index` is this one's place among `size` of them, from 0. */
 export type QuestionGroup = { id: string; index: number; size: number };
@@ -397,6 +398,8 @@ export type ConversationEntry = {
   via?: "terminal" | "desk";
   /** Ids of images in the store attached on the desk. */
   images?: string[];
+  /** For the developer's messages from the desk: when last edited, before it reached the session. */
+  editedAt?: string;
   /** For the session's messages: written between its tool calls, not at the end of its turn. */
   step?: boolean;
   /**
@@ -407,7 +410,23 @@ export type ConversationEntry = {
 };
 
 /** An answer from the desk waiting for its session; `message` when it answers no question the session asked, only carried by `questionId`. */
-export type InboxEntry = { questionId: string; question: string; answer: string; at: string; images?: string[]; message?: true };
+export type InboxEntry = {
+  questionId: string;
+  question: string;
+  answer: string;
+  at: string;
+  images?: string[];
+  message?: true;
+  /** The developer's message in the session's conversation that shows it. */
+  messageId?: string;
+};
+
+/**
+ * An answer or message from the desk still in its session's inbox, not delivered yet: `messageId`, its
+ * message in the conversation; `editable` when the developer may still edit or delete it (false while one device holds it
+ * to edit or delete: it is still listed), `editedAt` when they did.
+ */
+export type Undelivered = { questionId: string; sessionId: string; messageId?: string; editable: boolean; editedAt?: string };
 
 export type Seen = { since: string };
 
@@ -622,6 +641,8 @@ export type DeskState = {
   checking: string[];
   /** The permission prompts and dialog questions (ids) a listener waits for: only those take an answer from the desk. */
   awaited: string[];
+  /** What the desk sent that its session has not taken yet; a message from the desk absent here was delivered. */
+  undelivered: Undelivered[];
   disk: DiskWarning[];
   /** This machine's readings past their limits; empty while it is healthy. */
   machine: MachineWarning[];

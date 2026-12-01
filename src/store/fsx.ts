@@ -33,6 +33,53 @@ export function writeJson(file: string, value: unknown): void {
   writeAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
+/**
+ * Claims `file` by renaming it aside to a hidden name ending in `.<tag>`, so of all callers racing
+ * for it exactly one gets it; returns that name, or undefined when the file is gone (claimed first).
+ * `from`: an earlier claim of `file` to take over (or a claim of this process's to renew), claimed the same way.
+ * The name carries the claiming process and the time `at` (ms, from the clock that judges claims abandoned):
+ * a rename does not change ctime on every filesystem.
+ */
+export function claimFile(file: string, tag: string, from = file, at = Date.now()): string | undefined {
+  const claim = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${at}.${randomBytes(4).toString("hex")}.${tag}`);
+  try {
+    fs.renameSync(from, claim);
+  } catch (error) {
+    if (isCode(error, "ENOENT")) return undefined;
+    throw error;
+  }
+  return claim;
+}
+
+/**
+ * A claim `claimFile` made: where it is, the file it was claimed from, its tag, the claiming process
+ * and when (ms since the epoch; undefined for a claim an older desk named without its time).
+ */
+export type Claim = { path: string; file: string; tag: string; pid: number; at?: number };
+
+// The time is optional for claims an older desk named; the file part is lazy, so a timed name's pid is
+// never read as part of it (claimed files are named `<id>.json`, with no dot-separated number of their own).
+const CLAIM_NAME = /^\.(.+?)\.(\d+)(?:\.(\d{13,}))?\.[0-9a-f]+\.([a-z]+)$/;
+
+/** The claims among `names` (the listing of `dir`) whose tag is one of `tags`. */
+export function claimsIn(dir: string, names: readonly string[], tags: readonly string[]): Claim[] {
+  return names.flatMap((name) => {
+    const [, file, pid, at, tag] = CLAIM_NAME.exec(name) ?? [];
+    if (!file || !pid || !tag || !tags.includes(tag)) return [];
+    return [{ path: path.join(dir, name), file: path.join(dir, file), tag, pid: Number(pid), ...(at === undefined ? {} : { at: Number(at) }) }];
+  });
+}
+
+/** The names in `dir`, hidden ones included; none when it does not exist. */
+export function listNames(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir);
+  } catch (error) {
+    if (isCode(error, "ENOENT")) return [];
+    throw error;
+  }
+}
+
 /** undefined when the file does not exist; any other failure (including bad JSON) throws with the path. */
 export function readJson(file: string): unknown {
   let raw: string;
@@ -53,13 +100,11 @@ export function readJson(file: string): unknown {
 
 /** Record files of a directory: visible `*.json` names only (temp and lock files start with "."). */
 export function listJson(dir: string): string[] {
-  let names: string[];
-  try {
-    names = fs.readdirSync(dir);
-  } catch (error) {
-    if (isCode(error, "ENOENT")) return [];
-    throw error;
-  }
+  return jsonNames(listNames(dir));
+}
+
+/** The visible `.json` names among `names`, sorted. */
+export function jsonNames(names: readonly string[]): string[] {
   return names.filter((n) => !n.startsWith(".") && n.endsWith(".json")).sort();
 }
 
@@ -217,7 +262,8 @@ function isRunning(pid: number): boolean {
 }
 
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
-function sleep(ms: number): void {
+/** Blocks this thread for `ms`: the store's operations are synchronous. */
+export function sleep(ms: number): void {
   Atomics.wait(sleeper, 0, 0, ms);
 }
 

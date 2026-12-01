@@ -11,7 +11,7 @@ import { readConversationEntry, readSession } from "../src/core/model.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { isCode, LockBusy, treeBytes, withLock } from "../src/store/fsx.ts";
 import { LOCAL_ORIGIN } from "../src/web/input-rules.js";
-import { StaleReplies, Store } from "../src/store/store.ts";
+import { AlreadyDelivered, fixedReason, HeldElsewhere, MissingError, StaleReplies, Store } from "../src/store/store.ts";
 import { addSession, PNG, tempHome, testStore } from "./helpers.ts";
 
 const run = promisify(execFile);
@@ -2056,6 +2056,557 @@ describe("messages", () => {
   });
 });
 
+describe("what the desk sent, before its session takes it", () => {
+  const working = (store: Store) => store.upsertSession({ id: "s1", provider: "Test", project: { name: "shop", dir: "/work/shop" }, state: "working", takesMessagesWhileWorking: true });
+  const inboxNames = (store: Store) => (fs.existsSync(store.paths.sessionInbox("s1")) ? fs.readdirSync(store.paths.sessionInbox("s1")).filter((n) => !n.startsWith(".listener")) : []);
+  const undelivered = (store: Store) => store.undelivered(store.listQuestions());
+  const patch = (store: Store, name: string, fn: (...args: never[]) => unknown) => ((store as unknown as Record<string, unknown>)[name] = fn);
+  /** Runs `act` once, right before `store`'s next call of `name`, then that call as it is. */
+  const during = (store: Store, name: string, act: () => void) => {
+    const real = (store as unknown as Record<string, (...args: never[]) => unknown>)[name]?.bind(store);
+    patch(store, name, (...args: never[]) => {
+      patch(store, name, real as never);
+      act();
+      return real?.(...args);
+    });
+  };
+
+  it("edits a pending message everywhere it shows, and the session then takes the new text", () => {
+    const store = testStore();
+    working(store);
+    const item = store.messageFromDesk("s1", "run the linter");
+    const [message] = store.listMessages("s1");
+    assert.deepEqual(undelivered(store), [{ questionId: item.id, sessionId: "s1", messageId: message?.id, editable: true }]);
+    assert.deepEqual(store.getSession("s1")?.sentWhileWorking?.map((w) => [w.text, w.at]), [["run the linter", item.answer?.at]], "recorded at the answer's own time, so an edit finds it");
+
+    const edited = store.editUndelivered(item.id, "run the linter and the tests");
+    assert.deepEqual([edited.status, edited.answer?.text, edited.answer?.at], ["answered", "run the linter and the tests", item.answer?.at], "still sent when it was");
+    assert.ok(edited.answer?.editedAt);
+    assert.deepEqual(store.listMessages("s1").map((m) => [m.id, m.text, m.editedAt]), [[message?.id, "run the linter and the tests", edited.answer?.editedAt]]);
+    assert.deepEqual(store.getSession("s1")?.sentWhileWorking?.map((w) => w.text), ["run the linter and the tests"]);
+    assert.deepEqual(undelivered(store), [{ questionId: item.id, sessionId: "s1", messageId: message?.id, editable: true, editedAt: edited.answer?.editedAt }]);
+    assert.ok(fs.existsSync(store.paths.inboxMarker), "the delivery hook still finds it");
+
+    assert.deepEqual(store.takeInbox("s1").map((e) => [e.answer, e.message, e.messageId]), [["run the linter and the tests", true, message?.id]]);
+    assert.deepEqual(undelivered(store), [], "taken: delivered");
+    assert.equal(fs.existsSync(store.paths.inboxMarker), false);
+  });
+
+  it("edits a pending answer to a question, keeping its images, and refuses one left empty", () => {
+    const store = testStore();
+    addSession(store);
+    const stop = store.listen("s1");
+    const image = store.addImage(PNG);
+    const q = store.ask({ sessionId: "s1", kind: "question", text: "Which layout?" });
+    store.answerFromDesk(q.id, "this one", [image]);
+    store.editUndelivered(q.id, "");
+    assert.deepEqual([store.getQuestion(q.id)?.answer?.text, store.getQuestion(q.id)?.answer?.images], ["", [image]]);
+    const r = store.ask({ sessionId: "s1", kind: "question", text: "Ok?" });
+    store.answerFromDesk(r.id, "yes");
+    assert.throws(() => store.editUndelivered(r.id, "  "), /would be empty; delete it instead/);
+    assert.equal(store.getQuestion(r.id)?.answer?.text, "yes");
+    stop();
+    assert.deepEqual(store.takeInbox("s1").map((e) => [e.answer, e.images]), [["", [image]], ["yes", undefined]]);
+  });
+
+  it("refuses to edit or delete once the session took it, changing nothing", () => {
+    const store = testStore();
+    working(store);
+    const item = store.messageFromDesk("s1", "and run lint");
+    store.takeInbox("s1");
+    for (const change of [() => store.editUndelivered(item.id, "and run tests"), () => store.deleteUndelivered(item.id)]) {
+      assert.throws(change, (e: Error) => e instanceof AlreadyDelivered && /already reached session s1 .* send a correction as a new message/.test(e.message));
+    }
+    assert.deepEqual([store.getQuestion(item.id)?.status, store.getQuestion(item.id)?.answer?.text], ["answered", "and run lint"]);
+    assert.deepEqual(store.listMessages("s1").map((m) => m.text), ["and run lint"]);
+    assert.deepEqual(inboxNames(store), [], "nothing put back in the inbox");
+  });
+
+  it("deletes a pending message: its item is dismissed and it leaves the conversation", () => {
+    const store = testStore();
+    working(store);
+    store.addMessage({ sessionId: "s1", from: "session", text: "Working on it." });
+    const item = store.messageFromDesk("s1", "stop, wrong branch");
+    assert.equal(store.getSession("s1")?.messageCount, 2);
+    const deleted = store.deleteUndelivered(item.id);
+    assert.deepEqual([deleted.status, deleted.answer], ["dismissed", undefined]);
+    assert.deepEqual(store.listMessages("s1").map((m) => m.text), ["Working on it."]);
+    assert.equal(store.getSession("s1")?.messageCount, 1);
+    assert.equal(store.getSession("s1")?.sentWhileWorking, undefined);
+    assert.deepEqual([inboxNames(store), store.takeInbox("s1"), undelivered(store)], [[], [], []]);
+    assert.equal(fs.existsSync(store.paths.inboxMarker), false);
+  });
+
+  it("deletes a pending answer: the question opens again, still to be answered", () => {
+    const store = testStore();
+    working(store);
+    const q = store.ask({ sessionId: "s1", kind: "question", text: "Keep the old endpoint?" });
+    store.answerFromDesk(q.id, "yes");
+    const reopened = store.deleteUndelivered(q.id);
+    assert.deepEqual([reopened.status, reopened.answer, reopened.closedAt], ["open", undefined, undefined]);
+    assert.deepEqual(store.openQuestions("s1").map((o) => o.id), [q.id]);
+    assert.deepEqual(store.listMessages("s1"), []);
+    assert.deepEqual(store.takeInbox("s1"), []);
+    store.answerFromDesk(q.id, "no");
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["no"], "answered again as any open question");
+  });
+
+  it("never lets an edit and the session's take both have it", () => {
+    const store = testStore();
+    working(store);
+    const item = store.messageFromDesk("s1", "use pnpm");
+    const file = store.paths.inboxEntry("s1", item.id);
+    // The session's hook claimed it first, as takeInbox does: while its take is under way the edit is
+    // told to try again (a take that fails puts it back), and once the take removed it, that it was delivered.
+    const taken = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.abcd.taken`);
+    fs.renameSync(file, taken);
+    assert.throws(() => store.editUndelivered(item.id, "use npm"), (e: Error) => e instanceof HeldElsewhere && !(e instanceof AlreadyDelivered));
+    fs.copyFileSync(taken, path.join(path.dirname(file), "keep"));
+    fs.rmSync(taken);
+    assert.throws(() => store.editUndelivered(item.id, "use npm"), AlreadyDelivered);
+    fs.renameSync(path.join(path.dirname(file), "keep"), file);
+    // The edit holds it: the session's take, and an edit from another device, find nothing to take.
+    let during: unknown[] = [];
+    const rewrite = (store as unknown as { rewriteMessage: (m: unknown) => void }).rewriteMessage.bind(store);
+    patch(store, "rewriteMessage", (m: never) => {
+      during = store.takeInbox("s1");
+      assert.throws(() => store.deleteUndelivered(item.id), /being edited or deleted from another device right now/);
+      fs.rmSync(store.paths.inboxMarker, { force: true }); // another inbox emptied meanwhile
+      rewrite(m);
+    });
+    store.editUndelivered(item.id, "use npm");
+    assert.deepEqual(during, []);
+    assert.ok(fs.existsSync(store.paths.inboxMarker), "the marker the delivery hook tests is back");
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["use npm"]);
+  });
+
+  it("puts everything back when an edit fails part way", () => {
+    const store = testStore();
+    working(store);
+    const item = store.messageFromDesk("s1", "deploy to staging");
+    const before = { question: store.getQuestion(item.id), messages: store.listMessages("s1"), sent: store.getSession("s1")?.sentWhileWorking };
+    const rename = fs.renameSync;
+    const failing = mock.method(fsModule, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+      if (String(from).endsWith(".held") && String(to).endsWith(".json")) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+      return rename(from, to);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => store.editUndelivered(item.id, "deploy to production"), /could not edit the message to session s1, nor put back/, "the put-back uses the very rename that fails");
+    } finally {
+      failing.mock.restore();
+      syncBuiltinESMExports();
+    }
+    // The rename failed both times: the entry is still held, with its text as it was.
+    const held = fs.readdirSync(store.paths.sessionInbox("s1")).find((n) => n.endsWith(".held"));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(store.paths.sessionInbox("s1"), held ?? ""), "utf8")).answer, "deploy to staging");
+    assert.deepEqual([store.getQuestion(item.id), store.listMessages("s1"), store.getSession("s1")?.sentWhileWorking], [before.question, before.messages, before.sent]);
+  });
+
+  it("puts everything back, the record of what was sent and the marker included, when a late step of an edit or a delete throws", () => {
+    const store = testStore();
+    working(store);
+    const item = store.messageFromDesk("s1", "deploy to staging");
+    const before = { question: store.getQuestion(item.id), messages: store.listMessages("s1"), session: store.getSession("s1") };
+    assert.deepEqual(before.session?.sentWhileWorking?.map((w) => w.text), ["deploy to staging"]);
+    // The last step of each, after the session's record changed; meanwhile a marker sync removed the
+    // marker, and the question changed apart from its answer, which the undo keeps.
+    const failLate = (whatFails: (from: string, to?: string) => boolean, meanwhile: () => void) => (real: (...args: never[]) => void) =>
+      ((from: fs.PathLike, to?: fs.PathLike) => {
+        if (whatFails(String(from), to === undefined ? undefined : String(to))) {
+          fs.unlinkSync(store.paths.inboxMarker);
+          meanwhile();
+          throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+        }
+        return (real as (a: fs.PathLike, b?: fs.PathLike) => void)(from, to);
+      }) as never;
+    const questionFile = store.paths.question(item.id, "closed");
+    const meanwhile = (context: string) => () => fs.writeFileSync(questionFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(questionFile, "utf8")), context }));
+    withFsMock("renameSync", failLate((from, to) => from.endsWith(".tmp") && to?.endsWith(".held") === true, meanwhile("the build is red")), () => {
+      assert.throws(() => store.editUndelivered(item.id, "deploy to production"), /no space left/);
+    });
+    assert.equal(store.getQuestion(item.id)?.context, "the build is red");
+    withFsMock("rmSync", failLate((from) => from.endsWith(".held"), meanwhile("the build is green")), () => {
+      assert.throws(() => store.deleteUndelivered(item.id), /no space left/);
+    });
+    assert.deepEqual([store.getQuestion(item.id), store.listMessages("s1")], [{ ...before.question, context: "the build is green" }, before.messages]);
+    const session = store.getSession("s1");
+    assert.deepEqual([session?.messageCount, session?.sentWhileWorking], [before.session?.messageCount, before.session?.sentWhileWorking], "the record of what was sent is back as it was");
+    assert.ok(fs.existsSync(store.paths.inboxMarker), "the marker the delivery hook tests is back after a failed edit and a failed delete");
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["deploy to staging"], "back in the inbox as it was");
+  });
+
+  it("never loses a withdrawal to a hold: the withdrawn entry is not put back", () => {
+    const store = testStore();
+    working(store);
+    // Withdrawn as the hold starts (before the edit or delete changed anything): refused, and not put back.
+    for (const change of [(id: string) => store.editUndelivered(id, "use npm"), (id: string) => store.deleteUndelivered(id)]) {
+      const item = store.messageFromDesk("s1", "use pnpm");
+      during(store, "getMessage", () => store.withdrawInbox("s1", "never mind, I did it"));
+      assert.throws(() => change(item.id), /changed while this ran/);
+      assert.deepEqual([store.getQuestion(item.id)?.answer?.text, store.getQuestion(item.id)?.answer?.via], ["never mind, I did it", "terminal"]);
+    }
+    assert.deepEqual([inboxNames(store), undelivered(store)], [[], []]);
+    // Withdrawn while the edit runs (the session ended): it goes through, and the entry is removed, not put back.
+    const late = store.messageFromDesk("s1", "use yarn");
+    during(store, "rewriteMessage", () => store.withdrawInbox("s1"));
+    store.editUndelivered(late.id, "use bun");
+    assert.equal(store.getQuestion(late.id)?.status, "dismissed");
+    // Withdrawn between the put-back's check and its rename: the withdrawal finds nothing, the holder takes it back.
+    const last = store.messageFromDesk("s1", "use deno");
+    withFsMock("renameSync", (real) => ((from: fs.PathLike, to: fs.PathLike) => {
+      if (String(from).endsWith(".held") && String(to).endsWith(".json")) store.withdrawInbox("s1");
+      return real(from, to);
+    }) as never, () => store.editUndelivered(last.id, "use node"));
+    assert.equal(store.getQuestion(last.id)?.status, "dismissed");
+    assert.deepEqual([inboxNames(store), store.takeInbox("s1"), undelivered(store)], [[], [], []]);
+    assert.equal(fs.existsSync(store.paths.inboxMarker), false);
+  });
+
+  it("lists an entry held to be edited as still undelivered, not editable meanwhile", () => {
+    const store = testStore();
+    working(store);
+    const item = store.messageFromDesk("s1", "use pnpm");
+    let during: ReturnType<typeof undelivered> | undefined;
+    const rewrite = (store as unknown as { rewriteMessage: (m: unknown) => void }).rewriteMessage.bind(store);
+    patch(store, "rewriteMessage", (m: never) => {
+      during = undelivered(store);
+      fs.rmSync(store.paths.inboxMarker);
+      store.syncInboxMarker();
+      assert.ok(fs.existsSync(store.paths.inboxMarker), "a sync during the hold keeps the marker: the held entry counts");
+      rewrite(m);
+    });
+    store.editUndelivered(item.id, "use npm");
+    const shown = (list: ReturnType<typeof undelivered> | undefined) => list?.map((u) => [u.questionId, u.sessionId, u.messageId, u.editable]);
+    const messageId = store.listMessages("s1")[0]?.id;
+    assert.deepEqual(shown(during), [[item.id, "s1", messageId, false]], "absent would read as delivered");
+    assert.deepEqual(shown(undelivered(store)), [[item.id, "s1", messageId, true]]);
+  });
+
+  it("tries the claim again when the entry is back just as it failed, instead of calling it delivered", () => {
+    const store = testStore();
+    working(store);
+    const item = store.messageFromDesk("s1", "use pnpm");
+    const file = store.paths.inboxEntry("s1", item.id);
+    const other = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.0f0f0f0f.held`);
+    fs.renameSync(file, other); // another device holds it...
+    let first = true;
+    withFsMock("renameSync", (real) => ((from: fs.PathLike, to: fs.PathLike) => {
+      if (first && String(from) === file && String(to).endsWith(".held")) {
+        first = false;
+        real(other, file); // ...and lets it go just after this claim failed
+        throw Object.assign(new Error(`ENOENT: no such file or directory, rename '${file}'`), { code: "ENOENT" });
+      }
+      return real(from, to);
+    }) as never, () => store.editUndelivered(item.id, "use npm"));
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["use npm"]);
+    // Set aside unreadable when the session took it: it never reached the session, and is not called delivered.
+    const lost = store.messageFromDesk("s1", "use bun");
+    const lostFile = store.paths.inboxEntry("s1", lost.id);
+    fs.writeFileSync(lostFile, "{");
+    assert.throws(() => store.takeInbox("s1"), /JSON|Unexpected|Expected/);
+    assert.throws(() => store.editUndelivered(lost.id, "use deno"), (e: Error) => !(e instanceof AlreadyDelivered) && /set aside and never reached the session/.test(e.message));
+  });
+
+  it("recovers an entry a process left claimed when it died, or far longer than any hold runs", () => {
+    const home = tempHome();
+    const store = testStore(home);
+    working(store);
+    const dir = store.paths.sessionInbox("s1");
+    const DEAD = 2 ** 30; // above any pid the kernel gives
+    const claimAs = (questionId: string, pid: number, tag: string) => {
+      const file = store.paths.inboxEntry("s1", questionId);
+      const claim = path.join(dir, `.${path.basename(file)}.${pid}.c0ffee00.${tag}`);
+      fs.renameSync(file, claim);
+      return claim;
+    };
+    // A hook died mid-take: the session takes it at its next take.
+    const taken = store.messageFromDesk("s1", "run the tests");
+    claimAs(taken.id, DEAD, "taken");
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["run the tests"]);
+    // The desk died mid-edit, after the question changed and before the entry and the message did: the
+    // page's next state puts the entry back with the question's text, which the conversation shows too.
+    const edited = store.messageFromDesk("s1", "use pnpm");
+    claimAs(edited.id, DEAD, "held");
+    const q = store.getQuestion(edited.id);
+    if (!q?.answer) throw new Error("answered from the desk");
+    fs.writeFileSync(store.paths.question(q.id, "closed"), JSON.stringify({ ...q, answer: { ...q.answer, text: "use npm", editedAt: q.answer.at } }));
+    const problems: string[] = [];
+    assert.deepEqual(store.undelivered(store.listQuestions(), problems).map((u) => [u.questionId, u.editable]), [[edited.id, true]]);
+    assert.deepEqual(problems, []);
+    assert.deepEqual(store.listMessages("s1").filter((m) => m.via === "desk").at(-1)?.text, "use npm");
+    const sent = () => store.getSession("s1")?.sentWhileWorking?.map((w) => w.text);
+    assert.deepEqual(sent(), ["run the tests", "use npm"], "and so does the record of what was sent while it worked");
+    // The desk died mid-delete, after the question opened again: the entry is removed, never delivered,
+    // and the delete is finished: its message leaves the conversation and the record of what was sent.
+    const asked = store.ask({ sessionId: "s1", kind: "question", text: "Which port?" });
+    store.answerFromDesk(asked.id, "3000");
+    const count = store.getSession("s1")?.messageCount ?? 0;
+    assert.deepEqual([store.listMessages("s1").at(-1)?.text, sent()], ["3000", ["run the tests", "use npm", "3000"]]);
+    claimAs(asked.id, DEAD, "held");
+    const open = store.getQuestion(asked.id);
+    if (!open) throw new Error("asked");
+    const { answer: _answer, closedAt: _closed, ...rest } = open;
+    fs.rmSync(store.paths.question(asked.id, "closed"));
+    fs.writeFileSync(store.paths.question(asked.id, "open"), JSON.stringify({ ...rest, status: "open" }));
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["use npm"], "the deleted answer is not delivered");
+    assert.deepEqual(fs.readdirSync(dir).filter((n) => !n.startsWith(".listener")), []);
+    assert.deepEqual([store.listMessages("s1").map((m) => m.text), sent(), store.getSession("s1")?.messageCount], [["run the tests", "use npm"], ["run the tests", "use npm"], count - 1]);
+    // A hold whose rollback failed leaves a claim of the running desk: left while a hold may still run, recovered after.
+    const stuck = store.messageFromDesk("s1", "use bun");
+    claimAs(stuck.id, process.pid, "held");
+    assert.throws(() => store.editUndelivered(stuck.id, "use deno"), HeldElsewhere);
+    assert.deepEqual(undelivered(store).map((u) => [u.questionId, u.editable]), [[stuck.id, false]]);
+    const later = new Store(home, () => new Date(Date.now() + 3 * 60_000));
+    assert.equal(later.editUndelivered(stuck.id, "use deno").answer?.text, "use deno");
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["use deno"]);
+    assert.equal(fs.existsSync(store.paths.inboxMarker), false);
+  });
+
+  const claimName = (file: string, pid: number, tag: string, at = Date.now()) => path.join(path.dirname(file), `.${path.basename(file)}.${pid}.${at}.c0ffee00.${tag}`);
+  const DEAD = 2 ** 30; // above any pid the kernel gives
+
+  it("withdraws an entry a hold lets go between the withdrawal's take and its listing", () => {
+    const store = testStore();
+    working(store);
+    const q = store.ask({ sessionId: "s1", kind: "question", text: "Keep the old endpoint?" });
+    store.answerFromDesk(q.id, "yes");
+    const file = store.paths.inboxEntry("s1", q.id);
+    const held = claimName(file, process.pid, "held");
+    fs.renameSync(file, held); // an edit holds it, and lets it go (its check made before the withdrawal) just after the take
+    const take = store.takeInbox.bind(store);
+    let first = true;
+    patch(store, "takeInbox", (...args: never[]) => {
+      const taken = take(...(args as unknown as Parameters<Store["takeInbox"]>));
+      if (first) fs.renameSync(held, file);
+      first = false;
+      return taken;
+    });
+    const withdrawn = store.withdrawInbox("s1", "no, keep it");
+    assert.deepEqual(withdrawn.map((w) => [w.id, w.answer?.text, w.answer?.via]), [[q.id, "no, keep it", "terminal"]]);
+    assert.deepEqual([inboxNames(store), undelivered(store)], [[], []], "not left for the next step to deliver");
+    assert.equal(fs.existsSync(store.paths.inboxMarker), false);
+  });
+
+  it("takes the other entries when one left claimed cannot be recovered, and an edit is not failed by another entry's claim", () => {
+    const store = testStore();
+    working(store);
+    const stuck = store.messageFromDesk("s1", "use pnpm");
+    const other = store.messageFromDesk("s1", "run the tests");
+    const stuckFile = store.paths.inboxEntry("s1", stuck.id);
+    fs.renameSync(stuckFile, claimName(stuckFile, DEAD, "held")); // a desk died holding it...
+    fs.writeFileSync(store.paths.question(stuck.id, "closed"), "{"); // ...and its question cannot be read
+    // Another device holds the other: its edit is told so, untroubled by the stuck claim.
+    const otherFile = store.paths.inboxEntry("s1", other.id);
+    const otherHeld = claimName(otherFile, process.pid, "held");
+    fs.renameSync(otherFile, otherHeld);
+    assert.throws(() => store.editUndelivered(other.id, "run the linter"), HeldElsewhere);
+    fs.renameSync(otherHeld, otherFile);
+    // The stuck one goes back as it was found, so it is not claimed again at every take, and every entry is taken.
+    const problems: string[] = [];
+    assert.deepEqual(store.takeInbox("s1", undefined, problems).map((e) => e.answer), ["use pnpm", "run the tests"]);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0] ?? "", new RegExp(`^inbox entry .*${stuck.id}\\.json, left claimed by process ${DEAD}, could not be recovered, so it is back in the inbox as it was found: `));
+    assert.deepEqual(inboxNames(store), []);
+    assert.equal(fs.existsSync(store.paths.inboxMarker), false);
+  });
+
+  it("tells both causes when a recovery fails and so does its put-back, and an edit then gives that reason", () => {
+    const store = testStore();
+    working(store);
+    const item = store.messageFromDesk("s1", "use pnpm");
+    const q = store.getQuestion(item.id);
+    if (!q?.answer) throw new Error("sent from the desk");
+    const file = store.paths.inboxEntry("s1", item.id);
+    fs.renameSync(file, claimName(file, DEAD, "held")); // a desk died mid-edit, after the question took the new text
+    fs.writeFileSync(store.paths.question(item.id, "closed"), JSON.stringify({ ...q, answer: { ...q.answer, text: "use npm", editedAt: q.answer.at } }));
+    patch(store, "rewriteMessage", () => {
+      throw new Error("the conversation cannot be written");
+    });
+    const problems: string[] = [];
+    withFsMock("renameSync", (renameSync) => ((from: fs.PathLike, to: fs.PathLike) => {
+      if (String(to) === file) throw new Error("EIO: the put-back failed");
+      renameSync(from, to);
+    }) as typeof fs.renameSync, () => {
+      assert.throws(() => store.editUndelivered(item.id, "use bun", problems), (e: Error) => e instanceof HeldElsewhere && /was left claimed, and recovering it failed \(.*the conversation cannot be written.*\); try again in 2 minutes$/.test(e.message));
+    });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0] ?? "", /, could not be recovered \(the conversation cannot be written\), nor put back \(EIO: the put-back failed\): it stays claimed until this process ends or for 2 minutes, then it is recovered again$/);
+    assert.doesNotMatch(problems[0] ?? "", /\.held/, "no claim name: the same failure again reads the same");
+  });
+
+  it("puts back an entry aligned with its question even when its message cannot be aligned", () => {
+    const store = testStore();
+    working(store);
+    const item = store.messageFromDesk("s1", "use pnpm");
+    const q = store.getQuestion(item.id);
+    if (!q?.answer) throw new Error("sent from the desk");
+    const file = store.paths.inboxEntry("s1", item.id);
+    fs.renameSync(file, claimName(file, DEAD, "held"));
+    fs.writeFileSync(store.paths.question(item.id, "closed"), JSON.stringify({ ...q, answer: { ...q.answer, text: "use npm", editedAt: q.answer.at } }));
+    patch(store, "rewriteMessage", () => {
+      throw new Error("the conversation cannot be written");
+    });
+    const problems: string[] = [];
+    assert.deepEqual(store.takeInbox("s1", undefined, problems).map((e) => e.answer), ["use npm"], "the session gets what the desk's question holds");
+    assert.match(problems[0] ?? "", /could not be recovered, so it is back in the inbox with the text its question holds; its message in the conversation still shows the old text: the conversation cannot be written$/);
+    assert.deepEqual(store.listMessages("s1").map((m) => m.text), ["use pnpm"], "as the problem says");
+  });
+
+  it("never takes a message out of the conversation when recovering a take, only a hold's delete", () => {
+    const store = testStore();
+    working(store);
+    const item = store.messageFromDesk("s1", "use pnpm");
+    const q = store.getQuestion(item.id);
+    if (!q) throw new Error("sent from the desk");
+    const file = store.paths.inboxEntry("s1", item.id);
+    fs.renameSync(file, claimName(file, DEAD, "taken")); // a hook died mid-take, and its answer was withdrawn since
+    const { answer: _answer, ...rest } = q;
+    fs.writeFileSync(store.paths.question(item.id, "closed"), JSON.stringify({ ...rest, status: "dismissed" }));
+    assert.deepEqual([store.takeInbox("s1"), inboxNames(store)], [[], []]);
+    assert.deepEqual(store.listMessages("s1").map((m) => m.text), ["use pnpm"]);
+  });
+
+  it("names a claim with the store's own clock, the one that judges it abandoned", () => {
+    const at = Date.now() - 60 * 60_000;
+    const store = new Store(tempHome(), () => new Date(at));
+    working(store);
+    const item = store.messageFromDesk("s1", "use pnpm");
+    let names: string[] = [];
+    const rewrite = (store as unknown as Record<string, (...args: never[]) => unknown>).rewriteMessage?.bind(store);
+    patch(store, "rewriteMessage", (...args: never[]) => {
+      names = inboxNames(store);
+      return rewrite?.(...args);
+    });
+    store.editUndelivered(item.id, "use npm");
+    assert.deepEqual(names.map((n) => n.split(".")[4]), [String(at)], `held under the store's time: ${names.join(", ")}`);
+  });
+
+  it("finishes the withdrawal of an entry whose question took a terminal answer at the very time it carries", () => {
+    const store = testStore();
+    working(store);
+    const q = store.ask({ sessionId: "s1", kind: "question", text: "Which port?" });
+    const answered = store.answerFromDesk(q.id, "3000");
+    const file = store.paths.inboxEntry("s1", q.id);
+    fs.renameSync(file, claimName(file, DEAD, "held"));
+    const closed = store.paths.question(q.id, "closed");
+    fs.writeFileSync(closed, JSON.stringify({ ...answered, answer: { text: "8080", at: answered.answer?.at, via: "terminal", probable: true } }));
+    assert.deepEqual([store.takeInbox("s1"), inboxNames(store)], [[], []], "the terminal's answer is never delivered as the desk's");
+    assert.deepEqual(store.listMessages("s1").map((m) => m.text), ["3000"], "a withdrawal, not a delete: the conversation keeps what was sent");
+  });
+
+  it("recovers a claim by the time in its name, whatever the filesystem says of its ctime", () => {
+    const home = tempHome();
+    const store = testStore(home);
+    working(store);
+    const item = store.messageFromDesk("s1", "use pnpm");
+    const file = store.paths.inboxEntry("s1", item.id);
+    fs.renameSync(file, claimName(file, process.pid, "held", Date.now() - 3 * 60_000)); // ctime now, named 3 minutes ago
+    assert.deepEqual(new Store(home).takeInbox("s1").map((e) => e.answer), ["use pnpm"]);
+  });
+
+  it("never writes back an entry that a recovery let go while the hold stood still", () => {
+    const home = tempHome();
+    const store = testStore(home);
+    working(store);
+    const later = new Store(home, () => new Date(Date.now() + 3 * 60_000)); // the hold's claim looks abandoned to it
+    // Put back by the recovery: the edit claims it again and writes its text there.
+    const item = store.messageFromDesk("s1", "use pnpm");
+    during(store, "rewriteMessage", () => assert.deepEqual(later.undelivered(later.listQuestions()).map((u) => u.questionId), [item.id]));
+    assert.equal(store.editUndelivered(item.id, "use npm").answer?.text, "use npm");
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["use npm"]);
+    // Recovered during the change, aligned with the question that carries it, and taken by the session at once:
+    // the edit stands, the session got its text, and no copy is written back for a second delivery.
+    // The question's answer and the conversation's last desk message (each case sends the latest one).
+    const deskText = (id: string) => [store.getQuestion(id)?.answer?.text, store.listMessages("s1").filter((m) => m.via === "desk").at(-1)?.text];
+    const next = store.messageFromDesk("s1", "use yarn");
+    let took: string[] = [];
+    during(store, "rewriteMessage", () => (took = later.takeInbox("s1").map((e) => e.answer)));
+    assert.equal(store.editUndelivered(next.id, "use bun").answer?.text, "use bun");
+    assert.deepEqual(took, ["use bun"]);
+    assert.deepEqual(deskText(next.id), ["use bun", "use bun"], "the desk shows what the session got");
+    assert.deepEqual([store.takeInbox("s1"), inboxNames(store)], [[], []]);
+    // Recovered before the change and taken by the session: refused with nothing changed, an edit or a delete.
+    for (const [text, act] of [["use make", (id: string) => store.editUndelivered(id, "use just")], ["use tox", (id: string) => store.deleteUndelivered(id)]] as const) {
+      const sent = store.messageFromDesk("s1", text);
+      took = [];
+      during(store, "getMessage", () => (took = later.takeInbox("s1").map((e) => e.answer)));
+      assert.throws(() => act(sent.id), (e: Error) => e instanceof HeldElsewhere && /let go as abandoned: nothing was (edited|deleted)/.test(e.message));
+      assert.deepEqual(took, [text]);
+      assert.deepEqual([store.getQuestion(sent.id)?.status, ...deskText(sent.id)], ["answered", text, text], "the desk shows what the session got");
+      assert.deepEqual([store.takeInbox("s1"), inboxNames(store)], [[], []]);
+    }
+    // Removed by the recovery, which finished the delete: the delete stands, the message counted out once.
+    const gone = store.messageFromDesk("s1", "use deno");
+    const count = store.getSession("s1")?.messageCount ?? 0;
+    during(store, "takeBackMessage", () => later.takeInbox("s1"));
+    assert.equal(store.deleteUndelivered(gone.id).status, "dismissed");
+    assert.deepEqual([store.getQuestion(gone.id)?.status, store.getSession("s1")?.messageCount, inboxNames(store)], ["dismissed", count - 1, []]);
+    assert.equal(store.listMessages("s1").some((m) => m.text === "use deno"), false);
+    assert.equal(fs.existsSync(store.paths.inboxMarker), false);
+  });
+
+  it("puts back the text the desk shows when a write fails on the entry a recovery put back during the change", () => {
+    const home = tempHome();
+    const store = testStore(home);
+    working(store);
+    const later = new Store(home, () => new Date(Date.now() + 3 * 60_000)); // the hold's claim looks abandoned to it
+    const item = store.messageFromDesk("s1", "use pnpm");
+    let failNext = false;
+    // Put back by the recovery with the edit's text, then claimed afresh by the edit, whose write to it fails.
+    during(store, "rewriteMessage", () => {
+      assert.deepEqual(later.undelivered(later.listQuestions()).map((u) => u.questionId), [item.id]);
+      failNext = true;
+    });
+    withFsMock("renameSync", (renameSync) => ((from: fs.PathLike, to: fs.PathLike) => {
+      if (failNext && String(from).endsWith(".tmp") && String(to).endsWith(".held")) {
+        failNext = false;
+        throw new Error("EIO: the entry cannot be written");
+      }
+      renameSync(from, to);
+    }) as typeof fs.renameSync, () => {
+      assert.throws(() => store.editUndelivered(item.id, "use npm"), /EIO: the entry cannot be written/);
+    });
+    assert.equal(failNext, false, "the write failed");
+    const desk = [store.getQuestion(item.id)?.answer?.text, store.listMessages("s1").at(-1)?.text];
+    assert.deepEqual([...desk, ...store.takeInbox("s1").map((e) => e.answer)], ["use pnpm", "use pnpm", "use pnpm"], "the session gets what the desk shows");
+  });
+
+  it("does not call a later answer lost because an earlier one to the same question was set aside unreadable", () => {
+    const store = testStore();
+    working(store);
+    const q = store.ask({ sessionId: "s1", kind: "question", text: "Which port?" });
+    store.answerFromDesk(q.id, "3000");
+    fs.writeFileSync(store.paths.inboxEntry("s1", q.id), "{");
+    assert.throws(() => store.takeInbox("s1"), /JSON|Unexpected|Expected/);
+    // Opened again and answered anew, then delivered: an edit is told it was delivered.
+    const closed = store.getQuestion(q.id);
+    if (!closed) throw new Error("asked");
+    const { answer: _answer, closedAt: _closed, ...rest } = closed;
+    fs.rmSync(store.paths.question(q.id, "closed"));
+    fs.writeFileSync(store.paths.question(q.id, "open"), JSON.stringify({ ...rest, status: "open" }));
+    store.answerFromDesk(q.id, "8080");
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["8080"]);
+    assert.throws(() => store.editUndelivered(q.id, "9090"), AlreadyDelivered);
+  });
+
+  it("refuses to change what a hook takes at once, a review's answers, or what was not sent from the desk", () => {
+    const store = testStore();
+    addSession(store);
+    const p = store.ask({ sessionId: "s1", kind: "permission", text: "Bash: ls", options: ["Allow", "Deny"] });
+    const stop = store.listen("s1", process.pid, { questions: [p.id] });
+    store.answerFromDesk(p.id, "Allow");
+    stop();
+    assert.throws(() => store.editUndelivered(p.id, "Deny"), /answer cannot be edited: a permission prompt or a choice dialog/);
+    assert.throws(() => store.deleteUndelivered(p.id), /answer cannot be deleted: a permission prompt/);
+    assert.deepEqual(undelivered(store).map((u) => [u.questionId, u.editable]), [[p.id, false]], "pending, shown so, but not to change");
+    const q = store.ask({ sessionId: "s1", kind: "question", text: "Ok?" });
+    assert.throws(() => store.editUndelivered(q.id, "yes"), /no answer from the desk \(open\)/);
+    assert.throws(() => store.deleteUndelivered("q-none"), MissingError);
+    const reviewed = { ...q, status: "answered" as const, answer: { text: "A", at: q.askedAt, via: "desk" as const }, review: { id: "r1", round: 1 } };
+    assert.match(fixedReason(reviewed) ?? "", /answers of review r1/);
+  });
+});
 
 describe("compactions", () => {
   it("shows one under way on its session from its start, and once done marks the conversation at its end with how it was started", () => {

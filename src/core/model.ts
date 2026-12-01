@@ -268,6 +268,7 @@ function readAnswer(value: unknown, where: string): Answer {
     via: oneOf(ANSWER_SOURCES)(f.via, `${where}.via`),
     images: optional(f.images, `${where}.images`, imageIds),
     probable: optional(f.probable, `${where}.probable`, bool),
+    editedAt: optional(f.editedAt, `${where}.editedAt`, isoTime),
   });
 }
 
@@ -420,9 +421,11 @@ export function readConversationEntry(value: unknown, where = "message"): Conver
     at: isoTime(f.at, `${where}.at`),
     via: optional(f.via, `${where}.via`, oneOf(ANSWER_CHANNELS)),
     images: optional(f.images, `${where}.images`, imageIds),
+    editedAt: optional(f.editedAt, `${where}.editedAt`, isoTime),
     step: optional(f.step, `${where}.step`, bool),
     compaction: optional(f.compaction, `${where}.compaction`, (v, w) => compact({ trigger: optional(fields(v, w).trigger, `${w}.trigger`, oneOf(COMPACTION_TRIGGERS)) })),
   });
+  if (entry.editedAt !== undefined && entry.via !== "desk") throw new InputError(`${where}.editedAt: only the developer's message from the desk is edited`);
   const extra = (["sender", "via", "images", "step"] as const).filter((k) => entry[k] !== undefined);
   if (entry.compaction && (from !== "session" || entry.text !== "" || extra.length > 0)) {
     throw new InputError(`${where}.compaction: a compaction is the session's, with no text and nothing else; got from ${from}, ${entry.text.length} characters of text${extra.length ? `, ${extra.join(", ")}` : ""}`);
@@ -439,6 +442,7 @@ export function readInboxEntry(value: unknown, where = "inbox entry"): InboxEntr
     at: isoTime(f.at, `${where}.at`),
     images: optional(f.images, `${where}.images`, imageIds),
     message: optional(f.message, `${where}.message`, bool) === true ? (true as const) : undefined,
+    messageId: optional(f.messageId, `${where}.messageId`, id),
   });
 }
 

@@ -30,6 +30,7 @@ import {
   type Seen,
   type Service,
   type Session,
+  type Undelivered,
   readAgent,
   readInboxEntry,
   readMetrics,
@@ -57,9 +58,9 @@ import {
 } from "../core/model.ts";
 import { optionsText, readOptionMarks } from "../core/options.ts";
 import { OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine } from "../web/review-rules.js";
-import { ensureDir, isCode, listJson, moveInto, readJson, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
+import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, moveInto, readJson, sleep, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import { StorePaths } from "./paths.ts";
-import { ErrorLog } from "./error-log.ts";
+import { ErrorLog, reasonOf } from "./error-log.ts";
 import { IMAGE_MAX_BYTES, IMAGE_MAX_MB, IMAGE_TYPES, type ImageExt, imageType } from "../web/image-rules.js";
 
 export type Clock = () => Date;
@@ -110,6 +111,16 @@ export class MissingError extends InputError {
 
 /** What marking results seen did: how many were marked, those the store no longer holds, those it could not mark and why. */
 export type MarkedSeen = { seen: number; missing: string[]; failed: { id: string; error: string }[] };
+
+/** An answer or message from the desk to change after its session took it: it is in its context already. */
+export class AlreadyDelivered extends InputError {
+  override name = "AlreadyDelivered";
+}
+
+/** An answer or message from the desk being edited or deleted from another device, or changing hands: worth trying again. */
+export class HeldElsewhere extends InputError {
+  override name = "HeldElsewhere";
+}
 
 /** A review's line could not reach the session that published it; the message says why. */
 export class Undeliverable extends InputError {
@@ -277,6 +288,11 @@ export class Store {
     return this.now().toISOString();
   }
 
+  /** `claimFile`, its name dated by this store's clock, the one that judges a claim abandoned. */
+  private claim(file: string, tag: string, from = file): string | undefined {
+    return claimFile(file, tag, from, this.now().getTime());
+  }
+
   // ── Secret ──────────────────────────────────────────────────────────────
 
   /** Per-install secret required by every state-changing HTTP request. */
@@ -361,7 +377,7 @@ export class Store {
    * for the history, until the archive takes them. Refused for a session still running. Only what
    * existed when it was forgotten is closed, and running it again finishes what a failure left.
    */
-  forgetSession(sessionId: string): { session: Session; dismissed: number; seen: number } {
+  forgetSession(sessionId: string, problems?: string[]): { session: Session; dismissed: number; seen: number } {
     let at = "";
     const session = this.updateSession(sessionId, (s) => {
       if (!sessionFinished(s)) throw new InputError(`session ${sessionId} is still running; end it first, then forget it`);
@@ -371,7 +387,7 @@ export class Store {
     });
     const before = (iso: string) => iso <= at;
     const dismissed = [
-      ...this.withdrawInbox(sessionId),
+      ...this.withdrawInbox(sessionId, undefined, problems),
       ...this.closeOpen(sessionId, { status: "dismissed", which: (q) => before(q.askedAt) }),
     ];
     const unseen = this.listResults().filter((r) => r.sessionId === sessionId && !r.seenAt && before(r.at));
@@ -624,7 +640,7 @@ export class Store {
       let opened = false;
       const now = this.changeQuestion(target.id, (cur) => {
         if (cur.status === "open") return cur; // opened again meanwhile, or never closed
-        if (cur.answer === undefined || cur.answer.at !== reply?.at) {
+        if (!holdsAnswer(cur, reply?.at)) {
           throw new InputError(`question ${cur.id} was ${cur.answer === undefined ? cur.status : "answered again"} while this ran, so nothing changed; run it again if its answer now is not one either`);
         }
         opened = true;
@@ -711,7 +727,7 @@ export class Store {
     // Mid-turn it reaches the session at its next step, as a message does; a hook's answer is no message.
     if (answered.kind !== "permission" && !answered.dialog && this.getSession(answered.sessionId)?.state === "working") {
       try {
-        this.noteSentWhileWorking(answered.sessionId, text);
+        this.noteSentWhileWorking(answered.sessionId, text, answered.answer?.at);
       } catch (error) {
         // Delivered and recorded: failing now would have the developer send it again.
         const problem = `the answer to question ${questionId} reached session ${answered.sessionId}, but marking it as sent while it worked failed: ${(error as Error).message}`;
@@ -728,11 +744,13 @@ export class Store {
    * On failure neither is left behind.
    */
   private deliver(question: Question, text: string, images?: string[], asMessage = false): void {
-    const entry: InboxEntry = compact({ questionId: question.id, question: question.text, answer: text, at: question.closedAt ?? this.stamp(), images, message: asMessage || undefined });
     let message: ConversationEntry | undefined;
     let written = false;
     try {
       message = this.addMessage(compact({ sessionId: question.sessionId, from: "developer" as const, text, via: "desk" as const, images }));
+      const entry: InboxEntry = compact({ questionId: question.id, question: question.text, answer: text, at: question.closedAt ?? this.stamp(), images, message: asMessage || undefined, messageId: message.id });
+      // What an earlier answer to it left set aside unreadable is not this one's: an edit must not say this one never arrived.
+      fs.rmSync(rejectedPath(this.paths.inboxEntry(question.sessionId, question.id)), { force: true });
       writeJson(this.paths.inboxEntry(question.sessionId, question.id), entry);
       written = true;
       this.syncInboxMarker();
@@ -748,10 +766,9 @@ export class Store {
     }
   }
 
-  /** A message or answer to a session while it works is kept on it, to show later whether its turn took it in. */
-  private noteSentWhileWorking(sessionId: string, text: string): void {
-    const at = this.stamp();
-    this.updateSession(sessionId, (s) => (s.state === "working" ? { ...s, sentWhileWorking: [...(s.sentWhileWorking ?? []), { text: text.length > 2000 ? `${text.slice(0, 1999)}…` : text, at }].slice(-10) } : s));
+  /** A message or answer to a session while it works is kept on it, to show later whether its turn took it in; `at`, when it was sent. */
+  private noteSentWhileWorking(sessionId: string, text: string, at = this.stamp()): void {
+    this.updateSession(sessionId, (s) => (s.state === "working" ? { ...s, sentWhileWorking: withSent(s.sentWhileWorking, text, at) } : s));
   }
 
   /**
@@ -777,36 +794,47 @@ export class Store {
   /**
    * Claims the answers waiting for a session; each one is returned to exactly one caller. If any
    * claimed entry is unreadable, the readable ones go back to the inbox, the unreadable one is set
-   * aside as `.<name>.rejected`, and the error is raised.
+   * aside as `.<name>.rejected`, and the error is raised. Entries a process left claimed when it died
+   * or stood still are recovered first (`recoverClaims`); what fails there, or in `only`, goes to
+   * `problems`, and the rest is taken all the same (raised without them, before anything is taken).
    */
-  takeInbox(sessionId: string, only?: (questionId: string) => boolean): InboxEntry[] {
+  takeInbox(sessionId: string, only?: (questionId: string) => boolean, problems?: string[]): InboxEntry[] {
     const dir = this.paths.sessionInbox(sessionId);
-    const claimed: { file: string; claim: string }[] = [];
-    for (const name of listJson(dir)) {
-      if (only && !only(name.slice(0, -".json".length))) continue;
-      const file = path.join(dir, name);
-      const claim = path.join(dir, `.${name}.${process.pid}.${randomBytes(4).toString("hex")}.taken`);
+    let names = listNames(dir);
+    if (this.recoverClaims(claimsIn(dir, names, CLAIMS), problems)) names = listNames(dir);
+    // Chosen before anything is claimed, so a filter that throws leaves no claim behind.
+    const wanted = jsonNames(names).filter((name) => {
       try {
-        fs.renameSync(file, claim);
+        return !only || only(name.slice(0, -".json".length));
       } catch (error) {
-        if (isCode(error, "ENOENT")) continue; // another waiter claimed it first
-        throw error;
+        const problem = new Error(`inbox entry ${path.join(dir, name)}: whether this taker is to take it could not be told, so it stays in the inbox: ${reasonOf(error)}`, { cause: error });
+        if (!problems) throw problem;
+        problems.push(problem.message);
+        return false;
       }
+    });
+    const claimed: { file: string; claim: string }[] = [];
+    for (const name of wanted) {
+      const file = path.join(dir, name);
+      const claim = this.claim(file, TAKEN);
+      if (claim === undefined) continue; // another waiter claimed it first, or the desk holds it to edit
       claimed.push({ file, claim });
     }
-    const taken: InboxEntry[] = [];
+    const read: { claim: string; entry: InboxEntry }[] = [];
     for (const c of claimed) {
       try {
-        taken.push(readInboxEntry(readJson(c.claim), c.file));
+        const raw = readJson(c.claim);
+        if (raw === undefined) continue; // recovered as abandoned while this process stood still: back for the next taker
+        read.push({ claim: c.claim, entry: readInboxEntry(raw, c.file) });
       } catch (error) {
         for (const other of claimed) {
-          if (other === c) fs.renameSync(c.claim, path.join(dir, `.${path.basename(c.file)}.rejected`));
+          if (other === c) fs.renameSync(c.claim, rejectedPath(c.file));
           else if (fs.existsSync(other.claim)) fs.renameSync(other.claim, other.file);
         }
         throw error;
       }
     }
-    for (const c of claimed) fs.rmSync(c.claim);
+    const taken = read.filter((r) => dropClaim(r.claim)).map((r) => r.entry);
     if (claimed.length > 0) this.syncInboxMarker();
     return taken.sort((a, b) => a.at.localeCompare(b.at));
   }
@@ -815,7 +843,11 @@ export class Store {
   syncInboxMarker(): void {
     const marker = this.paths.inboxMarker;
     withLock(marker, () => {
-      const pending = this.subdirs(this.paths.inboxDir).some((dir) => listJson(dir).length > 0);
+      // A claimed entry counts too: a delivery hook then runs, and recovers it if its claimer died.
+      const pending = this.subdirs(this.paths.inboxDir).some((dir) => {
+        const names = listNames(dir);
+        return jsonNames(names).length > 0 || claimsIn(dir, names, CLAIMS).length > 0;
+      });
       if (pending) fs.writeFileSync(marker, "", { mode: 0o600 });
       else fs.rmSync(marker, { force: true });
     });
@@ -824,18 +856,421 @@ export class Store {
   /**
    * The developer moved on in the terminal or the session ended: answers still in the inbox will
    * never be delivered. They are removed, and their questions take `replacement` as the answer
-   * (what was typed instead) or are dismissed.
+   * (what was typed instead) or are dismissed. `problems`: as `takeInbox`'s.
    */
-  withdrawInbox(sessionId: string, replacement?: string): Question[] {
-    return this.takeInbox(sessionId).map((entry) =>
-      this.changeQuestion(entry.questionId, (q) => {
-        if (q.review) return q; // the developer's answers to the review stand; only its line was not delivered
-        const at = this.stamp();
-        return replacement === undefined
-          ? compact({ ...q, status: "dismissed" as const, closedAt: at, answer: undefined })
-          : { ...q, status: "answered", closedAt: at, answer: { text: bounded(replacement), at, via: "terminal", probable: true } };
-      }),
-    );
+  withdrawInbox(sessionId: string, replacement?: string, problems?: string[]): Question[] {
+    const withdrawn = this.takeInbox(sessionId, undefined, problems).map((entry) => this.withdrawAnswer(entry.questionId, replacement, entry.at).question);
+    // Left after the take: held to be edited or deleted, or let go by a hold since the take listed them.
+    // Each is withdrawn on its question first, which a holder checks as it lets the entry go (`putBack`,
+    // `takeBackIfWithdrawn`), so whatever is in the inbox after that is only removed.
+    const dir = this.paths.sessionInbox(sessionId);
+    const names = listNames(dir);
+    const left = new Set([...jsonNames(names), ...claimsIn(dir, names, [HELD]).map((c) => path.basename(c.file))].flatMap((name) => inboxQuestionId(name) ?? []));
+    if (left.size === 0) return withdrawn;
+    for (const questionId of left) {
+      const { question, changed } = this.withdrawAnswer(questionId, replacement);
+      if (changed) withdrawn.push(question);
+    }
+    this.takeInbox(sessionId, (questionId) => left.has(questionId), problems);
+    return withdrawn;
+  }
+
+  /**
+   * The desk's answer to `questionId`, given at `at` (when known), will never be delivered: `replacement`
+   * becomes its answer, or it is dismissed. Unchanged when the question no longer holds that answer.
+   */
+  private withdrawAnswer(questionId: string, replacement: string | undefined, at?: string): { question: Question; changed: boolean } {
+    let changed = false;
+    const question = this.changeQuestion(questionId, (q) => {
+      if (q.review) return q; // the developer's answers to the review stand; only its line was not delivered
+      if (q.status !== "answered" || !holdsAnswer(q, at ?? q.answer?.at, "desk")) return q;
+      changed = true;
+      const now = this.stamp();
+      return replacement === undefined
+        ? compact({ ...q, status: "dismissed" as const, closedAt: now, answer: undefined })
+        : { ...q, status: "answered", closedAt: now, answer: { text: bounded(replacement), at: now, via: "terminal", probable: true } };
+    });
+    return { question, changed };
+  }
+
+  /**
+   * Recovers those of `claims` a process left when it died, or that stood far longer than any take or
+   * hold runs (a hold whose rollback failed). Returns whether any was acted on, recovered or not: the
+   * inbox changed. Failures go to `problems` (raised without them).
+   */
+  private recoverClaims(claims: readonly Claim[], problems?: string[]): boolean {
+    const now = this.now().getTime();
+    let acted = false;
+    for (const c of claims) {
+      try {
+        if (!abandoned(c, now)) continue;
+        acted = this.recoverClaim(c) || acted;
+      } catch (error) {
+        acted = true;
+        if (!problems) throw error;
+        problems.push(reasonOf(error));
+      }
+    }
+    return acted;
+  }
+
+  /**
+   * Takes over an abandoned claim and lets its entry go as a hold does (`putBack`), with the text its
+   * question holds when that can change: a hold stopped part way may have changed one and not the other.
+   * A delete stopped part way is finished. When a step before the entry is let go fails, it is put back
+   * as the claim holds it (set aside as rejected when unreadable), so it is not claimed again in a loop:
+   * as it was found, or with its question's text once that was written (its message then still old).
+   * Returns false when another process took it over first.
+   */
+  private recoverClaim(c: Claim): boolean {
+    const claim = this.claim(c.file, HELD, c.path);
+    if (claim === undefined) return false;
+    const what = `inbox entry ${c.file}, left claimed by process ${c.pid}`;
+    const stays = `it stays claimed until this process ends or for ${CLAIM_STALE_MS / 60_000} minutes, then it is recovered again`;
+    let entry: InboxEntry;
+    try {
+      entry = readInboxEntry(readJson(claim), c.file);
+    } catch (error) {
+      fs.renameSync(claim, rejectedPath(c.file));
+      throw new Error(`${what}, cannot be read, so it was set aside as ${rejectedPath(c.file)} and never reaches the session: ${reasonOf(error)}`, { cause: error });
+    }
+    let q: Question | undefined;
+    let held = entry; // what the claim holds, put back as it is
+    try {
+      q = this.getQuestion(entry.questionId);
+      if (carries(q, entry) && fixedReason(q) === undefined) {
+        // The entry first: when a later step fails, what is put back is what the session is to get.
+        if (entry.answer !== q.answer.text) {
+          const aligned = { ...entry, answer: q.answer.text };
+          writeJson(claim, aligned);
+          held = aligned;
+        }
+        this.alignWithQuestion(q, entry);
+      }
+    } catch (error) {
+      try {
+        fs.renameSync(claim, c.file);
+      } catch (putBack) {
+        throw new Error(`${what}, could not be recovered (${reasonOf(error)}), nor put back (${reasonOf(putBack)}): ${stays}`, { cause: error });
+      }
+      const back = held === entry ? "as it was found" : `with the text its question holds${entry.messageId === undefined ? "" : "; its message in the conversation still shows the old text"}`;
+      throw new Error(`${what}, could not be recovered, so it is back in the inbox ${back}: ${reasonOf(error)}`, { cause: error });
+    }
+    entry = held;
+    const due = q === undefined || carries(q, entry);
+    try {
+      if (due) fs.renameSync(claim, c.file);
+      else fs.rmSync(claim);
+    } catch (error) {
+      throw new Error(`${what}, could not be ${due ? "put back" : "removed (its answer was withdrawn or deleted)"}: ${stays}: ${reasonOf(error)}`, { cause: error });
+    }
+    try {
+      if (due) this.takeBackIfWithdrawn(c.file, entry);
+      else if (c.tag === HELD && q !== undefined && leftByDelete(q, entry)) this.finishDelete(q.sessionId, entry); // only a hold deletes
+      this.syncInboxMarker();
+    } catch (error) {
+      throw new Error(`${what}, was ${due ? "put back" : "removed"}, but not all that follows ran: ${reasonOf(error)}`, { cause: error });
+    }
+    return true;
+  }
+
+  /** Sets the message of a recovered entry, found as `entry`, and the record of what was sent meanwhile to the text its question holds. */
+  private alignWithQuestion(q: Question & { answer: Answer }, entry: InboxEntry): void {
+    const text = q.answer.text;
+    if (entry.answer !== text) this.reviseSent(q.sessionId, { at: entry.at, text: entry.answer }, text);
+    const message = entry.messageId === undefined ? undefined : this.getMessage(q.sessionId, entry.messageId);
+    if (message && message.text !== bounded(text)) this.rewriteMessage(compact({ ...message, text: bounded(text), editedAt: q.answer.editedAt }));
+  }
+
+  /** What a delete stopped part way left: its message taken out of the conversation and the record of what was sent meanwhile. */
+  private finishDelete(sessionId: string, entry: InboxEntry): void {
+    const message = entry.messageId === undefined ? undefined : this.getMessage(sessionId, entry.messageId);
+    if (message) this.takeBackMessage(message);
+    this.reviseSent(sessionId, { at: entry.at, text: entry.answer }, undefined);
+  }
+
+  /**
+   * Puts a claimed inbox entry back while its question still holds that answer (or is gone: nothing
+   * contradicts it); removes it when not, withdrawn or deleted meanwhile. Returns whether it went back.
+   */
+  private putBack(file: string, claim: string, entry: InboxEntry): boolean {
+    if (!this.stillDue(entry)) {
+      fs.rmSync(claim);
+      return false;
+    }
+    fs.renameSync(claim, file);
+    return true;
+  }
+
+  /** After `putBack`: a withdrawal between its check and its rename found no entry to take, so it is taken here. */
+  private takeBackIfWithdrawn(file: string, entry: InboxEntry): void {
+    if (this.stillDue(entry)) return;
+    const claim = this.claim(file, TAKEN);
+    if (claim !== undefined) dropClaim(claim);
+  }
+
+  /** Whether an inbox entry is still to be delivered: its question holds the answer it carries, or is gone. */
+  private stillDue(entry: InboxEntry): boolean {
+    const q = this.getQuestion(entry.questionId);
+    return q === undefined || carries(q, entry);
+  }
+
+  // ── What the desk sent and its session has not taken yet ────────────────
+
+  /**
+   * The answers and messages from the desk still in their sessions' inboxes, those held to be edited
+   * or deleted included (not editable meanwhile); `questions`, the store's, to tell which can still
+   * change. Entries left claimed by a process that died are recovered first.
+   */
+  undelivered(questions: Question[], problems?: string[]): Undelivered[] {
+    const byId = new Map(questions.map((q) => [q.id, q]));
+    const out: Undelivered[] = [];
+    const fail = (what: string, error: unknown) => {
+      if (!problems) throw error;
+      problems.push(`${what}: ${reasonOf(error)}`);
+    };
+    let dirs: string[] = [];
+    try {
+      dirs = this.subdirs(this.paths.inboxDir);
+    } catch (error) {
+      fail(`inboxes (${this.paths.inboxDir})`, error);
+    }
+    for (const dir of dirs) {
+      const sessionId = path.basename(dir);
+      if (!ID_PATTERN.test(sessionId)) {
+        fail(`inboxes (${this.paths.inboxDir})`, new Error(`${sessionId} is named by no valid session id`));
+        continue;
+      }
+      let names: string[] = [];
+      try {
+        names = listNames(dir);
+        if (this.recoverClaims(claimsIn(dir, names, CLAIMS), problems)) names = listNames(dir);
+      } catch (error) {
+        fail(`inbox ${dir}`, error);
+      }
+      const listed = [...jsonNames(names), ...claimsIn(dir, names, [HELD]).map((c) => path.basename(c.file))];
+      for (const name of new Set(listed)) {
+        const questionId = inboxQuestionId(name);
+        if (questionId === undefined) {
+          fail(`inbox ${dir}`, new Error(`${name} is named by no valid question id`));
+          continue;
+        }
+        const file = path.join(dir, name);
+        let found: { entry: InboxEntry; held: boolean } | undefined;
+        try {
+          found = pendingEntry(file);
+        } catch (error) {
+          fail(`inbox entry ${file}`, error);
+          continue;
+        }
+        if (!found) continue; // taken since it was listed: delivered
+        const q = byId.get(questionId);
+        const editable = !found.held && found.entry.messageId !== undefined && q !== undefined && fixedReason(q) === undefined;
+        out.push(compact({ questionId, sessionId, messageId: found.entry.messageId, editable, editedAt: q?.answer?.editedAt }));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Replaces the text of an answer or message from the desk its session has not taken yet; its images
+   * stay. Refused once the session took it (`AlreadyDelivered`). The inbox entry, the conversation's
+   * message, the question's answer and the record of what was sent while the session worked all
+   * change, or none does.
+   */
+  editUndelivered(questionId: string, text: string, problems?: string[]): Question {
+    const q = this.undeliveredQuestion(questionId, "edited");
+    if (text.trim() === "" && !q.answer?.images?.length) throw new InputError("the message would be empty; delete it instead");
+    return this.whileHeld(q, "edit", ({ entry, message }, undo) => {
+      const at = this.stamp();
+      let before: Answer | undefined;
+      const changed = this.changeQuestion(q.id, (cur) => {
+        const was = unchangedSince(cur, q);
+        before = was.answer;
+        return { ...was, answer: { ...was.answer, text, editedAt: at } };
+      });
+      // Only the answer goes back, and only while it is this edit's: the rest may have changed since.
+      undo(() => this.changeQuestion(q.id, (cur) => (before && cur.answer?.editedAt === at && holdsAnswer(cur, before.at) ? { ...cur, answer: before } : cur)));
+      this.rewriteMessage({ ...message, text: bounded(text), editedAt: at });
+      undo(() => this.rewriteMessage(message));
+      const revised = this.reviseSent(q.sessionId, q.answer, text);
+      if (revised) undo(revised);
+      return { question: changed, keep: { ...entry, answer: text } };
+    }, problems);
+  }
+
+  /**
+   * Takes back an answer or message from the desk its session has not taken yet: a message's item is
+   * dismissed, a question it answered opens again (it still needs an answer). Refused once the session
+   * took it (`AlreadyDelivered`). Its message leaves the conversation and the record of what was sent
+   * while the session worked; all of it goes, or none does.
+   */
+  deleteUndelivered(questionId: string, problems?: string[]): Question {
+    const q = this.undeliveredQuestion(questionId, "deleted");
+    return this.whileHeld(q, "delete", ({ entry, message }, undo) => {
+      const at = this.stamp();
+      let was: Question | undefined;
+      const changed = this.changeQuestion(q.id, (cur) => {
+        was = unchangedSince(cur, q);
+        const { answer: _answer, closedAt: _closed, interpretation: _understood, ...rest } = was;
+        return entry.message ? { ...rest, status: "dismissed", closedAt: at } : { ...rest, status: "open" };
+      });
+      // Only what the delete took goes back, and only while the question is still as it left it.
+      const asLeft = (cur: Question) => cur.status === changed.status && cur.answer === undefined && cur.closedAt === changed.closedAt;
+      undo(() => this.changeQuestion(q.id, (cur) => (was && asLeft(cur) ? compact({ ...cur, status: was.status, answer: was.answer, closedAt: was.closedAt, interpretation: was.interpretation }) : cur)));
+      if (this.takeBackMessage(message)) undo(() => this.putBackMessage(message));
+      const revised = this.reviseSent(q.sessionId, q.answer, undefined);
+      if (revised) undo(revised);
+      return { question: changed };
+    }, problems);
+  }
+
+  /** The question whose answer from the desk is to be edited or deleted; refused when there is none, or it cannot change. */
+  private undeliveredQuestion(questionId: string, done: "edited" | "deleted"): Question {
+    const q = this.getQuestion(questionId);
+    if (!q) throw new MissingError(`no question ${questionId} in the store`);
+    const fixed = fixedReason(q);
+    if (fixed) throw new InputError(`question ${questionId}'s answer cannot be ${done}: ${fixed}`);
+    return q;
+  }
+
+  /**
+   * Runs `change` on `q`'s answer from the desk still in its session's inbox, holding the inbox entry
+   * claimed as `takeInbox` claims it, so the session cannot take it meanwhile and once it has, the
+   * claim fails. `change` returns the entry to put back (`keep`), or none to remove it; on failure what
+   * it did is undone (`undo`, in reverse) and the entry goes back as it was.
+   */
+  private whileHeld(
+    q: Question,
+    doing: "edit" | "delete",
+    change: (held: { entry: InboxEntry; message: ConversationEntry }, undo: (step: () => void) => void) => { question: Question; keep?: InboxEntry },
+    problems?: string[],
+  ): Question {
+    const done = doing === "edit" ? "edited" : "deleted";
+    const file = this.paths.inboxEntry(q.sessionId, q.id);
+    let claim: string | undefined = this.holdEntry(q, file, done, problems); // undefined once a recovery took it over
+    const undos: (() => void)[] = [];
+    let entry: InboxEntry | undefined;
+    let written = false; // the claim may no longer hold `entry`: on failure it is written back
+    let back: InboxEntry | undefined; // what went back to the inbox, checked once more for a withdrawal
+    let result: Question;
+    const letGo = () => {
+      claim = undefined;
+      return new HeldElsewhere(`the message to session ${q.sessionId} stood held over ${CLAIM_STALE_MS / 60_000} minutes (the computer slept, or the desk stalled), so it was let go as abandoned: nothing was ${done}; try again`);
+    };
+    try {
+      const raw = readJson(claim);
+      if (raw === undefined) throw letGo();
+      entry = readInboxEntry(raw, file);
+      const message = entry.messageId === undefined ? undefined : this.getMessage(q.sessionId, entry.messageId);
+      if (!message) throw new InputError(`session ${q.sessionId}'s conversation holds no message for question ${q.id}'s answer (${entry.messageId ? `${entry.messageId} is gone` : "sent before the desk linked them"}), so it cannot be ${done}`);
+      // Renewed right before the change: a claim a recovery took over meanwhile may have reached the session.
+      claim = this.claim(file, HELD, claim);
+      if (claim === undefined) throw letGo();
+      const { question, keep } = change({ entry, message }, (step) => undos.push(step));
+      result = question;
+      // Claimed afresh before the entry is written: a hold that stood so long that a recovery took its claim
+      // over writes only to the entry that recovery put back, never to a copy of its own (delivered twice).
+      const renewed = this.claim(file, HELD, claim);
+      claim = renewed ?? this.claim(file, HELD);
+      // Claimed afresh, it holds the recovery's copy (aligned with the changed question), not `entry`.
+      if (renewed === undefined && claim !== undefined) written = true;
+      if (claim !== undefined) {
+        if (keep === undefined) fs.rmSync(claim);
+        else {
+          writeJson(claim, keep);
+          written = true;
+          if (this.putBack(file, claim, keep)) back = keep; // from here on the session may take it
+        }
+      } // else a recovery took it over during the change and it left the inbox, aligned with the question, which carries the change
+    } catch (error) {
+      try {
+        for (const step of undos.reverse()) step();
+        if (claim !== undefined && entry === undefined) fs.renameSync(claim, file);
+        else if (claim !== undefined && entry !== undefined) {
+          if (written) writeJson(claim, entry);
+          if (this.putBack(file, claim, entry)) back = entry;
+        }
+      } catch (rollback) {
+        throw new AggregateError([error, rollback, ...this.afterHold(file, back)], `could not ${doing} the message to session ${q.sessionId}, nor put back what was changed`);
+      }
+      const after = this.afterHold(file, back);
+      if (after.length > 0) throw new AggregateError([error, ...after], `could not ${doing} the message to session ${q.sessionId}; what was changed is back, but not all that follows a hold ran`);
+      throw error;
+    }
+    for (const failure of this.afterHold(file, back)) {
+      const problem = `the message to session ${q.sessionId} was ${done}, but ${failure.message}`;
+      if (!problems) throw new Error(problem, { cause: failure });
+      problems.push(problem);
+    }
+    return result;
+  }
+
+  /**
+   * Claims `q`'s inbox entry for an edit or a delete. Refused (`HeldElsewhere`) while another hold has
+   * it, and as `AlreadyDelivered` once taken; tried again when it is back just then (a hold or a take
+   * let it go) or once an abandoned claim on it is recovered (what fails there goes to `problems`).
+   */
+  private holdEntry(q: Question, file: string, done: string, problems?: string[]): string {
+    const dir = path.dirname(file);
+    const unrecovered: string[] = [];
+    for (let attempt = 0; attempt < HOLD_TRIES; attempt++) {
+      const claim = this.claim(file, HELD);
+      if (claim !== undefined) return claim;
+      // Only this entry's claims: another entry's trouble is not this edit's.
+      const claims = claimsIn(dir, listNames(dir), CLAIMS).filter((c) => c.file === file);
+      const before = problems?.length ?? 0;
+      if (this.recoverClaims(claims, problems)) {
+        unrecovered.push(...(problems?.slice(before) ?? []));
+        continue;
+      }
+      if (unrecovered.length > 0 && claims.some((c) => c.tag === HELD)) {
+        throw new HeldElsewhere(`the message to session ${q.sessionId} was left claimed, and recovering it failed (${unrecovered.join("; ")}); try again in ${CLAIM_STALE_MS / 60_000} minutes`);
+      }
+      if (claims.some((c) => c.tag === HELD)) throw new HeldElsewhere(`the message to session ${q.sessionId} is being edited or deleted from another device right now; try again in a moment`);
+      if (claims.length > 0) sleep(HOLD_PAUSE_MS); // a take under way: delivered in a moment, or put back if it fails
+      if (claims.length > 0 || fs.existsSync(file)) continue;
+      if (fs.existsSync(rejectedPath(file))) throw new InputError(`the message to session ${q.sessionId} could not be read when the session took it, so it was set aside and never reached the session; send it again`);
+      throw new AlreadyDelivered(`the message already reached session ${q.sessionId} and is in its context, so it can no longer be ${done}; send a correction as a new message`);
+    }
+    throw new HeldElsewhere(`the message to session ${q.sessionId} was being taken or changed while it was to be ${done}; try again in a moment`);
+  }
+
+  /** What ends every hold: the entry put back taken out again if withdrawn meanwhile, then the marker synced. Returns what failed. */
+  private afterHold(file: string, back: InboxEntry | undefined): Error[] {
+    const failures: Error[] = [];
+    try {
+      if (back) this.takeBackIfWithdrawn(file, back);
+    } catch (error) {
+      failures.push(new Error(`whether it was withdrawn meanwhile could not be checked, so a withdrawn message may still reach the session: ${reasonOf(error)}`, { cause: error }));
+    }
+    try {
+      // The hold's claim kept the marker; once let go or removed, it must match what is left.
+      this.syncInboxMarker();
+    } catch (error) {
+      failures.push(new Error(`the store's inbox marker could not be updated, so the session may take it only after the next message: ${reasonOf(error)}`, { cause: error }));
+    }
+    return failures;
+  }
+
+  /**
+   * Changes what session `sessionId` recorded as sent to it while it worked for `answer`: its text to
+   * `text`, or removed when `text` is undefined. Returns how to undo it, undefined when none matched.
+   */
+  private reviseSent(sessionId: string, answer: { at: string; text: string } | undefined, text: string | undefined): (() => void) | undefined {
+    if (!answer) return undefined;
+    const was = (w: SentWhileWorking, said: string) => w.at === answer.at && w.text === sentText(said);
+    const record = this.getSession(sessionId)?.sentWhileWorking?.find((w) => was(w, answer.text));
+    if (!record) return undefined;
+    const set = (from: string, to: string | undefined) =>
+      this.updateSession(sessionId, (s) => {
+        const { sentWhileWorking: sent = [], ...rest } = s;
+        const next = to === undefined ? sent.filter((w) => !was(w, from)) : sent.map((w) => (was(w, from) ? { ...w, text: sentText(to) } : w));
+        return next.length > 0 ? { ...rest, sentWhileWorking: next } : rest;
+      });
+    set(answer.text, text);
+    if (text !== undefined) return () => set(text, answer.text);
+    return () => this.updateSession(sessionId, (s) => ({ ...s, sentWhileWorking: [...(s.sentWhileWorking ?? []), record].sort((a, b) => a.at.localeCompare(b.at)) }));
   }
 
   /**
@@ -1668,10 +2103,27 @@ export class Store {
     return entry;
   }
 
-  /** Removes a message just added, whose delivery failed. */
-  private takeBackMessage(entry: ConversationEntry): void {
-    fs.rmSync(this.paths.message(entry.sessionId, entry.id), { force: true });
+  /** Removes a message just added, whose delivery failed or was taken back; false when it was gone already (a recovery finished a delete). */
+  private takeBackMessage(entry: ConversationEntry): boolean {
+    try {
+      fs.rmSync(this.paths.message(entry.sessionId, entry.id));
+    } catch (error) {
+      if (isCode(error, "ENOENT")) return false;
+      throw error;
+    }
     this.updateSession(entry.sessionId, (s) => ({ ...s, messageCount: Math.max(0, (s.messageCount ?? 1) - 1) }));
+    return true;
+  }
+
+  /** Undoes `takeBackMessage`. */
+  private putBackMessage(entry: ConversationEntry): void {
+    this.rewriteMessage(entry);
+    this.updateSession(entry.sessionId, (s) => ({ ...s, messageCount: (s.messageCount ?? 0) + 1 }));
+  }
+
+  /** Writes a message of the conversation in place, atomically. */
+  private rewriteMessage(entry: ConversationEntry): void {
+    writeJson(this.paths.message(entry.sessionId, entry.id), readConversationEntry(entry));
   }
 
   /**
@@ -1685,11 +2137,17 @@ export class Store {
         const next = change(m);
         if (!next) continue;
         if (next.id !== m.id || next.sessionId !== m.sessionId || next.at !== m.at) throw new Error(`message ${m.id} of session ${m.sessionId}: a revision keeps its id, session and time`);
-        writeJson(this.paths.message(m.sessionId, m.id), readConversationEntry(next));
+        this.rewriteMessage(next);
         revised++;
       }
     }
     return revised;
+  }
+
+  getMessage(sessionId: string, messageId: string): ConversationEntry | undefined {
+    const file = this.paths.message(sessionId, messageId);
+    const raw = readJson(file);
+    return raw === undefined ? undefined : readConversationEntry(raw, file);
   }
 
   /** The session's conversation, oldest first. */
@@ -2544,6 +3002,116 @@ function headline(value: string): string {
 
 function bounded(answer: string): string {
   return answer.length > ANSWER_MAX ? `${answer.slice(0, ANSWER_MAX - 1)}…` : answer;
+}
+
+/** How an inbox entry is claimed: by a session taking it, or by the desk while it edits or deletes it. */
+const TAKEN = "taken";
+const HELD = "held";
+const CLAIMS = [TAKEN, HELD];
+/** A claim older than this is abandoned even while its pid runs (reused, or a hold whose rollback failed): far above any take or hold. */
+const CLAIM_STALE_MS = 2 * 60_000;
+/** How often an edit or a delete tries to claim an entry that changes hands meanwhile, and how long it waits for a take under way. */
+const HOLD_TRIES = 3;
+const HOLD_PAUSE_MS = 25;
+
+/** Whether a claim's process is gone, or it has stood far longer than any take or hold runs. */
+function abandoned(c: Claim, now: number): boolean {
+  if (!isAlive(c.pid)) return true;
+  if (c.at !== undefined) return now - c.at > CLAIM_STALE_MS;
+  try {
+    return now - fs.statSync(c.path).ctimeMs > CLAIM_STALE_MS;
+  } catch (error) {
+    if (isCode(error, "ENOENT")) return false; // let go since it was listed
+    throw error;
+  }
+}
+
+/** Removes a claim this process holds; false when it was recovered as abandoned meanwhile, so its entry is back for the next taker. */
+function dropClaim(claim: string): boolean {
+  try {
+    fs.rmSync(claim);
+    return true;
+  } catch (error) {
+    if (isCode(error, "ENOENT")) return false;
+    throw error;
+  }
+}
+
+/** Where an unreadable inbox entry is set aside. */
+function rejectedPath(file: string): string {
+  return path.join(path.dirname(file), `.${path.basename(file)}.rejected`);
+}
+
+/** The question id an inbox file name stands for; undefined when it names none. */
+function inboxQuestionId(name: string): string | undefined {
+  const id = name.endsWith(".json") ? name.slice(0, -".json".length) : "";
+  return ID_PATTERN.test(id) ? id : undefined;
+}
+
+/**
+ * The inbox entry at `file`, or held aside to be edited or deleted (`held`); undefined once taken.
+ * Read again when a hold lets it go between the two reads.
+ */
+function pendingEntry(file: string): { entry: InboxEntry; held: boolean } | undefined {
+  const dir = path.dirname(file);
+  for (let attempt = 0; attempt < HOLD_TRIES; attempt++) {
+    const raw = readJson(file);
+    if (raw !== undefined) return { entry: readInboxEntry(raw, file), held: false };
+    const holds = claimsIn(dir, listNames(dir), [HELD]).filter((c) => c.file === file);
+    if (holds.length === 0) return undefined;
+    for (const c of holds) {
+      const held = readJson(c.path);
+      if (held !== undefined) return { entry: readInboxEntry(held, file), held: true };
+    }
+  }
+  throw new Error(`it kept changing hands while it was read ${HOLD_TRIES} times; it shows at the next read`);
+}
+
+type SentWhileWorking = NonNullable<Session["sentWhileWorking"]>[number];
+const SENT_TEXT_MAX = 2000;
+const SENT_KEPT = 10;
+/** The text a session keeps of what was sent to it while it worked. */
+function sentText(text: string): string {
+  return text.length > SENT_TEXT_MAX ? `${text.slice(0, SENT_TEXT_MAX - 1)}…` : text;
+}
+
+/** `sent` with `text`, sent to the working session at `at`; the latest SENT_KEPT are kept. */
+export function withSent(sent: readonly SentWhileWorking[] | undefined, text: string, at: string): SentWhileWorking[] {
+  return [...(sent ?? []), { text: sentText(text), at }].slice(-SENT_KEPT);
+}
+
+/** Whether `q` holds the answer given at `at` (from `via`, when named). */
+function holdsAnswer(q: Question | undefined, at: string | undefined, via?: Answer["via"]): q is Question & { answer: Answer } {
+  return q?.answer !== undefined && q.answer.at === at && (via === undefined || q.answer.via === via);
+}
+
+/** Whether `q` still holds the answer an inbox entry carries: given at its time, and not typed in the terminal instead (a withdrawal's). */
+function carries(q: Question | undefined, entry: InboxEntry): q is Question & { answer: Answer } {
+  return holdsAnswer(q, entry.at) && q.answer.via !== "terminal";
+}
+
+/** Whether `q` is as a delete of `entry`'s answer leaves it: open again, or dismissed when it only carried a message. */
+function leftByDelete(q: Question, entry: InboxEntry): boolean {
+  return q.answer === undefined && q.status === (entry.message ? "dismissed" : "open");
+}
+
+/**
+ * Why `q`'s answer cannot be edited or deleted before its session takes it; undefined when it can.
+ * A hook's answer is taken as it is given; a review's answers stay as sent.
+ */
+export function fixedReason(q: Question): string | undefined {
+  if (q.status !== "answered" || q.answer?.via !== "desk") return `it holds no answer from the desk (${q.status})`;
+  if (q.kind === "permission" || q.dialog === true) return "a permission prompt or a choice dialog is answered to the hook that waits for it, which takes it at once";
+  if (q.review) return `it carries the answers of review ${q.review.id}, which stay as they were sent`;
+  return undefined;
+}
+
+/** `current`, while it is still the question answered from the desk as `seen` was; raises otherwise. */
+function unchangedSince(current: Question, seen: Question): Question & { answer: Answer } {
+  if (current.status !== "answered" || !holdsAnswer(current, seen.answer?.at, "desk")) {
+    throw new InputError(`question ${current.id} changed while this ran (it is ${current.status} now); nothing was changed`);
+  }
+  return current;
 }
 
 /** An item's context with what was said at a later end under it, once, within the store's limit. */

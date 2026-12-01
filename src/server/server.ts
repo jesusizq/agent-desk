@@ -24,7 +24,7 @@ import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX } from "../web/input-rules.js";
 import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
 import { reviewDocument, reviewHeaders } from "../web/review-rules.js";
-import { type ArchiveLimits, heldOf, MissingError, readReviewChange, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
+import { AlreadyDelivered, type ArchiveLimits, HeldElsewhere, heldOf, MissingError, readReviewChange, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
 import { type FeedOptions, StateFeed } from "./feed.ts";
 import { PAGE_ERRORS_BODY_LIMIT, PageErrors, readPageErrors } from "./page-errors.ts";
 import { PinRefused, RemoteUnlock } from "./remote-unlock.ts";
@@ -128,6 +128,8 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
     listening: heard.filter(([, ls]) => ls.length > 0).map(([id]) => id),
     // The permission prompts and dialog questions a live hook waits for: only those are answered from the desk.
     awaited: heard.flatMap(([, ls]) => ls.flatMap((l) => l.questions ?? [])),
+    // Listed at every state: a delivery removes the entry, so the inbox watch tells the page it flipped.
+    undelivered: store.undelivered(snap.questions, snap.problems),
     checking: heard.filter(([, ls]) => ls.some((l) => l.checks)).map(([id]) => id),
     disk: diskWarnings(snap.sessions, snap.problems),
     machine: machineWarnings(snap.problems, machine),
@@ -200,6 +202,13 @@ function reply(body: unknown): [text: string, images: string[]] {
   return [text(f.text ?? "", "text"), optional(f.images, "images", imageIds) ?? []];
 }
 
+/** The new text of an answer from the desk not delivered yet: its images stay as they were sent. */
+function edited(body: unknown): string {
+  const f = fields(body, "body");
+  if (f.images !== undefined) throw new InputError("images: an edit changes the text only; the images stay as they were sent");
+  return text(f.text, "text");
+}
+
 /** Runs a delivery whose side problems (after it went through) must not fail the request: they go to the log. */
 function reported<T>(store: Store, act: (problems: string[]) => T): T {
   const problems: string[] = [];
@@ -211,6 +220,8 @@ function reported<T>(store: Store, act: (problems: string[]) => T): T {
 const ACTIONS: Record<string, Action> = {
   "questions/answer": (store, target, body) => reported(store, (problems) => store.answerFromDesk(target, ...reply(body), problems)),
   "questions/dismiss": (store, target) => store.dismiss(target),
+  "questions/edit": (store, target, body) => reported(store, (problems) => store.editUndelivered(target, edited(body), problems)),
+  "questions/delete": (store, target) => reported(store, (problems) => store.deleteUndelivered(target, problems)),
   "results/seen": (store, target) => store.markResultSeen(target),
   "sessions/read": (store, target) => store.markSessionRead(target),
   "sessions/unread": (store, target) => store.markSessionUnread(target),
@@ -264,7 +275,7 @@ const ACTIONS: Record<string, Action> = {
     endProcess(s.process.pid, s.process.start);
     return { ended: target };
   },
-  "sessions/forget": (store, target) => store.forgetSession(target),
+  "sessions/forget": (store, target) => reported(store, (problems) => store.forgetSession(target, problems)),
 };
 
 export function createDeskServer(store: Store, port: number, remote: Access["remote"] = remoteFromEnv(process.env), feedOptions: Partial<FeedOptions> = {}, machine: MachineSources = MACHINE, speech: SpeechEngine = NO_SPEECH): Server {
@@ -397,7 +408,7 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
   }
   const r = /^\/api\/reviews\/([^/]+)\/(state|send|opened|close)$/.exec(route);
   if (r?.[1] && r[2]) return reviewAction(store, r[1], r[2], reach.from, req, res);
-  const m = /^\/api\/(questions|results|sessions)\/([^/]+)\/(answer|dismiss|seen|message|keys|read|unread|end|forget)$/.exec(route);
+  const m = /^\/api\/(questions|results|sessions)\/([^/]+)\/(answer|dismiss|edit|delete|seen|message|keys|read|unread|end|forget)$/.exec(route);
   const action = m ? ACTIONS[`${m[1]}/${m[3]}`] : undefined;
   if (!m?.[2] || !action) return sendJson(res, 404, { error: "not found" });
   if (!ID_PATTERN.test(m[2])) return sendJson(res, 400, { error: "invalid id" });
@@ -405,6 +416,8 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
     return sendJson(res, 200, action(store, m[2], await readBody(req)));
   } catch (error) {
     if (error instanceof MissingError) return sendJson(res, 404, { error: error.message });
+    if (error instanceof AlreadyDelivered) return sendJson(res, 409, { error: error.message, delivered: true });
+    if (error instanceof HeldElsewhere) return sendJson(res, 409, { error: error.message });
     if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
     throw error;
   }

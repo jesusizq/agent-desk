@@ -499,6 +499,78 @@ describe("server", () => {
     assert.equal((await fetch(`${base}/api/sessions/..%2Fx/messages`)).status, 400);
   });
 
+  it("edits or deletes from the page what the session has not taken yet, and answers 409 once it has", async () => {
+    type Pending = { questionId: string; sessionId: string; messageId?: string; editable: boolean; editedAt?: string };
+    const state = async (etag?: string) => {
+      const res = await fetch(`${base}/api/state`, { headers: etag ? { "If-None-Match": etag } : {} });
+      return { status: res.status, etag: res.headers.get("etag") ?? "", undelivered: res.status === 200 ? ((await res.json()) as { undelivered: Pending[] }).undelivered : [] };
+    };
+    store.takeInbox("s1"); // what earlier tests sent
+    const q = store.ask({ sessionId: "s1", kind: "question", text: "Which port?" });
+    const stop = store.listen("s1");
+    try {
+      assert.equal((await post(`/api/questions/${q.id}/answer`, { text: "3000" })).status, 200);
+      const sent = await state();
+      const pending = sent.undelivered.find((u) => u.questionId === q.id);
+      assert.deepEqual([pending?.sessionId, pending?.editable, pending?.editedAt], ["s1", true, undefined]);
+      const list = (await (await fetch(`${base}/api/sessions/s1/messages`)).json()) as { id: string; text: string; editedAt?: string }[];
+      assert.equal(list.find((m) => m.id === pending?.messageId)?.text, "3000", "the state names the conversation's message still on its way");
+
+      for (const [body, why] of [
+        [{ text: 42 }, /text: expected text/],
+        [{}, /text: expected text/],
+        [{ text: "x".repeat(20_001) }, /longer than 20000/],
+        [{ text: "3001", images: [] }, /changes the text only/],
+        ["3001", /body: expected an object/],
+      ] as const) {
+        const res = await post(`/api/questions/${q.id}/edit`, body);
+        assert.equal(res.status, 400, JSON.stringify(body));
+        assert.match(((await res.json()) as { error: string }).error, why);
+      }
+      assert.equal((await post("/api/questions/..%2F..%2Fsecret/edit", { text: "x" })).status, 400);
+      assert.equal((await post("/api/questions/q-none/edit", { text: "x" })).status, 404);
+      assert.equal((await post(`/api/questions/${q.id}/edit`, { text: "3001" }, { "X-Agent-Desk-Secret": "0".repeat(64) })).status, 403);
+      assert.equal((await post(`/api/questions/${q.id}/delete`, {}, { Origin: "http://evil.example" })).status, 403);
+      assert.equal(store.getQuestion(q.id)?.answer?.text, "3000", "nothing refused changed it");
+
+      const edit = await post(`/api/questions/${q.id}/edit`, { text: "3001" });
+      assert.equal(edit.status, 200);
+      const edited = await state(sent.etag);
+      assert.equal(edited.status, 200, "an edit changes the state's version");
+      assert.ok(edited.undelivered.find((u) => u.questionId === q.id)?.editedAt);
+      assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["3001"]);
+      const delivered = await state(edited.etag);
+      assert.equal(delivered.status, 200, "a delivery changes the state's version, so the page hears of it");
+      assert.equal(delivered.undelivered.find((u) => u.questionId === q.id), undefined);
+
+      const late = await post(`/api/questions/${q.id}/edit`, { text: "3002" });
+      assert.equal(late.status, 409);
+      const said = (await late.json()) as { error: string; delivered?: boolean };
+      assert.equal(said.delivered, true);
+      assert.match(said.error, /already reached session s1 .* send a correction as a new message/);
+      assert.equal((await post(`/api/questions/${q.id}/delete`, {})).status, 409);
+
+      const r = store.ask({ sessionId: "s1", kind: "question", text: "Which host?" });
+      await post(`/api/questions/${r.id}/answer`, { text: "localhost" });
+      // Another device holds it to edit: worth trying again, and not delivered.
+      const entry = store.paths.inboxEntry("s1", r.id);
+      const held = path.join(path.dirname(entry), `.${path.basename(entry)}.${process.pid}.0badc0de.held`);
+      fs.renameSync(entry, held);
+      const busy = await post(`/api/questions/${r.id}/delete`, {});
+      assert.equal(busy.status, 409);
+      const busyBody = (await busy.json()) as { error: string; delivered?: boolean };
+      assert.deepEqual([busyBody.delivered, /being edited or deleted from another device/.test(busyBody.error)], [undefined, true]);
+      fs.renameSync(held, entry);
+      const del = await post(`/api/questions/${r.id}/delete`, {});
+      assert.equal(del.status, 200);
+      assert.deepEqual([((await del.json()) as { status: string }).status, store.getQuestion(r.id)?.status], ["open", "open"]);
+      assert.equal((await post(`/api/questions/${r.id}/delete`, {})).status, 400, "nothing from the desk left to delete");
+      assert.deepEqual(store.takeInbox("s1"), []);
+    } finally {
+      stop();
+    }
+  });
+
   it("records that a session's conversation was read", async () => {
     assert.equal(store.getSession("s1")?.readAt, undefined);
     assert.equal((await post("/api/sessions/s1/read", {})).status, 200);

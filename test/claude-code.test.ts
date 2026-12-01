@@ -1628,6 +1628,66 @@ describe("answers from the desk", () => {
     assert.deepEqual(deliverWhileWorking(event("PostToolUse", { tool_name: "Bash" }), store), { code: 0 }, "delivered once");
   });
 
+  it("hands over the desk's answers when an entry left claimed cannot be recovered, telling why to the error log, not to Claude", async () => {
+    const store = testStore();
+    const live = { ...ctx(store), sessionProcess: () => ({ pid: process.pid, ancestors: [] }) };
+    handleHook(event("SessionStart", { source: "startup" }), live);
+    handleHook(event("UserPromptSubmit", { prompt: "Fix the checkout" }), live);
+    // A hook died holding an entry that cannot be read: set aside, and the rest still goes through.
+    const leaveUnreadable = (text: string) => {
+      const file = store.paths.inboxEntry("cc-1", store.messageFromDesk("cc-1", text).id);
+      fs.rmSync(file);
+      fs.writeFileSync(path.join(path.dirname(file), `.${path.basename(file)}.${2 ** 30}.${Date.now()}.c0ffee00.taken`), "{");
+    };
+    leaveUnreadable("use pnpm");
+    store.messageFromDesk("cc-1", "and push it");
+    const out = deliverWhileWorking(event("PostToolUse", { tool_name: "Bash" }), store);
+    assert.match(JSON.parse(out.stdout ?? "{}").hookSpecificOutput.additionalContext, /Verbatim:\nand push it$/);
+    assert.match(out.failure ?? "", /left claimed by process \d+, cannot be read, so it was set aside/);
+    assert.doesNotMatch(out.stdout ?? "", /set aside/);
+    // A permission prompt is still allowed from the desk.
+    const asked = handleHook(event("PermissionRequest", { tool_name: "Bash", tool_input: { command: "rm -rf dist" } }), ctx(store)).questionId ?? "";
+    leaveUnreadable("use npm");
+    const allowing = waitForPermission("cc-1", asked, store, { pollMs: 10, armWithinMs: 0, deadline: Date.now() + 5000 });
+    await new Promise((r) => setTimeout(r, 30));
+    store.answerFromDesk(asked, "Allow");
+    const decided = await allowing;
+    assert.deepEqual(JSON.parse(decided.stdout ?? "{}").hookSpecificOutput?.decision, { behavior: "allow" });
+    assert.match(decided.failure ?? "", /cannot be read, so it was set aside/);
+  });
+
+  it("hands over the other entries when one's question cannot be read, leaving it unclaimed and why in the error log", async () => {
+    const store = testStore();
+    const live = { ...ctx(store), sessionProcess: () => ({ pid: process.pid, ancestors: [] }) };
+    handleHook(event("SessionStart", { source: "startup" }), live);
+    handleHook(event("UserPromptSubmit", { prompt: "Fix the checkout" }), live);
+    const inbox = path.dirname(store.paths.inboxEntry("cc-1", "q-x"));
+    const unreadable = (text: string) => {
+      const item = store.messageFromDesk("cc-1", text);
+      fs.writeFileSync(store.paths.question(item.id, "closed"), "{"); // whether it is a permission's answer cannot be told
+      return `${item.id}.json`;
+    };
+    const stuck = unreadable("use pnpm");
+    store.messageFromDesk("cc-1", "and push it");
+    const out = deliverWhileWorking(event("PostToolUse", { tool_name: "Bash" }), store);
+    assert.match(JSON.parse(out.stdout ?? "{}").hookSpecificOutput.additionalContext, /Verbatim:\nand push it$/);
+    assert.equal(out.failure?.split("; inbox entry ").length, 1, `one problem: ${out.failure}`);
+    assert.match(out.failure ?? "", new RegExp(`^inbox entry .*${stuck}: whether this taker is to take it could not be told, so it stays in the inbox: `));
+    assert.doesNotMatch(out.stdout ?? "", /could not be told/);
+    assert.deepEqual(fs.readdirSync(inbox).filter((n) => !n.startsWith(".listener")), [stuck], "it stays, and nothing is left claimed");
+    // The wait at the turn's end delivers the answer all the same.
+    handleHook(event("Stop", { last_assistant_message: "Which name?" }), live);
+    const q = store.openQuestions("cc-1")[0];
+    const waiting = waitForAnswer("cc-1", store, { pollMs: 10, armWithinMs: 1000, deadline: Date.now() + 5000 });
+    await new Promise((r) => setTimeout(r, 50));
+    store.answerFromDesk(q?.id ?? "", "Ñandú");
+    const waited = await waiting;
+    assert.equal(waited.code, 2);
+    assert.match(waited.stderr ?? "", /Their answer, verbatim:\nÑandú$/);
+    assert.match(waited.failure ?? "", new RegExp(`^inbox entry .*${stuck}: whether this taker is to take it could not be told`));
+    assert.deepEqual(fs.readdirSync(inbox).filter((n) => !n.startsWith(".listener")), [stuck]);
+  });
+
   it("hands an answer given while the session works to its next step with the question it answers", () => {
     const store = testStore();
     const live = { ...ctx(store), sessionProcess: () => ({ pid: process.pid, ancestors: [] }) };
