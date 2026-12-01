@@ -108,14 +108,40 @@ export async function serve(store: Store, remote?: Parameters<typeof createDeskS
 
 /**
  * A throwaway local server run as a session runs one: a shell this process starts runs `node serve.mjs`,
- * which listens on `host` (a free port) until it is stopped.
+ * which listens on `host` (a free port) until it is stopped. `title` rewrites its command line, as Chrome
+ * does; `argv0` runs it with that one argument instead (its script read from its input); with `child` it
+ * starts one more listener under it, under the child's own title if it has one, whose port is `childPort`.
  */
-export async function shellListener(host = "127.0.0.1", throughShell = true): Promise<{ port: number; pid: number; stop: () => Promise<void> }> {
+export async function shellListener(
+  host = "127.0.0.1",
+  throughShell = true,
+  { title = "", argv0, child: under }: { title?: string; argv0?: string; child?: { title?: string } } = {},
+): Promise<{ port: number; pid: number; childPort?: number; stop: () => Promise<void> }> {
   const dir = tempHome();
   const script = path.join(dir, "serve.mjs");
-  fs.writeFileSync(script, `import { createServer } from "node:http";\nconst s = createServer((_q, r) => r.end("ok")).listen(0, ${JSON.stringify(host)}, () => console.log(\`\${process.pid} \${s.address().port}\`));\n`);
+  fs.writeFileSync(
+    script,
+    `import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+if (process.env.LISTENER_TITLE) process.title = process.env.LISTENER_TITLE;
+const s = createServer((_q, r) => r.end("ok")).listen(0, ${JSON.stringify(host)}, () => {
+  const line = \`\${process.pid} \${s.address().port}\`;
+  if (!process.env.LISTENER_CHILD) return console.log(line);
+  const c = spawn(process.execPath, process.argv.slice(1), { env: { ...process.env, LISTENER_TITLE: process.env.LISTENER_CHILD_TITLE, LISTENER_CHILD: "" }, stdio: ["ignore", "pipe", "inherit"] });
+  c.stdout.once("data", (d) => console.log(\`\${line} \${String(d).trim().split(" ")[1]}\`));
+  process.once("SIGTERM", () => (c.kill(), process.exit(0)));
+});
+`,
+  );
+  // A title takes the place of the arguments: these leave it room, the child's title too.
+  const room = Math.max(title.length, under?.title?.length ?? 0);
+  const pad = room ? ["x".repeat(room)] : [];
+  const env = { ...process.env, LISTENER_TITLE: title, LISTENER_CHILD: under ? "1" : "", LISTENER_CHILD_TITLE: under?.title ?? "" };
+  const run = argv0 === undefined ? `"${process.execPath}" "${script}" ${pad.join(" ")}` : `bash -c 'exec -a "$0" "$1" < "$2"' "${argv0}" "${process.execPath}" "${script}"`;
   // "& wait" keeps the shell as the server's parent, as a shell that runs a server in the background does.
-  const child = throughShell ? spawn("sh", ["-c", `"${process.execPath}" "${script}" & wait`], { stdio: ["ignore", "pipe", "inherit"] }) : spawn(process.execPath, [script], { stdio: ["ignore", "pipe", "inherit"] });
+  const child = throughShell
+    ? spawn("sh", ["-c", `${run} & wait`], { env, stdio: ["ignore", "pipe", "inherit"] })
+    : spawn(process.execPath, [script, ...pad], { env, stdio: ["ignore", "pipe", "inherit"] });
   const line = await new Promise<string>((resolve, reject) => {
     let out = "";
     child.stdout.on("data", (d: Buffer) => {
@@ -125,11 +151,11 @@ export async function shellListener(host = "127.0.0.1", throughShell = true): Pr
     child.on("error", reject);
     child.on("exit", (code) => reject(new Error(`the listener exited (${code}) before it listened`)));
   });
-  const [pid, port] = line.split(" ").map(Number);
-  if (!pid || !port) throw new Error(`unexpected listener output ${JSON.stringify(line)}`);
+  const [pid, port, childPort] = line.split(" ").map(Number);
+  if (!pid || !port || (under && !childPort)) throw new Error(`unexpected listener output ${JSON.stringify(line)}`);
   const exited = new Promise<void>((r) => child.once("exit", () => r()));
   let stopping: Promise<void> | undefined;
   // Idempotent, so a test can stop it midway and again in its `finally`.
   const stop = () => (stopping ??= (process.kill(pid, "SIGTERM"), exited));
-  return { port, pid, stop };
+  return { port, pid, ...(childPort ? { childPort } : {}), stop };
 }

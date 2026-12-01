@@ -32,11 +32,13 @@ export function sessionListeners(roots: readonly { pid: number; start?: string }
   if (!live.some(Boolean)) return roots.map(() => []);
   const sockets = listeningSockets();
   const bootMs = sockets.size === 0 ? 0 : bootTime();
+  const argsOf = argsReader();
   return roots.map((root, i) => {
     if (!live[i] || sockets.size === 0) return [];
     const found = new Map<number, Listener>();
-    for (const proc of startedThroughShell(root.pid)) {
-      if (notAServer(commandLine(proc.pid) ?? [])) continue;
+    for (const proc of startedThroughShell(root.pid, (p) => browserProgram(argsOf(p.pid)))) {
+      const args = argsOf(proc.pid);
+      if (notAServer(args)) continue;
       for (const inode of socketInodes(proc.pid)) {
         const socket = sockets.get(inode);
         if (!socket || found.has(socket.port)) continue;
@@ -44,7 +46,7 @@ export function sessionListeners(roots: readonly { pid: number; start?: string }
           port: socket.port,
           url: `http://${socket.host}:${socket.port}/`,
           pid: proc.pid,
-          name: processName(proc),
+          name: processName(proc, args),
           startedAt: new Date(bootMs + (Number(proc.start) / USER_HZ) * 1000).toISOString(),
         });
       }
@@ -205,11 +207,23 @@ function bootTime(): number {
 
 const BROWSER = /^(?:chrome|chromium(?:-browser)?|google-chrome(?:-\w+)?|headless_shell|chrome-headless-shell|firefox|msedge|webkit\w*)$/i;
 
-/** A browser a test drives or a debugger port: it listens, but there is nothing in it to open. */
+const WEBDRIVER = /^(?:chromedriver|geckodriver|msedgedriver|safaridriver)$/i;
+
+/** A browser's own program: it and every process it starts listen only for DevTools, with nothing in them to open. */
+export function browserProgram(args: readonly string[]): boolean {
+  const [first] = args;
+  return first !== undefined && BROWSER.test(path.basename(first));
+}
+
+/**
+ * A process that listens for a tool, not for the developer: a DevTools endpoint (`--remote-debugging-port`,
+ * also on a launcher passing it through), a Chromium or Electron helper (`--type=renderer`, one of its process types), a debugger
+ * (`--inspect`), a WebDriver. Only the process itself: what it starts may be a dev server to open.
+ */
 export function notAServer(args: readonly string[]): boolean {
   const [first] = args;
-  if (first !== undefined && BROWSER.test(path.basename(first))) return true;
-  return args.some((a) => a.startsWith("--remote-debugging-port") || a.startsWith("--inspect"));
+  if (first !== undefined && WEBDRIVER.test(path.basename(first))) return true;
+  return args.some((a) => /^--(?:remote-debugging-(?:port|pipe)(?:=|$)|type=(?:renderer|gpu-process|utility|zygote|broker|crashpad-handler|ppapi(?:-broker)?)(?=\s|$)|inspect)/.test(a));
 }
 
 const INTERPRETER = /^(?:node|nodejs|bun|deno|python[\d.]*|ruby|php|perl)$/;
@@ -217,18 +231,36 @@ const SCRIPT_EXT = /\.(?:[cm]?js|ts|py|rb|php|pl)$/;
 const WORD = /^[A-Za-z][\w:.-]*$/;
 
 /** What a server is called after its command line: "vite", "next dev", "python3 -m http.server". */
-export function processName(proc: ProcInfo): string {
-  return commandName(commandLine(proc.pid) ?? []) || proc.name;
+export function processName(proc: ProcInfo, args = commandLine(proc.pid) ?? []): string {
+  return commandName(args) || proc.name;
 }
 
-/** A process's arguments, from /proc/<pid>/cmdline; undefined once it has exited. */
+/** Each process's arguments read once for one scan of the tree, none for a process gone meanwhile. */
+function argsReader(): (pid: number) => string[] {
+  const read = new Map<number, string[]>();
+  return (pid) => {
+    let args = read.get(pid);
+    if (args === undefined) read.set(pid, (args = commandLine(pid) ?? []));
+    return args;
+  };
+}
+
+/**
+ * A process's arguments, from /proc/<pid>/cmdline; undefined once it has exited. A process that rewrote
+ * its title (Chrome and Electron do, in each of their processes) leaves its arguments in one string,
+ * spaces where the kernel puts NULs: it is split there when an option follows (` -`), since one real
+ * argument may hold spaces too (`/home/u/My Projects/server`).
+ */
 export function commandLine(pid: number): string[] | undefined {
+  let args: string[];
   try {
-    return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
+    args = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
   } catch (error) {
     if (isCode(error, "ENOENT") || isCode(error, "ESRCH")) return undefined; // exited while it was read
     throw error;
   }
+  const [only] = args;
+  return args.length === 1 && only !== undefined && /\s-/.test(only) ? only.split(/\s+/).filter(Boolean) : args;
 }
 
 export function commandName(args: string[]): string {
