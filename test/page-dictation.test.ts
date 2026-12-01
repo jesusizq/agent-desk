@@ -124,8 +124,8 @@ describe("page: dictation", SKIP, () => {
           ["icon-btn dict-x: Cancel dictation: nothing goes in the box", "dict-wave", "dict-time", "icon-btn dict-go: Stop and write it in the box"],
         );
         assert.equal(await page.eval<string>(`${box}.value`), "Primero luego");
-        // The wave: one bar per tick, as many as fit beside the box (the last 2.4 s), none clipped, the newest at the right.
-        assert.deepEqual(await page.eval(fitOf(row("dict-wave"))), { bars: 24, clipped: 0, roomForOneMore: false });
+        // The wave: one bar per tick, as many as fit under the box up to the 48 it keeps (the last 4.8 s), none clipped, the newest at the right.
+        assert.deepEqual(await page.eval(fitOf(row("dict-wave"))), { bars: 48, clipped: 0, roomForOneMore: false });
         // A level scales a bar of the wave's full height, nothing laid out again, and with no CSS transition, which would part its round ends from it.
         assert.deepEqual(await page.eval(`(() => { const b = getComputedStyle(${row("dict-wave")}.querySelector('i:last-child')); return [b.height, b.transitionDuration]; })()`), ["34px", "0s"]);
         // A second of the tone fills the newest, the oldest still silent.
@@ -156,7 +156,7 @@ describe("page: dictation", SKIP, () => {
           `(async () => { const s = await import("/state.js"); const was = [...${row("dict-wave")}.querySelectorAll('i')]; s.ui.panelDrawn = ""; s.page.render();
             const now = [...${row("dict-wave")}.querySelectorAll('i')]; return [${bars}, ${row("dict-time")}.textContent, now.length === was.length && now.every((b, i) => b === was[i])]; })()`,
         );
-        assert.ok(redrawn.length === 24 && redrawn.includes("1.00"), `the wave is drawn from the take's levels, not from scratch: ${redrawn.join(" ")}`);
+        assert.ok(redrawn.length === 48 && redrawn.includes("1.00"), `the wave is drawn from the take's levels, not from scratch: ${redrawn.join(" ")}`);
         assert.match(time, /^0:0\d$/, "and the time with it");
         assert.ok(kept, "the redraw keeps the wave's own bars");
         // Under reduced motion the wave stands still: only its newest bar follows the voice.
@@ -225,7 +225,7 @@ describe("page: dictation", SKIP, () => {
         })()`;
         const idle = await page.eval<{ text: number }>(shape([".add-image", ".mic", ".send"]));
         assert.deepEqual(idle, { text: idle.text, row: true, within: true });
-        assert.equal(await page.eval<string>("getComputedStyle(document.querySelector('#session .chat-footer .send-sizer')).display"), "none", "a phone keeps no rows for their width");
+        assert.equal(await page.eval<number>("document.querySelectorAll('#session .chat-footer .send-col').length"), 1, "one row of buttons, no copy kept for its width");
         await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
         await page.waitFor(recording);
         assert.deepEqual(await page.eval(shape([".dict-x", ".dict-wave", ".dict-time", ".dict-go"])), { text: idle.text, row: true, within: true }, "the recording takes the row's room, not the text's");
@@ -287,7 +287,8 @@ describe("page: dictation", SKIP, () => {
     await ownDesk(
       async (page) => {
         await page.eval(FAKE_MIC);
-        await page.resize(1000, 900);
+        // Narrow enough that the desk's wave holds fewer bars than the most the panel's shows.
+        await page.resize(760, 900);
         await page.click(`#view .answer ${LIVE_ROW} button.mic`);
         await page.waitFor(inView(".dict-wave"));
         // The question's session, opened over the desk, shows the same box recording.
@@ -299,8 +300,8 @@ describe("page: dictation", SKIP, () => {
           `(async () => { const s = await import("/state.js"); s.ui.panelDrawn = ""; ${inPanel(".dict-wave")}.remove(); s.page.render(); await Promise.resolve(); return [${fitOf(inView(".dict-wave"))}, ${fitOf(inPanel(".dict-wave"))}]; })()`,
         );
         assert.deepEqual(fits, [
-          { bars: 22, clipped: 0, roomForOneMore: false },
-          { bars: 24, clipped: 0, roomForOneMore: false },
+          { bars: 44, clipped: 0, roomForOneMore: false },
+          { bars: 48, clipped: 0, roomForOneMore: false },
         ]);
         await page.eval(`${inPanel(".dict-x")}.focus()`);
         await activate(page);
@@ -317,7 +318,7 @@ describe("page: dictation", SKIP, () => {
     const IMAGES = "Should VAT be rounded per line or on the invoice total?";
     const DIALOG = "Which engine should search use?";
     const part = (s: string) => `document.querySelector('.next .answer ${LIVE_ROW} ${s}')`;
-    /** The width of the column of buttons and of the box beside it, and whether the buttons overflow the column. */
+    /** The width of the row of buttons and of the box above it, and whether the buttons overflow the row. */
     const widths = `(() => {
       const col = document.querySelector('.next .answer ${LIVE_ROW}');
       return { col: col.getBoundingClientRect().width, box: document.querySelector('.next .answer textarea').getBoundingClientRect().width, fits: col.scrollWidth <= col.clientWidth };
@@ -334,18 +335,18 @@ describe("page: dictation", SKIP, () => {
           await page.waitFor(`${part(".dict-wave")} && !${part(".dict-go")}.hasAttribute('aria-disabled')`);
           const recording = await page.eval(widths);
           const wave = await page.eval<number>(`${part(".dict-wave")}.getBoundingClientRect().width`);
-          // Sending marks the live row's Send, not the hidden one, which would grey the text being dictated into.
+          // Sending marks the row's Send, which the recording's row does not show: the text being dictated into is not greyed.
           const sending = (on: boolean) => `(async () => { const t = document.querySelector('.next .answer textarea'); const was = getComputedStyle(t).color;
             (await import("/conversation.js")).markSending(t.dataset.key, ${on}); return [getComputedStyle(t).color === was, document.querySelectorAll('.next .answer .send[aria-busy]').length]; })()`;
-          assert.deepEqual([await page.eval(sending(true)), await page.eval(sending(false))], [[true, 0], [true, 0]], "a send while recording leaves the text and the hidden Send alone");
+          assert.deepEqual([await page.eval(sending(true)), await page.eval(sending(false))], [[true, 0], [true, 0]], "a send while recording leaves the text alone and marks no Send");
           await page.click(`.next .answer ${LIVE_ROW} .dict-go`);
           await page.waitFor(part(".dict-label"));
           const transcribing = await page.eval(widths);
           const busy = await page.eval<number>(`${part(".dict-wave.reading")}.getBoundingClientRect().width`);
-          // The rows kept only for their width cannot be reached or heard, and nothing in them runs: no wave, nothing the take writes.
+          // The row spans the box, so no copy of the other rows is kept for their width: everything the take writes is in the one row.
           assert.deepEqual(
-            await page.eval(`(() => { const s = document.querySelector('.next .answer .send-sizer'); return [s.inert, s.getAttribute('aria-hidden'), getComputedStyle(s).visibility, s.querySelectorAll('[data-mic]').length, s.querySelector('.dict-wave:not(.reading)').childElementCount, s.querySelector('.dict-wave.reading').childElementCount]; })()`),
-            [true, "true", "hidden", 0, 0, 0],
+            await page.eval(`(() => { const a = document.querySelector('.next .answer'); return [a.querySelectorAll('.send-col').length, [...a.querySelectorAll('[data-mic]')].every((m) => m.closest('${LIVE_ROW}'))]; })()`),
+            [1, true],
           );
           await page.click(`.next .answer ${LIVE_ROW} .dict-x`);
           return { seen: [idle, recording, transcribing], wave, busy };
@@ -365,7 +366,7 @@ describe("page: dictation", SKIP, () => {
             const [idle] = seen as { col: number, box: number }[];
             const at = `${images ? "with images" : "text only"}, root font ${font || "default"}: ${JSON.stringify({ seen, wave, busy })}`;
             assert.deepEqual(seen, [idle, idle, idle].map((w) => ({ ...w, fits: true })), at);
-            // The wave read through is what says a transcription of up to 120 s goes on: never squeezed out of a column at its narrowest.
+            // The wave read through is what says a transcription of up to 120 s goes on: never squeezed out of a row at its narrowest.
             assert.ok(busy >= 24, `reading wave ${at}`);
           }
         }
@@ -383,7 +384,7 @@ describe("page: dictation", SKIP, () => {
     await ownDesk(
       async (page) => {
         await page.resize(701, 900);
-        await page.waitFor("document.querySelector('.next .answer .send-sizer')");
+        await page.waitFor("document.querySelector('.next .answer button.mic')");
         // A 700.5 px window (zoom), which the emulation cannot set (whole pixels): 701 px with every 700/701 and 500/501 px edge 0.5 px on.
         const moved = await page.eval<number>(`(() => {
           const rules = [...document.styleSheets].flatMap((s) => [...s.cssRules]).filter((r) => r instanceof CSSMediaRule && /\\b(?:70[01]|50[01])px/.test(r.media.mediaText));
@@ -391,9 +392,11 @@ describe("page: dictation", SKIP, () => {
           return rules.length;
         })()`);
         assert.ok(moved > 0, "the page's size edges were found");
+        // One row of buttons, shown whole inside the box.
         assert.deepEqual(
-          await page.eval(`(() => { const s = document.querySelector('.next .answer .send-sizer'), r = s.getBoundingClientRect(), c = getComputedStyle(s); return [c.display, c.visibility, r.width, r.height]; })()`),
-          ["none", "hidden", 0, 0],
+          await page.eval(`(() => { const rows = document.querySelectorAll('.next .answer .send-col'), r = rows[0].getBoundingClientRect(), c = rows[0].closest('.compose').getBoundingClientRect();
+            return [rows.length, getComputedStyle(rows[0]).visibility, r.height > 0, r.left >= c.left && r.right <= c.right && r.bottom <= c.bottom]; })()`),
+          [1, "visible", true, true],
         );
       },
       () => {},

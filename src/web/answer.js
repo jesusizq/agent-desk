@@ -5,11 +5,11 @@ import { TEXT } from "./text.js";
 import { conversationView, deliver, landed, leftTheBox, loadConversation, markSending } from "./conversation.js";
 import { correctionOf, dropCorrection } from "./sent.js";
 import { headline } from "./format.js";
-import { COARSE, fitBox, ONE_COLUMN } from "./layout.js";
+import { COARSE, fitBox } from "./layout.js";
 import { composerOf, dot, sayUnderBox } from "./pieces.js";
 import { imageUrl, post, routeOf, run, saveDrafts, uploadImage } from "./server.js";
 import { editRepliesButton, repliesRow, shownReplies } from "./replies.js";
-import { canDictate, micButton, recordingRow, recordingSizes } from "./dictate.js";
+import { micButton, recordingRow } from "./dictate.js";
 import { data, midTurn, page, S, ui } from "./state.js";
 import { ATTACHED_IMAGES_MAX } from "./image-rules.js";
 import { KEPT_TYPES, mayBeImage, storable } from "./images.js";
@@ -282,9 +282,6 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
   // Calm: a question's card shows them only when there are some and it can take one now; the panel's own box always, so its foot never jumps.
   const savesReplies = !decide && (key.startsWith("message-") || (off === null && shownReplies().length > 0));
   const replies = savesReplies ? repliesRow({ disabled: off !== null || busy || uploading, send: (e, reply) => send(e, reply, !byFinger(e), true), insert }) : null;
-  // Beside a wide box the saved replies are drawn between its images and its text, above a phone's rounded box:
-  // the page holds them in the order drawn, which the Tab key follows. The text box keeps its parent in both.
-  const wide = !ONE_COLUMN.matches;
   // One choice is sent as soon as it is clicked, verbatim, as Send sends it; several are ticked, then sent.
   const opts = options.map((o, i) =>
     h(
@@ -345,50 +342,37 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
         h("button", { class: "secondary danger deny", disabled: off !== null || busy, onmousedown: (e) => e.preventDefault(), onclick: (e) => send(e) }, icon("x"), TEXT.permission.deny),
       )
     : null;
-  /** The box's buttons while it does not record; `live` false: built only to hold their width, showing no state. @param {boolean} live */
-  const idleRow = (live) => [
+  /** The box's buttons while it does not record. */
+  const idleRow = () => [
     images
       ? [
           h("input", { type: "file", accept: KEPT_TYPES.join(","), multiple: true, hidden: true, onchange: (e) => e.currentTarget instanceof HTMLInputElement && attach([...(e.currentTarget.files ?? [])], e.currentTarget) }),
-          // A picture beside a desktop's box, a plus at the left of a phone's.
-          h("button", { class: "icon-btn add-image", title: TEXT.attachImage, "aria-label": TEXT.attachImage, disabled: off !== null, onclick: pickFiles }, icon("image", "i i-image"), icon("plus", "i i-plus")),
+          h("button", { class: "icon-btn add-image", title: TEXT.attachImage, "aria-label": TEXT.attachImage, disabled: off !== null, onclick: pickFiles }, icon("plus")),
         ]
       : null,
     savesReplies ? editRepliesButton() : null,
     h("span", { class: "spacer" }),
-    micButton(key, sid, off !== null || busy, live),
+    micButton(key, sid, off !== null || busy),
     h(
       "button",
       {
         class: "primary send",
         title: off ?? TEXT.send,
         "aria-label": TEXT.send,
-        "aria-busy": live && busy ? "true" : null,
+        "aria-busy": busy ? "true" : null,
         disabled: off !== null || uploading,
         // The focus stays in the box, so a phone's keyboard stays up for the next message.
         onmousedown: (e) => e.preventDefault(),
         onclick: send,
       },
       h("span", { class: "send-i" }, icon("send"), h("span", { class: "spin", "aria-hidden": "true" })),
-      h("span", { class: "send-lbl", "aria-hidden": "true" }, h("span", {}, TEXT.sendShort), h("span", {}, TEXT.sending)),
     ),
   ];
-  /** The buttons beside the box: while it records, the recording's (cancel, how it goes, finish). */
-  const sendCell = () => {
-    const recording = recordingRow(key);
-    return h(
-      "div",
-      { class: "send-cell" },
-      h("div", { class: "send-col" }, recording ?? idleRow(true)),
-      // With dictation, every row the box can show, stacked out of sight and reach: its column takes the widest (style.css).
-      recording || canDictate()
-        ? h("div", { class: "send-sizer", inert: true, "aria-hidden": "true" }, [idleRow(false), ...recordingSizes(key)].map((row) => h("div", { class: "send-col" }, row)))
-        : null,
-    );
-  };
+  /** The buttons under the box's text: while it records, the recording's (cancel, how it goes, finish). */
+  const buttons = () => h("div", { class: "send-col" }, recordingRow(key) ?? idleRow());
   return h(
     "div",
-    { class: `answer${off ? " off" : ""}${decide ? " decides" : ""}` },
+    { class: `answer${off ? " off" : ""}` },
     // Read first, then choose: what the session said comes before what answers it.
     middle ? h("div", { class: "answer-middle" }, middle) : null,
     decision,
@@ -417,9 +401,9 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
           ),
         )
       : null,
-    wide ? null : replies,
+    replies,
     correctionView(key),
-    // What is sent, in one piece: its images, its text and the buttons that add to it and send it (on a phone, one rounded box).
+    // What is sent, in one rounded box: its images, its text and the buttons that add to it and send it.
     h(
       "div",
       { class: "compose", ...dropping },
@@ -440,9 +424,8 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
             uploading ? h("span", { class: "attaching", role: "status" }, h("span", { class: "attaching-text" }, TEXT.attaching), h("span", { class: "attaching-dots", "aria-hidden": "true" }, h("i", {}), h("i", {}), h("i", {}))) : null,
           )
         : null,
-      wide ? replies : null,
       box,
-      decide ? null : sendCell(),
+      decide ? null : buttons(),
     ),
     h(
       "span",

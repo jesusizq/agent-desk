@@ -1,5 +1,5 @@
 // @ts-check
-// Dictation: the mic beside a reply box records what the developer says, the desk's local speech engine
+// Dictation: the mic in a reply box records what the developer says, the desk's local speech engine
 // makes it text, and the text goes into the box at the caret, to read and send as anything typed.
 import { boxesOf, h, icon, onKept } from "./dom.js";
 import { TEXT } from "./text.js";
@@ -93,21 +93,20 @@ const partsOf = (key) => document.querySelectorAll(`[data-mic="${CSS.escape(key)
 const MIC_KEY = "mic";
 
 /** Whether the desk has an engine and the browser a microphone (none on a page not served over https or from this computer). */
-export const canDictate = () => engine.available && Boolean(navigator.mediaDevices?.getUserMedia);
+const canDictate = () => engine.available && Boolean(navigator.mediaDevices?.getUserMedia);
 
 /**
  * The mic of the box `key` (answering in session `sid`), or nothing when dictation cannot run. `off`: the box
- * takes nothing now, so no take starts there. `live` false: a mic that only holds its width, unknown to takes.
- * While the box records, recordingRow takes the place of its buttons.
- * @param {string} key @param {string} sid @param {boolean} off @param {boolean} [live]
+ * takes nothing now, so no take starts there. While the box records, recordingRow takes the place of its buttons.
+ * @param {string} key @param {string} sid @param {boolean} off
  */
-export function micButton(key, sid, off, live = true) {
+export function micButton(key, sid, off) {
   if (!canDictate()) return null;
   return h(
     "button",
     {
       class: "icon-btn mic",
-      "data-mic": live ? key : null,
+      "data-mic": key,
       "data-key": MIC_KEY,
       title: TEXT.dictation.start,
       "aria-label": TEXT.dictation.start,
@@ -125,31 +124,26 @@ const keepFocus = (e) => e.preventDefault();
 /**
  * The buttons of the box `key` while its take is under way, or nothing when none is: ✕ drops the take at
  * any point; the wave of how loud the voice was and the time while recording, the wave held still and read
- * through beside «Transcribing…» after; ✓ ends the recording and has it written in the box.
+ * through before «Transcribing…» after; ✓ ends the recording and has it written in the box.
  * @param {string} key
  */
 export function recordingRow(key) {
   const t = take?.key === key ? take : null;
-  return t && takeRow(key, t.phase, t);
+  return t && takeRow(t);
 }
 
-/** The rows a take of the box `key` goes through, built only to hold their width beside it (answer.js). @param {string} key */
-export const recordingSizes = (key) => [takeRow(key, "recording", null), takeRow(key, "transcribing", null)];
-
-/** The row of a take in `phase`: the take `t`'s own, or (`t` null) one that only holds its width, with no handler,
- *  no wave of its own and nothing the take's clock finds. @param {string} key @param {Take["phase"]} phase @param {Take | null} t */
-function takeRow(key, phase, t) {
-  const mic = t && key; // what the take's clock and the box-gone check find
+/** The row of the take `t` in its phase. @param {Take} t */
+function takeRow(t) {
+  const { key: mic, phase } = t; // the key is what the take's clock and the box-gone check find
   const done = phase === "recording" ? TEXT.dictation.stop : phase === "starting" ? TEXT.dictation.starting : TEXT.dictation.transcribing;
   const reading = phase === "transcribing";
-  const wave = `dict-wave${reading ? " reading" : ""}`;
   // The wave first in both, so a redraw keeps it in place, with its bars, from the recording to its transcript.
   const progress = [
-    t ? waveOf(t, wave) : h("span", { class: wave }),
+    waveOf(t, `dict-wave${reading ? " reading" : ""}`),
     reading ? h("span", { class: "dict-label", "data-mic": mic }, TEXT.dictation.transcribing) : h("span", { class: "dict-time", "data-mic": mic, "aria-hidden": "true" }, clockOf(t)),
   ];
   return [
-    h("button", { class: "icon-btn dict-x", "data-mic": mic, title: TEXT.dictation.cancel, "aria-label": TEXT.dictation.cancel, onmousedown: keepFocus, onclick: t && ((e) => dropTake(t, e)) }, icon("x")),
+    h("button", { class: "icon-btn dict-x", "data-mic": mic, title: TEXT.dictation.cancel, "aria-label": TEXT.dictation.cancel, onmousedown: keepFocus, onclick: (e) => dropTake(t, e) }, icon("x")),
     ...progress,
     h(
       "button",
@@ -163,14 +157,14 @@ function takeRow(key, phase, t) {
         "aria-disabled": phase === "recording" ? null : "true",
         "aria-busy": phase === "transcribing" ? "true" : null,
         onmousedown: keepFocus,
-        onclick: t && (() => t.phase === "recording" && t.finish()),
+        onclick: () => t.phase === "recording" && t.finish(),
       },
       icon("check"),
     ),
   ];
 }
 
-/** ✕ drops the take; a keyboard's focus on it goes back to the box beside it, as the row goes with the take. @param {Take} t @param {Event} e */
+/** ✕ drops the take; a keyboard's focus on it goes back to the text above it, as the row goes with the take. @param {Take} t @param {Event} e */
 function dropTake(t, e) {
   const x = e.currentTarget;
   const held = x === document.activeElement;
@@ -179,8 +173,8 @@ function dropTake(t, e) {
   if (held) boxOf(t, place)?.focus();
 }
 
-/** How long the take has recorded, as the row shows it. @param {Take | null} t */
-const clockOf = (t) => clock(t?.phase === "recording" ? Date.now() - t.started : 0);
+/** How long the take has recorded, as the row shows it. @param {Take} t */
+const clockOf = (t) => clock(t.phase === "recording" ? Date.now() - t.started : 0);
 
 /** A redraw's waves are counted and drawn once, after the redraw: set while that is pending. */
 let drawPending = false;
@@ -188,7 +182,7 @@ let drawPending = false;
 /** A wave of the take, with only the bar countBars measures: a redraw keeps the one on the page with its own bars
  *  (data-own), drawn at once, or puts this one in, counted and drawn once the redraw is done. @param {Take} t @param {string} classes */
 function waveOf(t, classes) {
-  const wave = h("span", { class: classes, "data-mic": t.key, "data-own": true, "aria-hidden": "true" }, h("span", { class: "dict-bars" }, h("i", {})));
+  const wave = h("span", { class: classes, "data-mic": t.key, "data-own": true, "aria-hidden": "true", style: `--levels: ${LEVELS}` }, h("span", { class: "dict-bars" }, h("i", {})));
   // No width is read mid-patch, where the page is half drawn: the count waits for the redraw's end.
   onKept(wave, (live) => drawWave(t, live));
   if (!drawPending) {

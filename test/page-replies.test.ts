@@ -16,7 +16,7 @@ const box = "document.querySelector('#session .chat-footer textarea')";
 const chips = "[...document.querySelectorAll('#session .replies button.reply')]";
 const chip = (text: string) => `${chips}.find((b) => b.title === ${JSON.stringify(text)})`;
 /** The button that opens the editor, among the panel box's live buttons. */
-const edit = "#session .chat-footer .send-cell > .send-col .reply-edit";
+const edit = "#session .chat-footer .send-col .reply-edit";
 
 /** The session's panel open on its conversation, its chips drawn. */
 async function openPanel(page: Page, phone = false): Promise<void> {
@@ -67,7 +67,7 @@ describe("page: saved replies", SKIP, () => {
         own.updateSession("demo-iva", (s) => ({ ...s, takesMessagesWhileWorking: true }));
         await page.waitFor(`${rows} > 0`);
         assert.equal(await page.eval<number>("document.querySelectorAll('#view .answer .replies .reply-edit').length"), 0, "the chips row holds the replies only");
-        assert.ok(await page.eval<number>("document.querySelectorAll('#view .answer .send-cell > .send-col .reply-edit').length") > 0, "the button that edits them is among the box's buttons");
+        assert.ok(await page.eval<number>("document.querySelectorAll('#view .answer .send-col .reply-edit').length") > 0, "the button that edits them is among the box's buttons");
         // A permission prompt or a choice dialog of that same session is no reply: only its hook settles it.
         for (const q of [
           own.ask({ sessionId: "demo-iva", kind: "permission", text: "Bash: rm -rf dist", options: ["Allow", "Deny"] }),
@@ -89,7 +89,7 @@ describe("page: saved replies", SKIP, () => {
     it(`${phone ? "on a phone" : "on a computer"}, edits the replies from a pencil right of the attach button, taking no row of its own`, async () => {
       const own = phone ? ownPhone : ownDesk;
       const place = `(() => {
-        const add = document.querySelector('#session .chat-footer .send-cell > .send-col .add-image').getBoundingClientRect();
+        const add = document.querySelector('#session .chat-footer .send-col .add-image').getBoundingClientRect();
         const pen = document.querySelector('${edit}');
         const r = pen.getBoundingClientRect();
         return { row: Math.abs(r.top - add.top) < 2, right: r.left >= add.right, text: pen.textContent, title: pen.title, rows: document.querySelectorAll('#session .chat-footer .replies').length };

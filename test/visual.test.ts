@@ -297,6 +297,47 @@ describe("what the page looks like", { skip: skipped() }, () => {
         await page.eval("document.querySelector('#session .branches-sec').scrollIntoView({ block: 'end' })");
       },
     }),
+    ...desktop("session-composer", {
+      show: async (page) => {
+        await page.click(".scard", "checkout redesign");
+        await page.waitFor(`${arrived("session")} && document.querySelector('#session .chat-footer textarea')`);
+        // Focused with a draft: the ring is the whole rounded box's. (The frozen clock holds off the panel's redraws after
+        // its scroll, so a picture is shown in the Needs-you card's box instead.)
+        await page.eval(`(() => {
+          const t = document.querySelector("#session .chat-footer textarea");
+          t.value = "Variant B reads best: keep its padding, drop A and C.";
+          t.dispatchEvent(new Event("input", { bubbles: true }));
+          t.focus();
+        })()`);
+        await page.waitFor("document.activeElement?.matches('#session .chat-footer textarea')");
+      },
+    }),
+    {
+      name: "needs-composer-light",
+      device: "desktop",
+      theme: "light",
+      show: async (page) => {
+        // A picture and a draft of several lines: both inside the rounded box, the text grown, its buttons at its foot.
+        await page.eval(`(() => {
+          const c = document.createElement("canvas");
+          c.width = 320; c.height = 200;
+          const g = c.getContext("2d");
+          g.fillStyle = "#e8ecf4"; g.fillRect(0, 0, 320, 200);
+          g.fillStyle = "#4f46e5"; g.fillRect(24, 140, 120, 36);
+          const png = Uint8Array.from(atob(c.toDataURL("image/png").split(",")[1]), (ch) => ch.charCodeAt(0));
+          const data = new DataTransfer();
+          data.items.add(new File([png], "pay.png", { type: "image/png" }));
+          document.querySelector(".next .answer textarea").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+        })()`);
+        await page.waitFor("document.querySelector('.next .answer .attached img')?.complete");
+        await page.eval(`(() => {
+          const t = document.querySelector(".next .answer textarea");
+          t.value = "Per line, as the PDF does.\\nKeep a test that checks the total against the PDF for three lines of €0.333.\\nThen tell me the diff.";
+          t.dispatchEvent(new Event("input", { bubbles: true }));
+        })()`);
+        await page.waitFor(`document.querySelector('.next .answer textarea').offsetHeight > 60 && ${STILL}`);
+      },
+    },
     ...desktop("result-compare", {
       show: async (page) => {
         const r = busy.listResults().find((x) => x.title === "Checkout: before and after");

@@ -298,6 +298,8 @@ describe("page: answering what a session asks", SKIP, () => {
         own.upsertSession({ id, provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "measured only on a change", state: "waiting" });
       };
       await ownDesk(async (page, own) => {
+        // Tall enough for Needs you, its large card's composer included, to take the new row without a scroll of its own.
+        await page.resize(1400, 1000);
         await page.waitFor(STILL);
         // Each measure takes the board's motions off their elements: a motion of a row counts the measures.
         await page.eval(`(() => {

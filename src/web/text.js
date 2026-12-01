@@ -142,7 +142,6 @@ export const TEXT = {
   workingPlaceholder: "Write to it while it works…",
   sendHintWorking: "It reaches this session at its next step, exactly as written, as if typed in its terminal.",
   send: "Send to the session",
-  sendShort: "Send",
   sending: "Sending…",
   sendKeys: "Ctrl+Enter sends.",
   optionKeys: "1–9 picks, Enter sends.",

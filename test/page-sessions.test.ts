@@ -956,7 +956,9 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
         const box = document.querySelector("#session .chat-footer textarea");
         const e = new DragEvent(${JSON.stringify(type)}, { dataTransfer: data, bubbles: true, cancelable: true });
         box.dispatchEvent(e);
-        return { prevented: e.defaultPrevented, lit: box.closest(".compose").classList.contains("drop-over"), border: getComputedStyle(box).borderTopColor };
+        const compose = box.closest(".compose");
+        compose.getAnimations().forEach((a) => a.finish()); // the border's colour as it ends, not mid-transition
+        return { prevented: e.defaultPrevented, lit: compose.classList.contains("drop-over"), border: getComputedStyle(compose).borderTopColor };
       })()`);
     const thumbs = "document.querySelectorAll('#session .chat-footer .attached img').length";
     const shot: [string, string] = ["shot.png", "image/png"];
@@ -973,7 +975,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     await drag("dragover", [shot]);
     assert.equal(
       await page.eval(`(() => {
-        const img = document.querySelector("#session .chat-footer .attached img"), pencil = document.querySelector("#session .chat-footer .send-cell > .send-col .reply-edit");
+        const img = document.querySelector("#session .chat-footer .attached img"), pencil = document.querySelector("#session .chat-footer .send-col .reply-edit");
         img.dispatchEvent(new DragEvent("dragleave", { relatedTarget: pencil, bubbles: true }));
         return img.closest(".compose").classList.contains("drop-over");
       })()`),

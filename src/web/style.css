@@ -562,13 +562,6 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
   .board.quiet .col-needs > .col-body { flex: none; padding-inline: 8px; padding-bottom: 6px; }
   /* The head and foot reserve the list's scrollbar gutter too, whatever its width here, so all three share one right edge. */
   :is(.col-head, .col-foot) { overflow: hidden; scrollbar-gutter: stable; }
-  /* With dictation, one width idle, recording and transcribing, so the box does not move: the widest row (the sizer holds
-     them all), and 45% of a narrow column (the box keeps its text) up to 256 px. */
-  .answer:has(> .compose > .send-cell > .send-sizer) { grid-template-columns: minmax(0, 1fr) minmax(min-content, min(256px, 45%)); }
-  .answer .send-cell { grid-column: 2; align-self: end; display: grid; }
-  /* The rows the box can show, in the live row's cell out of sight and reach (inert): only their width counts. */
-  .answer .send-cell > .send-sizer { display: grid; }
-  .answer :is(.send-cell, .send-sizer) > * { grid-area: 1 / 1; }
 }
 /* A list cut by its scroll area fades at the edge that hides more (layout.js sets data-cut): a column's
    list, or on a phone the projects and the strip, which scroll sideways. */
@@ -608,37 +601,43 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 /* ---------- Real page additions ---------- */
 .view-root { display: contents; }
 .touch-only { display: none; }
-.answer { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; margin-top: 4px; }
+.answer { display: grid; grid-template-columns: minmax(0, 1fr); align-items: end; gap: 8px; margin-top: 4px; }
 .answer .opts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
-/* Beside a wide box, the composer's parts are the grid's own cells: the images, then the saved replies, then the box. */
-.answer .compose { display: contents; }
-/* The buttons keep their size at the box's foot while the box grows with the draft. */
-.answer .send-col { align-self: end; display: flex; align-items: stretch; gap: 6px; }
-/* Drawn only where the desktop's block stacks it (above): no window size or zoom shows a copy of the buttons. */
-.answer .send-sizer { display: none; visibility: hidden; }
-.answer .send-col > button { min-height: 42px; }
-.answer .send-col .icon-btn { height: auto; }
-.answer .send-col .spacer, .answer .add-image .i-plus { display: none; }
+/* A chat app's composer: one rounded box, focused as a whole, holding the images, the text the whole width, and a row
+   of round buttons with an icon only (their name stays for screen readers): add images at the left, the mic and Send at the right. */
+.answer .compose { grid-column: 1 / -1; display: flex; flex-direction: column; min-width: 0; padding: 4px 6px 6px;
+  border: 1px solid var(--border); border-radius: 22px; background: var(--surface); transition: border-color var(--dur-1), box-shadow var(--dur-1); }
+.answer .compose:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.answer.off .compose { background: var(--surface-2); }
+/* An image dragged over the box: the box says it takes it. */
+.answer .compose.drop-over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+/* Its padding leaves room for each picture's cross. */
+.answer .compose .attached { padding: 10px 8px 4px; }
+/* The buttons keep their size at the box's foot while the text grows with the draft: a mouse's size here, a finger's on a phone or a touch screen. */
+.answer .send-col { --btn: 36px; display: flex; align-items: center; gap: 6px; }
+@media (max-width: 700px), (max-height: 500px), (pointer: coarse) { .answer .send-col { --btn: 44px; } }
+.answer .send-col .spacer { flex: 1; }
+.answer .send-col > button { width: var(--btn); height: var(--btn); padding: 0; border-radius: 999px; justify-content: center; }
+.answer .send-col :is(.mic, .reply-edit) { border-color: transparent; }
+.answer .add-image svg.i { width: 20px; height: 20px; }
+.answer .send svg.i { width: 18px; height: 18px; }
 /* Dictation: while a box records, its buttons are ✕, a wave of the last seconds' loudness (the newest at the right,
    the oldest fading out, a quiet moment a dot), the time and ✓; while the text is written, that wave held still and
    read through, oldest to newest, beside «Transcribing…». */
-.answer .send-col :is(.dict-x, .dict-go) { width: 42px; padding: 0; justify-content: center; border-radius: 999px; }
 .answer .dict-x { background: var(--surface-2); color: var(--text); }
 .answer .dict-go, .answer .dict-go:hover { background: var(--text); border-color: var(--text); color: var(--bg); }
 [data-theme="dark"] .answer :is(.dict-go, .dict-go:hover) { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .answer .dict-go[aria-disabled="true"] { opacity: .4; cursor: not-allowed; }
-.answer :is(.dict-wave, .dict-time, .dict-label) { align-self: center; }
-.answer .send-col:has(> .mic) .spacer { display: block; flex: 1; }
-/* What is left: its bars add no width to the column. */
-.answer .dict-wave { flex: 1; contain: inline-size; min-width: 0; height: 34px; display: flex; justify-content: flex-end; overflow: hidden;
+/* What is left, by the time and up to its --levels bars (dictate.js) of --bar each, --gap apart: its bars add no width to the row. */
+.answer .dict-wave { --bar: 3px; --gap: 2px; flex: 1; contain: inline-size; min-width: 0; max-width: calc(var(--levels) * (var(--bar) + var(--gap)) - var(--gap)); margin-left: auto; height: 34px; display: flex; justify-content: flex-end; overflow: hidden;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 28%); mask-image: linear-gradient(90deg, transparent, #000 28%); }
 /* The bars glide on a layer of their own: dictate.js moves it each frame, which the compositor draws without a repaint. */
-.answer .dict-bars { flex: none; display: flex; align-items: center; gap: 2px; will-change: transform; }
+.answer .dict-bars { flex: none; display: flex; align-items: center; gap: var(--gap); will-change: transform; }
 /* Scaled, not resized, so a level repaints the bar without laying out the row (a ~3 px dot at its quietest); the vertical
    radius is divided by the scale so the ends stay round, which a CSS transition would break: dictate.js eases --l each frame instead. */
-.answer .dict-wave i { --s: max(.09, var(--l, 0)); flex: none; width: 3px; height: 100%; border-radius: 2px / calc(2px / var(--s));
+.answer .dict-wave i { --s: max(.09, var(--l, 0)); flex: none; width: var(--bar); height: 100%; border-radius: 2px / calc(2px / var(--s));
   background: var(--text); transform: scaleY(var(--s)); }
-/* At least 24 px, which the sizer counts in the column, so a column at its narrowest still shows it. */
+/* At least 24 px, so a row at its narrowest still shows it. */
 .answer .dict-wave.reading { min-inline-size: 24px; }
 .answer .dict-wave.reading i { background: var(--accent); opacity: .5; }
 @media (prefers-reduced-motion: no-preference) {
@@ -648,14 +647,13 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 @keyframes dict-read { 0%, 36%, 100% { opacity: .32; } 12% { opacity: 1; } }
 .answer .dict-time { min-width: 34px; text-align: right; font-size: .8125rem; font-variant-numeric: tabular-nums; color: var(--muted); }
 .answer .dict-label { font-size: .8125rem; color: var(--muted); white-space: nowrap; }
-.answer .send-col .primary { padding: 8px 16px; justify-content: center; }
-/* Sending keeps the button's size: both labels share one cell, and a ring takes the icon's place. */
-.answer .send .send-lbl, .answer .send .send-i { display: inline-grid; }
-.answer .send .send-lbl > *, .answer .send .send-i > * { grid-area: 1 / 1; justify-self: center; }
+/* Sending keeps the button's size: a ring takes the icon's place. */
+.answer .send .send-i { display: inline-grid; }
+.answer .send .send-i > * { grid-area: 1 / 1; justify-self: center; }
 /* The plane's ink sits up and right of its box's centre (measured: 8% of its size each way): moved back so it reads centred. */
 .answer .send .send-i > svg { translate: -8% 8%; }
-.answer .send .send-lbl > :last-child, .answer .send[aria-busy="true"] .send-lbl > :first-child, .answer .send .spin, .answer .send[aria-busy="true"] .send-i > svg { visibility: hidden; }
-.answer .send[aria-busy="true"] .send-lbl > :last-child, .answer .send[aria-busy="true"] .spin { visibility: visible; }
+.answer .send .spin, .answer .send[aria-busy="true"] .send-i > svg { visibility: hidden; }
+.answer .send[aria-busy="true"] .spin { visibility: visible; }
 .answer .send[aria-busy="true"] { cursor: progress; }
 .answer:has(.send[aria-busy="true"]) textarea { color: var(--muted); }
 .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; }
@@ -686,7 +684,6 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 .answer .opts button { border: 1px solid var(--border); background: var(--surface); border-radius: 7px; padding: 6px 10px; font: inherit; cursor: pointer; color: var(--text); }
 .answer .opts button kbd { margin-right: 6px; font-size: 0.6875rem; padding: 0 4px; }
 .answer .opts button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
-.answer.decides textarea { grid-column: 1 / -1; }
 .answer .decide { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
 .answer .decide button { min-height: 42px; padding: 8px 18px; justify-content: center; font-size: 0.875rem; font-weight: 600; }
 .answer .decide .deny { border-color: color-mix(in srgb, var(--danger) 55%, var(--border-strong)); color: var(--danger); }
@@ -715,16 +712,15 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
   transition: background-color var(--dur-2), border-color var(--dur-2); }
 .answer .opts button[aria-pressed="true"] .tick { background: var(--accent); border-color: var(--accent); }
 .answer .opts button[aria-pressed="true"] .tick::after { content: ""; width: 7px; height: 4px; border: solid var(--accent-text); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
-/* One line when empty; it grows with the draft up to 40% of what the keyboard leaves visible, then scrolls. */
-.answer textarea { grid-column: 1; display: block; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
-  min-height: 42px; max-height: calc(var(--viewport-height, 100dvh) * .4); resize: vertical; }
+/* One line when empty; it grows with the draft up to 40% of what the keyboard leaves visible, then scrolls. The ring is
+   the composer's, which also draws the box. */
+.answer textarea { display: block; font: inherit; line-height: 1.4; color: var(--text); background: transparent; border: 0; border-radius: 0; padding: 8px 10px 4px;
+  min-height: 36px; max-height: calc(var(--viewport-height, 100dvh) * .4); resize: none; scroll-margin: 16px; }
+.answer textarea:is(:focus, :focus-visible) { outline: 0; }
 .answer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* A session that cannot take an answer now: the same box, inert, saying where to answer. */
-.answer.off textarea { background: var(--surface-2); cursor: default; }
+.answer.off textarea { cursor: default; }
 .answer.off .opts button { color: var(--muted); cursor: default; }
-.answer textarea:focus { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 0; }
-/* An image dragged over the box: the box says it takes it. */
-.answer .compose.drop-over textarea { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
 .next .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 a.primary, a.secondary, a.row-go { text-decoration: none; }
 .problems { color: var(--danger); }
@@ -1051,7 +1047,10 @@ button.secondary.danger.arm.armed { background: var(--danger); border-color: var
 /* Folding eases the body's one row from its height to nothing. */
 .pq-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-3) var(--ease-out); }
 .panel-question.folded .pq-body { grid-template-rows: 0fr; }
-.pq-body > div { display: grid; gap: var(--pq-gap); min-height: 0; overflow: hidden; }
+/* Its clip reaches 4 px past the row on three sides (the margins take them back), so the composer's focus ring shows
+   whole; folded, not below, where the row eases to nothing. */
+.pq-body > div { display: grid; gap: var(--pq-gap); min-height: 0; overflow: hidden; padding: 0 4px 4px; margin: 0 -4px -4px; }
+.panel-question.folded .pq-body > div { padding-bottom: 0; margin-bottom: 0; }
 .pq-peek { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--mono); font-size: 0.75rem; }
 .pq-fold { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -6px -6px -6px auto; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
 .pq-fold:hover { background: var(--surface-2); color: var(--text); }
@@ -1063,7 +1062,8 @@ button.secondary.danger.arm.armed { background: var(--danger); border-color: var
 .pq-text { display: grid; gap: 6px; max-height: min(30vh, 16em); overflow-y: auto; }
 .panel-question .qctx { display: flex; -webkit-line-clamp: unset; color: var(--text); }
 .chat-footer .send-hint { display: none; }
-.chat-footer { position: sticky; bottom: 0; background: var(--surface); padding: 10px 0 16px; border-top: 1px solid var(--border); max-height: calc(var(--viewport-height, 100dvh) * .5); overflow-y: auto; overscroll-behavior: contain; }
+/* Its sides widened by the composer's focus ring, which its scrolling would clip. */
+.chat-footer { position: sticky; bottom: 0; background: var(--surface); padding: 10px 4px 16px; margin-inline: -4px; border-top: 1px solid var(--border); max-height: calc(var(--viewport-height, 100dvh) * .5); overflow-y: auto; overscroll-behavior: contain; }
 /* Over the conversation's bottom right, just above the answer box (follow.js measures its height). */
 .to-end { position: absolute; z-index: 3; right: max(22px, env(safe-area-inset-right)); bottom: calc(var(--chat-foot, 0px) + 12px); width: 40px; height: 40px; border-radius: 50%; box-shadow: var(--shadow-lift); }
 .to-end[hidden] { display: none; }
@@ -1139,16 +1139,8 @@ dialog.sess .dhead .find-open[aria-pressed="true"] { border-color: color-mix(in 
      Options are rows a thumb can hit: a long one takes the line, short ones (Allow, Deny) share it. */
   .answer .opts button { flex: 1 1 auto; text-align: left; }
   .answer .decide button { flex: 1 1 0; min-height: 44px; }
-  /* A chat app's composer: one rounded box, focused as a whole, holding the images, the text the whole width, and a row
-     of round buttons with an icon only (their name stays for screen readers): add images at the left, the mic and Send at the right. */
-  .answer .compose { grid-column: 1 / -1; display: flex; flex-direction: column; min-width: 0; padding: 4px 6px 6px;
-    border: 1px solid var(--border); border-radius: 22px; background: var(--surface); transition: border-color var(--dur-1), box-shadow var(--dur-1); }
-  .answer .compose:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-  .answer.off .compose { background: var(--surface-2); }
-  .answer .compose.drop-over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
-  .answer .compose.drop-over textarea { background: transparent; }
-  /* One row that scrolls sideways; its padding leaves room for each picture's cross. */
-  .answer .compose .attached { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 10px 8px 4px; }
+  /* The images, one row that scrolls sideways. */
+  .answer .compose .attached { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   /* As wide as a cross's 44 px reach: a portrait screenshot, drawn ~30 px, would lay it over the cross before it. */
   .answer .compose .thumb { flex: none; }
   .answer .compose .thumb img { min-width: 44px; }
@@ -1156,17 +1148,6 @@ dialog.sess .dhead .find-open[aria-pressed="true"] { border-color: color-mix(in 
   .answer .compose .thumb .icon-btn { min-height: 22px; min-width: 22px; }
   /* Within the row, which scrolls and so clips: from its top edge down, and from its end padding over the picture. */
   .answer .compose .thumb .icon-btn::after { content: ""; position: absolute; inset: -4px -2px -20px -22px; }
-  .answer .compose textarea, .answer.off .compose textarea { min-height: 36px; padding: 8px 10px 4px; line-height: 1.4; border: 0; border-radius: 0; background: transparent; scroll-margin: 16px; }
-  .answer .compose textarea:is(:focus, :focus-visible) { outline: 0; }
-  .answer .send-cell { display: contents; }
-  .answer .send-col { align-self: stretch; align-items: center; }
-  .answer .send-col .spacer { display: block; flex: 1; }
-  .answer .send-col > button { width: 44px; height: 44px; min-height: 44px; min-width: 44px; padding: 0; border-radius: 999px; justify-content: center; }
-  .answer .send-col :is(.mic, .reply-edit) { border-color: transparent; }
-  .answer .add-image .i-image { display: none; }
-  .answer .add-image .i-plus { display: inline-block; width: 20px; height: 20px; }
-  .answer .send .send-lbl { display: none; }
-  .answer .send svg.i { width: 18px; height: 18px; }
   .scard .mini { width: 34px; }
   /* On a phone, what a rich card's agent does takes its own line under its goal, rather than being cut to a word. */
   .s-agent { align-items: start; }
@@ -1363,7 +1344,6 @@ dialog.sess .dhead .find-open[aria-pressed="true"] { border-color: color-mix(in 
 /* Touch: targets a finger can hit, inputs iOS does not zoom into, no keyboard hints. */
 @media (pointer: coarse) {
   .seg button, .icon-btn, .needs-pill, :is(button, a).primary, :is(button, a).secondary, .answer .opts button, .zbar button, .row-go, button.chip { min-height: 44px; }
-  .answer textarea { resize: none; } /* it grows with the draft; a finger has no use for the grip */
   .icon-btn, .zbar button { min-width: 44px; justify-content: center; }
   .seg button { justify-content: center; min-width: 44px; }
   .search, .hsearch .search { height: 44px; }

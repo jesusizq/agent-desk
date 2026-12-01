@@ -357,8 +357,8 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
         assert.deepEqual(await page.eval(shape), { textWhole: true, buttonsUnder: true, addLeft: true, sendRight: true, imageAbove: null, within: true, cross: null });
         const compose = "document.querySelector('#session .chat-footer .compose')";
         assert.deepEqual(
-          await page.eval(`(() => { const add = ${compose}.querySelector('.add-image'); return [getComputedStyle(${compose}).borderRadius, add.getAttribute('aria-label'), getComputedStyle(add.querySelector('.i-plus')).display !== 'none', getComputedStyle(add.querySelector('.i-image')).display, ${compose}.querySelector('.send').disabled]; })()`),
-          ["22px", "Attach images", true, "none", false],
+          await page.eval(`(() => { const add = ${compose}.querySelector('.add-image'); return [getComputedStyle(${compose}).borderRadius, add.getAttribute('aria-label'), [...add.querySelectorAll('svg')].map((i) => getComputedStyle(i).display !== 'none'), ${compose}.querySelector('.send').disabled]; })()`),
+          ["22px", "Attach images", [true], false],
           "round, a plus that keeps its name, and Send as clickable as ever with the box empty",
         );
         await page.tap("#session .chat-footer textarea");
@@ -400,7 +400,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       }
     });
 
-    it("beside a wide box, Tab goes through the images, the saved replies and the text in the order drawn, and a phone's width keeps the text box", async (t) => {
+    it("in a wide window, Tab goes through the saved replies, the images and the text in the order drawn, and a phone's width keeps the text box", async (t) => {
       store.upsertSession({ id: "wide-keys", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "keys beside a wide box", takesMessagesWhileWorking: true });
       const { rev } = store.saveReplies(["sigue", "haz commit y push"], store.savedReplies([]).rev);
       t.after(() => void store.saveReplies([], rev));
@@ -415,12 +415,12 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       const answer = "document.querySelector('#session .chat-footer .answer')";
       await page.waitFor(`${answer}.querySelector('.attached img')?.complete`);
       const top = (s: string) => `${answer}.querySelector('${s}').getBoundingClientRect().top`;
-      assert.equal(await page.eval(`${top(".attached")} < ${top(".replies")} && ${top(".replies")} < ${top("textarea")}`), true, "drawn: the images, the saved replies, the text");
-      await page.eval(`${answer}.querySelector('.attached .icon-btn').focus()`);
-      const at = () => page.eval<string>("document.activeElement.closest('.replies') ? 'replies' : document.activeElement.tagName");
-      await page.press("Tab");
-      assert.equal(await at(), "replies", "from a picture's cross to the saved replies under it");
+      assert.equal(await page.eval(`${top(".replies")} < ${top(".attached")} && ${top(".attached")} < ${top("textarea")}`), true, "drawn: the saved replies, then the rounded box's images and text");
+      await page.eval(`${answer}.querySelector('.replies button').focus()`);
+      const at = () => page.eval<string>("document.activeElement.closest('.replies') ? 'replies' : document.activeElement.closest('.attached') ? 'image' : document.activeElement.tagName");
       for (let i = 0; i < 20 && (await at()) === "replies"; i++) await page.press("Tab");
+      assert.equal(await at(), "image", "from the saved replies to the picture's cross under them");
+      await page.press("Tab");
       assert.equal(await at(), "TEXTAREA", "then to the text");
 
       await page.eval(`window.kept = ${answer}.querySelector('textarea')`);
@@ -560,6 +560,40 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       });
     }
 
+  });
+
+  it("shows the panel question's focus ring whole and folds it to nothing; a coarse pointer gets a finger's round buttons on a wide window", async () => {
+    const page = await open();
+    await page.click(".scard", "checkout redesign");
+    const compose = "document.querySelector('#session .pq-body .answer > .compose')";
+    await page.waitFor(`${arrived("session")} && ${compose}`);
+    await page.eval(`${compose}.querySelector('textarea').focus()`);
+    // Every box between the composer and the window that clips what overflows it must leave room for the ring's 3 px.
+    const clipping = await page.eval<string[]>(`(() => {
+      const c = ${compose}.getBoundingClientRect();
+      const out = [];
+      for (let el = ${compose}.parentElement; el && el.id !== "session"; el = el.parentElement) {
+        const s = getComputedStyle(el);
+        if (s.overflowX === "visible" && s.overflowY === "visible") continue;
+        const b = el.getBoundingClientRect(), l = b.left + el.clientLeft, t = b.top + el.clientTop;
+        if (c.left - 3 < l || c.right + 3 > l + el.clientWidth || c.bottom + 3 > t + el.clientHeight) out.push(el.className || el.parentElement.className + " > div");
+      }
+      return out;
+    })()`);
+    assert.deepEqual(clipping, [], "the ring shows left, right and below");
+    await page.click("#session .pq-fold");
+    await page.waitFor(`document.querySelector('#session .panel-question.folded') && !document.querySelector('#session .pq-body').getAnimations().length`);
+    assert.deepEqual(await page.eval<number[]>("[document.querySelector('#session .pq-body'), document.querySelector('#session .pq-body > div')].map((e) => e.getBoundingClientRect().height)"), [0, 0], "folded, nothing of it shows");
+    await page.click("#session .panel-question.folded");
+    await page.waitFor(`!document.querySelector('#session .panel-question.folded') && ${compose}`);
+    // A touch screen on a wide window.
+    await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
+    await page.waitFor(`matchMedia('(pointer: coarse)').matches && ${compose}.querySelector('.send').getBoundingClientRect().height === 44`);
+    const sizes = await page.eval<[string, number, number][]>(`[...${compose}.querySelectorAll('.send-col > button')].map((b) => [b.className, b.getBoundingClientRect().width, b.getBoundingClientRect().height])`);
+    assert.ok(sizes.some(([cls]) => cls.split(" ").includes("send")), JSON.stringify(sizes));
+    assert.deepEqual(sizes.filter(([, w, hh]) => w !== 44 || hh !== 44), [], "every button, Send among them: round, 44 px");
+    await page.press("Escape");
   });
 
   it("keeps the large card's shape when its session starts or stops listening", async () => {
