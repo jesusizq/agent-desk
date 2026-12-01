@@ -1,6 +1,6 @@
 // @ts-check
 // A session's conversation: fetched, drawn as a chat, and what is sent to it on its way.
-import { boxesOf, h, mdBlocks } from "./dom.js";
+import { boxesOf, h, icon, mdBlocks } from "./dom.js";
 import { LIVE_ROW } from "./answer-parts.js";
 import { TEXT } from "./text.js";
 import { hm } from "./format.js";
@@ -207,10 +207,42 @@ export function sentWhileWorking(list, sent) {
   return marked;
 }
 
+/** @typedef {ReturnType<typeof groupsOf>[number]} Group */
+/** @typedef {{ kind: "message", group: Group } | { kind: "activity", key: string, groups: Group[] }} Line */
+
+/**
+ * The lines the conversation is drawn in: a message, or one activity line gathering the folds that
+ * follow one another (runs of steps, agents' reports), keyed in `ui.stepsOpen` by its first fold so
+ * a fold added at its end keeps it open. @param {ConversationEntry[]} list @returns {Line[]}
+ */
+export function linesOf(list) {
+  /** @type {Line[]} */
+  const out = [];
+  for (const g of groupsOf(list)) {
+    const last = out.at(-1);
+    if (g.kind === "message") out.push({ kind: "message", group: g });
+    else if (last?.kind === "activity") last.groups.push(g);
+    else out.push({ kind: "activity", key: `act-${g.key}`, groups: [g] });
+  }
+  return out;
+}
+
+/** Unfolds what hides the message `id`: its activity line and its fold in it. @param {ConversationEntry[]} list @param {string} id */
+export function unfoldTo(list, id) {
+  for (const line of linesOf(list)) {
+    if (line.kind !== "activity") continue;
+    const g = line.groups.find((x) => x.run.some((m) => m.id === id));
+    if (!g) continue;
+    ui.stepsOpen.add(line.key);
+    ui.stepsOpen.add(g.key);
+  }
+}
+
 /**
  * Messages as a chat: the session on the left, the developer on the right, what another session or
- * an agent sent it quoted on the left (an agent's report folded to one line); `whileWorking` holds
- * the ids of the developer's messages sent while the session was working, which get a mark.
+ * an agent sent it quoted on the left; what it wrote between tool calls and its agents' reports on
+ * one activity line that opens as a timeline. `whileWorking` holds the ids of the developer's
+ * messages sent while the session was working, which get a mark.
  * @param {ConversationEntry[]} list @param {Set<string>} [whileWorking]
  */
 export function conversationView(list, whileWorking = new Set()) {
@@ -230,25 +262,54 @@ export function conversationView(list, whileWorking = new Set()) {
       desk ? sentMeta(m, who, mark) : h("div", { class: "msg-meta" }, who ? [who, " · "] : null, hm(m.at), mark),
     );
   };
-  /** @param {string} key @param {string} label */
-  const fold = (key, label) => {
-    const open = ui.stepsOpen.has(key);
-    return h("button", { class: "steps-fold linkish faint", "data-key": `fold-${key}`, "aria-expanded": String(open), onclick: () => ((open ? ui.stepsOpen.delete(key) : ui.stepsOpen.add(key)), page.render()) }, `${open ? "▾" : "▸"} ${label}`);
+  /** @param {string} key */
+  const toggle = (key) => () => {
+    if (!ui.stepsOpen.delete(key)) ui.stepsOpen.add(key);
+    ui.panelTouchedAt = 0; // the developer's own tap: not a scroll to wait out
+    page.render();
   };
-  /** @type {HTMLElement[]} */
-  const out = [];
-  for (const g of groupsOf(list)) {
+  /** One fold of an activity line's timeline: its line, and what it holds once opened. @param {Group} g */
+  const entry = (g) => {
+    const first = g.run[0];
+    const open = ui.stepsOpen.has(g.key);
+    const t = TEXT.conversation;
+    let label = t.fromAgent(first?.sender);
+    let shown = first?.sender || label;
     if (g.kind === "steps") {
       const until = list[g.end]?.at ?? "";
-      const agents = data.agents.filter((a) => a.sessionId === g.run[0]?.sessionId && a.startedAt >= (g.run[0]?.at ?? "") && a.startedAt <= until).length;
-      out.push(fold(g.key, TEXT.conversation.steps(g.run.length, agents)));
-      if (ui.stepsOpen.has(g.key)) out.push(...g.run.map(message));
-    } else if (g.kind === "agent") {
-      out.push(fold(g.key, `${TEXT.conversation.fromAgent(g.run[0]?.sender)} · ${hm(g.run[0]?.at ?? "")}`));
-      if (ui.stepsOpen.has(g.key)) out.push(...g.run.map(message));
-    } else out.push(...g.run.map(message));
-  }
-  return out;
+      const agents = data.agents.filter((a) => a.sessionId === first?.sessionId && a.startedAt >= (first?.at ?? "") && a.startedAt <= until).length;
+      label = shown = t.steps(g.run.length, agents);
+    }
+    return h(
+      "li",
+      { class: `act-entry${g.kind === "agent" ? " agent" : ""}`, "data-key": `fold-${g.key}` },
+      h("button", { class: "act-item", "aria-expanded": String(open), "aria-label": `${label} · ${hm(first?.at ?? "")}`, onclick: toggle(g.key) }, h("span", { class: "act-what" }, shown), h("span", { class: "act-t" }, hm(first?.at ?? ""))),
+      open ? h("div", { class: "act-body" }, g.run.map(message)) : null,
+    );
+  };
+  /** @param {Extract<Line, { kind: "activity" }>} line */
+  const activity = (line) => {
+    const open = ui.stepsOpen.has(line.key);
+    const reports = line.groups.filter((g) => g.kind === "agent").length;
+    const messages = line.groups.reduce((n, g) => n + (g.kind === "steps" ? g.run.length : 0), 0);
+    const from = hm(line.groups[0]?.run[0]?.at ?? "");
+    const to = hm(line.groups.at(-1)?.run.at(-1)?.at ?? "");
+    return h(
+      "div",
+      { class: `act${open ? " open" : ""}`, "data-key": line.key },
+      h(
+        "button",
+        { class: "act-line", "aria-expanded": String(open), onclick: toggle(line.key) },
+        icon("chev", "i act-chev"),
+        h("span", { class: "act-icons", "aria-hidden": "true" }, reports ? h("span", {}, icon("agent")) : null, messages ? h("span", {}, icon("chat")) : null),
+        h("span", { class: "act-sum" }, TEXT.conversation.activity(reports, messages)),
+        h("span", { class: "act-when" }, from === to ? from : `${from}–${to}`),
+      ),
+      // Drawn closed too, so its height can grow from none (style.css); out of reach of keys and readers meanwhile.
+      h("div", { class: "act-tl", inert: !open, "aria-hidden": open ? null : "true" }, h("div", {}, h("ol", {}, line.groups.map(entry)))),
+    );
+  };
+  return linesOf(list).flatMap((line) => (line.kind === "activity" ? [activity(line)] : line.group.run.map(message)));
 }
 
 /**

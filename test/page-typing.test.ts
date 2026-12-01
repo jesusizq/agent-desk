@@ -183,11 +183,14 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     store.addMessage({ sessionId: "steps", from: "session", text: "Now running the e2e suite.", step: true });
     const page = await open();
     await page.click(".scard", "steps folded");
-    await page.waitFor("document.querySelector('#session .steps-fold')");
+    await page.waitFor("document.querySelector('#session .act-line')");
     const texts = () => page.eval<string[]>("[...document.querySelectorAll('#session .msg:not(.working-now) .md')].map((m) => m.textContent)");
     assert.deepEqual(await texts(), ["fix the build", "Fixed and tested.", "Now running the e2e suite."], "the latest run, still being written, stays open");
-    assert.match(await page.eval<string>("document.querySelector('#session .steps-fold').textContent"), /2 messages while it worked/);
-    await page.click("#session .steps-fold");
+    assert.equal(await page.eval<string>("document.querySelector('#session .act-sum').textContent"), "2 messages");
+    await page.click("#session .act-line");
+    await page.waitFor("document.querySelector('#session .act-item')?.getClientRects().length && document.querySelector('#session .act-line').getAttribute('aria-expanded') === 'true'");
+    assert.match(await page.eval<string>("document.querySelector('#session .act-item').textContent"), /2 messages while it worked/);
+    await page.click("#session .act-item");
     await page.waitFor("document.querySelectorAll('#session .msg.step').length === 3");
     assert.deepEqual((await texts()).slice(1, 3), ["Looking at the logs first.", "Found it: a missing import."]);
     await page.press("Escape");
@@ -205,10 +208,50 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     assert.match(await page.eval<string>("document.querySelector('#session .msg.from-peer .msg-meta').textContent"), /^From portfolio-78 · /);
     assert.equal(await page.eval<string>("document.querySelector('#session .msg.from-peer .md b').textContent"), "main", "its Markdown is rendered, as the session's is");
     assert.equal(await page.eval<boolean>("!!document.querySelector('#session .msg.from-agent')"), false, "the report is folded");
-    const fold = "[...document.querySelectorAll('#session .steps-fold')].find((b) => b.textContent.includes('Agent report: Review the zoom'))";
+    assert.equal(await page.eval<string>("document.querySelector('#session .act-sum').textContent"), "1 agent report");
+    await page.click("#session .act-line");
+    const fold = "[...document.querySelectorAll('#session .act-item')].find((b) => b.getAttribute('aria-label').startsWith('Agent report: Review the zoom · '))";
+    await page.waitFor(`${fold}?.getClientRects().length`);
     assert.equal(await page.eval<string>(`${fold}.getAttribute('aria-expanded')`), "false");
-    await page.click("#session .steps-fold", "Agent report: Review the zoom");
+    await page.click("#session .act-item", "Review the zoom");
     await page.waitFor("document.querySelector('#session .msg.from-agent .md')?.textContent === 'No critical findings.'");
+    await page.press("Escape");
+  });
+
+  it("gathers the agents' reports and the steps that follow one another on one activity line, which opens as a timeline and stays open across redraws", async () => {
+    const sid = "activity";
+    store.upsertSession({ id: sid, provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "activity line", state: "working" });
+    store.addMessage({ sessionId: sid, from: "developer", text: "Where do the whales go?", via: "terminal" });
+    store.addMessage({ sessionId: sid, from: "agent", sender: "Photos: reef 2/2", text: "Reef done." });
+    store.addMessage({ sessionId: sid, from: "agent", sender: "Photos: reef 1/2", text: "Half the reef." });
+    store.addMessage({ sessionId: sid, from: "session", text: "Checking the crabs next.", step: true });
+    store.addMessage({ sessionId: sid, from: "agent", sender: "Photos: octopus", text: "Octopus done." });
+    store.addMessage({ sessionId: sid, from: "session", text: "Whales go in the deep-sea section." });
+    store.addMessage({ sessionId: sid, from: "agent", sender: "Photos: rays", text: "Rays done." });
+    store.addMessage({ sessionId: sid, from: "session", text: "And the rays beside them." });
+    const page = await open();
+    await page.click(".scard", "activity line");
+    await page.waitFor("document.querySelectorAll('#session .act').length === 2");
+    const lines = () => page.eval<{ sum: string; when: string; open: string | null }[]>("[...document.querySelectorAll('#session .act')].map((a) => ({ sum: a.querySelector('.act-sum').textContent, when: a.querySelector('.act-when').textContent, open: a.querySelector('.act-line').getAttribute('aria-expanded') }))");
+    const shown = await lines();
+    assert.deepEqual(shown.map((l) => [l.sum, l.open]), [["3 agent reports · 1 message", "false"], ["1 agent report", "false"]], "a reply between them splits them; each run is one closed line");
+    for (const l of shown) assert.match(l.when, /^\d\d:\d\d(–\d\d:\d\d)?$/, "its time, or the range from its first to its last");
+    assert.equal(await page.eval<number>("document.querySelector('#session .act .act-tl').getBoundingClientRect().height"), 0, "closed, its timeline takes no room");
+    assert.equal(await page.eval<boolean>("document.querySelector('#session .act .act-tl').inert"), true, "nor the keys");
+    await page.click("#session .act-line");
+    await page.waitFor(`!document.querySelector('#session .act .act-tl').inert && !document.querySelector('#session .act .act-tl').getAnimations().length`);
+    assert.deepEqual(
+      await page.eval<[string, boolean][]>("[...document.querySelectorAll('#session .act')[0].querySelectorAll('.act-entry')].map((e) => [e.querySelector('.act-what').textContent, e.classList.contains('agent')])"),
+      [["Photos: reef 2/2", true], ["Photos: reef 1/2", true], ["1 message while it worked", false], ["Photos: octopus", true]],
+      "one line per fold, an agent's report marked",
+    );
+    assert.ok(await page.eval<number>("document.querySelector('#session .act .act-tl').getBoundingClientRect().height") > 60, "open, the timeline shows its lines");
+    // A redraw (a new message at the conversation's end) keeps it open: its state is the page's, by its first fold.
+    store.addMessage({ sessionId: sid, from: "session", text: "Anything else?" });
+    await page.waitFor("[...document.querySelectorAll('#session .msg .md')].some((m) => m.textContent === 'Anything else?')");
+    assert.deepEqual((await lines()).map((l) => l.open), ["true", "false"]);
+    await page.click("#session .act-item", "Photos: octopus");
+    await page.waitFor("document.querySelector('#session .act-body .msg.from-agent .md')?.textContent === 'Octopus done.'");
     await page.press("Escape");
   });
 

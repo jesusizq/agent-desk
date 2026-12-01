@@ -3,7 +3,7 @@
 // shown in turn, its fold opened, the words marked with the CSS Custom Highlight API (no change to the page).
 import { dialog, h, icon } from "./dom.js";
 import { TEXT } from "./text.js";
-import { groupsOf } from "./conversation.js";
+import { unfoldTo } from "./conversation.js";
 import { fromEnd, NEAR_END } from "./follow.js";
 import { ui } from "./state.js";
 
@@ -87,13 +87,11 @@ function go(sid, step) {
   show(sid);
 }
 
-/** Opens the fold the shown match is in, then brings it to the middle of what the answer box leaves in sight. @param {string} sid */
+/** Opens the activity line and the fold the shown match is in, then brings it to the middle of what the answer box leaves in sight. @param {string} sid */
 function show(sid) {
   const hit = find.hits[find.at];
   const id = hit?.id;
-  const list = ui.conversations.get(sid) ?? [];
-  const g = groupsOf(list).find((x) => x.run.some((m) => m.id === id));
-  if (g && g.kind !== "message" && !ui.stepsOpen.has(g.key)) ui.stepsOpen.add(g.key);
+  if (id) unfoldTo(ui.conversations.get(sid) ?? [], id);
   ui.panelTouchedAt = 0; // the developer's own action: not a scroll to wait out
   ui.panelStick = false; // before the redraw, which would otherwise pull the conversation back to its end
   redraw?.();
@@ -101,6 +99,8 @@ function show(sid) {
   const b = d.querySelector(".session-body");
   const el = id ? b?.querySelector(`.msg[data-key="${CSS.escape(id)}"]`) : null;
   if (!b || !el) return;
+  // An activity line it just opened grows to its height (style.css): at once here, so the match is measured where it stays.
+  for (const a of el.closest(".act")?.getAnimations({ subtree: true }) ?? []) a.finish();
   const box = b.getBoundingClientRect();
   const foot = b.querySelector(".chat-footer")?.getBoundingClientRect().top ?? box.bottom;
   const top = Math.max(box.top, b.querySelector(".pchips")?.getBoundingClientRect().bottom ?? box.top);

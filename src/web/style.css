@@ -913,7 +913,31 @@ button.secondary.danger.arm.armed { background: var(--danger); border-color: var
 .unsent { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 4px 12px; margin-top: 4px; font-size: 0.75rem; color: var(--danger); text-align: right; }
 .unsent-do { display: inline-flex; gap: 12px; }
 @media (prefers-reduced-motion: no-preference) { .msg.out { transition: opacity var(--dur-2) var(--ease-out); } }
-.steps-fold { align-self: flex-start; font-size: 0.7812rem; text-decoration: none; }
+/* What the session did between its replies (steps, agents' reports): one quiet line that opens into a timeline. */
+.act { align-self: stretch; margin-block: -4px; }
+.act-line { display: flex; width: calc(100% + 16px); gap: 8px; align-items: center; border: 0; background: none; color: var(--muted); font: inherit; font-size: 0.7812rem; padding: 4px 8px; margin-inline: -8px; border-radius: 9px; cursor: pointer; text-align: left; }
+@media (hover: hover) { .act-line:hover { background: var(--surface-2); } .act-item:hover .act-what { color: var(--text); } }
+.act-chev { width: 14px; height: 14px; flex: none; color: var(--faint); transition: transform var(--dur-3) var(--ease-out); }
+.act.open .act-chev { transform: rotate(90deg); }
+.act-icons { display: inline-flex; flex: none; }
+.act-icons > span { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); border: 1.5px solid var(--surface); color: var(--muted); }
+.act-icons > span + span { margin-left: -5px; }
+.act-icons svg.i { width: 11px; height: 11px; }
+.act-sum { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act-when, .act-t { flex: none; color: var(--faint); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+/* Its height grows from none to its content's: a grid row going from 0fr to 1fr can be transitioned, an auto height cannot. */
+.act-tl { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-3) var(--ease-out); }
+.act.open .act-tl { grid-template-rows: 1fr; }
+.act-tl > div { overflow: hidden; min-height: 0; }
+.act-tl ol { list-style: none; margin: 2px 0 4px 6px; padding: 0 0 0 14px; border-left: 1.5px solid var(--border); }
+.act-entry { position: relative; }
+.act-entry::before { content: ""; position: absolute; left: -19px; top: 10px; width: 7px; height: 7px; border-radius: 50%; background: var(--surface); border: 1.5px solid var(--faint); }
+.act-entry.agent::before { border-color: var(--done); background: var(--done); }
+.act-item { display: flex; width: 100%; gap: 8px; align-items: baseline; border: 0; background: none; color: var(--muted); font: inherit; font-size: 0.7812rem; padding: 4px 0; cursor: pointer; text-align: left; }
+.act-what { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act-item[aria-expanded="true"] .act-what { white-space: normal; }
+.act-body { display: flex; flex-direction: column; gap: 8px; padding: 2px 0 8px; }
+@media (prefers-reduced-motion: reduce) { .act-chev, .act-tl { transition: none; } }
 .msg-imgs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .msg-imgs img { height: 72px; max-width: 180px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); cursor: zoom-in; background: #fff; }
 .msg-imgs .img-gone { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 72px; width: 96px; padding: 0 8px; border-radius: 6px; border: 1px dashed var(--border-strong); background: var(--surface-2); color: var(--faint); font-size: 0.75rem; line-height: 1.3; text-align: center; }

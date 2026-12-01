@@ -223,6 +223,8 @@ export const TEXT = {
     whileWorking: "sent while it worked",
     /** @param {number} n @param {number} agents */
     steps: (n, agents) => `${n === 1 ? "1 message" : `${n} messages`} while it worked${agents ? ` · ${agents === 1 ? "1 agent" : `${agents} agents`}` : ""}`,
+    /** An activity line's summary: the agents' reports and the messages written between tool calls it gathers. @param {number} reports @param {number} messages */
+    activity: (reports, messages) => [reports && (reports === 1 ? "1 agent report" : `${reports} agent reports`), messages && (messages === 1 ? "1 message" : `${messages} messages`)].filter(Boolean).join(" · "),
     openQuestion: "See it on the desk",
     foldAsk: "Fold it away; it stays open on the desk",
     unfoldAsk: "Show it",
