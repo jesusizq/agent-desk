@@ -284,6 +284,7 @@ function panelShows(s) {
     data.results.filter(mine).map((r) => r.id),
     projectOf(s),
     ui.conversations.get(s.id)?.length,
+    [...ui.askFolded],
     ui.conversations.get(s.id)?.at(-1)?.id, // at the store's cap a new message drops the oldest: the length stays
     [...ui.draftImages, ...ui.uploading, ...ui.sending], // the box below: images attached, a message on its way
     ui.deletedImages.size, // attached images the desk answered it does not have, drawn as placeholders
@@ -312,6 +313,7 @@ export function chat(s) {
   const items = itemsOf(asksOf(s.id));
   const at = Math.max(0, items.findIndex((it) => it.key === ui.panelAsk));
   const asking = items[at];
+  const folded = !!asking && ui.askFolded.has(asking.key);
   const lead = asking?.open[0];
   // At work, a session whose adapter delivers mid-turn gets the message at its next step.
   const working = midTurn(s);
@@ -335,21 +337,43 @@ export function chat(s) {
       asking && lead
         ? h(
             "div",
-            { class: "panel-question", "data-key": `ask-${asking.key}` },
+            {
+              class: `panel-question${folded ? " folded" : ""}`,
+              "data-key": `ask-${asking.key}`,
+              // Folded, the whole line unfolds it, as its chevron does.
+              onclick: folded ? () => foldAsk(asking.key, false) : undefined,
+            },
             h(
               "div",
               { class: "meta" },
               badge(kindOf(lead)),
-              items.length > 1
-                ? [
-                    h("span", { class: "faint num" }, TEXT.conversation.askOf(at + 1, items.length)),
-                    h("button", { class: "linkish", onclick: () => ((ui.panelAsk = items[(at + 1) % items.length]?.key ?? null), openSession(s.id)) }, TEXT.next),
-                  ]
-                : null,
-              h("span", { class: "spacer" }),
-              h("button", { class: "linkish", onclick: () => answerOnDesk(asking.key) }, TEXT.conversation.openQuestion),
+              folded
+                ? h("span", { class: "pq-peek" }, firstLine(lead.text))
+                : [
+                    items.length > 1
+                      ? [
+                          h("span", { class: "faint num" }, TEXT.conversation.askOf(at + 1, items.length)),
+                          h("button", { class: "linkish", onclick: () => ((ui.panelAsk = items[(at + 1) % items.length]?.key ?? null), openSession(s.id)) }, TEXT.next),
+                        ]
+                      : null,
+                    h("span", { class: "spacer" }),
+                    h("button", { class: "linkish", onclick: () => answerOnDesk(asking.key) }, TEXT.conversation.openQuestion),
+                  ],
+              h(
+                "button",
+                {
+                  class: "pq-fold",
+                  type: "button",
+                  "aria-expanded": String(!folded),
+                  "aria-label": folded ? TEXT.conversation.unfoldAsk : TEXT.conversation.foldAsk,
+                  title: folded ? TEXT.conversation.unfoldAsk : TEXT.conversation.foldAsk,
+                  onclick: (/** @type {Event} */ e) => (e.stopPropagation(), foldAsk(asking.key, !folded)),
+                },
+                icon("chev"),
+              ),
             ),
-            askBody(asking, { panel: true, shown: list.map((m) => m.text) }),
+            // Kept while folded, so its height can ease to nothing; inert, its buttons take no focus.
+            h("div", { class: "pq-body", inert: folded }, h("div", {}, askBody(asking, { panel: true, shown: list.map((m) => m.text) }))),
           )
         : // One box whatever the session does, inert while it cannot take a message: the panel's foot never jumps.
           replyBox(`message-${s.id}`, [], s.id, {
@@ -359,6 +383,13 @@ export function chat(s) {
           }),
     ),
   ];
+}
+
+/** Folds the panel's question to one line, or unfolds it; it stays open on the desk and in the terminal. @param {string} key @param {boolean} fold */
+function foldAsk(key, fold) {
+  if (fold) ui.askFolded.add(key);
+  else ui.askFolded.delete(key);
+  renderPanel();
 }
 
 /**

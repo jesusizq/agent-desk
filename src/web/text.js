@@ -222,6 +222,8 @@ export const TEXT = {
     /** @param {number} n @param {number} agents */
     steps: (n, agents) => `${n === 1 ? "1 message" : `${n} messages`} while it worked${agents ? ` · ${agents === 1 ? "1 agent" : `${agents} agents`}` : ""}`,
     openQuestion: "See it on the desk",
+    foldAsk: "Fold it away; it stays open on the desk",
+    unfoldAsk: "Show it",
     /** @param {number} i @param {number} n */
     askOf: (i, n) => `${i} of ${n}`,
     working: "Its reply appears here when the turn ends. To write to it while it works, use its terminal.",

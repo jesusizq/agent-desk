@@ -107,6 +107,7 @@ export const ui = {
   /** @type {string | null} what the panel's session had said when its conversation was fetched */ panelHeard: null,
   /** @type {PanelPart | null} the part of the session panel unfolded under its chips */ panelPart: null,
   /** @type {string | null} the item the session panel shows, when its session asks several things */ panelAsk: null,
+  /** @type {Set<string>} items the session panel shows folded to one line, by item key: still open, answered later */ askFolded: new Set(),
   /** which part of the desk a phone shows; History is the history view */ tab: /** @type {"inbox" | "sessions" | "review"} */ ("inbox"),
   /** @type {Map<string, number>} where each tab of the phone's tab bar was scrolled when left */ tabScroll: new Map(),
   /** @type {Set<string>} questions whose earlier conversation is unfolded */ unfolded: new Set(),
