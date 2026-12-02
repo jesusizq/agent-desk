@@ -198,6 +198,25 @@ describe("reviews in the store", () => {
     assert.deepEqual(store.answerReviewsInTerminal("s1").map((r) => r.title), ["Other"], "a closed review is left as it is");
   });
 
+  it("keeps in To review a page that counts its marks, whatever is typed, until it is sent or closed", () => {
+    const { store, id } = withReview();
+    store.markReviewOpened(id);
+    for (const progress of ["0/48", "1/48", "48/48"]) {
+      store.changeReviewState(id, { ops: [], progress }, "local");
+      assert.deepEqual(store.answerReviewsInTerminal("s1"), [], `${progress}: marks not sent are the answer, not the prompt`);
+      assert.equal(inToReview(store.getReview(id) ?? assert.fail()), true, progress);
+    }
+    const file = store.paths.review(id);
+    const at = new Date(Date.now() + 1000).toISOString();
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), answered: { at, round: 1 } }));
+    assert.equal(store.getReview(id)?.answered, undefined, "a mark an older desk wrote is read as none");
+    assert.equal(inToReview(store.getReview(id) ?? assert.fail()), true);
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    assert.equal(store.getReview(id)?.answered?.round, undefined, "gone at the next write");
+    store.closeReview(id);
+    assert.equal(inToReview(store.getReview(id) ?? assert.fail()), false);
+  });
+
   it("keeps in To review a round an older store marked answered in the terminal without its being opened", () => {
     const { store, id } = withReview();
     // What the desk wrote before a round had to be opened to be answered.

@@ -30,6 +30,15 @@ function sessionOfThisProcess(): Store {
 }
 
 describe("cli", () => {
+  it("ends quietly when what reads it closes the pipe", async () => {
+    const home = tempHome();
+    const env = { ...process.env, AGENT_DESK_HOME: home, AGENT_DESK_SESSION: "" };
+    // The reader is gone before the first write.
+    const { stdout, stderr } = await exec("bash", ["-c", '{ sleep 0.3; "$0" "$1" help; echo "code $?" >&2; } | true', process.execPath, CLI], { env });
+    assert.equal(stdout, "");
+    assert.equal(stderr, "code 0\n");
+  });
+
   it("prints where the session's work stands, git read again, as text or as records", async () => {
     const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
     const git = (dir: string, ...args: string[]) => execFileSync("git", ["-C", dir, ...args], { env });

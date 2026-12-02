@@ -646,8 +646,8 @@ export function readReview(value: unknown, where = "review"): Review {
     closedReason: optional(f.closedReason, `${where}.closedReason`, reviewReason),
     closedBy: optional(f.closedBy, `${where}.closedBy`, id),
   });
-  // A mark written before opening was required answers nothing: read as none, it is gone at the review's next write.
-  if (review.answered === undefined || answerAfterOpening(review)) return review;
+  // A mark an older desk wrote where nothing typed answers is read as none: it is gone at the review's next write.
+  if (review.answered === undefined || (answerAfterOpening(review) && (takesTypedAnswer(review) || review.answered.round !== review.rounds.at(-1)?.n))) return review;
   const { answered: _answered, ...unanswered } = review;
   return unanswered;
 }
@@ -718,6 +718,9 @@ export function stateBytes(data: Record<string, string>): number {
 }
 
 export const REVIEW_STATUSES = ["open", "sent, not read", "read", "answered in the terminal", "closed"] as const;
+
+/** A page that counts what is marked is answered by its marks, sent or closed: a prompt typed meanwhile is about something else. */
+export const takesTypedAnswer = (review: Pick<Review, "progress">): boolean => review.progress === undefined;
 
 /** Its latest round was opened on the desk by `at` (`openedAt` is set at the first opening of each round). */
 export function latestRoundOpened(review: Review, at: string): boolean {

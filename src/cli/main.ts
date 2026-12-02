@@ -669,4 +669,11 @@ export async function main(argv: string[]): Promise<number> {
   }
 }
 
-if (import.meta.main) process.exitCode = await main(process.argv.slice(2));
+if (import.meta.main) {
+  // `agent-desk reviews | head`: the reader closed the pipe, so what is left to print is nobody's. Not a
+  // failure, and the command still finishes its work; any other error on stdout ends it as before.
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+  });
+  process.exitCode = await main(process.argv.slice(2));
+}

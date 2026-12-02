@@ -536,7 +536,9 @@ a round left unopened from before shows as New in To review alone.
   the developer opened on the desk before the prompt (`openedAt` at or after that round) and that was
   not sent since (`Store.answerReviewsInTerminal`, from Claude Code's `UserPromptSubmit`): probable,
   as for a question. A round never opened was never seen, so nothing typed answers it: it stays in To
-  review until it is sent or closed. The round is recorded (`answered`); it leaves To review and
+  review until it is sent or closed. So does a page that counts its marks (`progress`): its answer is
+  those marks, sent, and what is typed meanwhile is usually about something else. An `answered` an
+  older desk wrote on the latest round of such a page is read as none, as below. The round is recorded (`answered`); it leaves To review and
   `agent-desk status`, `agent-desk reviews` shows it as `answered in the terminal`, and History as
   that round answered. It is not closed: its next round continues it, with its saved state, and is in
   To review again. Sent from the desk afterwards, it is in To review again unless that send closed

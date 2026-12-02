@@ -584,13 +584,14 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       store.closeReview(r.id);
     });
 
-    it("keeps a review never opened in To review whatever is typed to its session, and takes the prompt after opening it as its answer", async () => {
+    it("keeps a review never opened in To review whatever is typed to its session, and takes the prompt after opening it as its answer unless the page counts its marks", async () => {
       const dir = "/home/demo/Projects/web-shop";
       const live = { store, env: { TERM_PROGRAM: "vscode", CLAUDE_PROJECT_DIR: dir }, sessionProcess: () => ({ pid: process.pid, ancestors: [] }) };
       const hook = (hook_event_name: string, extra: Record<string, unknown>) =>
         handleHook(readHookInput(JSON.stringify({ session_id: "rv-terminal", cwd: dir, hook_event_name, permission_mode: "auto", ...extra })), live);
       hook("UserPromptSubmit", { prompt: "make an autocorrect test page" });
-      const r = store.publishReview({ sessionId: "rv-terminal", title: "Autocorrect test", html: reviewHtml(3) });
+      const r = store.publishReview({ sessionId: "rv-terminal", title: "Autocorrect test", html: "<!doctype html><html><head><title>autocorrect</title></head><body><p>Type here</p></body></html>" });
+      const counted = store.publishReview({ sessionId: "rv-terminal", title: "Cards to mark", html: reviewHtml(3) });
       hook("Stop", { last_assistant_message: "It is in To review." });
       hook("UserPromptSubmit", { prompt: "now look at the build warnings" });
       // A round an older desk marked answered in the terminal without its being opened shows again.
@@ -606,15 +607,22 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       // The page records the opening without waiting for it: the prompt comes after the store has it.
       for (const end = Date.now() + 5000; store.getReview(r.id)?.openedAt === undefined && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
       assert.ok(store.getReview(r.id)?.openedAt, "the opening reached the store");
+      await openReview("Cards to mark", page);
+      await page.click(".rv-back");
+      for (const end = Date.now() + 5000; !(store.getReview(counted.id)?.openedAt && store.getReview(counted.id)?.progress) && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+      assert.deepEqual(store.getReview(counted.id)?.progress, { done: 0, total: 3 }, "its counter reached the store");
+      assert.ok(store.getReview(counted.id)?.openedAt);
       hook("Stop", { last_assistant_message: "Done." });
       hook("UserPromptSubmit", { prompt: "keep 1 and 3" });
-      await page.waitFor(`!${tile("Autocorrect test")} && ${tile("Old autocorrect test")}`);
+      await page.waitFor(`!${tile("Autocorrect test")} && ${tile("Old autocorrect test")} && ${tile("Cards to mark")}`);
+      assert.equal(store.getReview(counted.id)?.answered, undefined, "its marks are its answer, not the prompt");
       assert.equal(store.getReview(r.id)?.answered?.round, 1);
       await page.click("#views button", "History");
       const answered = (title: string) => `[...document.querySelectorAll('.hitem')].some((h) => h.textContent.includes(${JSON.stringify(title)}) && h.textContent.includes('Round 1 answered in the terminal'))`;
       await page.waitFor(answered("Autocorrect test"));
       assert.equal(await page.eval<boolean>(answered("Old autocorrect test")), false, "a mark on a round never opened answers nothing");
       store.closeReview(r.id);
+      store.closeReview(counted.id);
       store.closeReview(old.id);
     });
 

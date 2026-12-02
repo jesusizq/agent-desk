@@ -605,7 +605,8 @@ export type Review = {
   /**
    * The developer wrote to the session in its terminal while it waited on this round, after opening it
    * on the desk, and did not send it: taken as their answer (probable), so the round leaves To review;
-   * a next round brings the review back. Written only once that round was opened (`openedAt`).
+   * a next round brings the review back. Written only once that round was opened (`openedAt`),
+   * and never on a page that counts its marks (`progress`).
    */
   answered?: { at: string; round: number };
   /** Left To review; it stays in History. */
