@@ -9,6 +9,7 @@ import { FRESH_COMMAND, sendTmuxAction, TMUX_ACTIONS, type TmuxAction } from "..
 import { ID_PATTERN, id, sendId } from "../core/ids.ts";
 import { planForecasts } from "../core/limits.ts";
 import { sessionBranches } from "../core/branches.ts";
+import { deskBoards } from "./boards.ts";
 import { type Agent, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, type Question, readSavedReplies, reviewNote, type Session, type SessionBranches } from "../core/model.ts";
 import { MACHINE, type MachineSources, machineWarnings } from "../core/machine.ts";
 import { agentsAtLoadGate } from "../project/busy.ts";
@@ -136,6 +137,7 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
     machine: machineWarnings(snap.problems, machine),
     planForecasts: planForecasts(store.planHistory(snap.problems), now),
     branches: branches.map((b) => b.shown),
+    boards: deskBoards(snap.sessions, snap.problems),
     reviewAlertsSince: store.reviewAlertsSince(snap.problems),
     build: BUILD,
   };

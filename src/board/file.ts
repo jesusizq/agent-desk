@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { InputError } from "../core/check.ts";
 import { gitFailure } from "../project/git.ts";
 import { gitDirs, locateProject } from "../project/locate.ts";
+import { reasonOf } from "../store/error-log.ts";
 import { atomicTempWriter, ensureDir, isCode, isRunning, withLock, writeAtomic } from "../store/fsx.ts";
 import { BOARD_MAX_CHARS, type Change, emptyBoard, type ParsedBoard, parseBoard } from "./board.ts";
 
@@ -62,8 +63,28 @@ export function boardsRoot(env: NodeJS.ProcessEnv = process.env): string {
 
 /** A project name usable as a board's folder. */
 export function boardProject(value: string, where: string): string {
-  if (!PROJECT_NAME.test(value)) throw new InputError(`${where}: expected a project name of letters, digits, ".", "_" or "-" (max 128, not starting with "." or "-"), got ${JSON.stringify(value)}`);
+  if (!isBoardProject(value)) throw new InputError(`${where}: expected a project name of letters, digits, ".", "_" or "-" (max 128, not starting with "." or "-"), got ${JSON.stringify(value)}`);
   return value;
+}
+
+/** Whether `value` is usable as a board's folder (`boardProject`). */
+export function isBoardProject(value: string): boolean {
+  return PROJECT_NAME.test(value);
+}
+
+/** How a project's board is named in what it refuses or fails at. */
+export const boardLabel = (project: string, file: string): string => `board of ${project} (${file})`;
+
+/** Runs `fn` on a project's board, naming that board in what it refuses or fails at (a LockBusy or other subclass names it already). */
+export function onBoard<T>(project: string, file: string, fn: () => T): T {
+  try {
+    return fn();
+  } catch (error) {
+    const board = boardLabel(project, file);
+    if (error instanceof InputError) throw new InputError(`${board}: ${error.message}`, { cause: error });
+    if (error instanceof Error && Object.getPrototypeOf(error) === Error.prototype) throw new Error(`${board}: ${error.message}`, { cause: error });
+    throw error;
+  }
 }
 
 /**
@@ -80,8 +101,8 @@ export function boardFile(root: string, project: string): string {
   return file;
 }
 
-/** The board's text (a leading BOM kept), or undefined when it does not exist yet; what it refuses names board.md, its callers the path. */
-export function readBoard(file: string): string | undefined {
+/** The board's text (a leading BOM kept) and its mtime, or undefined when it does not exist yet; what it refuses names board.md, its callers the path. */
+export function readBoard(file: string): { text: string; mtime: Date } | undefined {
   let fd: number;
   try {
     // No symlink (a write would replace it with a plain file), and no wait on a FIFO before fstat refuses it.
@@ -89,32 +110,37 @@ export function readBoard(file: string): string | undefined {
   } catch (error) {
     if (isCode(error, "ENOENT")) return undefined;
     if (isCode(error, "ELOOP")) throw new InputError(`${BOARD_FILE} is a symbolic link; a board is a plain file, so put the file it points to in its place`, { cause: error });
-    throw new Error(`cannot read ${BOARD_FILE}: ${(error as Error).message}`, { cause: error });
+    throw new Error(`cannot read ${BOARD_FILE}: ${reasonOf(error)}`, { cause: error });
   }
   try {
     const stat = fs.fstatSync(fd);
     if (!stat.isFile()) throw new InputError(`${BOARD_FILE} is not a file; a board is a plain file`);
     if (stat.size > BOARD_MAX_BYTES) throw new InputError(`${BOARD_FILE}: ${stat.size} bytes, more than the ${BOARD_MAX_BYTES} a board may hold; move old Done cards out of it`);
-    return fs.readFileSync(fd, "utf8");
+    return { text: fs.readFileSync(fd, "utf8"), mtime: stat.mtime };
   } finally {
     fs.closeSync(fd);
   }
 }
 
+/** A board as read: a new empty one when the file does not exist, else the file's, with its text and mtime. */
+export type LoadedBoard = { parsed: ParsedBoard; exists: false } | { parsed: ParsedBoard; exists: true; text: string; mtime: Date };
+
 /**
  * The board as read from `file`, a new empty one titled `project` when there is none; its errors name
  * lines of board.md, after refusing a boards root (`boardsRootOwn`) or a folder (`boardFolder`) that is
- * not the desk's. It writes nothing, not even a missing root's mark.
+ * not the desk's. It writes nothing, not even a missing root's mark. Without `git`, it runs no process:
+ * a board repository's mark is read from its config file (`configMark`) instead of by git.
  */
-export function loadBoard(file: string, project: string): { parsed: ParsedBoard; exists: boolean } {
+export function loadBoard(file: string, project: string, { git = true }: { git?: boolean } = {}): LoadedBoard {
   boardsRootOwn(path.dirname(path.dirname(file)), { adopt: false });
-  return readOwnBoard(file, project, { writing: false });
+  return readOwnBoard(file, project, { writing: false, git });
 }
 
-function readOwnBoard(file: string, project: string, { writing }: { writing: boolean }): { parsed: ParsedBoard; exists: boolean } {
-  boardFolder(path.dirname(file), project, { writing });
-  const text = readBoard(file);
-  return { parsed: parseBoard(text ?? emptyBoard(project), BOARD_FILE), exists: text !== undefined };
+function readOwnBoard(file: string, project: string, mode: { writing: boolean; git: boolean }): LoadedBoard {
+  boardFolder(path.dirname(file), project, mode);
+  const read = readBoard(file);
+  if (read === undefined) return { parsed: parseBoard(emptyBoard(project), BOARD_FILE), exists: false };
+  return { parsed: parseBoard(read.text, BOARD_FILE), exists: true, ...read };
 }
 
 /** A write: what changed, the file, and why its commit failed when it did (the write stands). */
@@ -133,7 +159,7 @@ export function changeBoard(root: string, project: string, operation: (parsed: P
   boardsRootOwn(path.dirname(dir), { adopt: true });
   // The lock lives in the root, so a write that fails before writing creates no project folder.
   return withLock(path.join(path.dirname(dir), `${path.basename(dir)}.${BOARD_FILE}`), () => {
-    const change = operation(readOwnBoard(file, project, { writing: true }).parsed);
+    const change = operation(readOwnBoard(file, project, { writing: true, git: true }).parsed);
     if (!change.changed) return { change, file };
     removeDeadTemps(dir);
     writeAtomic(file, change.text);
@@ -207,10 +233,11 @@ function listed(names: readonly string[]): string {
  * land in another project or a commit in another repository: a symbolic link (O_NOFOLLOW guards only
  * board.md itself), a `.git` git follows elsewhere (a link, a gitfile, a `commondir` sharing another
  * repository's objects, refs and config), or a repository the desk did not make (no `BOARD_MARK` of
- * this project). A folder without a repository (`isRepository`) is taken over only when it holds
- * what the desk alone leaves before its first commit (`boardFolderBegun`).
+ * this project: asked of git, or without `git` read from the config's start, `configMark`). A folder
+ * without a repository (`isRepository`) is taken over only when it holds what the desk alone leaves
+ * before its first commit (`boardFolderBegun`).
  */
-function boardFolder(dir: string, project: string, { writing }: { writing: boolean }): void {
+function boardFolder(dir: string, project: string, { writing, git: askGit }: { writing: boolean; git: boolean }): void {
   const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
   if (stat === undefined) return;
   if (stat.isSymbolicLink()) throw new InputError(`${dir} is a symbolic link; a board's folder is a plain folder, so nothing was read or written: remove the link, and the next write makes the folder`);
@@ -221,11 +248,16 @@ function boardFolder(dir: string, project: string, { writing }: { writing: boole
   if (git !== undefined && !git.isDirectory()) throw notBoard(git.isSymbolicLink() ? "has a .git that is a symbolic link, which git follows to the repository it points to" : git.isFile() ? "has a .git file, which git reads as a gitfile naming another repository" : "has a .git that is neither a folder nor a file");
   if (git !== undefined && fs.lstatSync(path.join(gitDir, "commondir"), { throwIfNoEntry: false }) !== undefined) throw notBoard("has a .git folder with a commondir file, which makes git use another repository's objects, refs and config");
   if (git === undefined || !isRepository(gitDir)) return boardFolderBegun(dir, project, notBoard, { writing });
+  if (!askGit) {
+    const mark = configMark(path.join(gitDir, "config"), project);
+    if (mark !== "marked") throw notBoard(notMarked(mark, project));
+    return;
+  }
   let read: { status: number; stdout: string };
   try {
     read = runGit(dir, ["config", "--local", "--get", BOARD_MARK], [0, 1]);
   } catch (error) {
-    throw new Error(`cannot tell whether ${gitDir} is the board's repository, so nothing was read or written: ${(error as Error).message}; if git is installed, ${gitDir} may be damaged (an empty or garbled HEAD): remove it to start the board's history afresh`, { cause: error });
+    throw new Error(`cannot tell whether ${gitDir} is the board's repository, so nothing was read or written: ${reasonOf(error)}; if git is installed, ${gitDir} may be damaged (an empty or garbled HEAD): remove it to start the board's history afresh`, { cause: error });
   }
   const mark = read.status === 0 ? read.stdout.trim() : undefined;
   if (mark !== project) throw notBoard(mark === undefined ? `has a git repository not marked as a board's (no ${BOARD_MARK} in its config)` : `has the git repository of the board of ${JSON.stringify(mark)}`);
@@ -248,12 +280,53 @@ function boardFolderBegun(dir: string, project: string, notBoard: (what: string)
   if (inGit.length > 0) throw new InputError(`${gitDir} is not a git repository yet (git needs its HEAD, objects and refs) and holds ${listed(inGit)}, more than the mark the desk writes first, so it is not a board repository the desk began and nothing was read or written: if this folder is a board whose first commit was cut short, remove ${gitDir} and the next write makes it again; otherwise move the folder out of the boards root`);
 }
 
+/** The mark of `project` as `git config --file` writes it in a new config, which `init` then extends. */
+function markText(project: string): string {
+  const [section, key] = BOARD_MARK.split(".");
+  return `[${section}]\n\t${key} = ${project}\n`;
+}
+
 /** Whether `file` holds nothing but the mark of `project`: a plain file as `git config --file` writes it. */
 function holdsOnlyMark(file: string, project: string): boolean {
-  const [section, key] = BOARD_MARK.split(".");
-  const expected = `[${section}]\n\t${key} = ${project}\n`;
+  const expected = markText(project);
   const stat = fs.lstatSync(file);
   return stat.isFile() && stat.size === Buffer.byteLength(expected) && fs.readFileSync(file, "utf8") === expected;
+}
+
+/** What a repository's config file says of the mark of `project`, read without git (`configMark`). */
+type ConfigMark = "marked" | "unmarked" | "missing" | "link" | "not a file";
+/** Why a repository whose config is not `marked` is not the board's, completing `notBoard`'s "<dir> …". */
+function notMarked(mark: Exclude<ConfigMark, "marked">, project: string): string {
+  switch (mark) {
+    case "unmarked":
+      return `has a git repository whose .git/config does not begin with the mark the desk writes first (${BOARD_MARK} = ${project})`;
+    case "missing":
+      return "has a git repository without a .git/config, so it is not marked as a board's";
+    case "link":
+      return "has a .git/config that is a symbolic link, which git follows to the file it points to";
+    case "not a file":
+      return "has a .git/config that is not a file";
+  }
+}
+
+/** Whether the config `file` begins with the mark of `project`, as that of every board repository the desk made does. */
+function configMark(file: string, project: string): ConfigMark {
+  const expected = Buffer.from(markText(project));
+  let fd: number;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  } catch (error) {
+    if (isCode(error, "ENOENT")) return "missing";
+    if (isCode(error, "ELOOP")) return "link";
+    throw new Error(`cannot read ${file} to tell whether it is the board's repository: ${reasonOf(error)}`, { cause: error });
+  }
+  try {
+    if (!fs.fstatSync(fd).isFile()) return "not a file";
+    const head = Buffer.alloc(expected.length);
+    return fs.readSync(fd, head, 0, head.length, 0) === head.length && head.equals(expected) ? "marked" : "unmarked";
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 /** Git's own test for a repository (`is_git_directory`): a HEAD and `objects` and `refs` folders. Init writes HEAD before `objects`. */

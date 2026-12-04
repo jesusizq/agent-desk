@@ -1,0 +1,320 @@
+import assert from "node:assert/strict";
+import childProcess, { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { addCard, addSubtask, lockCard, moveCard, tickSubtask } from "../src/board/board.ts";
+import { BOARDS_ROOT_MARK, changeBoard } from "../src/board/file.ts";
+import type { DeskBoard, DeskState } from "../src/core/model.ts";
+import { deskState } from "../src/server/server.ts";
+import type { Store } from "../src/store/store.ts";
+import { QUIET_MACHINE, serve, tempHome, testStore, withFsMock } from "./helpers.ts";
+
+/** What is under `dir`, each entry with its mode, size and mtime: equal before and after means nothing was written. */
+function tree(dir: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  return (fs.readdirSync(dir, { recursive: true }) as string[]).sort().map((name) => {
+    const stat = fs.lstatSync(path.join(dir, name));
+    return `${name} ${stat.mode} ${stat.size} ${stat.mtimeMs}`;
+  });
+}
+
+/** The state with no process run while it is computed: the desk runs no git (nor anything else) for a board. */
+function stateRunningNothing(store: Store): DeskState {
+  const ran: string[] = [];
+  const spies = (["spawnSync", "execFileSync", "spawn", "execFile", "exec", "execSync"] as const).map((name) =>
+    mock.method(childProcess, name, ((...args: unknown[]) => {
+      ran.push(`${name} ${String(args[0])}`);
+      throw new Error(`ran ${String(args[0])}`);
+    }) as never),
+  );
+  syncBuiltinESMExports();
+  try {
+    return deskState(store, new Date(), QUIET_MACHINE);
+  } finally {
+    for (const spy of spies) spy.mock.restore();
+    syncBuiltinESMExports();
+    assert.deepEqual(ran, [], "no process run for the state");
+  }
+}
+
+const boardOf = (state: DeskState, project = "shop"): DeskBoard | undefined => state.boards.find((b) => b.project === project);
+/** The card titles of each column of the project's board, or undefined when it has no columns. */
+const titles = (state: DeskState, project = "shop"): string[][] | undefined => {
+  const board = boardOf(state, project);
+  return board !== undefined && "columns" in board ? board.columns.map((c) => c.cards.map((card) => card.title)) : undefined;
+};
+
+describe("project boards in the desk's state", () => {
+  let root = "";
+  let saved: string | undefined;
+  beforeEach(() => {
+    saved = process.env.AGENT_DESK_BOARDS;
+    root = path.join(fs.realpathSync(tempHome()), "boards");
+    process.env.AGENT_DESK_BOARDS = root;
+  });
+  afterEach(() => {
+    if (saved === undefined) delete process.env.AGENT_DESK_BOARDS;
+    else process.env.AGENT_DESK_BOARDS = saved;
+  });
+
+  const storeWith = (...projects: string[]): Store => {
+    const store = testStore();
+    projects.forEach((name, i) => store.upsertSession({ id: `s${i + 1}`, provider: "Test", project: { name, dir: `/work/${name}` } }));
+    return store;
+  };
+  const markRoot = () => {
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(path.join(root, BOARDS_ROOT_MARK), "");
+  };
+
+  it("says a board is absent, without a problem, creating nothing, when the root or the board is missing", () => {
+    const store = storeWith("shop", "shop");
+    const state = stateRunningNothing(store);
+    assert.deepEqual(state.boards, [{ project: "shop", exists: false, title: "shop", columns: ["Doing", "Waiting", "Todo", "Done"].map((name) => ({ name, cards: [] })) }], "one entry for the project its two sessions share");
+    assert.deepEqual(state.problems, []);
+    assert.equal(fs.existsSync(root), false, "the missing root is not made");
+
+    markRoot();
+    const before = tree(root);
+    const again = stateRunningNothing(store);
+    assert.equal(boardOf(again)?.project, "shop");
+    assert.equal((boardOf(again) as { exists?: boolean }).exists, false);
+    assert.deepEqual(again.problems, []);
+    assert.deepEqual(tree(root), before, "no project folder made");
+  });
+
+  it("gives a board's columns, cards, lock, subtasks and waits, and its file's time, read without git", () => {
+    const store = storeWith("shop", "other");
+    markRoot();
+    // A real board, as the CLI writes it: its folder its own git repository, marked as the desk's.
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Todo", subtasks: ["Wire it", "Test it"] }));
+    changeBoard(root, "shop", (p) => moveCard(p, "Pay button", "Doing"));
+    changeBoard(root, "shop", (p) => lockCard(p, "Pay button", "s1"));
+    changeBoard(root, "shop", (p) => tickSubtask(p, "Pay button", "Wire it", true));
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Ask about VAT", column: "Waiting", waits: "the VAT rate from you" }));
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Shipped", column: "Done" }));
+    changeBoard(root, "shop", (p) => addSubtask(p, "Shipped", "Release notes"));
+    const file = path.join(root, "shop", "board.md");
+    const before = tree(root);
+
+    const state = stateRunningNothing(store);
+    assert.deepEqual(state.problems, []);
+    assert.deepEqual(state.boards.map((b) => b.project), ["other", "shop"], "one per project, by name");
+    const board = boardOf(state);
+    assert.ok(board !== undefined && "exists" in board && board.exists);
+    assert.equal(board.updatedAt, fs.statSync(file).mtime.toISOString());
+    assert.equal("file" in board, false, "the page is not given the file's path");
+    const [doing, waiting, todo, done] = board.columns;
+    assert.deepEqual(doing, { name: "Doing", cards: [{ title: "Pay button", lock: "s1", subtasks: [{ text: "Wire it", done: true }, { text: "Test it", done: false }], links: [], notes: [] }] });
+    assert.deepEqual(waiting?.cards.map((c) => [c.title, c.waits]), [["Ask about VAT", "the VAT rate from you"]]);
+    assert.deepEqual(todo?.cards, []);
+    assert.deepEqual(done?.cards.map((c) => [c.title, c.subtasks]), [["Shipped", [{ text: "Release notes", done: false }]]]);
+    assert.deepEqual(tree(root), before, "nothing written under the root");
+  });
+
+  it("keeps an unchanged board's object and version, and changes both when the board is edited", async () => {
+    const store = storeWith("shop");
+    markRoot();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "A", column: "Todo" }));
+    const first = boardOf(deskState(store, new Date(), QUIET_MACHINE));
+    assert.equal(boardOf(deskState(store, new Date(), QUIET_MACHINE)), first, "the same object while the file is unchanged");
+
+    const { base, close } = await serve(store);
+    try {
+      const etag = async () => (await fetch(base + "/api/state")).headers.get("etag");
+      const unchanged = await etag();
+      assert.equal(await etag(), unchanged);
+      changeBoard(root, "shop", (p) => moveCard(p, "A", "Doing"));
+      assert.notEqual(await etag(), unchanged, "a board edit is a new state for the page");
+      const edited = boardOf(deskState(store, new Date(), QUIET_MACHINE));
+      assert.notEqual(edited, first);
+      assert.ok(edited !== undefined && "columns" in edited);
+      assert.deepEqual(edited.columns[0]?.cards.map((c) => c.title), ["A"]);
+    } finally {
+      await close();
+    }
+  });
+
+  it("sees an in-place rewrite of the same size, inode and mtime at the next state", () => {
+    const store = storeWith("shop");
+    markRoot();
+    fs.mkdirSync(path.join(root, "shop"));
+    const file = path.join(root, "shop", "board.md");
+    // A whole second, which utimes sets exactly, so the rewrite can be given the very same mtime.
+    const tick = new Date("2026-12-04T10:00:00.000Z");
+    fs.writeFileSync(file, "# shop\n\n## Todo\n- AAAA\n");
+    fs.utimesSync(file, tick, tick);
+    const was = fs.statSync(file);
+    assert.deepEqual(titles(deskState(store, new Date(), QUIET_MACHINE)), [[], [], ["AAAA"], []]);
+    // As an editor writing in place within one timestamp tick: only the text tells it changed.
+    fs.writeFileSync(file, "# shop\n\n## Todo\n- BBBB\n");
+    fs.utimesSync(file, tick, tick);
+    const now = fs.statSync(file);
+    assert.deepEqual([now.ino, now.size, now.mtimeMs], [was.ino, was.size, was.mtimeMs]);
+    assert.deepEqual(titles(deskState(store, new Date(), QUIET_MACHINE)), [[], [], ["BBBB"], []]);
+  });
+
+  it("reads a board again once its permissions let it", { skip: process.getuid?.() === 0 && "root reads any file" }, () => {
+    const store = storeWith("shop");
+    markRoot();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "A", column: "Todo" }));
+    const file = path.join(root, "shop", "board.md");
+    fs.chmodSync(file, 0o000);
+    try {
+      const refused = stateRunningNothing(store);
+      assert.ok(refused.problems.some((p) => p.includes(file) && p.includes("EACCES")), refused.problems.join("\n"));
+    } finally {
+      fs.chmodSync(file, 0o600);
+    }
+    const state = stateRunningNothing(store);
+    assert.deepEqual(state.problems, []);
+    assert.deepEqual(titles(state), [[], [], ["A"], []]);
+  });
+
+  /** A real board repository for "shop", and what its state says is wrong with it (undefined: none). */
+  const boardRepository = () => {
+    const store = storeWith("shop");
+    markRoot();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "A", column: "Todo" }));
+    const gitDir = path.join(root, "shop", ".git");
+    const unreadable = () => {
+      const board = boardOf(stateRunningNothing(store));
+      return board !== undefined && "unreadable" in board ? board.unreadable : undefined;
+    };
+    return { gitDir, config: path.join(gitDir, "config"), unreadable };
+  };
+
+  it("takes a repository as the board's again once its .git/config regains its mark", () => {
+    const { config, unreadable } = boardRepository();
+    const marked = fs.readFileSync(config, "utf8");
+    fs.writeFileSync(config, marked.replace(/^\[agentDesk\]\n\tboard = shop\n/, ""));
+    assert.match(unreadable() ?? "", /does not begin with the mark the desk writes first \(agentDesk\.board = shop\)/);
+    fs.writeFileSync(config, marked);
+    assert.equal(unreadable(), undefined);
+  });
+
+  it("takes a repository as the board's again once its .git/commondir is gone", () => {
+    const { gitDir, unreadable } = boardRepository();
+    fs.writeFileSync(path.join(gitDir, "commondir"), "../../other/.git\n");
+    assert.match(unreadable() ?? "", /commondir/);
+    fs.rmSync(path.join(gitDir, "commondir"));
+    assert.equal(unreadable(), undefined);
+  });
+
+  it("says a .git/config that is a symbolic link is one", () => {
+    const { config, unreadable } = boardRepository();
+    const elsewhere = path.join(tempHome(), "config");
+    fs.copyFileSync(config, elsewhere);
+    fs.rmSync(config);
+    fs.symlinkSync(elsewhere, config);
+    assert.match(unreadable() ?? "", /\.git\/config that is a symbolic link/);
+  });
+
+  it("marks a malformed board unreadable and names its file and why in the problems", () => {
+    const store = storeWith("shop");
+    markRoot();
+    fs.mkdirSync(path.join(root, "shop"));
+    const file = path.join(root, "shop", "board.md");
+    fs.writeFileSync(file, "# shop\n\n- A card before any column\n\n## Todo\n");
+    const before = tree(root);
+    const state = stateRunningNothing(store);
+    const board = boardOf(state);
+    assert.ok(board !== undefined && "unreadable" in board, "not shown as an empty or absent board");
+    assert.equal("columns" in board, false);
+    assert.match(board.unreadable, /board\.md line 3: /);
+    assert.equal(state.problems.length, 1);
+    assert.ok(state.problems[0]?.includes(file), state.problems[0]);
+    assert.ok(state.problems[0]?.includes(board.unreadable), "the problem says why");
+    assert.equal(stateRunningNothing(store).problems.length, 1, "said again at every state while it lasts, from the kept read");
+    assert.deepEqual(tree(root), before);
+  });
+
+  it("refuses visibly, writing nothing, a root without its mark, a symlinked board and a repository not the desk's", () => {
+    const store = storeWith("shop");
+    // A folder of projects at the root: not the desk's.
+    fs.mkdirSync(path.join(root, "shop"), { recursive: true });
+    fs.writeFileSync(path.join(root, "shop", "board.md"), "# shop\n\n## Todo\n");
+    let before = tree(root);
+    let state = stateRunningNothing(store);
+    let board = boardOf(state);
+    assert.ok(board !== undefined && "unreadable" in board);
+    assert.match(board.unreadable, /no \.agent-desk-boards, so it is not a boards folder the desk made/);
+    assert.equal(state.problems.length, 1);
+    assert.deepEqual(tree(root), before, "no mark written");
+
+    // A marked root whose board is a symbolic link.
+    fs.writeFileSync(path.join(root, BOARDS_ROOT_MARK), "");
+    const elsewhere = path.join(tempHome(), "board.md");
+    fs.writeFileSync(elsewhere, "# shop\n\n## Todo\n");
+    fs.rmSync(path.join(root, "shop", "board.md"));
+    fs.symlinkSync(elsewhere, path.join(root, "shop", "board.md"));
+    before = tree(root);
+    state = stateRunningNothing(store);
+    board = boardOf(state);
+    assert.ok(board !== undefined && "unreadable" in board);
+    assert.match(board.unreadable, /board\.md is a symbolic link/);
+    assert.ok(state.problems[0]?.includes(path.join(root, "shop", "board.md")));
+    assert.deepEqual(tree(root), before);
+
+    // A folder holding a git repository the desk did not make (no mark in its config).
+    fs.rmSync(path.join(root, "shop", "board.md"));
+    fs.writeFileSync(path.join(root, "shop", "board.md"), "# shop\n\n## Todo\n");
+    execFileSync("git", ["init", "-q", "--template=", path.join(root, "shop")], { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+    before = tree(root);
+    state = stateRunningNothing(store);
+    board = boardOf(state);
+    assert.ok(board !== undefined && "unreadable" in board);
+    assert.match(board.unreadable, /does not begin with the mark the desk writes first \(agentDesk\.board = shop\)/);
+    assert.deepEqual(tree(root), before);
+  });
+
+  it("gives no board, and reads nothing, for a session whose project name no board can have", () => {
+    const store = storeWith("my shop", "..");
+    markRoot();
+    const looked: string[] = [];
+    let state: DeskState | undefined;
+    withFsMock("lstatSync", (real) => ((p: fs.PathLike, options?: unknown) => {
+      if (String(p).startsWith(root)) looked.push(String(p));
+      return real(p, options as never);
+    }) as typeof real, () => {
+      state = stateRunningNothing(store);
+    });
+    assert.deepEqual(state?.boards, []);
+    assert.deepEqual(state?.problems, []);
+    assert.deepEqual(looked, [], "nothing under the boards root looked at");
+  });
+
+  it("names a boards root it cannot use as a problem, each board unreadable", () => {
+    const store = storeWith("shop");
+    process.env.AGENT_DESK_BOARDS = "boards";
+    const state = stateRunningNothing(store);
+    assert.deepEqual(state.boards, [{ project: "shop", unreadable: 'AGENT_DESK_BOARDS must be an absolute path, got "boards"' }]);
+    assert.deepEqual(state.problems, ['project boards: AGENT_DESK_BOARDS must be an absolute path, got "boards"']);
+  });
+});
+
+describe("who may change a board", () => {
+  // Only the CLI writes boards (git, lock, temp files); the desk reads them. Names outside this list are refused by default.
+  const READS = new Set(["boardView", "boardFile", "boardLabel", "boardsRoot", "isBoardProject", "loadBoard"]);
+  const WRITERS = ["src/cli/", "src/board/"];
+
+  function sources(dir: string): string[] {
+    return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const file = path.join(dir, e.name);
+      return e.isDirectory() ? sources(file) : /\.(ts|js)$/.test(e.name) ? [file] : [];
+    });
+  }
+
+  it("lets nothing outside the CLI import from src/board more than its read-only functions", () => {
+    const src = path.join(import.meta.dirname, "..", "src");
+    const imports = sources(src)
+      .filter((file) => !WRITERS.some((w) => path.relative(path.dirname(src), file).startsWith(w)))
+      .flatMap((file) => [...fs.readFileSync(file, "utf8").matchAll(/import\s+(type\s+)?\{([^}]*)\}\s+from\s+"[^"]*\/board\/[^"]+"/g)].flatMap((m) => (m[1] || m[2] === undefined ? [] : m[2].split(",").map((name) => ({ file: path.relative(src, file), name: name.trim() })))))
+      .filter(({ name }) => name !== "" && !name.startsWith("type "));
+    assert.ok(imports.some(({ name }) => name === "loadBoard"), "the server reads boards, so the scan sees its imports");
+    assert.deepEqual(imports.filter(({ name }) => !READS.has(name)), [], "only the CLI changes a board: the desk reads it");
+    assert.ok(sources(src).every((file) => !/import\s+\*\s+as\s+\w+\s+from\s+"[^"]*\/board\//.test(fs.readFileSync(file, "utf8"))), "no namespace import hides what is taken from src/board");
+  });
+});

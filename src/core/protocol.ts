@@ -610,6 +610,23 @@ export type Review = {
 /** A review's saved state, kept apart from the review (it can be large): the page's localStorage and the text it copied. */
 export type ReviewState = { data: Record<string, string>; summary?: string; rev: number };
 
+/** A project board's columns, in order (docs/board.md); `src/board/board.ts` reads and changes boards. */
+export const BOARD_COLUMNS = ["Doing", "Waiting", "Todo", "Done"] as const;
+export type ColumnName = (typeof BOARD_COLUMNS)[number];
+export type Subtask = { text: string; done: boolean };
+export type Card = { title: string; lock?: string; subtasks: Subtask[]; waits?: string; links: string[]; notes: string[] };
+export type Column = { name: ColumnName; cards: Card[] };
+/** Every column in BOARD_COLUMNS order, those the file lacks empty. */
+export type Board = { title?: string; columns: Column[] };
+/** A project's board as `agent-desk board show --json` and the desk's state give it: the one owner of that shape. */
+export type BoardView = { project: string; exists: boolean } & Board;
+
+/**
+ * A session project's board (docs/board.md) as `agent-desk board show --json` gives it, without its file:
+ * `updatedAt`, the file's mtime; or `unreadable`, why it could not be read (also in `problems`).
+ */
+export type DeskBoard = (BoardView & { exists: true; updatedAt: string }) | (BoardView & { exists: false }) | { project: string; unreadable: string };
+
 /** What the page receives: the store, plus what only the machine can tell. */
 export type DeskState = {
   sessions: Session[];
@@ -645,6 +662,8 @@ export type DeskState = {
   resumes: ProjectResumes[];
   /** Each running session's branches, from its project's last scan. */
   branches: SessionBranches[];
+  /** The board of each project the sessions work in (`project.name`), by name; none for a name no board can have. */
+  boards: DeskBoard[];
   /** Changes when the server restarts; the page reloads itself to pick up new code. */
   build: string;
 };

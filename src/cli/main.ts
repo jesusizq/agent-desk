@@ -7,8 +7,8 @@ import { createInterface } from "node:readline";
 import * as path from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { compact, InputError, int, localUrl, nonEmpty, oneOf } from "../core/check.ts";
-import { addCard, addSubtask, type Board, type Card, CardLocked, type Change, columnName, lockCard, moveCard, type ParsedBoard, tickSubtask } from "../board/board.ts";
-import { boardFile, boardProject, boardsRoot, changeBoard, loadBoard, projectOfDir } from "../board/file.ts";
+import { addCard, addSubtask, type Board, boardView, type Card, CardLocked, type Change, columnName, lockCard, moveCard, type ParsedBoard, tickSubtask } from "../board/board.ts";
+import { boardFile, boardProject, boardsRoot, changeBoard, loadBoard, onBoard, projectOfDir } from "../board/file.ts";
 import { ID_PATTERN, id } from "../core/ids.ts";
 import { AGENT_STATES, type Review, type ReviewProgress, reviewReason, reviewStatus, reviewTitle } from "../core/model.ts";
 import { optionsText } from "../core/options.ts";
@@ -392,7 +392,7 @@ const BOARD_COMMANDS: Record<string, Command> = {
     const { values } = parse(args, { ...PROJECT_OPTION, json: { type: "boolean" } }, 0);
     const { project, file } = boardOf(store, values);
     const { parsed, exists } = onBoard(project, file, () => loadBoard(file, project));
-    if (values.json) return print(JSON.stringify({ project, file, exists, ...parsed.board }, null, 2));
+    if (values.json) return print(JSON.stringify({ ...boardView(project, exists, parsed.board), file }, null, 2));
     if (!exists) return print(`No board for ${project} yet (${file}); agent-desk board add "<title>" starts it.`);
     print(describeBoard(parsed.board, project, file));
   },
@@ -459,18 +459,6 @@ function boardProjectOf(store: Store, { project, session }: BoardFlags): string 
   }
   const dir = process.cwd();
   return boardProject(projectOfDir(dir), `the project of ${dir} (pass --project <name> to name it)`);
-}
-
-/** Runs `fn` on a project's board, naming that board in what it refuses or fails at (a LockBusy or other subclass names it already). */
-function onBoard<T>(project: string, file: string, fn: () => T): T {
-  try {
-    return fn();
-  } catch (error) {
-    const board = `board of ${project} (${file})`;
-    if (error instanceof InputError) throw new InputError(`${board}: ${error.message}`, { cause: error });
-    if (error instanceof Error && Object.getPrototypeOf(error) === Error.prototype) throw new Error(`${board}: ${error.message}`, { cause: error });
-    throw error;
-  }
 }
 
 /** Changes the board and says what changed; a commit that failed is reported, the write standing. */
