@@ -262,7 +262,9 @@ describe("page: what it says of what it did", SKIP, () => {
     await page.waitFor(`!${line}.querySelector('.reconnect-still')`, 6000);
 
     store.upsertSession({ id: "back-again", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "caught up after reconnecting", state: "working" });
-    await page.eval("window.away = false");
+    // Back at the press itself: the stream tells the page of the change above, and a refresh that ran on it after
+    // the desk was back would catch up before Reconnect, taking its button away.
+    await page.eval(`document.addEventListener("click", (e) => e.target.closest(".reconnect") && (window.away = false), { capture: true, once: true })`);
     await page.click("#strip .offline .reconnect");
     await page.waitFor(`!${line} && [...document.querySelectorAll('.scard')].some((c) => c.textContent.includes('caught up after reconnecting'))`);
     await page.waitFor("document.activeElement?.id === 'strip'"); // the focus Reconnect held stays in the strip, once its turn ends
