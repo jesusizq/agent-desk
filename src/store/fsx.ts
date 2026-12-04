@@ -10,10 +10,24 @@ export function ensureDir(dir: string): void {
   fs.mkdirSync(dir, { recursive: true, mode: DIR_MODE });
 }
 
+/** The temp file writeAtomic writes `file` through, beside it: `.<name>.<writer's pid>.<8 hex>.tmp`. */
+function atomicTemp(file: string): string {
+  return path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
+}
+// What follows `.<name>` in an atomicTemp name.
+const TEMP_TAIL = /^\.(\d+)\.[0-9a-f]{8}\.tmp$/;
+
+/** The pid of the writer of `name` when it is an atomicTemp of a file named `base`, else undefined. */
+export function atomicTempWriter(name: string, base: string): number | undefined {
+  if (!name.startsWith(`.${base}`)) return undefined;
+  const pid = Number(TEMP_TAIL.exec(name.slice(base.length + 1))?.[1]);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+}
+
 /** Write via a temp file in the same directory and rename, so readers never see a partial file. */
 export function writeAtomic(file: string, data: string | Uint8Array): void {
   ensureDir(path.dirname(file));
-  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
+  const tmp = atomicTemp(file);
   try {
     const fd = fs.openSync(tmp, "wx", FILE_MODE);
     try {
@@ -124,9 +138,9 @@ export class LockBusy extends Error {
  * abandoned lock is taken over by renaming it away (only one process can), a rename undone (the lock
  * linked back) when what it moved is a lock made since it was judged abandoned, and a lock is released
  * only by the process whose token it still holds. `waitMs`: how long another process's live lock is
- * waited for before LockBusy is thrown (0: not at all).
+ * waited for before LockBusy is thrown (0: not at all); `guards`: the file its errors name, when not `file`.
  */
-export function withLock<T>(file: string, fn: () => T, { waitMs = LOCK_WAIT_MS }: { waitMs?: number } = {}): T {
+export function withLock<T>(file: string, fn: () => T, { waitMs = LOCK_WAIT_MS, guards = file }: { waitMs?: number; guards?: string } = {}): T {
   ensureDir(path.dirname(file));
   const lock = path.join(path.dirname(file), `.${path.basename(file)}.lock`);
   const token = `${process.pid}.${randomBytes(6).toString("hex")}`;
@@ -146,15 +160,15 @@ export function withLock<T>(file: string, fn: () => T, { waitMs = LOCK_WAIT_MS }
       const state = lockState(lock);
       if (state.kind === "gone") {
         // Released between the failed open and the check: free now, unless something keeps doing so.
-        if (++vanished > LOCK_VANISHED_RETRIES) throw new LockBusy(`${file}: its lock ${lock} was found taken and then gone ${LOCK_VANISHED_RETRIES} times in a row; find what else creates and removes it`);
+        if (++vanished > LOCK_VANISHED_RETRIES) throw new LockBusy(`${guards}: its lock ${lock} was found taken and then gone ${LOCK_VANISHED_RETRIES} times in a row; find what else creates and removes it`);
         continue;
       }
       vanished = 0;
       if (state.kind === "stale") {
-        takeOver(file, lock, state.entry, `${lock}.stale.${token}`);
+        takeOver(guards, lock, state.entry, `${lock}.stale.${token}`);
         continue;
       }
-      if (Date.now() >= deadline) throw new LockBusy(`${file}: ${waitMs > 0 ? `still locked after ${waitMs} ms` : "locked"} by ${lock}; remove it if no agent-desk process is running`);
+      if (Date.now() >= deadline) throw new LockBusy(`${guards}: ${waitMs > 0 ? `still locked after ${waitMs} ms` : "locked"} by ${lock}; remove it if no agent-desk process is running`);
       sleep(10);
     }
   }
@@ -252,7 +266,8 @@ function takeOver(file: string, lock: string, judged: LockEntry, away: string): 
   if (failure !== undefined) throw new Error(`${movedIt}, and ${failure.why}, so it was removed and ${race}`, { cause: failure.cause });
 }
 
-function isRunning(pid: number): boolean {
+/** Whether process `pid` runs, as any user: a lock's or a temp file's writer still at work. */
+export function isRunning(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;

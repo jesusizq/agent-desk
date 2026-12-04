@@ -1,13 +1,28 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs";
+import fsModule from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
+import { mock } from "node:test";
 import type { MachineSources } from "../src/core/machine.ts";
 import type { SpeechEngine } from "../src/server/dictation.ts";
 import { createDeskServer } from "../src/server/server.ts";
 import { Store } from "../src/store/store.ts";
+
+/** Runs `run` with fs's `name` replaced by what `fake` makes of the real one, also for the source's `node:fs` imports. */
+export function withFsMock<K extends "linkSync" | "lstatSync" | "readdirSync" | "renameSync" | "rmSync">(name: K, fake: (real: (typeof fs)[K]) => (typeof fs)[K], run: () => void): void {
+  const mocked = mock.method(fsModule, name, fake(fsModule[name]));
+  syncBuiltinESMExports();
+  try {
+    run();
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
 
 export function tempHome(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "agent-desk-test-"));

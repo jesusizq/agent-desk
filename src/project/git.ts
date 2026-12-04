@@ -14,17 +14,28 @@ export class GitError extends Error {
   }
 }
 
+/** How a git command ended without success: stopped after its timeout, not started, or exited (or killed) with an error. */
+export type GitFailure = { timeoutMs: number; hint?: string } | { startError: string } | { exit: number | undefined; signal?: string; stderr: string };
+
+/** The GitError for `git <args>` in `dir` that failed as `failure` says: which command, where, and why. */
+export function gitFailure(dir: string, args: readonly string[], failure: GitFailure): GitError {
+  const command = `git ${args.join(" ")} in ${dir}`;
+  if ("timeoutMs" in failure) return new GitError(`${command} did not finish within ${failure.timeoutMs / 1000} s and was stopped${failure.hint ? `; ${failure.hint}` : ""}`, undefined);
+  if ("startError" in failure) return new GitError(`${command} could not start (${failure.startError}): is git installed and on PATH?`, undefined);
+  const said = failure.stderr.trim().split("\n")[0] ?? "";
+  const how = failure.signal !== undefined ? `signal ${failure.signal}` : `exit ${failure.exit ?? "?"}`;
+  return new GitError(`${command} failed (${how})${said ? `: ${said}` : ""}`, failure.exit);
+}
+
 /** Runs `git -C <dir> --no-optional-locks <args>` and returns its stdout. */
 export function git(dir: string, args: readonly string[], timeoutMs = GIT_TIMEOUT_MS): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile("git", ["-C", dir, "--no-optional-locks", ...args], { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout);
-      const command = `git ${args.join(" ")} in ${dir}`;
       const e = error as NodeJS.ErrnoException & { killed?: boolean; code?: number | string };
-      if (e.killed) return reject(new GitError(`${command} did not finish within ${timeoutMs / 1000} s and was stopped; a large or busy repository, or a git hook that waits`, undefined));
-      if (typeof e.code === "string") return reject(new GitError(`${command} could not start (${e.code}): is git installed and on PATH?`, undefined));
-      const said = stderr.trim().split("\n")[0] ?? "";
-      reject(new GitError(`${command} failed (exit ${e.code ?? "?"})${said ? `: ${said}` : ""}`, typeof e.code === "number" ? e.code : undefined));
+      if (e.killed) return reject(gitFailure(dir, args, { timeoutMs, hint: "a large or busy repository, or a git hook that waits" }));
+      if (typeof e.code === "string") return reject(gitFailure(dir, args, { startError: e.code }));
+      reject(gitFailure(dir, args, { exit: typeof e.code === "number" ? e.code : undefined, stderr }));
     });
   });
 }
