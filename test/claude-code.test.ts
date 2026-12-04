@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { inspect } from "node:util";
 import { checkExcerpt, deliverWhileWorking, shownInTerminal, ENVELOPES_REVISED, fromAnother, handleHook, type HookContext, plainSummary, waitForDialog, readablePrompt, readHookInput, splitLastParagraph, splitQuestion, stopRounds, turnCheck, turnTexts, waitForAnswer, waitForPermission } from "../adapters/claude-code/hooks.ts";
 import { metricsFromStatusLine, sessionNameFromStatusLine } from "../adapters/claude-code/statusline.ts";
 import { slug } from "../src/core/ids.ts";
@@ -18,6 +19,18 @@ const CLI = path.join(import.meta.dirname, "..", "src", "cli", "main.ts");
 const SESSION_PROCESS = { pid: process.pid, ancestors: [4241, 100] };
 function ctx(store: Store, env: NodeJS.ProcessEnv = {}): HookContext {
   return { store, env: { TERM_PROGRAM: "vscode", CLAUDE_PROJECT_DIR: "/work/shop", ...env }, sessionProcess: () => SESSION_PROCESS };
+}
+/**
+ * Waits until session `id`'s waiter listens, however long a loaded machine takes to start it (the desk takes
+ * no answer before); fails if `ended` settles first.
+ */
+async function untilListening(store: Store, id: string, ended: Promise<unknown>): Promise<void> {
+  let end: { result: unknown } | undefined;
+  ended.then((result) => (end = { result }), (error: unknown) => (end = { result: error }));
+  while (!store.isListening(id)) {
+    if (end) assert.fail(`the waiter of session ${id} ended before it listened: ${inspect(end.result)}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
 }
 /** A session transcript and a workflow run beside it, where Claude Code writes its notes on the run's agents. */
 function workflowRun() {
@@ -1888,7 +1901,7 @@ describe("answers from the desk", () => {
     const waiter = run("wait", { hook_event_name: "Stop" });
     const { Store } = await import("../src/store/store.ts");
     const store = new Store(home);
-    for (let i = 0; i < 100 && !store.isListening("cc-e2e"); i++) await new Promise((r) => setTimeout(r, 50));
+    await untilListening(store, "cc-e2e", waiter);
     const q = store.openQuestions("cc-e2e")[0];
     store.answerFromDesk(q?.id ?? "", "Yes, ship it");
     const out = await waiter;
@@ -1913,7 +1926,7 @@ describe("answers from the desk", () => {
     waiter.stderr.on("data", (d: Buffer) => (out.stderr += d));
     const exited = new Promise<number | null>((resolve) => waiter.on("exit", (code) => resolve(code)));
     waiter.stdin.end(input({ hook_event_name: "Stop" }));
-    for (let i = 0; i < 100 && !store.isListening(id); i++) await new Promise((r) => setTimeout(r, 50));
+    await untilListening(store, id, exited);
     const answer = () => {
       const q = store.openQuestions(id)[0];
       store.answerFromDesk(q?.id ?? "", "Yes, ship it");
@@ -2346,7 +2359,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     const waiter = run([MAIN, "wait"], JSON.stringify({ session_id: "cc-c", cwd: "/work/shop", transcript_path: file, hook_event_name: "Stop" }));
     const { Store } = await import("../src/store/store.ts");
     const store = new Store(home);
-    for (let i = 0; i < 100 && !store.isListening("cc-c"); i++) await new Promise((r) => setTimeout(r, 50));
+    await untilListening(store, "cc-c", waiter);
     const now = new Date().toISOString();
     write(file, [...rows.refusal(REASON, now), rows.summary([REASON], now)]);
     assert.deepEqual(await waiter, { code: 0, stderr: "" });
