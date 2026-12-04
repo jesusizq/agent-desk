@@ -5,7 +5,7 @@ import { TEXT } from "./text.js";
 import { conversationView, deliver, landed, leftTheBox, loadConversation, markSending } from "./conversation.js";
 import { correctionOf, dropCorrection } from "./sent.js";
 import { headline } from "./format.js";
-import { COARSE, fitBox } from "./layout.js";
+import { COARSE, composing, enterAction, fitBox } from "./layout.js";
 import { composerOf, dot, sayUnderBox } from "./pieces.js";
 import { imageUrl, post, routeOf, run, saveDrafts, uploadImage } from "./server.js";
 import { editRepliesButton, repliesRow, shownReplies } from "./replies.js";
@@ -232,15 +232,17 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
     },
     onkeydown: (e) => {
       if (!(e instanceof KeyboardEvent)) return;
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      const action = enterAction(e);
+      if (action) {
         e.preventDefault();
         // A permission's box holds a reason to deny: empty, the keys do nothing rather than deny.
-        if (!decide || box.value.trim()) send(e);
+        if (action === "send" && (!decide || box.value.trim())) send(e);
         return;
       }
       const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
-      // Options picked with the keys (or ticked) are sent with Enter; anything written takes a new line as usual.
-      if (e.key === "Enter" && plain && !e.shiftKey && !e.isComposing && (picked(box.value)?.length ?? 0) > 0) {
+      // Reached for a plain Enter only under a finger (enterAction took it above on a computer).
+      // Options picked with the keys (or ticked) are sent with Enter, under a finger too; anything written takes a new line there.
+      if (e.key === "Enter" && plain && !e.shiftKey && !e.repeat && !composing(e) && (picked(box.value)?.length ?? 0) > 0) {
         e.preventDefault();
         send(e);
         return;

@@ -107,7 +107,7 @@ export const TEXT = {
   noLink: (terminal) => `Cannot bring a "${terminal}" terminal to the front; find it by hand`,
   noTerminal: "This session did not say which terminal it runs in",
   remoteNoLink: "Opened from another device: answer here, or go to the computer",
-  keysHint: "oldest first · ↑ ↓ · 1–9 picks an option, Enter sends it · Ctrl+Enter sends · Enter goes to the session",
+  keysHint: "oldest first · ↑ ↓ · 1–9 picks an option, Enter sends it · Ctrl+Enter sends · Enter in a box sends",
   /** @param {boolean} resultsToo @param {number} [reviews] */
   allClear: (resultsToo, reviews = 0) =>
     reviews ? `${CLEAR}: nothing needs you. ${reviews === 1 ? "One review is" : `${reviews} reviews are`} open in To review, at your pace.` : `${CLEAR}: ${clearRest(resultsToo)}.`,
@@ -144,7 +144,7 @@ export const TEXT = {
   sendHintWorking: "It reaches this session at its next step, exactly as written, as if typed in its terminal.",
   send: "Send to the session",
   sending: "Sending…",
-  sendKeys: "Ctrl+Enter sends.",
+  sendKeys: "Enter sends, Shift+Enter adds a line.",
   optionKeys: "1–9 picks, Enter sends.",
   optionSends: "An option is sent as you choose it, exactly as written.",
   /** @param {string} option */
@@ -178,7 +178,7 @@ export const TEXT = {
     deny: "Deny",
     reason: "Reason for denying (optional)",
     hint: "Allow lets it run now. Deny stops it, with the reason written here if there is one.",
-    keys: "Ctrl+Enter denies with this reason.",
+    keys: "Enter denies with this reason.",
     allowedLine: "Allowed",
     deniedLine: "Denied",
   },

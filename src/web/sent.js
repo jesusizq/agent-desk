@@ -8,6 +8,7 @@ import { copy, inform, report, SAID_MS, sayAloud, sheetError } from "./pieces.js
 import { DeskError, postJson, refresh, run, saveDrafts } from "./server.js";
 import { data, page, ui } from "./state.js";
 import { reducedMotion } from "./motion.js";
+import { enterAction } from "./layout.js";
 
 /** @typedef {import("../core/protocol.ts").ConversationEntry} ConversationEntry */
 /** @typedef {import("../core/protocol.ts").Undelivered} Undelivered */
@@ -395,11 +396,11 @@ function startEdit() {
     "aria-label": t.editTitle,
     oninput: () => preview(f, box.value),
     onkeydown: (e) => {
-      // As the reply boxes: Enter takes a new line, Ctrl or ⌘ with Enter sends.
-      if (e instanceof KeyboardEvent && e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        save(f, box);
-      }
+      // As the reply boxes: Enter sends with a mouse and keyboard, a new line under a finger; Ctrl or ⌘ with Enter always sends.
+      const action = e instanceof KeyboardEvent ? enterAction(e) : null;
+      if (!action) return;
+      e.preventDefault();
+      if (action === "send") save(f, box);
     },
   });
   box.value = f.m.text;

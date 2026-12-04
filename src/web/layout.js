@@ -11,6 +11,19 @@ import { inProject, page, ui } from "./state.js";
 export const ONE_COLUMN = matchMedia("(max-width: 700px), (max-height: 500px)");
 /** A finger, not a mouse: no hover, and a focused box raises a keyboard. */
 export const COARSE = matchMedia("(pointer: coarse)");
+/** An IME composition in progress (keyCode 229 is Safari's flag for it). @param {KeyboardEvent} e */
+export const composing = (e) => e.isComposing || e.keyCode === 229;
+/**
+ * What Enter does in a box: "send" on a computer for a plain Enter, anywhere for Ctrl or ⌘ with it; "hold" for the
+ * auto-repeats of that key (focus may have moved on, and the box the first press emptied must stay empty); null for a new line.
+ * @param {KeyboardEvent} e @returns {"send" | "hold" | null}
+ */
+export function enterAction(e) {
+  if (e.key !== "Enter") return null;
+  const sends = e.ctrlKey || e.metaKey || (!COARSE.matches && !e.shiftKey && !e.altKey && !composing(e));
+  if (!sends) return null;
+  return e.repeat ? "hold" : "send";
+}
 /** @param {ScrollLogicalPosition} [block] */
 export function revealNext(block = "nearest") {
   if (ONE_COLUMN.matches) document.querySelector(".next")?.scrollIntoView({ block });
