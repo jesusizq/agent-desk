@@ -9,6 +9,9 @@ const CANDIDATES = ["google-chrome", "google-chrome-stable", "chromium", "chromi
 const WAIT_MS = 5000;
 // A runner's first Chrome start, with a cold disk, takes several seconds.
 const LAUNCH_MS = 30_000;
+// A person's double click or double tap: inside any page's window for one (the desk's narrowest is 320 ms).
+const CLICK_GAP_MS = 80;
+const PRESS_MS = 10;
 
 /** The Chrome to run, or null when this machine has none (the page tests are then skipped, never in CI). */
 export function findChrome(): string | null {
@@ -251,7 +254,7 @@ export class Page {
    * A real mouse click on the element's centre (the first match containing `text`, when given): it gives the page a user activation, as a person would.
    * `count` clicks in a row make a double click, as a mouse sends one.
    */
-  async click(selector: string, text = "", count = 1): Promise<void> {
+  async click(selector: string, text = "", count = 1): Promise<number> {
     const find = `[...document.querySelectorAll(${JSON.stringify(selector)})].find((el) => el.getBoundingClientRect().width && el.getBoundingClientRect().height && el.textContent.includes(${JSON.stringify(text)}))`;
     await this.waitFor(find);
     // As a person would, it waits for a moving element (a panel sliding in) to come to rest. A
@@ -261,13 +264,21 @@ export class Page {
       const moving = () => document.getAnimations().some((a) => a.playState !== "finished" && a.effect?.target instanceof Element && a.effect.target.contains(el) && a.effect.getKeyframes().some((k) => "transform" in k || "translate" in k));
       const at = () => JSON.stringify(el?.getBoundingClientRect());
       const before = at();
-      // A tab behind another gets no animation frames: a timer stands in, so the click cannot hang there.
-      const frame = () => new Promise((r) => (requestAnimationFrame(r), setTimeout(r, 100)));
-      for (let i = 0; i < 2; i++) await frame();
-      return before === at() && !moving();
+      // A tab behind another is hidden and gets no animation frames: a timer stands in there only. In a shown tab a
+      // loaded machine can hold a frame past any timer (a redraw's scroll due in it would move el after): one late only retries.
+      const frame = () => new Promise((r) => {
+        if (document.hidden) return setTimeout(() => r(true), 100);
+        const end = (framed) => (cancelAnimationFrame(id), clearTimeout(late), document.removeEventListener("visibilitychange", hidden), r(framed));
+        const hidden = () => end(true);
+        const id = requestAnimationFrame(() => end(true));
+        const late = setTimeout(() => end(false), 1000);
+        document.addEventListener("visibilitychange", hidden);
+      });
+      for (let i = 0; i < 2; i++) if (!(await frame())) return "got no animation frame within 1 s";
+      return before === at() && !moving() ? "" : "kept moving";
     })()`;
     const end = Date.now() + WAIT_MS;
-    while (!(await this.eval<boolean>(still))) if (Date.now() > end) throw new Error(`${selector} "${text}" kept moving for ${WAIT_MS} ms`);
+    for (let why = await this.eval<string>(still); why; why = await this.eval<string>(still)) if (Date.now() > end) throw new Error(`${selector} "${text}" ${why}, still after ${WAIT_MS} ms`);
     const [x, y] = await this.eval<[number, number]>(`(() => {
       const el = ${find};
       el.scrollIntoView({ block: "center" });
@@ -275,16 +286,54 @@ export class Page {
       return [r.x + r.width / 2, r.y + r.height / 2];
     })()`);
     await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-    for (let n = 1; n <= count; n++) for (const type of ["mousePressed", "mouseReleased"]) await this.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: n });
+    return this.clickAt(x, y, count);
   }
 
-  /** A finger's tap on the element's centre (the first match containing `text`), on a page with touch emulated. */
-  async tap(selector: string, text = ""): Promise<void> {
+  /**
+   * `count` clicks in a row at a point, the first numbered `first` (3: one more after a double click), stamped
+   * as `presses` stamps them from `at` on (ms since the epoch). Returns when the last one happened, for a click that follows it.
+   */
+  async clickAt(x: number, y: number, count = 1, { at = Date.now(), first = 1 } = {}): Promise<number> {
+    return this.presses(count, at, async (i, down, up) => {
+      await this.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: first + i, timestamp: down });
+      await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: first + i, timestamp: up });
+    });
+  }
+
+  /** A finger's tap on the element's centre (the first match containing `text`), on a page with touch emulated; `count` taps make a double tap. */
+  async tap(selector: string, text = "", count = 1): Promise<void> {
     const find = `[...document.querySelectorAll(${JSON.stringify(selector)})].find((el) => el.getBoundingClientRect().width && el.getBoundingClientRect().height && el.textContent.includes(${JSON.stringify(text)}))`;
     await this.waitFor(find);
-    const [x, y] = await this.eval<[number, number]>(`(() => { const r = ${find}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
-    await this.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-    await this.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const [x, y] = await this.centre(find);
+    await this.tapAt(x, y, count);
+  }
+
+  /** `count` taps in a row at a point, stamped as `presses` stamps them, so a double tap stays one under load. */
+  async tapAt(x: number, y: number, count = 1): Promise<void> {
+    await this.presses(count, Date.now(), async (_i, down, up) => {
+      await this.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }], timestamp: down });
+      await this.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [], timestamp: up });
+    });
+  }
+
+  /**
+   * `count` presses in a row, each stamped with when it happens from `at` on (ms since the epoch), CLICK_GAP_MS
+   * apart, as a person's double click or tap: a loaded machine delays when they reach the page, never the time
+   * the page reads on them. `press` sends the i-th, down and up in CDP's seconds. Returns when the last one ended, in ms.
+   */
+  private async presses(count: number, at: number, press: (i: number, down: number, up: number) => Promise<void>): Promise<number> {
+    let last = at;
+    for (let i = 0; i < count; i++) {
+      const down = at + i * CLICK_GAP_MS;
+      last = down + PRESS_MS;
+      await press(i, down / 1000, last / 1000);
+    }
+    return last;
+  }
+
+  /** The centre, in the viewport's pixels, of the element a page expression gives. */
+  async centre(element: string): Promise<[number, number]> {
+    return this.eval<[number, number]>(`(() => { const r = (${element}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
   }
 
   /** The viewport as a PNG, at the device scale emulated. */

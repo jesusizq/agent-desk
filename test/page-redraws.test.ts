@@ -10,6 +10,9 @@ import { procInfo } from "../src/core/proc.ts";
 import { serve, tempHome } from "./helpers.ts";
 import { type Page } from "./browser.ts";
 
+/** Two animation frames: what the last redraw asked for has been drawn. */
+const frames = (page: Page) => page.eval("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
+
 describe("page: a quiet desk and its redraws", SKIP, () => {
   setupPage();
 
@@ -462,21 +465,65 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         await new Promise((r) => setTimeout(r, 700));
         assert.equal(await page.eval<boolean>(`!!${confirming}`), false, "one click only copies it");
 
-        await page.click(`${block} .shell-cmd`, "", 2);
+        const opened = await page.click(`${block} .shell-cmd`, "", 2);
         await page.waitFor(confirming);
         assert.equal(await page.eval<string>(`${confirming}.querySelector('.shell-ask').textContent`), "Run this line in the session's terminal? Its ! prefix runs it in the shell, outside the session's permissions: read all of it first.");
         const shown = await page.eval<{ text: string; cut: boolean }>(`(() => { const p = ${confirming}.querySelector('.shell-cmd'); return { text: p.textContent, cut: p.scrollWidth > p.clientWidth || p.scrollHeight > p.clientHeight }; })()`);
         assert.deepEqual(shown, { text: run, cut: false }, "the command whole, nothing cut off");
         assert.equal(await page.eval<boolean>(`${go}.disabled`), true, "Run waits a moment: the clicks that opened it cannot press it");
         assert.equal(await page.eval<string>("document.activeElement?.dataset.key"), "shell-cancel", "the keys are on Cancel");
-        const [x, y] = await page.eval<[number, number]>(`(() => { const r = ${go}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
-        for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 3 });
+        const [x, y] = await page.centre(go);
+        await page.clickAt(x, y, 1, { at: opened + 200, first: 3 });
         await page.click(`${block} [data-key=shell-cancel]`);
         await page.waitFor(`!${confirming} && document.querySelector('${block} [data-key=shell]')`);
         assert.deepEqual(await page.eval<unknown[]>("window.sentKeys"), [], "a click at once on Run, then Cancel: nothing sent");
 
-        await page.click(`${block} [data-key=shell]`, "Run in its terminal");
+        // A page busy longer than the hold runs the opening click late: Run is held from when the confirmation
+        // shows, so a click made before it showed, though stamped more than the hold after the opener, finds Run inert.
+        const [ox, oy] = await page.centre(`document.querySelector('${block} [data-key=shell]')`);
+        const stalled = page.eval("(() => { const end = performance.now() + 1500; while (performance.now() < end); })()");
+        await new Promise((r) => setTimeout(r, 100));
+        const opener = await page.clickAt(ox, oy);
+        await page.clickAt(x, y, 1, { at: opener + 1200 });
+        await stalled;
+        await page.waitFor(`${confirming} || window.sentKeys.length`);
+        await frames(page);
+        assert.deepEqual(await page.eval<unknown[]>("window.sentKeys"), [], "a click made before the confirmation showed: nothing sent");
+        await page.click(`${block} [data-key=shell-cancel]`);
+        await page.waitFor(`!${confirming} && document.querySelector('${block} [data-key=shell]')`);
+
+        // Busy after the opening click's handler instead (a later listener of the same click), past the hold: Run is held
+        // from when the confirmation was drawn, so a click made while it was not, run once Run is free, does not press it.
+        await page.eval("window.addEventListener('click', () => { const end = performance.now() + 2000; while (performance.now() < end); }, { once: true })");
+        const [bx, by] = await page.centre(`document.querySelector('${block} [data-key=shell]')`);
+        const late = await page.clickAt(bx, by);
         await page.waitFor(`${go} && !${go}.disabled`);
+        await page.clickAt(x, y, 1, { at: late + 1500 });
+        await frames(page);
+        assert.deepEqual(await page.eval<unknown[]>("window.sentKeys"), [], "a click made while the confirmation was being drawn: nothing sent");
+        await page.click(`${block} [data-key=shell-cancel]`);
+        await page.waitFor(`!${confirming} && document.querySelector('${block} [data-key=shell]')`);
+
+        // A page busy between the clicks (a redraw) runs the second one late: still a double click, by when each was made.
+        const [cx, cy] = await page.centre(`document.querySelector('${block} .shell-cmd')`);
+        const firstAt = await page.clickAt(cx, cy);
+        await page.waitFor(`document.querySelector('${block} .shell-cmd > .said')?.textContent === 'Copied'`);
+        const busy = page.eval("(() => { const end = performance.now() + 1000; while (performance.now() < end); })()");
+        await new Promise((r) => setTimeout(r, 100));
+        await page.clickAt(cx, cy, 1, { at: firstAt + 70, first: 2 });
+        await busy;
+        await page.waitFor(confirming);
+        await page.click(`${block} [data-key=shell-cancel]`);
+        await page.waitFor(`!${confirming} && document.querySelector('${block} [data-key=shell]')`);
+
+        // Its timers fire early (a real one can by up to 1 ms): Run is still freed when the hold is over, with no other redraw.
+        await page.eval("(() => { const real = window.setTimeout; window.realSetTimeout = real; window.setTimeout = (f, ms = 0, ...a) => real(f, Math.max(0, ms - 300), ...a); })()");
+        const asked = await page.click(`${block} [data-key=shell]`, "Run in its terminal");
+        await page.waitFor(`${go} && !${go}.disabled`);
+        await page.eval("window.setTimeout = window.realSetTimeout");
+        // A click stamped while Run waited, which reaches the page only once Run is free (as a busy page runs it), does not press it.
+        const [gx, gy] = await page.centre(go);
+        await page.clickAt(gx, gy, 1, { at: asked + 300 });
         await page.click(`${block} [data-key=shell-go]`);
         await page.waitFor("window.sentKeys.length === 1");
         assert.deepEqual(await page.eval<unknown[]>("window.sentKeys"), [{ action: "shell", command: run }]);
@@ -639,8 +686,7 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         await page.eval("location.hash = '#s=asks-run-phone'");
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .shell-run')`);
         assert.equal(await page.eval<string>("document.querySelector('#session .shell-foot .faint').textContent"), "or tap the command twice");
-        await page.tap("#session .shell-cmd");
-        await page.tap("#session .shell-cmd");
+        await page.tap("#session .shell-cmd", "", 2);
         await page.waitFor("document.querySelector('#session .shell-run.confirming')");
         assert.equal(await page.eval<number>("visualViewport.scale"), 1, "the double tap did not zoom the page");
       } finally {
@@ -661,7 +707,6 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       const block = "#session .conversation .shell-run";
       const confirming = `document.querySelector('${block}.confirming')`;
       const go = `${confirming}?.querySelector('[data-key=shell-go]')`;
-      const frames = (page: Page) => page.eval("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
       try {
         for (const phone of [false, true]) {
           const page = phone ? await openPhone() : await open();
@@ -678,10 +723,9 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
               const r = await page.eval<{ x: number; y: number; width: number; height: number }>(`(() => { const r = ${target}.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
               const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
               assert.ok(await page.eval<boolean>(underFinger(target)), `${where}: it is under the pointer`);
-              for (let n = 1; n <= (opener === "button" ? 1 : 2); n++) {
-                if (phone) for (const type of ["touchStart", "touchEnd"]) await page.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchStart" ? [{ x, y }] : [] });
-                else for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: n });
-              }
+              const times = opener === "button" ? 1 : 2;
+              if (phone) await page.tapAt(x, y, times);
+              else await page.clickAt(x, y, times);
               // Past the moment Run waits, when a tap more by habit would press it.
               await page.waitFor(`${go} && !${go}.disabled`);
               await frames(page);

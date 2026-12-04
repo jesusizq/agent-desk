@@ -28,11 +28,17 @@ const sentMark = (at) => h("span", { class: "sent-mark", title: TEXT.control.sen
 
 /** The last shell command shown runnable, kept so its block can show it was sent after the server dropped it. */
 let shownShell = { key: "", text: "" };
-/** The last click on a runnable command: another on it within DOUBLE_MS makes a double click, or a double tap. */
+/**
+ * The last click on a runnable command: another on it within DOUBLE_MS makes a double click, or a double tap.
+ * Clicks are timed by their events' timeStamp, when they happened: a busy page runs one late, and the
+ * time it runs would split a quick double click, or let a click made during HOLD_MS press Run.
+ */
 let lastClick = { key: "", at: 0 };
 const DOUBLE_MS = 500;
 /** How long Run stays inert once the confirmation opens, so the clicks or taps that opened it cannot press it. */
 const HOLD_MS = 1000;
+/** Whether Run, its confirmation on screen since `at` (Infinity until drawn), is still inert at `t` (performance.now()'s clock, as events' timeStamp). @param {number} at @param {number} t */
+const holding = (at, t) => t - at < HOLD_MS;
 
 /**
  * The reply's code block holding the shell command the session asked for, made runnable: a double
@@ -45,22 +51,31 @@ function runnableCommand(s, shell, redraw, key) {
   shownShell = { key, text: shell };
   const t = TEXT.control;
   const fired = ui.fired?.key === key ? ui.fired.state : null;
-  const openedAt = !fired && ui.confirmShell?.key === key ? ui.confirmShell.at : 0;
+  const opened = !fired && ui.confirmShell?.key === key ? ui.confirmShell : null;
   const confirm = () => {
-    const at = Date.now();
-    ui.confirmShell = { key, at };
-    setTimeout(() => ui.confirmShell?.at === at && redraw(), HOLD_MS);
+    // Held until drawn: a click made before the confirmation was on screen finds Run inert, however long the
+    // page took to run the opening click or to draw it. The clock starts in the frame after the one that drew it.
+    const shown = { key, at: Infinity };
+    ui.confirmShell = shown;
+    const release = () => {
+      if (ui.confirmShell !== shown) return;
+      // A timer can fire up to 1 ms early, and no other redraw would free Run.
+      if (holding(shown.at, performance.now())) setTimeout(release, Math.max(1, Math.ceil(HOLD_MS - (performance.now() - shown.at))));
+      else redraw();
+    };
+    // A hidden tab gets no frames: it closes the confirmation instead (session.js).
+    requestAnimationFrame(() => requestAnimationFrame(() => ui.confirmShell === shown && ((shown.at = performance.now()), setTimeout(release, HOLD_MS))));
     redraw();
     // The first click's "Copied" goes: the block now asks to run the command, shown whole.
     for (const mark of document.querySelectorAll(".shell-run.confirming .said")) mark.remove();
     /** @type {HTMLElement | null} */ (document.querySelector(".shell-run.confirming [data-key=shell-cancel]"))?.focus({ preventScroll: true });
   };
-  if (openedAt) {
-    const held = Date.now() - openedAt < HOLD_MS;
+  if (opened) {
+    const held = holding(opened.at, performance.now());
     const cancel = () => ((ui.confirmShell = null), redraw());
     /** @param {Event} e */
     const go = (e) => {
-      if (Date.now() - openedAt < HOLD_MS) return;
+      if (holding(opened.at, e.timeStamp)) return; // read now: its clock starts after this was drawn
       ui.confirmShell = null;
       // Its block stays on the page as the confirmation closes: a failure is said under it.
       const block = e.currentTarget instanceof Element ? e.currentTarget.closest(".shell-run") : null;
@@ -78,12 +93,12 @@ function runnableCommand(s, shell, redraw, key) {
   }
   /** @param {Event} e */
   const clicked = (e) => {
-    const now = Date.now();
-    if (lastClick.key === key && now - lastClick.at < DOUBLE_MS) {
+    const at = e.timeStamp;
+    if (lastClick.key === key && at - lastClick.at < DOUBLE_MS) {
       lastClick = { key: "", at: 0 };
       return confirm();
     }
-    lastClick = { key, at: now };
+    lastClick = { key, at };
     if (e.currentTarget instanceof Element) copyClicked(e.currentTarget); // as every code block
   };
   const twice = COARSE.matches ? t.shellTapTwice : t.shellClickTwice;

@@ -12,6 +12,7 @@ import { deskHelper, runsLoadGate } from "../src/project/busy.ts";
 import { branchRef, GitError } from "../src/project/git.ts";
 import { refreshScan } from "../src/project/refresh.ts";
 import { scanProject } from "../src/project/scan.ts";
+import { isCode } from "../src/store/fsx.ts";
 import { Store } from "../src/store/store.ts";
 import { gitIn, landedRepo, tempHome } from "./helpers.ts";
 
@@ -238,7 +239,11 @@ describe("git state of a project's checkouts", () => {
       assert.ok(gone.worktrees.every((w) => w.busy === undefined), "nor for a session whose pid now runs another process");
     } finally {
       for (const child of started) child.kill();
-      process.kill(left);
+      try {
+        process.kill(left);
+      } catch (error) {
+        if (!isCode(error, "ESRCH")) throw error; // its sleep ends by itself: a run slower than 34 s finds it gone
+      }
     }
   });
 

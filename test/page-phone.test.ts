@@ -395,8 +395,8 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
     const pct = "document.querySelector('#zoom .zbar .num.zfine').textContent";
     await page.waitFor(`${pct} === "100 %"`);
     const cur = "document.querySelector('#zoom img.cur')";
-    const centre = await page.eval<[number, number]>(`(() => { const r = ${cur}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
-    for (let i = 0; i < 2; i++) for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: centre[0], y: centre[1], button: "left", clickCount: 1 });
+    const centre = await page.centre(cur);
+    await page.clickAt(centre[0], centre[1], 2);
     await page.waitFor(`${pct} === "250 %"`);
     await page.press("ArrowRight");
     await page.waitFor("document.querySelector('#zoom .zcount').textContent === '2 / 3'");
