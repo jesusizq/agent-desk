@@ -226,6 +226,7 @@ export function readQuestion(value: unknown, where = "question"): Question {
     several: optional(f.several, `${where}.several`, bool),
     checkFailing: optional(f.checkFailing, `${where}.checkFailing`, bool),
     replacedAt: optional(f.replacedAt, `${where}.replacedAt`, isoTime),
+    wentOnAt: optional(f.wentOnAt, `${where}.wentOnAt`, isoTime),
     group: optional(f.group, `${where}.group`, readGroup),
     review: optional(f.review, `${where}.review`, readReviewRef),
   });

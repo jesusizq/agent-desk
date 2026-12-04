@@ -207,9 +207,10 @@ export type Decision =
 /** How long a question asked during a turn waits for that turn's end before it shows anyway. */
 const WRITING_MAX_MS = 5 * 60_000;
 /**
- * How long an item an end replaced waits for that end's outcome past the later of its marking and the
- * session's last tool call: a round of checks (Stop hooks) ends well within it, and a refused end going on
- * calls tools; a session that does neither (interrupted, which fires no Stop) shows it again.
+ * How long an item an end replaced waits for that end's outcome, and one a refused end asked for the turn's
+ * next end, past the later of its marking and the session's last tool call: a round of checks (Stop hooks)
+ * ends well within it, and a turn going on calls tools; a session that does neither (interrupted, which
+ * fires no Stop) shows it again.
  */
 const HELD_MAX_MS = 10 * 60_000;
 
@@ -461,17 +462,20 @@ export class Store {
 
   /**
    * Questions not to be shown yet, and only while their session is live: those still being written (a
-   * turn that never ends must not hide what it asked: past a few minutes it shows as it is), and those a
-   * later end of the turn replaces once it stands (`replacedAt`), which show again if a check refuses it,
-   * or once the session has been quiet for HELD_MAX_MS with that end unsettled.
+   * turn that never ends must not hide what it asked: past a few minutes it shows as it is), those a
+   * later end of the turn replaces once it stands (`replacedAt`), and those the turn went on past
+   * (`wentOnAt`: asked at an end a check refused or a desk message delivered at it sent on, or one that
+   * end was to replace), which show again when the turn ends again; both also once the session has
+   * been quiet for HELD_MAX_MS since its last activity or that mark, with the turn unsettled.
    */
   heldQuestions(now = this.now().getTime(), problems?: string[]): Set<string> {
     return heldOf(this.listSessions(problems), this.openQuestions(undefined, problems), now);
   }
 
   /**
-   * The end of the session's turn asked again: its open items `which` picks are replaced once that end
-   * stands (settleReplacement), and held from Needs you until then, so an end a check refuses loses none.
+   * The end of the session's turn asked again what its open items `which` picks ask: they are replaced
+   * once that end stands (settleReplacement), and held from Needs you until then, so an end a check
+   * refuses loses none.
    */
   replaceOnceStands(sessionId: string, which: (q: Question) => boolean, problems?: string[]): void {
     const at = this.stamp();
@@ -482,14 +486,40 @@ export class Store {
 
   /**
    * Settles the replacement an end of the session's turn left waiting (replaceOnceStands): the end
-   * stood, and the items it replaced are dismissed; or a check refused it, and they stay open, shown again.
+   * stood, and the items it replaced are dismissed, while those the turn went on past (`wentOnAt`, at a
+   * refusal or a desk message delivered at an end) lose the mark, the turn being over; or a check
+   * refused it, and they stay open, while the waiting item that end asked, the same question again,
+   * goes as a duplicate.
    * Every end settles the marks before it at its Stop, so the marks open are all the latest end's.
    */
   settleReplacement(sessionId: string, stands: boolean, problems?: string[]): Question[] {
     const replaced = (q: Question) => q.replacedAt !== undefined;
-    if (stands) return this.closeOpen(sessionId, compact({ which: replaced, status: "dismissed" as const, problems }));
+    if (stands) {
+      const dismissed = this.closeOpen(sessionId, compact({ which: replaced, status: "dismissed" as const, problems }));
+      for (const q of this.openQuestions(sessionId, problems)) {
+        if (q.wentOnAt !== undefined) this.changeQuestion(q.id, ({ wentOnAt: _went, ...rest }) => rest);
+      }
+      return dismissed;
+    }
     const kept = this.openQuestions(sessionId, problems).filter(replaced);
+    const ended = this.getSession(sessionId)?.turnEndedAt;
+    if (kept.length > 0 && ended !== undefined) this.closeOpen(sessionId, compact({ which: askedAtEnd(ended), status: "dismissed" as const, problems }));
     return kept.map((q) => this.changeQuestion(q.id, ({ replacedAt: _replaced, ...rest }) => rest));
+  }
+
+  /**
+   * The session's turn went on past its end at `ended` (a check refused it, or a message from the desk
+   * delivered at it sent it on): the waiting items that end asked, those it was to replace (a refusal
+   * keeps them) and those an earlier refusal of this turn held are held from Needs you until the turn
+   * ends again. Safe to repeat.
+   */
+  holdWentOn(sessionId: string, ended: string | undefined, problems?: string[]): void {
+    // Marked with the end it concerns, so any later end releases it, also one recorded while this runs.
+    const mark = ended ?? this.stamp();
+    const holds = (q: Question) => askedAtEnd(mark)(q) || (plainWaiting(q) && (q.wentOnAt !== undefined || q.replacedAt !== undefined));
+    for (const q of this.openQuestions(sessionId, problems)) {
+      if (holds(q)) this.changeQuestion(q.id, (cur) => (cur.status === "open" ? { ...cur, wentOnAt: mark } : cur));
+    }
   }
 
   openQuestions(sessionId?: string, problems?: string[]): Question[] {
@@ -562,10 +592,10 @@ export class Store {
    * Records how the checks ended the session's latest turn (TurnCheck), once they finished
    * (`checkedAt`, when known): a turn end recorded after that is a newer one, which this reading no
    * longer concerns, and nothing is recorded. Reopened, the session works again with the refusals
-   * counted on it, a waiting item that end asked goes and the items it was to replace stay: the turn
-   * goes on. Any other outcome lets the end stand: the items it replaced go (settleReplacement). Failing, the turn
-   * is over: the count goes, and the developer gets a waiting item saying the check still fails
-   * (replacing one still open), answered like any waiting session. Passed, what a failing check left
+   * counted on it, and the items that end was to replace stay, held with a waiting item it asked
+   * until the turn ends again (holdWentOn): the turn goes on, which is activity, as a prompt is. Any other outcome lets the end stand:
+   * the items it replaced go (settleReplacement). Failing, the turn is over: the count goes, and the
+   * developer gets a waiting item saying the check still fails (replacing one still open), answered like any waiting session. Passed, what a failing check left
    * is gone: the count, and an item asked before this turn ended. Unrefused, only the count goes: a
    * turn no check refused may be one where the check never ran, so an item stays until the developer
    * answers or a newer failure replaces it; what a check said at this end, which may come from another
@@ -578,13 +608,10 @@ export class Store {
     const session = this.withSession(sessionId, (s, write) => {
       if (checkedAt !== undefined && s.turnEndedAt !== undefined && s.turnEndedAt > checkedAt) return undefined;
       const goesOn = check.outcome === "reopened" && s.state !== "ended";
-      // What the end asked: a waiting item asked after the turn ended.
-      const ended = s.turnEndedAt ?? this.stamp();
-      const asked = (q: Question) => q.kind === "waiting" && !q.checkFailing && q.setAside === undefined && q.askedAt >= ended;
-      if (goesOn) this.closeOpen(sessionId, compact({ which: asked, status: "dismissed" as const, problems }));
+      if (goesOn) this.holdWentOn(sessionId, s.turnEndedAt, problems);
       this.settleReplacement(sessionId, check.outcome !== "reopened", problems);
       const { checkReopened: _reopened, ...rest } = s;
-      return write(goesOn ? { ...rest, state: "working", checkReopened: check.reopened } : rest);
+      return write(goesOn ? { ...rest, state: "working", activityAt: this.stamp(), checkReopened: check.reopened } : rest);
     });
     if (session === undefined || check.outcome === "reopened") return undefined;
     const ended = session.turnEndedAt ?? session.updatedAt;
@@ -3023,14 +3050,21 @@ export class Store {
 
 const ENDED: ReadonlySet<Agent["state"]> = new Set(["done", "failed"]);
 
-/** Of these questions, those a live session still writes or a later end replaces (Store.heldQuestions), from records already read. */
+/** A waiting item a turn's end asked: not a failing check's, nor one the session opened again. */
+export const plainWaiting = (q: Question) => q.kind === "waiting" && !q.checkFailing && q.setAside === undefined;
+/** One the end of the turn at `ended` asked. */
+const askedAtEnd = (ended: string) => (q: Question) => plainWaiting(q) && q.askedAt >= ended;
+
+/** Of these questions, those a live session still writes, a later end replaces or its turn went on past (Store.heldQuestions), from records already read. */
 export function heldOf(sessions: readonly Session[], questions: readonly Question[], now: number): Set<string> {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const held = questions.filter((q) => {
     const s = byId.get(q.sessionId);
     const live = s !== undefined && !sessionFinished(s);
     if (q.status !== "open" || !live) return false;
-    if (q.replacedAt !== undefined) return now - Date.parse(s.activityAt !== undefined && s.activityAt > q.replacedAt ? s.activityAt : q.replacedAt) < HELD_MAX_MS;
+    // Released with no write once the turn ends again: that end moves turnEndedAt past the mark.
+    const mark = q.replacedAt ?? (q.wentOnAt !== undefined && q.wentOnAt >= (s.turnEndedAt ?? "") ? q.wentOnAt : undefined);
+    if (mark !== undefined) return now - Date.parse(s.activityAt !== undefined && s.activityAt > mark ? s.activityAt : mark) < HELD_MAX_MS;
     return q.writing === true && now - Date.parse(q.askedAt) < WRITING_MAX_MS;
   });
   return new Set(held.map((q) => q.id));
