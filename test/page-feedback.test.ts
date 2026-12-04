@@ -211,7 +211,8 @@ describe("page: what it says of what it did", SKIP, () => {
     await page.eval(`import("/pieces.js").then((m) => { m.sayAt(${box}, "Not sent: behind the result"); m.sayAloud("Read out over the result"); })`);
     await page.waitFor(`${said("#result > .dhead + .status-over")}?.textContent === 'Not sent: behind the result'`);
     assert.equal(await page.eval<number>("document.querySelectorAll('.said-note').length"), 0, "never a note under the panel's box, which the result covers");
-    assert.equal(await page.eval<number>("document.querySelectorAll('#session .status-line[data-key^=said]').length"), 0, "nor on the panel's line");
+    // The panel draws the line too once its redraw is due (PANEL_REST_MS after its scroll), as the strip does.
+    assert.equal(await page.eval<boolean>("document.getElementById('result').matches(':modal')"), true, "the windows it covers lie under the result's backdrop");
     assert.equal(await page.eval<boolean>("!!document.querySelector('#result > #said-aloud')"), true, "read out from the window on top");
     await page.press("Escape");
     await page.waitFor(`!document.getElementById('result').open && ${said("#session .chat-footer")}?.textContent === 'Not sent: behind the result'`);
