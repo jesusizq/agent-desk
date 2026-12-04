@@ -146,8 +146,7 @@ describe("the speech engine", () => {
     const fake = fakeWhisper({ startDelayMs: 5000 });
     const e = engine(fake.home, { ...QUICK, readyMs: 300 });
     await assert.rejects(e.warm(), /was not ready within 0\.3 s; it was stopped/);
-    const pid = fake.log().find((l) => l.start)?.start ?? 0;
-    await until("the stuck server's end", () => !alive(pid));
+    await until("the stuck server's end", () => fake.running().length === 0);
   });
 
   it("says it crashed while transcribing, and the next call starts it again", async () => {

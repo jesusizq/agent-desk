@@ -3,6 +3,7 @@
 // answers /health and /inference, and logs what it was asked and a request closed before its answer.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { commandLine } from "../src/core/ports.ts";
 import { tempHome } from "./helpers.ts";
 
 /** What the stand-in does, read again at each request: a test changes it as it goes. */
@@ -83,7 +84,7 @@ export const ON_CPU_START = [
 ].join("\n");
 
 /** A whisper home with the stand-in and a model file in it; `behave` changes what it does from then on. */
-export function fakeWhisper(behaviour: FakeBehaviour = {}): { home: string; behave: (b: FakeBehaviour) => void; log: () => FakeLog[] } {
+export function fakeWhisper(behaviour: FakeBehaviour = {}): { home: string; behave: (b: FakeBehaviour) => void; log: () => FakeLog[]; running: () => number[] } {
   const home = tempHome();
   const bin = path.join(home, "whisper.cpp", "build", "bin");
   fs.mkdirSync(bin, { recursive: true });
@@ -96,7 +97,10 @@ export function fakeWhisper(behaviour: FakeBehaviour = {}): { home: string; beha
     const file = path.join(home, "fake.log");
     return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l) as FakeLog) : [];
   };
-  return { home, behave, log };
+  /** The processes running this stand-in, found by its path in their arguments: one killed before it logged its start too. */
+  const running = () =>
+    fs.readdirSync("/proc").filter((pid) => /^\d+$/.test(pid) && commandLine(Number(pid))?.[1]?.startsWith(bin)).map(Number);
+  return { home, behave, log, running };
 }
 
 /** A recording as the page makes it: 16-bit PCM WAV, `seconds` of a quiet tone. */
