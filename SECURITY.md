@@ -1,7 +1,8 @@
 # Security
 
 The desk turns clicks into text delivered to AI coding sessions, so a flaw in it can steer an
-agent. Its rules are in [`.claude/rules/security.md`](.claude/rules/security.md).
+agent. Its rules are in [`.claude/rules/security.md`](.claude/rules/security.md) and the
+`security-*.md` files beside it.
 
 ## Reporting a vulnerability
 
