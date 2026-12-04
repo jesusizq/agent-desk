@@ -214,6 +214,10 @@ describe("git state of a project's checkouts", () => {
 
   it("names only the commands a live session started through a shell in each checkout, the deepest one holding their folder", async () => {
     const { main, wip, done, loose } = repo();
+    // Left behind by its shell, a process no longer belongs to the session's tree. Ended by its pid: a
+    // pattern would also end another run's copy of this test, whose own end would then find none.
+    const left = Number(execFileSync("sh", ["-c", "sleep 34 >/dev/null 2>&1 & echo $!"], { cwd: loose, encoding: "utf8" }));
+    assert.ok(Number.isInteger(left) && left > 0, `the left-behind sleep's pid, not ${left}`);
     // This test's process stands for the session: what it starts through a shell is its work.
     const started = [
       spawn("sh", ["-c", "sleep 30 & wait"], { cwd: wip, stdio: "ignore" }),
@@ -223,8 +227,6 @@ describe("git state of a project's checkouts", () => {
       // A hook's shell runs the desk's own adapter: neither it nor what it starts is work.
       spawn("sh", ["-c", "sleep 33 & wait; false && agent-desk-claude hook"], { cwd: done, stdio: "ignore" }),
     ];
-    // Left behind by its shell, a process no longer belongs to the session's tree.
-    execFileSync("sh", ["-c", "sleep 34 >/dev/null 2>&1 &"], { cwd: loose });
     try {
       await new Promise((r) => setTimeout(r, 300));
       const scan = await scanProject(main, undefined, new Date(), { sizes: false, sessions: [{ pid: process.pid }] });
@@ -236,7 +238,7 @@ describe("git state of a project's checkouts", () => {
       assert.ok(gone.worktrees.every((w) => w.busy === undefined), "nor for a session whose pid now runs another process");
     } finally {
       for (const child of started) child.kill();
-      execFileSync("pkill", ["-f", "^sleep 34$"]);
+      process.kill(left);
     }
   });
 
