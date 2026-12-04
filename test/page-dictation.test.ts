@@ -7,9 +7,9 @@ import { whisperEngine } from "../src/server/whisper.ts";
 import type { Store } from "../src/store/store.ts";
 import { LIVE_ROW } from "../src/web/answer-parts.js";
 import type { Page } from "./browser.ts";
-import { fakeWhisper } from "./fake-whisper.ts";
+import { fakeWhisper, ON_CPU_START, ON_GPU_START } from "./fake-whisper.ts";
 import { tempHome } from "./helpers.ts";
-import { arrived, open, ownDesk, setupPage, SKIP, STILL } from "./page-harness.ts";
+import { arrived, DRAWN, open, ownDesk, setupPage, SKIP, STILL } from "./page-harness.ts";
 
 const SID = "dictating";
 const atWork = (own: Store) => {
@@ -94,8 +94,8 @@ describe("page: dictation", SKIP, () => {
   setupPage();
   const engines: { stop(): void }[] = [];
   after(() => engines.forEach((e) => e.stop()));
-  const engineFor = (home: string) => {
-    const e = whisperEngine(home, path.join(tempHome(), "run"), { ...ON_DEMAND, pollMs: 20 });
+  const engineFor = (home: string, report: (problem: string) => void = (problem) => assert.fail(`reported with no reason to: ${problem}`)) => {
+    const e = whisperEngine(home, path.join(tempHome(), "run"), { ...ON_DEMAND, pollMs: 20 }, report);
     engines.push(e);
     return e;
   };
@@ -269,7 +269,7 @@ describe("page: dictation", SKIP, () => {
         // Its box gone, it is said on the status line.
         await page.waitFor("document.querySelector('.status-line[data-key^=said]:not(.bad)')?.textContent.includes('The recording was dropped: its box closed')");
         // No take any more, so no mic is held for it (shownMic is what the views redraw on).
-        assert.deepEqual(await page.eval<unknown[]>(`(async () => (await import("/dictate.js")).shownMic())()`), [true, null, null]);
+        assert.deepEqual(await page.eval<unknown[]>(`(async () => (await import("/dictate.js")).shownMic())()`), [true, false, null, null]);
         const writes = (await page.eval<string[]>("window.asked")).filter((r) => r.startsWith("POST"));
         assert.ok(!writes.includes("POST /api/dictation/transcribe"), `nothing transcribed: ${writes.join(", ")}`);
         assert.equal(fake.log().filter((l) => l.inference).length, 0);
@@ -442,6 +442,46 @@ describe("page: dictation", SKIP, () => {
       },
       atWork,
       { speech: engineFor(fake.home) },
+    );
+  });
+
+  it("marks the mic and says it transcribes on the CPU while the engine runs there, until a start finds the GPU", async () => {
+    const fake = fakeWhisper({ startStderr: ON_CPU_START, inferenceDelayMs: 1500, text: " Lento." });
+    const reported: string[] = [];
+    const engine = engineFor(fake.home, (problem) => reported.push(problem));
+    const marked = `(() => { const m = ${mic}; return [m.classList.contains('slow'), m.getAttribute('aria-label'), getComputedStyle(m, '::after').content]; })()`;
+    await ownDesk(
+      async (page) => {
+        await page.eval(FAKE_MIC);
+        await openPanel(page);
+        await page.waitFor(mic);
+        assert.deepEqual(await page.eval(marked), [false, "Dictate: tap, speak, then tap ✓; the text goes in the box, not sent", "none"], "not started: nothing known");
+        await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
+        await page.waitFor(recording);
+        await page.click(`#session .chat-footer ${LIVE_ROW} .dict-go`);
+        // Known at the warm-up, said where the wait is felt.
+        await page.waitFor(`${row("dict-label")}?.textContent === 'Transcribing on the CPU, slowly…'`);
+        await page.waitFor(`${box}.value === 'Lento.' && ${mic} && !${mic}.disabled`);
+        const onCpu = "Dictate, slowly for now (the speech engine runs on the CPU, not the GPU; restarting this computer usually brings it back): tap, speak, then tap ✓; the text goes in the box, not sent";
+        assert.deepEqual(await page.eval(marked), [true, onCpu, '""'], "the mic marked, its name saying why");
+        // A page opened later asks the desk, which keeps what the last start found.
+        await page.goto(await page.eval<string>("location.href"));
+        await page.waitFor(DRAWN);
+        await page.eval(FAKE_MIC);
+        await openPanel(page);
+        await page.waitFor(`${mic}?.classList.contains('slow')`);
+        engine.stop();
+        fake.behave({ startStderr: ON_GPU_START, text: " Rápido." });
+        await page.eval(`(() => { const b = ${box}; b.value = ""; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+        await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
+        await page.waitFor(recording);
+        await page.click(`#session .chat-footer ${LIVE_ROW} .dict-go`);
+        await page.waitFor(`${box}.value === 'Rápido.' && ${mic} && !${mic}.disabled`);
+        assert.deepEqual((await page.eval<unknown[]>(marked)).slice(0, 1), [false], "a start on the GPU clears it");
+        assert.equal(reported.length, 1, "the CPU start said once to the desk");
+      },
+      atWork,
+      { speech: engine },
     );
   });
 

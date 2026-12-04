@@ -22,6 +22,7 @@ const tokens = (n) => `${n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${
 /** What resuming over a cold cache costs: its price when known, else the tokens it rewrites. @param {Metrics} m */
 const resuming = (m) => (m.coldResume?.costUsd !== undefined ? `≈ ${usd(m.coldResume.costUsd)}` : `rewrites ${tokens(m.contextTokens ?? 0)}`);
 const CLEAR = "All clear";
+const DICTATE_HOW = "tap, speak, then tap ✓; the text goes in the box, not sent";
 /** @typedef {import("../core/protocol.ts").CompactionTrigger} CompactionTrigger */
 /** @type {Record<CompactionTrigger, string>} */
 const compactionHow = { manual: "manual", auto: "automatic" };
@@ -481,10 +482,12 @@ export const TEXT = {
     goneAgents: (n) => `${plural(n, "finished agent", "finished agents")}: branch already gone, integrated or deleted`,
   },
   dictation: {
-    start: "Dictate: tap, speak, then tap ✓; the text goes in the box, not sent",
+    start: `Dictate: ${DICTATE_HOW}`,
     starting: "Starting the microphone…",
     stop: "Stop and write it in the box",
     transcribing: "Transcribing…",
+    startOnCpu: `Dictate, slowly for now (the speech engine runs on the CPU, not the GPU; restarting this computer usually brings it back): ${DICTATE_HOW}`,
+    transcribingOnCpu: "Transcribing on the CPU, slowly…",
     cancel: "Cancel dictation: nothing goes in the box",
     nothing: "Nothing was heard: try again closer to the microphone",
     denied: "This page may not use the microphone: allow it in the browser's settings for this site",

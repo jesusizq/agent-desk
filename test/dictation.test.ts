@@ -8,15 +8,16 @@ import { after, describe, it } from "node:test";
 import { InputError } from "../src/core/check.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { DictationError, ON_DEMAND, readWav, WAV_BYTES_MAX } from "../src/server/dictation.ts";
-import { transcript, whisperEngine, whisperHome } from "../src/server/whisper.ts";
+import { ON_CPU, onTheCpu, transcript, whisperEngine, whisperHome } from "../src/server/whisper.ts";
 import { Store } from "../src/store/store.ts";
-import { alive, fakeWhisper, wav } from "./fake-whisper.ts";
+import { alive, fakeWhisper, ON_CPU_START, ON_GPU_START, wav } from "./fake-whisper.ts";
 import { addSession, serve, tempHome, testStore } from "./helpers.ts";
 
 const QUICK = { ...ON_DEMAND, idleMs: 60_000, pollMs: 20, readyMs: 10_000 };
 const engines: { stop(): void }[] = [];
-const engine = (home: string, options = QUICK, run = path.join(tempHome(), "run")) => {
-  const e = whisperEngine(home, run, options);
+const unexpected = (problem: string) => assert.fail(`reported with no reason to: ${problem}`);
+const engine = (home: string, options = QUICK, run = path.join(tempHome(), "run"), report: (problem: string) => void = unexpected) => {
+  const e = whisperEngine(home, run, options, report);
   engines.push(e);
   return e;
 };
@@ -89,6 +90,47 @@ describe("the speech engine", () => {
     await e.warm();
     assert.notEqual(e.pid(), pid);
     assert.equal(fake.log().filter((l) => l.start).length, 2);
+  });
+
+  it("tells the CPU from the GPU by what whisper.cpp says of its devices as it loads", () => {
+    assert.equal(onTheCpu(ON_GPU_START), false);
+    assert.equal(onTheCpu(ON_CPU_START), true);
+    assert.equal(onTheCpu(ON_GPU_START.replace("using CUDA0 backend", "using CUDA0 backend\nwhisper_backend_init_gpu: failed to initialize CUDA0 backend")), true, "a GPU found but not started");
+    assert.equal(onTheCpu(""), false, "nothing said: no warning made up");
+    assert.equal(onTheCpu("text: whisper_backend_init_gpu: no GPU found\n"), false, "only a line of its own");
+  });
+
+  it("says at each start on the CPU that it runs slow, with a fixed message, and a later start on the GPU clears it", async () => {
+    const fake = fakeWhisper({ startStderr: ON_GPU_START });
+    const reported: string[] = [];
+    const e = engine(fake.home, QUICK, undefined, (problem) => reported.push(problem));
+    assert.equal(e.slow(), false, "not started: nothing known");
+    await e.warm();
+    assert.equal(e.slow(), false);
+    e.stop();
+    fake.behave({ startStderr: ON_CPU_START, text: " Lento." });
+    await e.warm();
+    assert.equal(e.slow(), true);
+    assert.equal(await e.transcribe(wav(0.5), ""), "Lento.", "slow, but it still transcribes");
+    assert.deepEqual(reported, [ON_CPU], "the desk's own words: nothing the engine wrote");
+    e.stop();
+    await e.warm();
+    assert.deepEqual(reported, [ON_CPU, ON_CPU], "said again at the next start on the CPU");
+    e.stop();
+    fake.behave({ startStderr: ON_GPU_START });
+    await e.warm();
+    assert.equal(e.slow(), false, "the GPU found again");
+    assert.equal(reported.length, 2);
+  });
+
+  it("decides CPU or GPU only from what the engine wrote before it was ready", async () => {
+    const fake = fakeWhisper({ startStderr: ON_GPU_START, inferenceStderr: "whisper_backend_init_gpu: no GPU found\nwhisper_print_segment: Haz commit.\n", text: " Haz commit." });
+    const e = engine(fake.home);
+    await e.warm();
+    assert.equal(await e.transcribe(wav(0.5), ""), "Haz commit.");
+    await until("its stderr at the inference", () => fake.log().some((l) => l.inference));
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(e.slow(), false, "the line written after it was ready was not read");
   });
 
   it("says why it could not start, and tries again at the next call", async () => {
@@ -401,10 +443,10 @@ describe("the dictation endpoints", () => {
   it("says whether dictation is installed, and what it takes", async () => {
     const { base } = await desk;
     // QUICK waits: 2 × (10 s to kill + 2 s to be gone) + 10 s ready = 34 s to start, 120 s more to answer.
-    assert.deepEqual(await (await fetch(base + "/api/dictation")).json(), { available: true, seconds: 120, promptTokens: 224, promptMax: 2000, warmSeconds: 34, transcribeSeconds: 154 });
+    assert.deepEqual(await (await fetch(base + "/api/dictation")).json(), { available: true, slow: false, seconds: 120, promptTokens: 224, promptMax: 2000, warmSeconds: 34, transcribeSeconds: 154 });
     const bare = await serve(testStore());
     try {
-      assert.deepEqual(await (await fetch(bare.base + "/api/dictation")).json(), { available: false, seconds: 120, promptTokens: 0, promptMax: 2000, warmSeconds: 0, transcribeSeconds: 0 }, "no engine given: none");
+      assert.deepEqual(await (await fetch(bare.base + "/api/dictation")).json(), { available: false, slow: false, seconds: 120, promptTokens: 0, promptMax: 2000, warmSeconds: 0, transcribeSeconds: 0 }, "no engine given: none");
       const res = await fetch(bare.base + "/api/dictation/warm", { method: "POST", headers: { Origin: bare.base, "X-Agent-Desk-Secret": store.secret() } });
       assert.equal(res.status, 403, "another desk's secret");
     } finally {
@@ -413,7 +455,7 @@ describe("the dictation endpoints", () => {
   });
 
   it("warms the engine and transcribes a recording with its prompt, verbatim", async () => {
-    assert.deepEqual(await (await post("/api/dictation/warm", undefined)).json(), { ready: true });
+    assert.deepEqual(await (await post("/api/dictation/warm", undefined)).json(), { ready: true, slow: false });
     const prompt = "commit, rebase, Needs you. agent-desk, Claude Code, Opus. ¿Hacemos el rebase?";
     const res = await transcribe(wav(1), prompt);
     assert.equal(res.status, 200);
@@ -466,6 +508,22 @@ describe("the dictation endpoints", () => {
       const info = (await (await fetch(other.base + "/api/dictation")).json()) as { available: boolean; problem?: string };
       assert.equal(info.available, false);
       assert.match(info.problem ?? "", /cannot use .*whisper-server \(EACCES/);
+    } finally {
+      await other.close();
+    }
+  });
+
+  it("says on the page and once in the error log that the engine started on the CPU", async () => {
+    const own = testStore();
+    const cpu = fakeWhisper({ startStderr: ON_CPU_START });
+    const other = await serve(own, undefined, undefined, undefined, engine(cpu.home, QUICK, undefined, (problem) => own.errors.report("server", problem)));
+    try {
+      const headers = { Origin: other.base, "X-Agent-Desk-Secret": own.secret() };
+      assert.equal(((await (await fetch(other.base + "/api/dictation")).json()) as { slow: boolean }).slow, false, "not started yet");
+      assert.deepEqual(await (await fetch(other.base + "/api/dictation/warm", { method: "POST", headers })).json(), { ready: true, slow: true });
+      assert.equal(((await (await fetch(other.base + "/api/dictation")).json()) as { slow: boolean }).slow, true, "said at each look while it lasts");
+      await fetch(other.base + "/api/dictation/warm", { method: "POST", headers });
+      assert.deepEqual(own.errors.last(10).map((l) => l.split(" ").slice(1).join(" ")), [`server ${ON_CPU}`], "one entry for one start, whatever the presses");
     } finally {
       await other.close();
     }

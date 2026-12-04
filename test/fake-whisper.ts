@@ -6,7 +6,8 @@ import * as path from "node:path";
 import { tempHome } from "./helpers.ts";
 
 /** What the stand-in does, read again at each request: a test changes it as it goes. */
-export type FakeBehaviour = { text?: string; startDelayMs?: number; failStart?: string; crash?: boolean; ignoreTerm?: boolean; inferenceDelayMs?: number };
+/** `startStderr`: what it writes on stderr as it loads, before it listens; `inferenceStderr`: at each inference. */
+export type FakeBehaviour = { text?: string; startDelayMs?: number; failStart?: string; crash?: boolean; ignoreTerm?: boolean; inferenceDelayMs?: number; startStderr?: string; inferenceStderr?: string };
 export type FakeLog = { at: number; start?: number; args?: string[]; cwd?: string; stop?: number; ignored?: number; closed?: number; inference?: Record<string, string | { size: number; type: string }> };
 
 const SCRIPT = String.raw`
@@ -26,6 +27,7 @@ if (first.failStart) {
   process.exit(3);
 }
 if (!fs.existsSync(arg("--model"))) (console.error("error: failed to initialize whisper context"), process.exit(3));
+if (first.startStderr) process.stderr.write(first.startStderr);
 const host = arg("--host") ?? "127.0.0.1";
 setTimeout(async () => {
   // A first form parse loads fetch's code (tens of ms, ten times that under load): done before listening, as whisper-server loads all before it does.
@@ -44,6 +46,7 @@ setTimeout(async () => {
       // The pinned server.cpp aborts an inference whose connection closed (its abort_callback).
       res.on("close", () => res.writableFinished || log({ closed: process.pid }));
       const now = behaviour();
+      if (now.inferenceStderr) process.stderr.write(now.inferenceStderr);
       if (now.crash) process.exit(9);
       await new Promise((r) => setTimeout(r, now.inferenceDelayMs ?? 0));
       res.setHeader("content-type", "application/json");
@@ -56,6 +59,28 @@ setTimeout(async () => {
   else server.listen(Number(arg("--port") ?? 8080), host);
 }, first.startDelayMs ?? 0);
 `;
+
+/** What whisper-server v1.9.6 wrote on stderr as it loaded on this machine's GPU, and with CUDA_VISIBLE_DEVICES= (no GPU), cut to its device lines. */
+export const ON_GPU_START = [
+  "ggml_cuda_init: found 1 CUDA devices (Total VRAM: 7840 MiB):",
+  "  Device 0: NVIDIA GeForce RTX 3070 Ti Laptop GPU, compute capability 8.6, VMM: yes, VRAM: 7840 MiB",
+  "whisper_init_with_params_no_state: use gpu    = 1",
+  "whisper_model_load:        CUDA0 total size =   873.62 MB",
+  "whisper_backend_init_gpu: device 0: CUDA0 (type: 1)",
+  "whisper_backend_init_gpu: found GPU device 0: CUDA0 (type: 1, cnt: 0)",
+  "whisper_backend_init_gpu: using CUDA0 backend",
+  "whisper_init_state: kv self size  =   10.49 MB",
+  "",
+].join("\n");
+export const ON_CPU_START = [
+  "ggml_cuda_init: failed to initialize CUDA: no CUDA-capable device is detected",
+  "whisper_init_with_params_no_state: use gpu    = 1",
+  "whisper_model_load:          CPU total size =   873.55 MB",
+  "whisper_backend_init_gpu: device 0: CPU (type: 0)",
+  "whisper_backend_init_gpu: no GPU found",
+  "whisper_init_state: kv self size  =   10.49 MB",
+  "",
+].join("\n");
 
 /** A whisper home with the stand-in and a model file in it; `behave` changes what it does from then on. */
 export function fakeWhisper(behaviour: FakeBehaviour = {}): { home: string; behave: (b: FakeBehaviour) => void; log: () => FakeLog[] } {

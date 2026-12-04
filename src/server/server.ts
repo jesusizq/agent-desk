@@ -15,7 +15,7 @@ import { agentsAtLoadGate } from "../project/busy.ts";
 import { OPTIONS_TEXT_MAX, optionsText } from "../core/options.ts";
 import { liveServices } from "../core/ports.ts";
 import { endProcess, sessionFinished } from "../core/proc.ts";
-import { DICTATION_BODY_MAX, DICTATION_SECONDS_MAX, DictationError, NO_SPEECH, NOT_INSTALLED, readDictation, readWav, type SpeechEngine } from "./dictation.ts";
+import { DICTATION_BODY_MAX, DICTATION_SECONDS_MAX, DictationError, NO_SPEECH, NOT_INSTALLED, ON_DEMAND, readDictation, readWav, type SpeechEngine } from "./dictation.ts";
 import { NO_PIN, Push, subscription } from "./push.ts";
 import { whisperEngine, whisperHome } from "./whisper.ts";
 import { describeError, reasonOf, RecurringFailure } from "../store/error-log.ts";
@@ -470,7 +470,8 @@ async function attachImage(store: Store, req: IncomingMessage, res: ServerRespon
 
 /**
  * What the page needs of dictation: whether an engine is installed (and why one installed cannot be used),
- * the longest recording and prompt, and the longest the desk waits on each call, which bounds the page's own wait.
+ * whether its last start left it slow (the warm-up answers that too), the longest recording and prompt, and the
+ * longest the desk waits on each call, which bounds the page's own wait.
  */
 function dictationInfo(speech: SpeechEngine): Record<string, unknown> {
   let available = false;
@@ -482,7 +483,7 @@ function dictationInfo(speech: SpeechEngine): Record<string, unknown> {
     problem = error.message;
   }
   const s = (ms: number) => Math.ceil(ms / 1000);
-  return { available, ...(problem ? { problem } : {}), seconds: DICTATION_SECONDS_MAX, promptTokens: speech.promptTokens, promptMax: DICTATION_PROMPT_MAX, warmSeconds: s(speech.waitMs.warm), transcribeSeconds: s(speech.waitMs.transcribe) };
+  return { available, ...(problem ? { problem } : {}), slow: speech.slow(), seconds: DICTATION_SECONDS_MAX, promptTokens: speech.promptTokens, promptMax: DICTATION_PROMPT_MAX, warmSeconds: s(speech.waitMs.warm), transcribeSeconds: s(speech.waitMs.transcribe) };
 }
 
 /**
@@ -499,7 +500,7 @@ async function dictation(speech: SpeechEngine, warm: boolean, req: IncomingMessa
       await readBody(req);
       if (!speech.available()) return sendJson(res, 409, { error: NOT_INSTALLED });
       await speech.warm();
-      return sendJson(res, 200, { ready: true });
+      return sendJson(res, 200, { ready: true, slow: speech.slow() });
     }
     const type = req.headers["content-type"] ?? "";
     if (!/^multipart\/form-data;/i.test(type)) return sendJson(res, 415, { error: "expected multipart/form-data: the recording as its audio field (audio/wav), the words likely in it as its prompt field" });
@@ -731,7 +732,7 @@ export async function pushEndedUnlocks(store: Store, push: Push, post: typeof fe
 }
 
 export function startServer(store: Store, port: number): Promise<Server> {
-  const speech = whisperEngine(whisperHome(process.env), store.paths.runDir);
+  const speech = whisperEngine(whisperHome(process.env), store.paths.runDir, ON_DEMAND, (problem) => store.errors.report("server", problem));
   stopWithTheDesk(speech);
   const server = createDeskServer(store, port, undefined, undefined, undefined, speech);
   const push = new Push(store.paths.push);

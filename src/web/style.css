@@ -601,6 +601,9 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 .answer .send-col .spacer { flex: 1; }
 .answer .send-col > button { width: var(--btn); height: var(--btn); padding: 0; border-radius: 999px; justify-content: center; }
 .answer .send-col :is(.mic, .reply-edit) { border-color: transparent; }
+/* The engine runs on the CPU: dictation works, slowly. A warning's orange mark on the mic; its name says why. */
+.answer .mic.slow { position: relative; }
+.answer .mic.slow::after { content: ""; position: absolute; top: 22%; right: 22%; width: 6px; height: 6px; border-radius: 50%; background: var(--doing); }
 .answer .add-image svg.i { width: 20px; height: 20px; }
 .answer .send svg.i { width: 18px; height: 18px; }
 /* Dictation: while a box records, its buttons are ✕, a wave of the last seconds' loudness (the newest at the right,

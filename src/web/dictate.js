@@ -12,8 +12,8 @@ import { HIDDEN } from "./input-rules.js";
 import { reducedMotion } from "./motion.js";
 import { advance, LEVELS, quietWave, TICK_MS } from "./wave.js";
 
-/** What the desk said of its engine (/api/dictation): without one, no mic is drawn. Its waits bound the page's own. */
-let engine = { available: false, seconds: 120, promptTokens: 0, warmMs: 0, transcribeMs: 0 };
+/** What the desk said of its engine (/api/dictation, and `slow` at each warm-up): without one, no mic is drawn. Its waits bound the page's own. */
+let engine = { available: false, slow: false, seconds: 120, promptTokens: 0, warmMs: 0, transcribeMs: 0 };
 /** Why the engine installed cannot be used, as the desk said it last: said once, not at each look. */
 let problem = "";
 const RATE = 16_000;
@@ -45,14 +45,14 @@ const CANCELLED = new DOMException("the recording was cancelled", "AbortError");
 export function loadDictation() {
   getJson("/api/dictation")
     .then((body) => {
-      const b = /** @type {{ available?: unknown, problem?: unknown, seconds?: unknown, promptTokens?: unknown, warmSeconds?: unknown, transcribeSeconds?: unknown }} */ (typeof body === "object" && body !== null ? body : {});
-      if (typeof b.available !== "boolean" || !Number.isInteger(b.seconds) || !Number.isInteger(b.promptTokens) || !Number.isInteger(b.warmSeconds) || !Number.isInteger(b.transcribeSeconds) || (b.problem !== undefined && typeof b.problem !== "string"))
+      const b = /** @type {{ available?: unknown, problem?: unknown, slow?: unknown, seconds?: unknown, promptTokens?: unknown, warmSeconds?: unknown, transcribeSeconds?: unknown }} */ (typeof body === "object" && body !== null ? body : {});
+      if (typeof b.available !== "boolean" || typeof b.slow !== "boolean" || !Number.isInteger(b.seconds) || !Number.isInteger(b.promptTokens) || !Number.isInteger(b.warmSeconds) || !Number.isInteger(b.transcribeSeconds) || (b.problem !== undefined && typeof b.problem !== "string"))
         throw new Error(`the desk's dictation answer is unreadable: ${JSON.stringify(body).slice(0, 80)}`);
-      const next = { available: b.available, seconds: Number(b.seconds), promptTokens: Number(b.promptTokens), warmMs: Number(b.warmSeconds) * 1000, transcribeMs: Number(b.transcribeSeconds) * 1000 };
+      const next = { available: b.available, slow: b.slow, seconds: Number(b.seconds), promptTokens: Number(b.promptTokens), warmMs: Number(b.warmSeconds) * 1000, transcribeMs: Number(b.transcribeSeconds) * 1000 };
       const said = typeof b.problem === "string" ? b.problem : "";
       if (said && said !== problem) report(TEXT.dictation.failed(said));
       problem = said;
-      const changed = next.available !== engine.available;
+      const changed = next.available !== engine.available || next.slow !== engine.slow;
       engine = next;
       if (changed) page.render();
     })
@@ -78,7 +78,7 @@ const sayForTake = (t, text, how) => sayUnderBox(boxesOf(t.key).find((b) => idPl
 let take = null;
 
 /** What the mics show, for a view that redraws only when what it shows changed: their time and level are written in place. */
-export const shownMic = () => [engine.available, take?.key, take?.phase];
+export const shownMic = () => [engine.available, engine.slow, take?.key, take?.phase];
 
 /** The elapsed time as the recording shows it. @param {number} ms */
 const clock = (ms) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
@@ -105,11 +105,11 @@ export function micButton(key, sid, off) {
   return h(
     "button",
     {
-      class: "icon-btn mic",
+      class: engine.slow ? "icon-btn mic slow" : "icon-btn mic",
       "data-mic": key,
       "data-key": MIC_KEY,
-      title: TEXT.dictation.start,
-      "aria-label": TEXT.dictation.start,
+      title: engine.slow ? TEXT.dictation.startOnCpu : TEXT.dictation.start,
+      "aria-label": engine.slow ? TEXT.dictation.startOnCpu : TEXT.dictation.start,
       disabled: off || take !== null,
       onmousedown: keepFocus,
       onclick: (e) => void record(key, sid, e.currentTarget instanceof Element ? idPlaceOf(e.currentTarget) : ""),
@@ -135,12 +135,13 @@ export function recordingRow(key) {
 /** The row of the take `t` in its phase. @param {Take} t */
 function takeRow(t) {
   const { key: mic, phase } = t; // the key is what the take's clock and the box-gone check find
-  const done = phase === "recording" ? TEXT.dictation.stop : phase === "starting" ? TEXT.dictation.starting : TEXT.dictation.transcribing;
   const reading = phase === "transcribing";
+  const transcribing = engine.slow ? TEXT.dictation.transcribingOnCpu : TEXT.dictation.transcribing;
+  const done = phase === "recording" ? TEXT.dictation.stop : phase === "starting" ? TEXT.dictation.starting : transcribing;
   // The wave first in both, so a redraw keeps it in place, with its bars, from the recording to its transcript.
   const progress = [
     waveOf(t, `dict-wave${reading ? " reading" : ""}`),
-    reading ? h("span", { class: "dict-label", "data-mic": mic }, TEXT.dictation.transcribing) : h("span", { class: "dict-time", "data-mic": mic, "aria-hidden": "true" }, clockOf(t)),
+    reading ? h("span", { class: "dict-label", "data-mic": mic }, transcribing) : h("span", { class: "dict-time", "data-mic": mic, "aria-hidden": "true" }, clockOf(t)),
   ];
   return [
     h("button", { class: "icon-btn dict-x", "data-mic": mic, title: TEXT.dictation.cancel, "aria-label": TEXT.dictation.cancel, onmousedown: keepFocus, onclick: (e) => dropTake(t, e) }, icon("x")),
@@ -396,7 +397,14 @@ async function record(key, sid, place) {
       flowing?.();
     }
   }, TICK_MS);
-  const warm = bounded(engine.warmMs + LINK_MS, controller.signal, (signal) => postJson("/api/dictation/warm", {}, "POST", signal));
+  const warm = bounded(engine.warmMs + LINK_MS, controller.signal, (signal) => postJson("/api/dictation/warm", {}, "POST", signal)).then((body) => {
+    const slow = typeof body === "object" && body !== null && "slow" in body ? body.slow : undefined;
+    if (typeof slow !== "boolean") throw new Error(`the desk's warm-up answer is unreadable: ${JSON.stringify(body).slice(0, 80)}`);
+    // This start's finding: a later one on the GPU clears it.
+    if (slow === engine.slow) return;
+    engine = { ...engine, slow };
+    page.render();
+  });
   warm.catch((/** @type {unknown} */ e) => {
     // Nothing would come of the recording: it stops at once, and the next tap starts the engine again.
     if (controller.signal.aborted || t.phase === "transcribing") return; // cancelled, or said as its transcript's failure

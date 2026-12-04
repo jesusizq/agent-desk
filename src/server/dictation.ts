@@ -23,6 +23,8 @@ export interface SpeechEngine {
   transcribe(wav: Buffer, prompt: string, cancel?: AbortSignal): Promise<string>;
   /** Stops it now if it runs. */
   stop(): void;
+  /** Whether its last start found it cannot run as it should (on the CPU, not the GPU): it still transcribes, many times slower. */
+  slow(): boolean;
 }
 
 /** The engine failed or is not there: said to the page as it is, and the next press tries again. */
@@ -38,6 +40,7 @@ export const NO_SPEECH: SpeechEngine = {
   warm: () => Promise.reject(new DictationError(NOT_INSTALLED)),
   transcribe: () => Promise.reject(new DictationError(NOT_INSTALLED)),
   stop: () => {},
+  slow: () => false,
 };
 export const NOT_INSTALLED = "dictation is not installed on this computer; nothing was transcribed";
 
@@ -116,6 +119,8 @@ export const ON_DEMAND: OnDemandOptions = { idleMs: 5 * 60_000, readyMs: 120_000
 const EXIT_MS = 2000;
 /** A unix socket's path holds at most 107 bytes on Linux (sun_path, with its NUL). */
 const SOCKET_PATH_MAX = 107;
+/** The most of its output until it is ready that is kept for `started`: a model's load prints a few KiB. */
+const STARTUP_OUTPUT_MAX = 64 * 1024;
 
 type Running = { child: ChildProcess; exited: Promise<void>; why: () => string };
 /** A process as /proc tells it apart from a later one given the same pid. */
@@ -164,15 +169,20 @@ export class OnDemandServer {
   private readonly pidFile: string;
   private readonly command: (socket: string) => ChildCommand;
   private readonly ready: (socket: string, signal: AbortSignal) => Promise<boolean>;
+  private readonly started: (output: string) => void;
   private readonly options: OnDemandOptions;
 
-  /** `socket`: the path it listens on; `ready`: whether it answers as ready there, false (or a refused connection) while it loads. */
-  constructor(spec: { name: string; socket: string; command: (socket: string) => ChildCommand; ready: (socket: string, signal: AbortSignal) => Promise<boolean>; options?: OnDemandOptions }) {
+  /**
+   * `socket`: the path it listens on; `ready`: whether it answers as ready there, false (or a refused connection)
+   * while it loads; `started`: given at each start what it wrote on stderr until it was ready, before any call reaches it.
+   */
+  constructor(spec: { name: string; socket: string; command: (socket: string) => ChildCommand; ready: (socket: string, signal: AbortSignal) => Promise<boolean>; started?: (output: string) => void; options?: OnDemandOptions }) {
     this.name = spec.name;
     this.socket = spec.socket;
     this.pidFile = `${spec.socket}.pid`;
     this.command = spec.command;
     this.ready = spec.ready;
+    this.started = spec.started ?? (() => {});
     this.options = spec.options ?? ON_DEMAND;
   }
 
@@ -259,7 +269,13 @@ export class OnDemandServer {
     // Its output tells nothing of the audio or its text (no realtime printing): only the last lines are kept, to say why it failed.
     const child = spawn(file, args, { cwd, stdio: ["ignore", "ignore", "pipe"] });
     let tail = "";
-    child.stderr?.on("data", (d: Buffer) => (tail = (tail + d.toString("utf8")).slice(-4000)));
+    // Read only until it is ready: what it writes once calls reach it is no business of `started`.
+    let startup: string | undefined = "";
+    child.stderr?.on("data", (d: Buffer) => {
+      const text = d.toString("utf8");
+      tail = (tail + text).slice(-4000);
+      if (startup !== undefined) startup = (startup + text).slice(0, STARTUP_OUTPUT_MAX);
+    });
     let end = "";
     const exited = new Promise<void>((resolve) => {
       child.once("error", (error) => ((end ||= error.message), resolve()));
@@ -299,6 +315,15 @@ export class OnDemandServer {
       // Refused (or no socket yet) until it listens, which it does once its model is loaded: that is the wait itself.
       if (await this.ready(this.socket, AbortSignal.timeout(2000)).catch(() => false)) {
         if (this.stops !== stops) throw stopped();
+        const output = startup;
+        startup = undefined;
+        try {
+          this.started(output);
+        } catch (error) {
+          // Left running, the next call would start a second one beside it.
+          this.stopRunning(running);
+          throw new DictationError(`${this.name} was stopped at its start: handling its start failed (${reason(error)})`);
+        }
         return running;
       }
       await new Promise((r) => setTimeout(r, this.options.pollMs));

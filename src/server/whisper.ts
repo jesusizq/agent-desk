@@ -5,13 +5,24 @@ import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { isCode } from "../store/fsx.ts";
-import { DictationError, ON_DEMAND, OnDemandServer, type OnDemandOptions, oneLine, type SpeechEngine } from "./dictation.ts";
+import { DictationError, OnDemandServer, type OnDemandOptions, oneLine, type SpeechEngine } from "./dictation.ts";
 
 export const WHISPER_MODEL = "ggml-large-v3-turbo-q8_0.bin";
 /** Whisper keeps half its 448-token text context for the prompt, its last tokens when longer. */
 const PROMPT_TOKENS = 224;
 /** An answer is a transcript of two minutes at most: anything longer is not one. */
 const ANSWER_BYTES_MAX = 1_000_000;
+/**
+ * What whisper.cpp writes on stderr as it loads when no GPU can be used (CUDA unavailable to it): it then runs
+ * on the CPU. With one it writes "whisper_backend_init_gpu: using CUDA0 backend" instead.
+ */
+const NO_GPU = /^whisper_backend_init_gpu: (?:no GPU found|failed to initialize )/m;
+/** Logged at each start on the CPU: scripts/setup-whisper builds it for CUDA, so the GPU is lost, not absent. */
+export const ON_CPU =
+  "dictation: whisper-server started on the CPU, not the GPU (CUDA is unavailable to it): transcribing is ~45x slower. If the NVIDIA driver was updated, reboot so its kernel module matches it";
+
+/** Whether whisper.cpp says, in what it wrote on stderr until it was ready, that it runs on the CPU. */
+export const onTheCpu = (startup: string): boolean => NO_GPU.test(startup);
 
 /** Where scripts/setup-whisper installs it (AGENT_DESK_WHISPER_HOME, by default under ~/.local/share). */
 export function whisperHome(env: NodeJS.ProcessEnv): string {
@@ -24,17 +35,22 @@ export function whisperHome(env: NodeJS.ProcessEnv): string {
 /**
  * The engine installed in `home`, started only while dictation is used, listening on a unix socket in
  * `runDir` (the store's own, 0700): no other user and no web page can reach it, and no port can be taken
- * from it while its model loads.
+ * from it while its model loads. `report` is given ON_CPU at each start that finds no GPU.
  */
-export function whisperEngine(home: string, runDir: string, options: OnDemandOptions = ON_DEMAND): SpeechEngine & { pid(): number | undefined } {
+export function whisperEngine(home: string, runDir: string, options: OnDemandOptions, report: (problem: string) => void): SpeechEngine & { pid(): number | undefined } {
   const binary = path.join(home, "whisper.cpp", "build", "bin", "whisper-server");
   const model = path.join(home, "models", WHISPER_MODEL);
+  let cpu = false;
   const server = new OnDemandServer({
     name: "the speech engine (whisper-server)",
     // A --host ending in ".sock" is a unix socket's path. Its default public folder (examples/server/public) is relative to the working directory, absent from `home`: it serves no files.
     socket: path.join(runDir, "whisper.sock"),
     command: (socket) => ({ file: binary, args: ["--model", model, "--host", socket], cwd: home }),
     ready: async (socket, signal) => (await ask(socket, "GET", "/health", undefined, signal)).status === 200, // 503 while its model loads
+    started: (output) => {
+      cpu = onTheCpu(output);
+      if (cpu) report(ON_CPU);
+    },
     options,
   });
   return {
@@ -58,6 +74,7 @@ export function whisperEngine(home: string, runDir: string, options: OnDemandOpt
         return transcript(answer.text);
       }, cancel),
     stop: () => server.stop(),
+    slow: () => cpu,
     pid: () => server.pid(),
   };
 }
