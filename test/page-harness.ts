@@ -22,15 +22,20 @@ export const STILL = "document.getAnimations().every((a) => a.effect?.getCompute
  * Fails when `part` jumps between two frames. Every motion of a redraw runs style.css's --dur-3 (280 ms) on
  * its --ease-out, cubic-bezier(.2, .8, .2, 1), whose steepest slope is 4.06: in dt ms nothing moving with
  * it goes farther than 4.1 × travel × dt / 280, travel being all it moves over the frames (moved in one go,
- * it goes all of it at once); 2 px more for the scroll, kept in whole pixels.
+ * it goes all of it at once); 2 px more for the scroll, kept in whole pixels. A part that leaves the page
+ * over a gap between frames (over 50 ms, three at 60 Hz) may leave mid-way, the rest of its travel unseen:
+ * its last step, which no frame after it shows as a jump (back, or staying put), is not weighed.
  */
 export function smooth<K extends string>(frames: ({ t: number } & Record<K, number | null>)[], part: K, log: string) {
   const seen = frames.filter((f) => f[part] !== null) as ({ t: number } & Record<K, number>)[];
   assert.ok(seen.length >= 2, `the ${part} shows in at least two frames, to compare: ${log}`);
   const travel = Math.max(...seen.map((f) => f[part])) - Math.min(...seen.map((f) => f[part]));
+  const lastAt = frames.findLastIndex((f) => f[part] !== null);
+  const [last, after] = [frames[lastAt], frames[lastAt + 1]];
+  const unseen = last !== undefined && after !== undefined && after.t - last.t > 50;
   seen.forEach((f, i) => {
     const prev = seen[i - 1];
-    if (!prev) return;
+    if (!prev || (unseen && i === seen.length - 1)) return;
     const step = Math.abs(f[part] - prev[part]);
     assert.ok(step <= (4.1 * travel * (f.t - prev.t)) / 280 + 2, `the ${part} moves ${step.toFixed(1)} px in ${(f.t - prev.t).toFixed(1)} ms, of ${travel.toFixed(1)} in all: ${log}`);
   });
