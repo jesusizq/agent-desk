@@ -10,7 +10,7 @@ import { TICK_MS } from "../src/web/wave.js";
 import type { Page } from "./browser.ts";
 import { fakeWhisper, ON_CPU_START, ON_GPU_START } from "./fake-whisper.ts";
 import { tempHome } from "./helpers.ts";
-import { arrived, DRAWN, open, ownDesk, setupPage, SKIP, STILL } from "./page-harness.ts";
+import { arrived, DRAWN, open, ownDesk, setupPage, SKIP, STILL, toConversation } from "./page-harness.ts";
 
 const SID = "dictating";
 const atWork = (own: Store) => {
@@ -324,6 +324,8 @@ describe("page: dictation", SKIP, () => {
         await page.waitFor(inView(".dict-wave"));
         // The question's session, opened over the desk, shows the same box recording.
         await page.click(".scard", "VAT rounding");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         await page.waitFor(`${arrived("session")} && ${STILL} && ${inPanel(".dict-x")}`);
         // Each wave has as many bars as its own width has room for, also right after a redraw of both. With the
         // panel's wave taken off, the redraw puts a new one in, counted and drawn before any tick of the take can run.

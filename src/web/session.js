@@ -3,7 +3,7 @@
 import { dialog, h, icon, patch } from "./dom.js";
 import { arrive } from "./motion.js";
 import { TEXT } from "./text.js";
-import { agentRows, agentsPart, failedUnseen, sessionAgents, sessionQuiet } from "./agents.js";
+import { agentRows, agentsPart, failedUnseen, sessionAgents } from "./agents.js";
 import { askBody, replyBox } from "./answer.js";
 import { shownReplies } from "./replies.js";
 import { shownMic } from "./dictate.js";
@@ -20,12 +20,14 @@ import { mergedOf, openProject, projectOf } from "./projects.js";
 import { openResult } from "./result.js";
 import { imageUrl, post, renderStatusOver, run, statusLine, statusShows } from "./server.js";
 import { coldResume } from "./suggest.js";
-import { asksOf, compactingNow, data, isLive, isNew, itemsOf, label, metricsOf, midTurn, S, sessionName, ui, unread } from "./state.js";
+import { boardLine, quietNote, repliesIn, sessionStatus, statusTab, statusTabShows, turnNow } from "./status.js";
+import { asksOf, data, isLive, isNew, itemsOf, label, metricsOf, midTurn, onConversation, S, sessionName, ui, unread } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Result} Result */
 /** @typedef {import("../core/protocol.ts").Metrics} Metrics */
 /** @typedef {import("./state.js").PanelPart} PanelPart */
+/** @typedef {import("./state.js").PanelTab} PanelTab */
 /** @typedef {import("./dom.js").Child} Child */
 
 const TERMINAL_NAMES = /** @type {Record<string, string>} */ ({ vscode: "VS Code" });
@@ -127,6 +129,41 @@ function resultRow(r, opened) {
   );
 }
 
+/** Opens the find bar, which finds in the conversation: its tab shows. @param {string} sid */
+function findIn(sid) {
+  if (ui.panelTab !== "conversation") {
+    ui.panelTab = "conversation";
+    redrawPanel(sid);
+  }
+  openFind(() => redrawPanel(sid));
+}
+
+/** Shows one of the panel's tabs, closing a part unfolded in its place. @param {string} sid @param {PanelTab} tab */
+function showTab(sid, tab) {
+  ui.panelTab = tab;
+  ui.panelPart = null;
+  if (tab === "status") closeFind();
+  openSession(sid);
+}
+
+/**
+ * The panel's tabs, under its head: Status first, then the conversation with how many replies it holds;
+ * beside them, where Status reads the work from. @param {Session} s @param {Child} source
+ */
+function panelTabs(s, source) {
+  const replies = repliesIn(ui.conversations.get(s.id));
+  /** @param {PanelTab} tab @param {Child} content */
+  const tab = (tab, content) =>
+    h("button", { class: "ptab", role: "tab", "aria-selected": String(ui.panelTab === tab && !ui.panelPart), "data-tab": tab, onclick: () => showTab(s.id, tab) }, content);
+  return h(
+    "nav",
+    { class: "ptabs", role: "tablist", "aria-label": TEXT.work.tabs },
+    tab("status", TEXT.work.tab),
+    tab("conversation", [TEXT.work.conversation, replies === null ? null : h("em", { class: "num" }, replies)]),
+    source,
+  );
+}
+
 /** Redraws the session panel now, if it still shows this session. @param {string} sid */
 function redrawPanel(sid) {
   if (ui.panelSession === sid && dialog("session").open) openSession(sid);
@@ -138,7 +175,7 @@ document.addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]:not(#session)")) return; // a window over the panel (a zoomed picture) keeps the browser's own find
   e.preventDefault();
   const sid = ui.panelSession;
-  openFind(() => redrawPanel(sid));
+  findIn(sid);
 });
 // A hidden tab hides the confirmation too: shown again, its Run would already be live.
 document.addEventListener("visibilitychange", () => {
@@ -148,8 +185,8 @@ document.addEventListener("visibilitychange", () => {
 });
 
 /**
- * The session panel: its head, its chips (and the part one of them unfolds), then the conversation
- * with the answer box on the bottom edge.
+ * The session panel: its head and its tabs, its chips (and the part one of them unfolds), then the tab
+ * shown, Status or the conversation, with the box to write to it on the bottom edge.
  * @param {string} sid
  */
 export function openSession(sid) {
@@ -159,14 +196,19 @@ export function openSession(sid) {
   if (ui.panelSession !== sid) {
     ui.panelSession = sid;
     ui.panelPart = null;
+    ui.panelTab = "status";
     ui.panelAsk = null;
     ui.confirmShell = null;
     closeFind();
   }
+  // Every opening of the panel starts on Status, as opening another session does.
+  if (!d.open) ui.panelTab = "status";
   // A confirmation out of sight goes: shown again, its Run would already be live.
-  if (!d.open || ui.panelPart) ui.confirmShell = null;
+  if (!d.open || !onConversation()) ui.confirmShell = null;
   const m = metricsOf(sid);
-  const part = ui.panelPart ?? "";
+  const part = ui.panelPart ?? ui.panelTab;
+  const conversation = onConversation();
+  const status = sessionStatus(s);
   const before = d.querySelector(".session-body");
   const fetched = ui.conversations.has(sid) ? "yes" : "no";
   // Opening a session, or its conversation arriving, starts at the latest message.
@@ -177,15 +219,18 @@ export function openSession(sid) {
   const atBottom = !before || (ui.panelStick && fromEnd < NEAR_END);
   const scrolled = before?.scrollTop ?? 0;
   const chipsLeft = before?.querySelector(".pchips")?.scrollLeft ?? 0;
-  const askedBefore = d.open ? (d.querySelector(".panel-question")?.getAttribute("data-key") ?? null) : null;
+  const arrivalKey = ui.panelArrival === null ? null : `ask-${ui.panelArrival}`;
+  const arrivedBefore = d.open && arrivalKey !== null && !!d.querySelector(`[data-key="${CSS.escape(arrivalKey)}"]`);
   const body = h(
     "div",
     { class: "dbody session-body", "data-key": `body-${sid}`, "data-part": part, "data-session": sid, "data-fetched": fetched },
     panelChips(s, m),
-    // An open part takes the conversation's place; its chip, or the way back, closes it.
+    // An open part takes the tab's place; its chip, a tab, or the way back, closes it.
     ui.panelPart
-      ? h("div", { class: "ppart" }, h("button", { class: "linkish back", onclick: () => ((ui.panelPart = null), openSession(sid)) }, TEXT.backToConversation), panelPart(s, m, d))
-      : chat(s),
+      ? h("div", { class: "ppart" }, h("button", { class: "linkish back", onclick: () => ((ui.panelPart = null), openSession(sid)) }, TEXT.backTo(ui.panelTab)), panelPart(s, m, d))
+      : conversation
+        ? chat(s)
+        : [statusTab(s, status, ui.conversations.get(sid), { toConversation: () => showTab(sid, "conversation"), openSession }), footer(s, false)],
   );
   patch(
     d,
@@ -194,10 +239,11 @@ export function openSession(sid) {
       where(s, s.provider),
       sessionName(s),
       s.lastMessage && (isLive(s) || s.endedAsking) ? h("button", { class: "secondary", title: TEXT.markUnreadHint, "aria-label": TEXT.markUnread, onclick: () => markUnread(s) }, icon("unread"), h("span", { class: "lbl" }, TEXT.markUnread)) : null,
-      ui.panelPart ? null : h("button", { class: "secondary find-open", title: TEXT.find.open, "aria-label": TEXT.find.open, "aria-pressed": String(find.open), onclick: () => (find.open ? (closeFind(), redrawPanel(sid)) : openFind(() => redrawPanel(sid))) }, icon("search")),
+      ui.panelPart ? null : h("button", { class: "secondary find-open", title: TEXT.find.open, "aria-label": TEXT.find.open, "aria-pressed": String(find.open), onclick: () => (find.open ? (closeFind(), redrawPanel(sid)) : findIn(sid)) }, icon("search")),
       goLink(s, "primary", icon("go"), h("span", { class: "lbl" }, TEXT.goTo)),
     ),
-    find.open && !ui.panelPart ? findBar(sid, () => redrawPanel(sid)) : null,
+    panelTabs(s, boardLine(status)),
+    find.open && conversation ? findBar(sid, () => redrawPanel(sid)) : null,
     body,
     toEndButton(),
   );
@@ -205,19 +251,19 @@ export function openSession(sid) {
   // the developer scrolled up to read. A part that just unfolded is shown from its top.
   // `body` is not on the page when `patch` kept the one already shown.
   fitNewBoxes(d);
-  // A question that arrives while the panel is open comes into its foot, softly; the focus stays where it is.
-  if (ui.panelArrival !== null) {
-    const ask = d.querySelector(".panel-question");
-    if (d.open && ask instanceof HTMLElement && ask.dataset.key === `ask-${ui.panelArrival}` && askedBefore !== ask.dataset.key) arrive(ask);
+  // A question that arrives while the panel is open comes in softly, at the conversation's foot or in Needs you; the focus stays where it is.
+  if (arrivalKey !== null) {
+    const ask = d.querySelector(`[data-key="${CSS.escape(arrivalKey)}"]`);
+    if (d.open && ask instanceof HTMLElement && !arrivedBefore) arrive(ask);
     ui.panelArrival = null;
   }
   const shownBody = d.querySelector(".session-body");
   if (samePart && shownBody) shownBody.scrollTop = scrolled;
-  else if (ui.panelPart && shownBody) shownBody.scrollTop = 0; // the kept body would keep the conversation's offset
+  else if (!conversation && shownBody) shownBody.scrollTop = 0; // the kept body would keep the conversation's offset
   // The chip row scrolls sideways on a phone: a tap on a chip keeps it where it was.
   const chips = shownBody?.querySelector(".pchips");
   if (chips && !fresh) chips.scrollLeft = chipsLeft;
-  if (!ui.panelPart && (!samePart || atBottom || ui.panelToEnd)) {
+  if (conversation && (!samePart || atBottom || ui.panelToEnd)) {
     ui.panelToEnd = false;
     ui.panelStick = true;
     // After layout, on whichever body is shown then: opening draws the panel twice in one go.
@@ -294,6 +340,7 @@ function panelShows(s) {
     ui.conversations.get(s.id)?.length,
     [...ui.askFolded],
     ui.conversations.get(s.id)?.at(-1)?.id, // at the store's cap a new message drops the oldest: the length stays
+    statusTabShows(s), // the Status tab: the board, the sessions its cards name, the session's reviews
     [...ui.draftImages, ...ui.uploading, ...ui.sending], // the box below: images attached, a message on its way
     ui.deletedImages.size, // attached images the desk answered it does not have, drawn as placeholders
     [...ui.outbox.values()].filter((o) => o.sid === s.id).map((o) => [o.id, o.state, o.error, o.held]),
@@ -323,9 +370,6 @@ export function chat(s) {
   const asking = items[at];
   const folded = !!asking && ui.askFolded.has(asking.key);
   const lead = asking?.open[0];
-  // At work, a session whose adapter delivers mid-turn gets the message at its next step.
-  const working = midTurn(s);
-  const canReply = !asking && ((s.state === "waiting" && data.listening.includes(s.id)) || working);
   // Until the conversation arrives, the shape of what comes before the latest message, which is known.
   const loading = !fetched ? [h("div", { class: "skel skel-msg mine", "aria-hidden": "true" }), h("div", { class: "skel skel-msg", "aria-hidden": "true" })] : null;
   return [
@@ -337,11 +381,9 @@ export function chat(s) {
       outgoingView(s.id),
       workingNow(s, list),
     ),
-    h(
-      "div",
-      { class: "chat-footer", "data-status-line": "" },
-      // The window covers the strip that says it elsewhere.
-      statusLine("panel-status"),
+    footer(
+      s,
+      !!asking,
       asking && lead
         ? h(
             "div",
@@ -383,14 +425,35 @@ export function chat(s) {
             // Kept while folded, so its height can ease to nothing; inert, its buttons take no focus.
             h("div", { class: "pq-body", inert: folded }, h("div", {}, askBody(asking, { panel: true, shown: list.map((m) => m.text) }))),
           )
-        : // One box whatever the session does, inert while it cannot take a message: the panel's foot never jumps.
-          replyBox(`message-${s.id}`, [], s.id, {
-            placeholder: canReply ? (working ? TEXT.workingPlaceholder : undefined) : s.state === "working" ? TEXT.workingNoMessages : TEXT.notListeningShort,
-            hint: working ? TEXT.sendHintWorking : undefined,
-            off: canReply ? null : s.state === "working" ? TEXT.conversation.working : TEXT.notListening,
-          }),
+        : null,
     ),
   ];
+}
+
+/**
+ * The panel's foot: the status line, then the box to write to the session. While it asks, the
+ * conversation's foot holds the question instead (`asked`); Status keeps the box, the questions being
+ * under Needs you with boxes of their own.
+ * @param {Session} s @param {boolean} asking @param {Child} [asked]
+ */
+function footer(s, asking, asked = null) {
+  // At work, a session whose adapter delivers mid-turn gets the message at its next step.
+  const working = midTurn(s);
+  const canReply = !asking && ((s.state === "waiting" && data.listening.includes(s.id)) || working);
+  return h(
+    "div",
+    { class: "chat-footer", "data-status-line": "" },
+    // The window covers the strip that says it elsewhere.
+    statusLine("panel-status"),
+    asking
+      ? asked
+      : // One box whatever the session does, inert while it cannot take a message: the panel's foot never jumps.
+        replyBox(`message-${s.id}`, [], s.id, {
+          placeholder: canReply ? (working ? TEXT.workingPlaceholder : undefined) : s.state === "working" ? TEXT.workingNoMessages : TEXT.notListeningShort,
+          hint: working ? TEXT.sendHintWorking : undefined,
+          off: canReply ? null : s.state === "working" ? TEXT.conversation.working : TEXT.notListening,
+        }),
+  );
 }
 
 /** Folds the panel's question to one line, or unfolds it; it stays open on the desk and in the terminal. @param {string} key @param {boolean} fold */
@@ -408,33 +471,12 @@ function foldAsk(key, fold) {
  */
 function workingNow(s, list) {
   const agents = sessionAgents(s.id).filter((a) => a.state !== "done");
-  const turn = s.state === "working";
-  // A turn's end a check refused before waits while its checks run again: the turn is not over. Only
-  // its waiter reads how they end; once none does, the count stays until the next prompt, and says nothing now.
-  const checking = !turn && !!s.checkReopened && isLive(s) && data.checking.includes(s.id);
-  // Compacting, asked for while it waited or by its provider mid-turn, it is at work on that alone.
-  const compacting = compactingNow(s);
-  if (!turn && !checking && !compacting && !agents.some((a) => a.state === "working" || a.state === "waiting")) return null;
-  const since = list.findLast((m) => m.from === "developer")?.at;
+  const turn = turnNow(s, list);
+  if (!turn && !agents.some((a) => a.state === "working" || a.state === "waiting")) return null;
   return h(
     "div",
     { class: "msg from-session working-now" },
-    h(
-      "div",
-      { class: "msg-meta" },
-      h("span", { class: "live" }, dot("working")),
-      " ",
-      compacting
-        ? TEXT.compactingFor(ago(compacting.since))
-        : turn
-          ? TEXT.conversation.workingFor(since ? ago(since) : "")
-          : checking
-            ? TEXT.conversation.checking
-            : TEXT.conversation.agentsAtWork(agents.length),
-      sessionQuiet(s) ? h("span", { class: "astuck" }, ` · ${TEXT.quietFor(sessionQuiet(s))}`) : null,
-    ),
-    turn && !compacting && s.activity ? h("div", { class: "adoing", title: s.activity }, s.activity) : null,
-    (turn || checking) && s.checkReopened ? h("div", { class: "adoing", title: s.checkReopened.reason }, [TEXT.checkReopened(s.checkReopened.times), firstLine(s.checkReopened.reason)].filter(Boolean).join(" · ")) : null,
+    turn ?? h("div", { class: "msg-meta" }, h("span", { class: "live" }, dot("working")), " ", TEXT.conversation.agentsAtWork(agents.length), quietNote(s)),
     agents.length
       ? h(
           "details",

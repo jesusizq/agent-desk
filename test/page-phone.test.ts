@@ -4,7 +4,7 @@ import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { Store } from "../src/store/store.ts";
-import { arrived, base, browser, fetchNow, LOW_DISK, open, openDialogs, openPhone, openResultOf, ownPhone, pages, planWindows, setupPage, sickMachine, SKIP, STILL, store, touch, touchPanel, underFinger, worktrees } from "./page-harness.ts";
+import { arrived, base, browser, fetchNow, LOW_DISK, open, openDialogs, openPhone, openResultOf, ownPhone, pages, planWindows, setupPage, sickMachine, SKIP, STILL, store, toConversation, touch, touchPanel, underFinger, worktrees } from "./page-harness.ts";
 import { serve, tempHome } from "./helpers.ts";
 import { type Page } from "./browser.ts";
 
@@ -350,6 +350,8 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
   it("keeps a dialog open when text selected in it is released over the backdrop", async () => {
     const page = await open();
     await page.click(".scard", "checkout redesign");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .msg.from-session')`);
     const [x, y] = await page.eval<[number, number]>("(() => { const r = document.querySelector('#session .msg.from-session').getBoundingClientRect(); return [r.x + 5, r.y + 8]; })()");
     await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
@@ -595,6 +597,7 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
       const page = await open(1280, 800);
       await page.click(".scard", "Migrate the authentication");
       await page.waitFor(arrived("session"));
+      await toConversation(page);
       assert.match(await page.eval<string>("document.querySelector('#session .panel-question').textContent"), /Postgres or Redis\?/);
       await page.press("Escape");
     });

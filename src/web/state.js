@@ -48,6 +48,7 @@ export const secret = document.querySelector('meta[name="agent-desk-secret"]')?.
  */
 
 /** @typedef {"agents" | "results" | "services" | "more"} PanelPart */
+/** The session panel's two tabs: how its work stands, and its conversation. @typedef {"status" | "conversation"} PanelTab */
 
 /** @type {DeskState} */
 export let data = { sessions: [], questions: [], agents: [], results: [], services: [], metrics: [], seen: undefined, problems: [], now: new Date().toISOString(), gone: [], listening: [], checking: [], awaited: [], undelivered: [], disk: [], machine: [], planForecasts: [], projects: [], resumes: [], reviews: [], reviewAlertsSince: "", branches: [], boards: [], build: "" };
@@ -106,6 +107,9 @@ export const ui = {
   /** @type {string | null} the session shown in the side panel */ panelSession: null,
   /** @type {string | null} what the panel's session had said when its conversation was fetched */ panelHeard: null,
   /** @type {PanelPart | null} the part of the session panel unfolded under its chips */ panelPart: null,
+  /** @type {PanelTab} the session panel's tab: a session opens on its status */ panelTab: /** @type {PanelTab} */ ("status"),
+  /** @type {Set<string>} questions whose box for an answer of the developer's own words is unfolded in the Status tab */ writing: new Set(),
+  /** @type {Set<string>} sessions whose Done tasks are unfolded on a phone, where they fold to one line */ doneOpen: new Set(),
   /** @type {string | null} the item the session panel shows, when its session asks several things */ panelAsk: null,
   /** @type {Set<string>} items the session panel shows folded to one line, by item key: still open, answered later */ askFolded: new Set(),
   /** which part of the desk a phone shows; History is the history view */ tab: /** @type {"inbox" | "sessions" | "review"} */ ("inbox"),
@@ -113,6 +117,9 @@ export const ui = {
   /** @type {Set<string>} questions whose earlier conversation is unfolded */ unfolded: new Set(),
   /** @type {Map<string, ConversationEntry[]>} */ conversations: new Map(),
 };
+
+/** The session panel shows its conversation: its tab, with no part unfolded in its place. */
+export const onConversation = () => ui.panelPart === null && ui.panelTab === "conversation";
 
 /** @param {string} id */
 export const S = (id) => data.sessions.find((s) => s.id === id);

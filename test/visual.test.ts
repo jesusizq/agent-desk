@@ -10,6 +10,7 @@ import { readOptionsReview, renderOptionsPage } from "../src/cli/review-options.
 import { Store } from "../src/store/store.ts";
 import { Browser, findChrome, type Page } from "./browser.ts";
 import { serve, tempHome } from "./helpers.ts";
+import { toConversation } from "./page-harness.ts";
 
 /** The demo's now and the page's, frozen: every time the page shows is the same on every run. */
 const NOW = "2026-11-10T10:30:00.000Z";
@@ -300,6 +301,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
     ...desktop("session-composer", {
       show: async (page) => {
         await page.click(".scard", "checkout redesign");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .chat-footer textarea')`);
         // Focused with a draft: the ring is the whole rounded box's. (The frozen clock holds off the panel's redraws after
         // its scroll, so a picture is shown in the Needs-you card's box instead.)
@@ -395,6 +398,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
         await page.tap(".tabbar button", "Sessions");
         await page.waitFor(STILL);
         await page.tap(".scard", "checkout redesign");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .chat-footer textarea')`);
       },
     },
@@ -453,6 +458,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
       activity: true,
       show: async (page) => {
         await page.click(".scard", "checkout redesign");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .shell-run.blocked') && ${STILL}`);
       },
     }),
@@ -474,6 +481,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
     await page.tap(".tabbar button", "Sessions");
     await page.waitFor(STILL);
     await page.tap(".scard", "checkout redesign");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     const bubble = `[...document.querySelectorAll('#session .msg.sent')].find((m) => m.textContent.includes(${JSON.stringify(text)}))`;
     await page.waitFor(`${arrived("session")} && ${bubble} && ${STILL}`);
     await page.eval(`${bubble}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
@@ -485,10 +494,21 @@ describe("what the page looks like", { skip: skipped() }, () => {
     await page.tap(".tabbar button", "Sessions");
     await page.waitFor(STILL);
     await page.tap(".scard", "checkout redesign");
-    await page.waitFor(`${arrived("session")} && document.querySelector('#session .act-line') && ${STILL}`);
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
+    // The tab scrolls the conversation to its end at the next frame, which would undo a scroll made before it.
+    const atEnd = "(() => { const b = document.querySelector('#session .session-body'); return b.scrollHeight - b.scrollTop - b.clientHeight < 2; })()";
+    await page.waitFor(`${arrived("session")} && document.querySelector('#session .act-line') && ${atEnd} && ${STILL}`);
+    // At the end, the tab bar above and the question in the foot leave the line under the sticky chips: brought right under them.
+    const underChips = "(() => { const b = document.querySelector('#session .session-body'); b.scrollTop -= b.querySelector('.pchips').getBoundingClientRect().bottom - b.querySelector('.act-line').getBoundingClientRect().top; })()";
+    await page.eval(underChips);
+    await page.waitFor(STILL);
     if (unfold) {
       await page.tap("#session .act-line");
-      await page.waitFor(`!document.querySelector('#session .act-tl').inert && ${STILL}`);
+      // Unfolded, the conversation goes back to its end, which leaves the timeline under the chips: brought back into sight.
+      await page.waitFor(`!document.querySelector('#session .act-tl').inert && ${atEnd} && ${STILL}`);
+      await page.eval(underChips);
+      await page.waitFor(STILL);
     }
   }
 

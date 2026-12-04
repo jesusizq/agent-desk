@@ -243,8 +243,13 @@ a name no board can have (`my shop`) gets none. Each is `DeskBoard` (`src/core/p
 | `{ project, unreadable }` | the board or its root was refused or did not parse (`loadBoard`'s reason); `problems` names it with its file |
 
 The page finds a session's board by its `project.name`, its card by `lock` equal to the session's id,
-and whether the main checkout's work is pushed by the main worktree's `unpushed` in `projects`
-(`projectOf`, `src/web/projects.js`). The desk only reads boards: it writes nothing under the boards
+and whether the work of the checkout the session works in is pushed by that worktree's `unpushed` and
+`noUpstream` in `projects` (`projectOf`, `src/web/projects.js`). The session panel opens on its Status
+tab, which draws the board's columns one to one as In progress, Waiting on you, To do and Done
+(`statusOf`, `src/web/board-status.js`): a Doing card whose session has an open question also under
+Waiting on you, the session's open reviews there too, its running agents under the card it holds (else
+on a Running row), and in place of the groups a line saying there is no board yet, or why it cannot be
+read; board text is drawn as text, and `[[path]]` links as plain text. The desk only reads boards: it writes nothing under the boards
 root, makes no missing root or folder, and runs no git, reading a board repository's mark from the
 start of its `.git/config` (`loadBoard` without `git`, `src/board/file.ts`). Every state reads each
 board again with all of `loadBoard`'s checks, so any change (an edit in place within one mtime tick, a

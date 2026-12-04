@@ -5,7 +5,7 @@ import { bump } from "./motion.js";
 import { TEXT } from "./text.js";
 import { failedUnseen } from "./agents.js";
 import { alertOn, chime, notify } from "./alerts.js";
-import { panelShowsConversation, questionInSight } from "./layout.js";
+import { panelShowsAsks, questionInSight } from "./layout.js";
 import { openResult } from "./result.js";
 import { openReview } from "./review.js";
 import { roundKey } from "./review-rules.js";
@@ -50,7 +50,7 @@ export function noticeArrivals() {
     const where = label(S(q.sessionId));
     call();
     // Where it is already in sight, it comes in there; elsewhere a small bubble tells of it.
-    if (panelShowsConversation(q.sessionId)) ui.panelArrival = itemKey(q);
+    if (panelShowsAsks(q.sessionId)) ui.panelArrival = itemKey(q);
     else if (!questionInSight(q)) ui.arrivals = [...ui.arrivals.filter((k) => k !== itemKey(q)), itemKey(q)];
     notify(TEXT.newQuestion(where), q.text, q.id, showOnDesk(q));
   }

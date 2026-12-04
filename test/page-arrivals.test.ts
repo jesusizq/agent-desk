@@ -2,7 +2,7 @@
 import * as http from "node:http";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { arrived, base, browser, cardOf, DRAWN, elsewhere, open, openPhone, openResultOf, pages, setupPage, SKIP, STILL, store } from "./page-harness.ts";
+import { arrived, base, browser, cardOf, DRAWN, elsewhere, open, openPhone, openResultOf, pages, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 describe("page: arrivals, forgetting and the question's card", SKIP, () => {
@@ -41,6 +41,8 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       try {
         const page = await open();
         await page.click(".scard", "asks in its panel");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
         await page.eval("document.querySelector('#session .dhead .icon-btn').focus()");
         await page.eval("window.rose = 0; const a = Element.prototype.animate; Element.prototype.animate = function (f, o) { if (this.matches('.panel-question') && f[0]?.opacity === 0) rose++; return a.call(this, f, o); }");
@@ -190,6 +192,8 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
     store.upsertSession({ id: "unsent", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "a message that fails", takesMessagesWhileWorking: true });
     const page = await open();
     await page.click(".scard", "a message that fails");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.click("#session .chat-footer textarea");
     await page.type("deploy after lunch");
     await page.eval(`(() => {
@@ -209,6 +213,8 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
     await page.goto(base + "/");
     await page.waitFor("document.querySelector('.scard')");
     await page.click(".scard", "a message that fails");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor(failed);
     await page.click("#session .msg.out.failed button", "Retry");
     await page.waitFor("[...document.querySelectorAll('#session .msg.from-developer')].some((m) => m.textContent.includes('deploy after lunch') && m.querySelector('.delivered')) && !document.querySelector('#session .msg.out.failed')");
@@ -360,6 +366,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
         // In its session's panel, the same order.
         await page.click(".scard", "read then choose");
         await page.waitFor(arrived("session"));
+        await toConversation(page);
         assert.deepEqual(await order("#session .panel-question"), ["title", "context", "options", "box"]);
         await page.press("Escape");
         await page.waitFor("!document.getElementById('session').open");
@@ -385,6 +392,8 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       try {
         const page = await open();
         await page.click(".scard", "said above");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .panel-question') && [...document.querySelectorAll('#session .chat .msg')].some((el) => el.textContent.includes('Paragraph 12 of the measurements.'))`);
         const order = await page.eval<string[]>(`[...document.querySelectorAll('#session .panel-question :is(.qtext, .pq-text, .qctx, .opts, textarea)')].map((el) => el.matches('.qtext, .pq-text') ? 'title' : el.matches('.qctx') ? 'context' : el.matches('.opts') ? 'options' : 'box')`);
         assert.deepEqual([...new Set(order)], ["title", "options", "box"], "the message is not repeated in the box");

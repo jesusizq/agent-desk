@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Page } from "./browser.ts";
 import type { Store } from "../src/store/store.ts";
-import { arrived, ownDesk, ownPhone, setupPage, SKIP, STILL, touch } from "./page-harness.ts";
+import { arrived, ownDesk, ownPhone, setupPage, SKIP, STILL, toConversation, touch } from "./page-harness.ts";
 
 const SID = "saved-replies";
 /** A session at work whose adapter delivers mid-turn: it takes a message now. */
@@ -22,6 +22,8 @@ const edit = "#session .chat-footer .send-col .reply-edit";
 async function openPanel(page: Page, phone = false): Promise<void> {
   if (phone) await page.tap(".tabbar button", "Sessions");
   await page.click(".scard", "saved replies at work");
+  await page.waitFor(arrived("session"));
+  await toConversation(page);
   await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes' && document.querySelector('${edit}') && ${STILL}`);
 }
 const editor = "document.querySelector('#replies-edit textarea')";

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Page } from "./browser.ts";
 import { PNG } from "./helpers.ts";
-import { arrived, open, setupPage, SKIP, STILL, store } from "./page-harness.ts";
+import { arrived, open, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
 
 /** A session at work whose adapter delivers mid-turn, with `texts` sent to it from the desk, still waiting in its inbox: their question ids. */
 function atWork(sid: string, title: string, ...texts: string[]): string[] {
@@ -18,6 +18,8 @@ const replyBox = "document.querySelector('#session .chat-footer textarea')";
 /** The session's panel open, `text`'s bubble drawn and at rest. */
 async function openPanel(page: Page, title: string, text: string): Promise<void> {
   await page.click(".scard", title);
+  await page.waitFor(arrived("session"));
+  await toConversation(page);
   await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes' && ${bubble(text)} && ${STILL}`);
 }
 /** The bubble's menu, opened as a right-click does. */

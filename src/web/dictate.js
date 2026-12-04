@@ -79,6 +79,8 @@ let take = null;
 
 /** What the mics show, for a view that redraws only when what it shows changed: their time and level are written in place. */
 export const shownMic = () => [engine.available, engine.slow, take?.key, take?.phase];
+/** A take records or is written into the box `key` now. @param {string} key */
+export const takingInto = (key) => take?.key === key;
 
 /** The elapsed time as the recording shows it. @param {number} ms */
 const clock = (ms) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
