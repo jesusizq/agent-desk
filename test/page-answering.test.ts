@@ -3,7 +3,7 @@ import * as http from "node:http";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { Store } from "../src/store/store.ts";
-import { arrived, browser, cardOf, open, ownDesk, setupPage, SKIP, smooth, STILL, store } from "./page-harness.ts";
+import { arrived, browser, cardOf, LOW_DISK, loggedErrors, open, ownDesk, setupPage, SKIP, smooth, STILL, store, takeErrors } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 describe("page: answering what a session asks", SKIP, () => {
@@ -388,19 +388,14 @@ describe("page: answering what a session asks", SKIP, () => {
         const page = await open(1400, 900);
         await page.click("#projects button", "failing-shop");
         await page.waitFor(`document.querySelector('.next:not([data-leaving])')?.textContent.includes('Dismissed first?') && ${STILL}`);
+        // Every failure is said and logged, through the action's promise or, uncaught, by the page's own handler: the log's entries count them.
+        await page.eval(loggedErrors("measure failed"));
         // The second card goes while the first still folds, held mid-way, and reading how far the board scrolls throws.
         const seen = await page.eval<{ display: string; motions: number } | null>(`new Promise((done) => {
           const first = document.querySelector('.next');
           const read = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
-          // Every failure is said and logged, through the action's promise or, uncaught, by the page's own handler: the log's entries count them.
-          window.measureFailures = { thrown: 0, logged: [] };
-          const real = window.fetch;
-          window.fetch = (url, init) => {
-            if (new URL(String(url), location.href).pathname !== '/api/errors') return real(url, init);
-            for (const e of JSON.parse(init.body).entries) if (e.message.includes('measure failed')) for (let i = 0; i < e.count; i++) measureFailures.logged.push(e.message.split('\\n')[0]);
-            return Promise.resolve(new Response('{}'));
-          };
-          const thrown = () => measureFailures.thrown > 0;
+          window.measureFailures = 0;
+          const thrown = () => measureFailures > 0;
           ((card) => { ${DISMISS}; })(first);
           const end = performance.now() + 5000;
           let armed = false;
@@ -416,7 +411,7 @@ describe("page: answering what a session asks", SKIP, () => {
               armed = true;
               for (const a of first.getAnimations()) a.pause();
               const measuring = () => [...document.querySelectorAll('[data-leaving]')].some((el) => el.style.display === 'none');
-              Object.defineProperty(Element.prototype, 'scrollHeight', { configurable: true, get() { if (measuring()) { measureFailures.thrown++; throw new Error('measure failed'); } return read.get.call(this); } });
+              Object.defineProperty(Element.prototype, 'scrollHeight', { configurable: true, get() { if (measuring()) { measureFailures++; throw new Error('measure failed'); } return read.get.call(this); } });
               ((card) => { ${DISMISS}; })(document.querySelector('.next:not([data-leaving])'));
             }
             requestAnimationFrame(tick);
@@ -426,18 +421,36 @@ describe("page: answering what a session asks", SKIP, () => {
         assert.ok(seen, "the second card's redraw measured the board while the first card folded");
         assert.deepEqual({ display: seen.display, moving: seen.motions > 0 }, { display: "", moving: true }, "the folding card shows and goes on folding");
         // A redraw from the event stream fails as an uncaught rejection, reported in a task after that frame.
-        await page.waitFor("measureFailures.logged.length === measureFailures.thrown", 8000);
-        const logged = await page.eval<string[]>("measureFailures.logged");
+        await page.waitFor("logged.length === measureFailures", 8000);
+        const logged = await page.eval<string[]>("logged");
         assert.match(await page.eval<string>("document.querySelector('#strip .status-line.bad .status-text')?.textContent ?? ''"), /measure failed/, "and said on the status line");
-        // Uncaught, it is also an error of the page's, which reaches the test once the browser sends it: only then is it set aside.
+        // Uncaught, it is also an error of the page's.
         const uncaught = logged.filter((t) => t.startsWith("Page error:")).length;
-        const reported = () => page.errors.filter((e) => e.includes("measure failed"));
-        for (const end = Date.now() + 5000; reported().length < uncaught && Date.now() < end; ) await page.eval("new Promise((r) => setTimeout(r, 50))");
-        assert.equal(reported().length, uncaught, `each failure the page did not catch is reported, once: ${JSON.stringify({ logged, errors: page.errors })}`);
-        page.errors.splice(0, page.errors.length, ...page.errors.filter((e) => !e.includes("measure failed")));
+        const reported = await takeErrors(page, "measure failed", uncaught);
+        assert.equal(reported.length, uncaught, `each failure the page did not catch is reported, once: ${JSON.stringify({ logged, errors: reported })}`);
       } finally {
         done();
       }
+    });
+
+    // The event stream and a change ask for the state while it is fetched, and nothing waits on either's promise:
+    // the second fetch, waiting behind the first, must not take its failure, which then nothing would log.
+    it("logs a redraw that fails in a fetch of the state another one waits behind", async () => {
+      const page = await open();
+      await page.eval(LOW_DISK); // each fetch brings the state in full, which the page draws
+      await page.eval(loggedErrors("redraw failed"));
+      await page.eval(`Promise.all([import('/state.js'), import('/server.js')]).then(([{ page }, server]) => {
+        const render = page.render;
+        page.render = () => {
+          page.render = render;
+          throw new Error('redraw failed');
+        };
+        server.refresh();
+        server.refresh();
+      })`);
+      await page.waitFor("logged.length > 0", 5000);
+      assert.deepEqual(await page.eval<string[]>("logged"), ["Page error: redraw failed"], "logged once, as the page's error");
+      assert.equal((await takeErrors(page, "redraw failed", 1)).length, 1, "and reported as one");
     });
 
     // A motion of the desk in the panel (a question rising into it) is not the desk's behind it: a redraw there

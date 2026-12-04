@@ -204,6 +204,27 @@ export const LOW_DISK = `(() => { const real = window.fetch.bind(window); window
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 }; })()`;
 
+/**
+ * The page's errors sent to the desk's log (POST /api/errors) whose text holds `text`, kept in the page's
+ * `window.logged` instead of sent: each one's first line, as many times as the page counted it.
+ */
+export const loggedErrors = (text: string) => `(() => { window.logged = []; const real = window.fetch; window.fetch = (url, init) => {
+  if (new URL(String(url), location.href).pathname !== "/api/errors") return real(url, init);
+  for (const e of JSON.parse(init.body).entries) if (e.message.includes(${JSON.stringify(text)})) for (let i = 0; i < e.count; i++) logged.push(e.message.split("\\n")[0]);
+  return Promise.resolve(new Response("{}"));
+}; })()`;
+/**
+ * The page's errors holding `text` that reached the test, once `count` of them did (or 5 s passed), taken out
+ * of those the test's end checks: an uncaught one reaches it only when the browser sends it.
+ */
+export async function takeErrors(page: Page, text: string, count: number): Promise<string[]> {
+  const holding = () => page.errors.filter((e) => e.includes(text));
+  for (const end = Date.now() + 5000; holding().length < count && Date.now() < end; ) await page.eval("new Promise((r) => setTimeout(r, 50))");
+  const taken = holding();
+  page.errors.splice(0, page.errors.length, ...page.errors.filter((e) => !e.includes(text)));
+  return taken;
+}
+
 /** A phone held by a finger, the checkout session's panel open on its latest message. */
 export async function touchPanel(): Promise<Page> {
   const page = await open(390, 640);

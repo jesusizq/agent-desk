@@ -260,7 +260,7 @@ export function changed(version) {
 
 /** @type {Promise<void> | null} */
 let fetching = null;
-/** @type {Promise<void> | null} */
+/** @type {{ promise: Promise<void>, start: (fetch: Promise<void>) => void } | null} */
 let queued = null;
 /**
  * Fetches the desk's state, one fetch at a time: over a slow link, a fetch begun at each change would
@@ -269,11 +269,24 @@ let queued = null;
  * @returns {Promise<void>}
  */
 export function refresh() {
-  if (!fetching) return (fetching = load().finally(() => (fetching = null)));
-  // Runs after it whether it failed or not: its failure is its own caller's.
-  /** @returns {Promise<void>} */
-  const after = () => ((queued = null), refresh());
-  return (queued ??= fetching.then(after, after));
+  if (fetching) {
+    if (!queued) {
+      /** @type {(fetch: Promise<void>) => void} */
+      let start = () => {};
+      const promise = /** @type {Promise<void>} */ (new Promise((resolve) => (start = resolve)));
+      queued = { promise, start };
+    }
+    return queued.promise;
+  }
+  // The next fetch starts from the end of this one, never from a handler on its promise: that handler
+  // would take its failure, which is its own callers' to report (unhandled, the page's handler logs it).
+  fetching = load().finally(() => {
+    fetching = null;
+    const next = queued;
+    queued = null;
+    next?.start(refresh());
+  });
+  return fetching;
 }
 
 /**
