@@ -6,6 +6,9 @@ only for what hooks cannot know, one call each:
 - A question with choices: end your reply with the question, then its options as a list, one line
   each (a short label, then `: ` and a description if needed), the one you recommend marked
   `(recommended)`. The desk offers them as answers.
+- A decision that waits for the developer (an approval, a choice, a step only they can take) ends
+  your reply as a question in its last paragraph, never as "I won't do it until you say": only a
+  question reaches the desk.
 - Only when there is something finished to see or try that your reply cannot show (screenshots, a
   change ready to run): `agent-desk result "<title>" --summary "<1-2 sentences>" --image <png>::<caption>
   [--compare 0,1] [--url http://localhost:PORT/...] [--assumption "<text>"] [--decision "<taste decision>"]
