@@ -7,7 +7,6 @@ import { TEXT } from "./text.js";
 import { renderAlerts } from "./alerts.js";
 import { pickOption } from "./answer.js";
 import { renderArrival } from "./arrivals.js";
-import { watchAway } from "./away.js";
 import { board, skeleton } from "./desk.js";
 import { renderDisplay, renderHeader, renderStrip } from "./header.js";
 import { focusHistorySearch, historyView } from "./history.js";
@@ -289,7 +288,6 @@ loadDictation();
 await refresh();
 route(true);
 follow();
-watchAway();
 followKeyboard();
 // A phone puts a hidden tab's timers to sleep: coming back, the desk is fetched at once, not at the next tick.
 document.addEventListener("visibilitychange", () => document.hidden || refresh());

@@ -73,39 +73,33 @@ export function resumesInView() {
 }
 
 /**
- * Pending handoffs, newest first: what each is about, its age, until when it is offered, and the
- * command that loads it, copied with a click. Of one project, or without one, of every project in
- * view, each under its name. @param {string} [projectId]
+ * A project's pending handoffs, newest first: what each is about, its age, until when it is offered,
+ * and the command that loads it, copied with a click. @param {string} projectId
  */
 export function openResumes(projectId) {
-  const projects = projectId === undefined ? resumesInView() : data.resumes.filter((x) => x.id === projectId);
-  const [one] = projects;
-  if (!one) return;
+  const p = data.resumes.find((x) => x.id === projectId);
+  if (!p) return;
   ui.panelSession = null;
   const d = dialog("session");
   const t = TEXT.resumes;
-  const single = projects.length === 1;
-  /** @param {ProjectResumes} p */
-  const list = (p) =>
-    h(
-      "div",
-      { class: "alist resume-list" },
-      pendingNotes(p).map((n) =>
-        h(
-          "div",
-          { class: "arow resume" },
-          h("span", { class: "awhat" }, h("span", { class: "agoal" }, n.title ?? t.untitled), h("span", { class: "adoing" }, t.written(ago(n.writtenAt), clockAt(n.expiresAt)))),
-          h("button", { class: "secondary", title: t.copy, onclick: (/** @type {Event} */ e) => e.currentTarget instanceof Element && copy(n.command, e.currentTarget) }, icon("copy"), h("code", {}, n.command)),
-        ),
-      ),
-    );
   d.replaceChildren(
-    dialogHead(d, single ? projectMark(one.name) : "", t.title),
+    dialogHead(d, projectMark(p.name), t.title),
     h(
       "div",
       { class: "dbody" },
-      h("div", { class: "status" }, h("span", {}, t.note(single ? one.name : undefined))),
-      single ? list(one) : projects.map((p) => h("div", { class: "rsec resume-project" }, h("h4", {}, projectMark(p.name)), list(p))),
+      h("div", { class: "status" }, h("span", {}, t.note(p.name))),
+      h(
+        "div",
+        { class: "alist resume-list" },
+        pendingNotes(p).map((n) =>
+          h(
+            "div",
+            { class: "arow resume" },
+            h("span", { class: "awhat" }, h("span", { class: "agoal" }, n.title ?? t.untitled), h("span", { class: "adoing" }, t.written(ago(n.writtenAt), clockAt(n.expiresAt)))),
+            h("button", { class: "secondary", title: t.copy, onclick: (/** @type {Event} */ e) => e.currentTarget instanceof Element && copy(n.command, e.currentTarget) }, icon("copy"), h("code", {}, n.command)),
+          ),
+        ),
+      ),
     ),
   );
   if (!d.open) d.showModal();

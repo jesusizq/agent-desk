@@ -286,7 +286,7 @@ describe("pending handoffs", () => {
         ["elsewhere", RESUMES_SOURCE, ["/ahorro:handoff-load 1", "/ahorro:handoff-load 2"]],
         ["shop", RESUMES_SOURCE, ["/ahorro:handoff-load"]],
       ],
-      "neither stale list offers /ahorro:handoff-load 1 in All or the away summary",
+      "neither stale list offers /ahorro:handoff-load 1 in All",
     );
     assert.deepEqual(store.getResumes(theirs.id), theirs, "another adapter's record untouched");
   });

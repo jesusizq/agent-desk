@@ -375,25 +375,6 @@ export const TEXT = {
   /** @param {number} done @param {number} failed */
   unseenSummary: (done, failed) => `Not reviewed: ${counts(done, failed)}.`,
   nothingYet: "Nothing has finished yet.",
-  away: {
-    title: "While you were away",
-    /** @param {string} t */
-    since: (t) => `since ${t}`,
-    /** @param {number} done @param {number} failed @param {number} answered @param {number} [stale] reviews left alone for days @param {number} [resumes] handoffs to resume */
-    summary: (done, failed, answered, stale = 0, resumes = 0) =>
-      [counts(done, failed), answered && `${answered} answered in the terminal`, stale && `${plural(stale, "review", "reviews")} waiting for you`, resumes && `${plural(resumes, "handoff", "handoffs")} to resume`].filter(Boolean).join(", ") || "new questions",
-    waits: COLS.needs,
-    failed: "Failed",
-    finished: "Finished",
-    answered: "Answered in the terminal",
-    reviews: "Reviews waiting",
-    resumes: "To resume",
-    /** @param {string} title @param {string} day */
-    untouched: (title, day) => `${title} · untouched since ${day}`,
-    /** @param {number} n */
-    more: (n) => `+${n} more`,
-    dismiss: "Dismiss this summary",
-  },
   markSeen: "Mark all as seen",
   /** @param {number} failed @param {number} total @param {string} why */
   notSeen: (failed, total, why) => `${failed} of ${plural(total, "result", "results")} could not be marked seen: ${why}`,
@@ -437,8 +418,8 @@ export const TEXT = {
     /** @param {string} t @param {string} until */
     written: (t, until) => `written ${t} ago · offered until ${until}`,
     untitled: "A handoff with no objective",
-    /** @param {string} [name] one project's, or each under its own */
-    note: (name) => (name ? `Paste the command in a new conversation of ${name}: it loads that handoff.` : "Paste a command in a new conversation of its project: it loads that handoff."),
+    /** @param {string} name */
+    note: (name) => `Paste the command in a new conversation of ${name}: it loads that handoff.`,
     copy: "Copy the command",
   },
   worktrees: {

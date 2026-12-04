@@ -4,7 +4,6 @@ import { byId, dialog, h, icon, patch } from "./dom.js";
 import { reducedMotion } from "./motion.js";
 import { TEXT } from "./text.js";
 import { clockAt, gb } from "./format.js";
-import { awaySummary } from "./away.js";
 import { markCut, ONE_COLUMN } from "./layout.js";
 import { dialogHead, projectMark } from "./pieces.js";
 import { mergedOf, openProject, openResumes, pendingNotes, projectsInView, resumesInView, sum, worthWarning } from "./projects.js";
@@ -182,15 +181,13 @@ export function renderStrip() {
   const phone = ONE_COLUMN.matches;
   const all = warnings();
   alertsShown = phone ? all.filter((w) => w.phone === "alerts") : [];
-  // Back from a while away, the summary of what happened meanwhile takes the place of the line on what is new.
-  const away = awaySummary();
   // Before the first data, a placeholder: "Nothing has finished yet" would be a false all-clear. A phone has no
   // such line, and a placeholder would hold a room its empty strip gives back once loaded, moving the board up.
   const line = phone ? null : !ui.loaded ? h("span", { class: "skel", "aria-hidden": "true" }) : h("span", { class: "muted" }, summary);
   patch(
     byId("strip"),
     statusLine("strip-status"),
-    away ?? line,
+    line,
     // Marks exactly what the line counts, failures included: no result of a project out of view.
     !phone && fresh.length ? h("button", { class: "linkish", onclick: (/** @type {Event} */ e) => run(markResultsSeen(fresh), undefined, /** @type {Element} */ (e.currentTarget)) }, TEXT.markSeen) : null,
     phone ? null : h("span", { class: "spacer" }),

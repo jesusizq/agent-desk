@@ -38,9 +38,9 @@ const countOf = (p) => (p ? TEXT.review.count(p.done, p.total) : TEXT.review.not
 /** @param {{ done: number, total: number } | undefined} p */
 const percentOf = (p) => (p && p.total > 0 ? Math.min(100, Math.round((100 * p.done) / p.total)) : 0);
 /** When the developer last did something with it: a change, else its latest round. @param {Review} r */
-export const touchedAt = (r) => [r.updatedAt, latestRoundAt(r), r.openedAt].filter((x) => typeof x === "string").sort().at(-1) ?? "";
+const touchedAt = (r) => [r.updatedAt, latestRoundAt(r), r.openedAt].filter((x) => typeof x === "string").sort().at(-1) ?? "";
 /** Open and left alone for two days or more. @param {Review} r */
-export const untouched = (r) => !r.closedAt && Date.now() - Date.parse(touchedAt(r)) >= UNTOUCHED_MS;
+const untouched = (r) => !r.closedAt && Date.now() - Date.parse(touchedAt(r)) >= UNTOUCHED_MS;
 /** The other device, as the desk tells them apart. */
 const otherDevice = () => (ON_THIS_MACHINE ? "phone" : "computer");
 

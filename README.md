@@ -10,8 +10,6 @@ without going to look for it.
 You run several AI coding sessions across a few projects, each with its own swarm of sub-agents,
 and step away. When you come back, one browser tab shows:
 
-- **What happened while you were away:** back after 20 minutes or more, or at the day's first look,
-  one summary of what finished, what failed, what waits and what you answered in a terminal meanwhile.
 - **What needs you, in order.** Questions and permission prompts from every session, the oldest
   shown large, with the session's whole message before its options. Answer on the page (one click on
   an option, or a few words) and the session carries on by itself; or
@@ -35,8 +33,7 @@ and step away. When you come back, one browser tab shows:
 - **Work left for a new conversation:** each project's pending handoffs (written by a handoff
   plugin, while it still offers them and they are not loaded yet; the Claude Code adapter reads the
   `ahorro` plugin's), with what each is about, how old it is, until when it is offered and the
-  command that loads it, copied with a click, in the strip and in the summary of what happened while
-  you were away, whose "more" lists every project's when they span several.
+  command that loads it, copied with a click, from the project's chip in the strip.
 - **Warnings before something breaks:** a context nearly full, a disk nearly full, the machine
   loaded past its cores, short of memory or at 95 °C, worktrees piling
   up (how much each takes, which are already merged into the main branch or landed there by

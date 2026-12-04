@@ -193,21 +193,17 @@ paint();
       store.closeReview(r.id);
     });
 
-    it("says calmly when a review was left alone for two days, on its tile and in the summary of the time away", async () => {
+    it("says calmly on its tile when a review was left alone for two days", async () => {
       const before = new Store(store.paths.home, () => new Date(Date.now() - 3 * 24 * 3600_000));
       const r = publish("rv-still", "Footer links", {}, reviewHtml(3), before);
       const page = await browser.newPage(1400, 900);
       pages.push(page);
-      await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem("agent-desk:last-looked", String(Date.now() - 120 * 60000));` });
       await page.goto(base + "/");
       await page.waitFor(tile("Footer links"));
       assert.match(await page.eval<string>(`${tile("Footer links")}.querySelector('.rv-foot').textContent`), /^Untouched since /);
       // Published before the desk first counted reviews: New in To review, never in Needs you.
       assert.match(await page.eval<string>(`${tile("Footer links")}.querySelector('.rv-badges').textContent`), /New/);
       assert.equal(await page.eval<boolean>(`!!document.querySelector('.col-needs [data-key="row-rv-${r.id}"]')`), false);
-      await page.waitFor("[...document.querySelectorAll('.away [data-key=\"reviews\"] .away-line')].some((l) => l.textContent.includes('Footer links · untouched since'))");
-      await page.click(".away .away-line", "Footer links");
-      await page.waitFor(arrived("review"));
       store.closeReview(r.id);
     });
 

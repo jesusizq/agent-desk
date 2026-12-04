@@ -149,7 +149,7 @@ export class Page {
 
   /**
    * Closes the tab, so it no longer reacts to the store (a chime of its own, a stream of the browser's),
-   * once what it writes as it goes (the desk's last look, in the localStorage the next page shares) is written.
+   * once what it does as it goes (the errors it still sends at pagehide) is done.
    */
   close(): Promise<void> {
     return this.browser.closeTab(this.targetId, this.sessionId);
