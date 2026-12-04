@@ -229,6 +229,30 @@ as an ancestor, or `git branch -D` for one landed by cherry-pick, each step only
 succeeded: a checkout or branch that moved since the scan, also a checkout that left its branch for
 commits of its own, is left whole.
 
+## Project boards
+
+`boards` in the state holds the board (`docs/board.md`) of each project the sessions work in, one per
+`project.name` (the name `agent-desk board` finds a registered session's board by), sorted by name;
+a name no board can have (`my shop`) gets none. Each is `DeskBoard` (`src/core/protocol.ts`), the shape
+`agent-desk board show --json` gives without `file`:
+
+| Entry | When |
+| --- | --- |
+| `{ project, exists: true, title?, columns, updatedAt }` | the board was read; `updatedAt`, its file's mtime |
+| `{ project, exists: false, title, columns }` | no board yet (nor, maybe, a boards root): the four columns empty, no problem |
+| `{ project, unreadable }` | the board or its root was refused or did not parse (`loadBoard`'s reason); `problems` names it with its file |
+
+The page finds a session's board by its `project.name`, its card by `lock` equal to the session's id,
+and whether the main checkout's work is pushed by the main worktree's `unpushed` in `projects`
+(`projectOf`, `src/web/projects.js`). The desk only reads boards: it writes nothing under the boards
+root, makes no missing root or folder, and runs no git, reading a board repository's mark from the
+start of its `.git/config` (`loadBoard` without `git`, `src/board/file.ts`). Every state reads each
+board again with all of `loadBoard`'s checks, so any change (an edit in place within one mtime tick, a
+permission, a `.git/config` or `commondir`) shows at the next state: at the latest the 1.5 s check of How
+the page follows the store, as the boards root is not watched. An entry stays the same object while what
+was read is the same (the same reason it is unreadable, or the same text and mtime), so an unchanged
+board leaves the state's version as it was.
+
 ## Machine health
 
 `DeskState.machine` holds this machine's readings past their limits, empty while it is healthy
@@ -763,7 +787,7 @@ Tailscale host and login (`SECURITY.md`).
 | Request | Purpose |
 | --- | --- |
 | `GET /` and `/app.js` with the modules it imports (`src/web/*.js`, each listed in `STATIC`), `/theme.js`, `/style.css`, `/favicon.svg` | the page; the secret is in a `<meta>` of `/` |
-| `GET /api/state` | `LiveState`: the `DeskState` without what is over (agents `done` or `failed`, questions not `open`), with `history`, the version of `/api/history`: every other record (reviews without their saved state), plus `gone`, `listening`, `awaited` (the permission prompt and dialog questions a live hook waits for), `checking` (sessions whose waiter reads how the checks of their turn's end ended), `undelivered` (each answer or message from the desk still in its session's inbox: `questionId`, `sessionId`, `messageId` of its conversation message, `editable` while it may still be edited or deleted (false also for the moment one is held being edited or deleted: it is listed then too), `editedAt`; one that leaves it was delivered, and the inbox watch tells the page), `disk`, `machine` (see Machine health), `planForecasts` (see Plan limits), `branches` (see Branches), `resumes`, `reviewAlertsSince` (the `since` of `review-alerts.json`: see Reviews) and `problems`; gzip-compressed when the browser accepts it; answers 304 while nothing changed |
+| `GET /api/state` | `LiveState`: the `DeskState` without what is over (agents `done` or `failed`, questions not `open`), with `history`, the version of `/api/history`: every other record (reviews without their saved state), plus `gone`, `listening`, `awaited` (the permission prompt and dialog questions a live hook waits for), `checking` (sessions whose waiter reads how the checks of their turn's end ended), `undelivered` (each answer or message from the desk still in its session's inbox: `questionId`, `sessionId`, `messageId` of its conversation message, `editable` while it may still be edited or deleted (false also for the moment one is held being edited or deleted: it is listed then too), `editedAt`; one that leaves it was delivered, and the inbox watch tells the page), `disk`, `machine` (see Machine health), `planForecasts` (see Plan limits), `branches` (see Branches), `boards` (see Project boards), `resumes`, `reviewAlertsSince` (the `since` of `review-alerts.json`: see Reviews) and `problems`; gzip-compressed when the browser accepts it; answers 304 while nothing changed |
 | `GET /api/history` | `DeskHistory`: the agents `done` or `failed` and the questions closed (without their context), and `version`, its ETag; gzip-compressed when the browser accepts it; answers 304 while nothing changed. Over 80% of the desk's records: apart, a status-line refresh does not send them again |
 | `GET /api/events` | server-sent events: `changed` with the state's version (the ETag of `/api/state`) on opening and at each change, never the state itself; a `: ping` comment every 20 s; 32 streams at most (503 past them); a remote device's stream ends when its unlock does |
 | `GET /api/sessions/<id>/messages` | the session's conversation, oldest first |

@@ -95,7 +95,7 @@ folder. The folder is 0700 and the file 0600.
 
 | Command | What it does |
 | --- | --- |
-| `board show [--json]` | the board, column by column, with locks, `done/total` subtasks, waits, links and notes; `--json` gives `{ project, file, exists, title?, columns: [{ name, cards: [{ title, lock?, subtasks: [{ text, done }], waits?, links, notes }] }] }`, always the four columns in order |
+| `board show [--json]` | the board, column by column, with locks, `done/total` subtasks, waits, links and notes; `--json` gives `{ project, exists, title?, columns: [{ name, cards: [{ title, lock?, subtasks: [{ text, done }], waits?, links, notes }] }], file }`, always the four columns in order; the desk's state shows the same without `file` (`boards`, docs/protocol.md) |
 | `board add "<title>" [--column C] [--waits "<why>"] [--subtask "<text>"]...` | a card at the end of its column (default Todo), after a blank line when the column's last two cards are parted by one; refused when its title (any case) names another card, or a subtask is given twice |
 | `board add "<subtask>" --to "<card>"` | an open subtask after the card's last least-indented subtask and the lines nested under it, in that subtask's indentation (a card without subtasks: at its end, in its lines' indentation); refused when the card has that subtask (any case) |
 | `board move "<card>" <column> [--waits "<why>"]` | the card, with all its lines, to the end of the column (parted as `add` does); `--waits` sets its waits line (also without moving it); leaving Waiting without `--waits` drops the waits line, and reaching Done releases its lock |
@@ -156,8 +156,11 @@ lists, `GIT_DIR` and the like, set when run from a git hook, and `GIT_NAMESPACE`
 commit never lands in a repository holding `~/boards`. When the commit fails (git missing, a damaged
 repository, an `index.lock` a killed git left), the command says so on stderr and in the error log
 (`agent-desk errors`) and still exits 0: the file is the board, and the next write commits it too. Once
-the folder has a repository, telling it from one that is not a board's takes git: when git cannot read
+the folder has a repository, a command tells it from one that is not a board's by git: when git cannot read
 the mark (git missing, an unreadable `.git/config`, a damaged `HEAD`), the command reads and writes nothing
-and exits 1; with git installed, removing that `.git` starts the board's history afresh.
+and exits 1; with git installed, removing that `.git` starts the board's history afresh. The desk's
+state, which runs no process, takes the repository as the board's only when its `.git/config` begins
+with the mark as the desk writes it before `init` (`[agentDesk]`, then `board = <project>`), and shows any
+other as unreadable.
 Each git call is stopped after 2.5 s, so a first write's five (config, init, add, diff, commit) end
 within the board lock's 15 s, after which another writer would take the lock over.

@@ -2,20 +2,19 @@
 // hand (notes, blank lines, other indented text) survives every write untouched.
 import { InputError } from "../core/check.ts";
 import { ID_PATTERN } from "../core/ids.ts";
+import { BOARD_COLUMNS, type Board, type BoardView, type Card, type ColumnName } from "../core/protocol.ts";
 
-export const COLUMNS = ["Doing", "Waiting", "Todo", "Done"] as const;
-export type ColumnName = (typeof COLUMNS)[number];
+export type { Board, BoardView, Card, Column, ColumnName, Subtask } from "../core/protocol.ts";
 
 /** A board larger than this is refused: it is read whole into an agent's context and on every write. */
 export const BOARD_MAX_CHARS = 1024 * 1024;
 /** A card title, a subtask or a waits text written through the CLI: one line of at most this. */
 export const LINE_MAX = 300;
 
-export type Subtask = { text: string; done: boolean };
-export type Card = { title: string; lock?: string; subtasks: Subtask[]; waits?: string; links: string[]; notes: string[] };
-export type Column = { name: ColumnName; cards: Card[] };
-/** Every column in COLUMNS order, those the file lacks empty. */
-export type Board = { title?: string; columns: Column[] };
+/** A project's board as `board show --json` and the desk's state give it (`BoardView`). */
+export function boardView(project: string, exists: boolean, board: Board): BoardView {
+  return { project, exists, ...board };
+}
 
 /**
  * A card's place in the lines: `start` its title line, `end` one past its last non-blank line (0-based);
@@ -87,13 +86,13 @@ const CONTROL = /[\u0000-\u001f\u007f\u2028\u2029]/;
 
 /** A new board for `title`: its heading and every column, empty. */
 export function emptyBoard(title: string): string {
-  return `# ${title}\n\n${COLUMNS.map((c) => `## ${c}\n`).join("\n")}`;
+  return `# ${title}\n\n${BOARD_COLUMNS.map((c) => `## ${c}\n`).join("\n")}`;
 }
 
 /** The column named `value`, any case. */
 export function columnName(value: string, where: string): ColumnName {
-  const found = COLUMNS.find((c) => c.toLowerCase() === value.trim().toLowerCase());
-  if (found === undefined) throw new InputError(`${where}: expected a column, one of ${COLUMNS.join(", ")}, got ${JSON.stringify(value)}`);
+  const found = BOARD_COLUMNS.find((c) => c.toLowerCase() === value.trim().toLowerCase());
+  if (found === undefined) throw new InputError(`${where}: expected a column, one of ${BOARD_COLUMNS.join(", ")}, got ${JSON.stringify(value)}`);
   return found;
 }
 
@@ -132,8 +131,8 @@ export function parseBoard(raw: string, source = "board"): ParsedBoard {
   lines.forEach((line, i) => {
     const heading = HEADING.exec(line);
     if (heading) {
-      const name = COLUMNS.find((c) => c.toLowerCase() === (heading[1] ?? "").toLowerCase());
-      if (name === undefined) fail(i, `unknown column ${JSON.stringify(heading[1])}: a board has the columns ${COLUMNS.join(", ")} (as "## Doing"); rename it to one of them`);
+      const name = BOARD_COLUMNS.find((c) => c.toLowerCase() === (heading[1] ?? "").toLowerCase());
+      if (name === undefined) fail(i, `unknown column ${JSON.stringify(heading[1])}: a board has the columns ${BOARD_COLUMNS.join(", ")} (as "## Doing"); rename it to one of them`);
       const twin = columns.find((c) => c.name === name);
       if (twin) fail(i, `a second ${name} column (the first is at line ${twin.heading + 1}); move its cards under the first and remove this heading`);
       if (column) column.end = i;
@@ -144,7 +143,7 @@ export function parseBoard(raw: string, source = "board"): ParsedBoard {
     }
     if (BLANK.test(line)) return;
     if (column === undefined) {
-      if (!THEMATIC.test(line) && (CARD.test(line) || CARD_EMPTY.test(line))) fail(i, `a card before any column: put it under one of ${COLUMNS.map((c) => `"## ${c}"`).join(", ")}`);
+      if (!THEMATIC.test(line) && (CARD.test(line) || CARD_EMPTY.test(line))) fail(i, `a card before any column: put it under one of ${BOARD_COLUMNS.map((c) => `"## ${c}"`).join(", ")}`);
       title ??= TITLE.exec(line)?.[1];
       return;
     }
@@ -165,7 +164,7 @@ export function parseBoard(raw: string, source = "board"): ParsedBoard {
   });
   const board: Board = {
     ...(title === undefined ? {} : { title }),
-    columns: COLUMNS.map((name) => ({ name, cards: (columns.find((c) => c.name === name)?.cards ?? []).map((c) => c.card) })),
+    columns: BOARD_COLUMNS.map((name) => ({ name, cards: (columns.find((c) => c.name === name)?.cards ?? []).map((c) => c.card) })),
   };
   return { board, lines, endings, eol, finalNewline, bom, columns, cards };
 }
@@ -389,8 +388,8 @@ function insertCard(parsed: ParsedBoard, column: ColumnName, card: readonly Row[
   const rows = rowsOf(parsed);
   let at = parsed.columns.find((c) => c.name === column);
   if (at === undefined) {
-    const rank = COLUMNS.indexOf(column);
-    const later = parsed.columns.find((c) => COLUMNS.indexOf(c.name) > rank);
+    const rank = BOARD_COLUMNS.indexOf(column);
+    const later = parsed.columns.find((c) => BOARD_COLUMNS.indexOf(c.name) > rank);
     if (later) rows.splice(later.heading, 0, fresh(`## ${column}`), fresh(""));
     else {
       if (rows.length > 0 && !BLANK.test(rows.at(-1)?.text ?? "")) rows.push(fresh(""));

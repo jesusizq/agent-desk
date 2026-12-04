@@ -12,6 +12,9 @@ import type { SpeechEngine } from "../src/server/dictation.ts";
 import { createDeskServer } from "../src/server/server.ts";
 import { Store } from "../src/store/store.ts";
 
+// The desk's state reads its sessions' project boards: no test reads the developer's own (~/boards). Never created.
+process.env.AGENT_DESK_BOARDS = path.join(os.tmpdir(), `agent-desk-test-no-boards-${process.pid}`);
+
 /** Runs `run` with fs's `name` replaced by what `fake` makes of the real one, also for the source's `node:fs` imports. */
 export function withFsMock<K extends "linkSync" | "lstatSync" | "readdirSync" | "renameSync" | "rmSync">(name: K, fake: (real: (typeof fs)[K]) => (typeof fs)[K], run: () => void): void {
   const mocked = mock.method(fsModule, name, fake(fsModule[name]));
