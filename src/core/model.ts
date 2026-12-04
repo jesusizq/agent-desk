@@ -29,10 +29,8 @@ import {
   type Handoff,
   type ProjectResumes,
   type ResumeNote,
-  type PastDecision,
   type ProjectScan,
   type Worktree,
-  PAST_SHOWN,
   type Metrics,
   type PlanWindow,
   type Question,
@@ -230,18 +228,6 @@ export function readQuestion(value: unknown, where = "question"): Question {
     replacedAt: optional(f.replacedAt, `${where}.replacedAt`, isoTime),
     group: optional(f.group, `${where}.group`, readGroup),
     review: optional(f.review, `${where}.review`, readReviewRef),
-    past: optional(f.past, `${where}.past`, (v, w) => list(v, w, readPastDecision, PAST_SHOWN)),
-  });
-}
-
-function readPastDecision(value: unknown, where: string): PastDecision {
-  const f = fields(value, where);
-  return compact({
-    questionId: id(f.questionId, `${where}.questionId`),
-    text: nonEmpty(f.text, `${where}.text`),
-    answer: text(f.answer, `${where}.answer`),
-    at: isoTime(f.at, `${where}.at`),
-    probable: optional(f.probable, `${where}.probable`, bool),
   });
 }
 

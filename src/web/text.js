@@ -524,14 +524,6 @@ export const TEXT = {
     save: "Save",
     saving: "Saving…",
   },
-  past: {
-    title: "Decided before",
-    /** @param {string} day */
-    on: (day) => day,
-    /** @param {string} answer */
-    use: (answer) => `Answer with “${answer}”, as decided before`,
-    probable: "typed next in the terminal: it may have been about something else",
-  },
   offline: {
     title: "Offline",
     /** @param {string} at */

@@ -207,25 +207,7 @@ export type Question = {
    * never opened again, so a review never shows in Needs you.
    */
   review?: { id: string; round: number; note?: boolean };
-  /**
-   * Answered questions of the same project that read like this one, best first (at most 3), found when
-   * it was asked: the developer can answer it again with one of their answers, never automatically.
-   */
-  past?: PastDecision[];
 };
-
-/** A question answered before in the same project, as a new question that reads like it shows it. */
-export type PastDecision = {
-  questionId: string;
-  text: string;
-  answer: string;
-  at: string;
-  /** The answer was the developer's next message in the terminal, which may be about something else. */
-  probable?: boolean;
-};
-
-/** Past decisions shown with a question. */
-export const PAST_SHOWN = 3;
 
 export const AGENT_STATES = ["working", "waiting", "blocked", "idle", "done", "failed"] as const;
 export type AgentState = (typeof AGENT_STATES)[number];

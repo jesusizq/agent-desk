@@ -673,18 +673,6 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 .answer .decide button { min-height: 42px; padding: 8px 18px; justify-content: center; font-size: 0.875rem; font-weight: 600; }
 .answer .decide .deny { border-color: color-mix(in srgb, var(--danger) 55%, var(--border-strong)); color: var(--danger); }
 .answer .opts-note { grid-column: 1 / -1; font-size: 0.75rem; margin-bottom: -3px; }
-.answer .past { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.past-head { display: flex; align-items: center; gap: 5px; font: 650 0.6875rem var(--sans); letter-spacing: .05em; text-transform: uppercase; color: var(--faint); margin-bottom: 2px; }
-.past-head .i { width: 12px; height: 12px; }
-.past-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; text-align: left; border: 0; background: none; padding: 5px 6px; margin: 0 -6px; border-radius: 7px; font: inherit; cursor: pointer; color: var(--muted); }
-.past-row:not([disabled]):hover { background: var(--surface-2); color: var(--text); }
-.past-row[disabled] { cursor: default; }
-.past-a { font-size: 0.8125rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.past-q { grid-column: 1; font-size: 0.7188rem; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.past-row .opt-go { grid-column: 2; grid-row: 1 / span 2; color: var(--faint); opacity: 0; }
-.past-row:not([disabled]):is(:hover, :focus-visible) .opt-go { opacity: 1; }
-@media (hover: none) { .past-row .opt-go { opacity: .7; } }
-.past-row .opt-go svg.i { width: 14px; height: 14px; }
 /* Saved replies: a tap sends one, a long press puts it in the box; the text a finger holds is not selected. */
 .answer .replies { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .replies > .chip { padding: 3px 10px; max-width: 16em; color: var(--text); cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
@@ -1296,7 +1284,6 @@ dialog.sess .dhead .find-open[aria-pressed="true"] { border-color: color-mix(in 
 :root[data-compact] .panel-question .qfull { display: none; }
 :root[data-compact] .chat-footer .answer .opts { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 :root[data-compact] .chat-footer .answer .opts button { flex: none; }
-:root[data-compact] .chat-footer .answer .past { display: none; } /* writing an answer of its own, the box takes their room */
 /* The box takes what the foot's cap leaves (layout.js measures the rest), so the foot never scrolls the Send button away. */
 :root[data-compact] .chat-footer .answer textarea { max-height: min(calc(var(--viewport-height, 100dvh) * .3), calc(var(--viewport-height, 100dvh) * .55 - var(--footer-rest, 0px))); }
 :root[data-keyboard] dialog.sess .pchips { display: none; }

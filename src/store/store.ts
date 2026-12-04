@@ -5,7 +5,6 @@ import * as path from "node:path";
 import { bool, compact, fields, InputError, int, isoTime, list, oneOf, optional, text } from "../core/check.ts";
 import { ID_PATTERN, id, newId, slug } from "../core/ids.ts";
 import { addSamples, type PlanHistory } from "../core/limits.ts";
-import { type Answered, pastDecisions } from "../core/match.ts";
 import { isAlive, procInfo, sessionFinished } from "../core/proc.ts";
 import {
   type Agent,
@@ -432,29 +431,9 @@ export class Store {
       group: input.group,
       writing: input.writing || undefined,
       checkFailing: input.checkFailing || undefined,
-      past: input.kind === "permission" ? undefined : this.pastFor(input.sessionId, input.text, input.options ?? []),
     });
     writeJson(this.paths.question(question.id, "open"), question);
     return question;
-  }
-
-  /**
-   * Answered questions of the session's project that read like this one (src/core/match.ts), for the
-   * session and the developer to see before it is answered; undefined when none does.
-   */
-  private pastFor(sessionId: string, text: string, options: readonly string[]): Question["past"] {
-    const session = this.getSession(sessionId);
-    if (!session) return undefined;
-    // Unreadable records are named on the page and by `decisions`; a question is asked all the same.
-    const problems: string[] = [];
-    const members = projectSessions(this.everySession(problems), { dir: session.project.dir });
-    const answered = this.everyRecord(this.paths.questionDir("closed"), readQuestion, problems).flatMap((q): Answered[] =>
-      members.has(q.sessionId) && q.status === "answered" && q.kind !== "permission" && q.review === undefined && q.answer !== undefined && q.answer.via !== "review" && q.answer.text.trim() !== ""
-        ? [{ id: q.id, text: q.text, options: q.options, answer: q.answer }]
-        : [],
-    );
-    const found = pastDecisions({ text, options }, answered);
-    return found.length ? found : undefined;
   }
 
   /** The session's turn ended: what it asked during the turn is complete, and can be shown. */

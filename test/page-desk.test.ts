@@ -482,31 +482,6 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     }
   });
 
-  it("shows a question's past decisions quietly, and answers with one, verbatim, only when it is clicked", async () => {
-    store.upsertSession({ id: "deciding", provider: "Test", project: { name: "billing", dir: "/home/demo/Projects/billing" }, title: "past decisions", state: "waiting" });
-    store.ask({ sessionId: "deciding", kind: "question", text: "Bill new customers monthly or yearly by default?" });
-    store.closeOpen("deciding", { answer: "Monthly, with a yearly plan two months cheaper" });
-    const q = store.ask({ sessionId: "deciding", kind: "question", text: "Default billing period for new customers: monthly or yearly?", options: ["Monthly", "Yearly"] });
-    assert.equal(q.past?.length, 1);
-    const stop = store.listen("deciding");
-    try {
-      const page = await open();
-      await page.click(".scard", "past decisions");
-      await page.waitFor("document.querySelector('#session .panel-question .past-row')");
-      assert.equal(await page.eval<string>("document.querySelector('#session .past-head').textContent"), "Decided before");
-      assert.match(await page.eval<string>("document.querySelector('#session .past-row').innerText.replace(/\\s+/g, ' ')"), /^Monthly, with a yearly plan two months cheaper \d+ \w+ · Bill new customers monthly or yearly by default\?/);
-      assert.equal(store.getQuestion(q.id)?.status, "open", "nothing is answered by itself");
-      await page.click("#session .past-row");
-      for (let i = 0; i < 100 && store.getQuestion(q.id)?.status === "open"; i++) await new Promise((r) => setTimeout(r, 50));
-      assert.deepEqual(store.takeInbox("deciding").map((e) => e.answer), ["Monthly, with a yearly plan two months cheaper"], "sent as it was answered then");
-      await page.press("Escape");
-    } finally {
-      stop();
-      store.updateSession("deciding", (x) => ({ ...x, state: "ended" }));
-      store.forgetSession("deciding");
-    }
-  });
-
   it("brings an unanswered question up once more after 15 minutes", async () => {
     // The page's 30 s tick runs every 200 ms here.
     const page = await noticing("const tick = window.setInterval; window.setInterval = (f, ms, ...a) => tick(f, ms === 30000 ? 200 : ms, ...a);");

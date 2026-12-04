@@ -164,11 +164,6 @@ interpretation (`agent-desk interpret`) goes only on an answer given in the sess
 It also lists the decisions sessions reported with their results, and the ones archived after 60
 days, until the archive deletes them 30 days later. `--json` gives the whole records; details in [docs/protocol.md](docs/protocol.md#cli).
 
-A new question does not wait for that: when it arrives, the project's answered questions that read
-like it (plain word matching, nothing leaves the machine) are printed by `agent-desk ask` and shown on
-its card as **Decided before**, with date and answer. One click sends that answer again, verbatim;
-nothing is answered without you. Details in [docs/protocol.md](docs/protocol.md#past-decisions).
-
 What you send again and again ("go on", "commit and push") is saved once as a **saved reply**: a
 chip above every box that writes to a session, the same on the phone and the computer. A tap sends
 it as written; a long press or right-click puts it in the box to change first. The pencil beside the

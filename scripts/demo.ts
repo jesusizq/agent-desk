@@ -46,7 +46,7 @@ const agents: [string, string, Parameters<Store["upsertAgent"]>[2], number][] = 
 ];
 for (const [sid, name, fields, minutes] of agents) store.upsertAgent(sid, name, { ...fields, startedAt: ago(minutes) });
 
-// Asked earlier in the same project: the VAT question below reads like it, so it shows as decided before.
+// Answered earlier in the same project: it shows in the history and in `agent-desk decisions`.
 store.ask({ sessionId: "demo-iva", kind: "question", text: "Round the VAT of credit notes per line or on the total?", options: ["Per line", "On the total"] });
 store.closeOpen("demo-iva", { answer: "Per line, as the customer's PDF does; keep a test that checks the total" });
 store.ask({ sessionId: "demo-iva", kind: "question", text: "Number invoices with one series per year?" });
