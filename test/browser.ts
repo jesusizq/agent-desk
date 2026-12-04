@@ -55,8 +55,10 @@ export class Browser {
 
   static async launch(chrome: string): Promise<Browser> {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), "agent-desk-chrome-"));
-    // CI runners forbid the user namespaces Chrome's sandbox needs; the page under test is our own.
-    const args = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--hide-scrollbars", "--mute-audio"];
+    // A fake audio output: each running AudioContext would hold a connection to the machine's sound server, which
+    // takes 64 in all, shared with every other Chrome and the desktop. CI runners forbid the user namespaces
+    // Chrome's sandbox needs; the page under test is our own.
+    const args = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--hide-scrollbars", "--mute-audio", "--disable-audio-output"];
     if (process.env.CI) args.push("--no-sandbox");
     const proc = spawn(chrome, [...args, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
     let err = "";
