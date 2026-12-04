@@ -243,11 +243,20 @@ export class Page {
     }
   }
 
-  /** Waits until an expression is truthy in the page. */
-  async waitFor(expression: string, ms = WAIT_MS): Promise<void> {
-    const end = Date.now() + ms;
-    while (!(await this.eval<boolean>(`!!(${expression})`))) {
-      if (Date.now() > end) throw new Error(`timed out after ${ms} ms waiting for ${expression}`);
+  /**
+   * Waits until an expression is truthy in the page, for `ms` at most once `busy` (the page saying it is at
+   * work, as its "Attaching…") stops holding: a slow device takes longer to finish what it shows it is doing.
+   * A page still busy after 20 × `ms` fails too, so the error names the wait, not a bare test timeout.
+   */
+  async waitFor(expression: string, ms = WAIT_MS, busy?: string): Promise<void> {
+    const start = Date.now();
+    const cap = start + 20 * ms;
+    let end = start + ms;
+    for (;;) {
+      const [done, working] = await this.eval<[boolean, boolean]>(`[!!(${expression}), ${busy ? `!!(${busy})` : "false"}]`);
+      if (done) return;
+      if (working) end = Math.min(Date.now() + ms, cap);
+      if (Date.now() > end) throw new Error(`timed out after ${Date.now() - start} ms waiting for ${expression}${busy ? `, ${busy} ${working ? "still" : "no longer"} holding` : ""}`);
       await new Promise((r) => setTimeout(r, 50));
     }
   }

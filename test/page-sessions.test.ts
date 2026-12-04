@@ -1029,13 +1029,15 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
         document.querySelector("#session .chat-footer textarea").dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
       })()`);
     const thumbs = "document.querySelectorAll('#session .chat-footer .attached img').length";
+    // A conversion takes as long as the device needs: waited for while the box says it is attaching.
+    const attaching = "document.querySelector('#session .chat-footer .attaching')";
 
     await drop(["Captura 2026-11-27 a las 15.23.31.heic"], "bmp");
-    await page.waitFor(`${thumbs} === 1 && document.querySelector('#session .attached img').complete && document.querySelector('#session .attached img').naturalWidth === 40`);
+    await page.waitFor(`${thumbs} === 1 && document.querySelector('#session .attached img').complete && document.querySelector('#session .attached img').naturalWidth === 40`, undefined, attaching);
     assert.deepEqual(await page.eval<string[]>("window.sent"), ["image/png"], "uploaded as a PNG, which the store keeps");
 
     await drop(["Captura rota.heic"], "junk");
-    await page.waitFor("[...document.querySelectorAll('#session .answer > .said-note')].some((t) => t.textContent.includes('Captura rota.heic: this browser cannot read image/heic; attach it as PNG or JPEG'))");
+    await page.waitFor("[...document.querySelectorAll('#session .answer > .said-note')].some((t) => t.textContent.includes('Captura rota.heic: this browser cannot read image/heic; attach it as PNG or JPEG'))", undefined, attaching);
     assert.equal(await page.eval<number>(thumbs), 1, "nothing attached for it");
     assert.deepEqual(await page.eval<string[]>("window.sent"), ["image/png"], "and nothing uploaded");
 
@@ -1045,7 +1047,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       data.items.add(new File([new Uint8Array(21 * 1024 * 1024).fill(7)], "IMG_0002.heic", { type: "image/heic" }));
       document.querySelector("#session .chat-footer textarea").dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
     })()`);
-    await page.waitFor("[...document.querySelectorAll('#session .answer > .said-note')].some((t) => t.textContent.includes('IMG_0002.heic: this browser cannot read image/heic; attach it as PNG or JPEG'))");
+    await page.waitFor("[...document.querySelectorAll('#session .answer > .said-note')].some((t) => t.textContent.includes('IMG_0002.heic: this browser cannot read image/heic; attach it as PNG or JPEG'))", undefined, attaching);
     assert.equal(await page.eval<number>(thumbs), 1, "nothing attached for it");
 
     // A conversion is part of its upload: those still waiting to be converted count toward the 10 a message takes.
@@ -1057,7 +1059,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     await page.waitFor(STILL);
     assert.equal(await page.eval<number>("window.held.length"), 1, "one decoded at a time, the rest waiting their turn");
     await page.eval("window.hold = false, window.release()");
-    await page.waitFor(`${thumbs} === 10`);
+    await page.waitFor(`${thumbs} === 10`, undefined, attaching);
     assert.equal(await page.eval<number>("window.sent.length"), 10, "one attached and six on their way left room for three");
     assert.equal(await page.eval<number>("window.mostConverting"), 1, "never two conversions at once");
     await page.click("#session .chat-footer .primary");
@@ -1072,7 +1074,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       data.items.add(new File([window.bmp(1600, 1000, true)], "IMG_0001.heic", { type: "image/heic" }));
       document.querySelector("#session .chat-footer textarea").dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
     })()`);
-    await page.waitFor(`${thumbs} === 1`);
+    await page.waitFor(`${thumbs} === 1`, undefined, attaching);
     assert.equal(await page.eval<string>("window.sent.at(-1)"), "image/jpeg");
     await page.click("#session .chat-footer .primary");
     await page.waitFor("[...document.querySelectorAll('#session .msg.from-developer')].some((m) => m.querySelectorAll('.msg-imgs img').length === 1 && m.querySelector('.delivered'))");
