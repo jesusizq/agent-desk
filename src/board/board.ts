@@ -1,0 +1,466 @@
+// A project's board (board.md): parsed tolerantly, and changed line by line, so what people write by
+// hand (notes, blank lines, other indented text) survives every write untouched.
+import { InputError } from "../core/check.ts";
+import { ID_PATTERN } from "../core/ids.ts";
+
+export const COLUMNS = ["Doing", "Waiting", "Todo", "Done"] as const;
+export type ColumnName = (typeof COLUMNS)[number];
+
+/** A board larger than this is refused: it is read whole into an agent's context and on every write. */
+export const BOARD_MAX_CHARS = 1024 * 1024;
+/** A card title, a subtask or a waits text written through the CLI: one line of at most this. */
+export const LINE_MAX = 300;
+
+export type Subtask = { text: string; done: boolean };
+export type Card = { title: string; lock?: string; subtasks: Subtask[]; waits?: string; links: string[]; notes: string[] };
+export type Column = { name: ColumnName; cards: Card[] };
+/** Every column in COLUMNS order, those the file lacks empty. */
+export type Board = { title?: string; columns: Column[] };
+
+/**
+ * A card's place in the lines: `start` its title line, `end` one past its last non-blank line (0-based);
+ * `indent`, that of its least indented line under the title (its own lines' indentation).
+ */
+type CardAt = { card: Card; column: ColumnName; start: number; end: number; subtaskLines: number[]; waitsLine?: number; indent?: string };
+/** A column's place: its heading line and `end`, the next heading or the end of the file. */
+type ColumnAt = { name: ColumnName; heading: number; end: number; cards: CardAt[] };
+
+export type ParsedBoard = {
+  readonly board: Board;
+  /** The lines without their endings; `endings[i]` is line i's own ("" for a last line without one). */
+  readonly lines: readonly string[];
+  readonly endings: readonly string[];
+  /** The ending most lines have: a new line takes it. */
+  readonly eol: string;
+  readonly finalNewline: boolean;
+  /** The file began with a UTF-8 BOM, kept when it is written. */
+  readonly bom: boolean;
+  /** The columns the file has, in file order. */
+  readonly columns: readonly ColumnAt[];
+  readonly cards: readonly CardAt[];
+};
+
+/** What an operation did: the board's new text and what it did (a commit subject), or why nothing changed. */
+export type Change = { changed: true; text: string; what: string } | { changed: false; why: string };
+
+/** A board line that does not read as the board's format: `line` counts from 1. */
+export class BoardLineError extends InputError {
+  override name = "BoardLineError";
+  readonly line: number;
+  readonly why: string;
+  constructor(source: string, line: number, why: string) {
+    super(`${source} line ${line}: ${why}; fix it by hand, then run the command again`);
+    this.line = line;
+    this.why = why;
+  }
+}
+
+/** A lock refused because another session holds the card. */
+export class CardLocked extends InputError {
+  override name = "CardLocked";
+  readonly holder: string;
+  constructor(message: string, holder: string) {
+    super(message);
+    this.holder = holder;
+  }
+}
+
+// ATX headings, their optional closing hashes left out ("## Doing ##").
+const HEADING = /^##[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+const TITLE = /^#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+// A Markdown thematic break ("* * *", "- - -", "---"): text, never a card.
+const THEMATIC = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const BOM = "\uFEFF";
+const CARD = /^([-*+][ \t]+)(\S.*?)[ \t]*$/;
+const CARD_EMPTY = /^[-*+][ \t]*$/;
+// "[lock]" ends the title line; "Fix [lock] parsing" is read as locked by "parsing", so titles never end so.
+const LOCK = /^(.*?)(?:^|[ \t]+)\[lock\](?:[ \t]+(\S+))?$/;
+const BLANK = /^[ \t]*$/;
+const INDENTED = /^[ \t]+\S/;
+const CHECKBOX = /^[ \t]*[-*+][ \t]*\[.?\]/;
+const SUBTASK = /^[ \t]+[-*+] \[([ xX])\] (\S.*?)[ \t]*$/;
+const WAITS = /^[ \t]+waits:(.*)$/i;
+const LINKS = /^[ \t]+((?:\[\[[^\][]+\]\][ \t]*)+)$/;
+const LINK = /\[\[([^\][]+)\]\]/g;
+// Line breaks and other control characters: each would break the line or hide in it.
+const CONTROL = /[\u0000-\u001f\u007f\u2028\u2029]/;
+
+/** A new board for `title`: its heading and every column, empty. */
+export function emptyBoard(title: string): string {
+  return `# ${title}\n\n${COLUMNS.map((c) => `## ${c}\n`).join("\n")}`;
+}
+
+/** The column named `value`, any case. */
+export function columnName(value: string, where: string): ColumnName {
+  const found = COLUMNS.find((c) => c.toLowerCase() === value.trim().toLowerCase());
+  if (found === undefined) throw new InputError(`${where}: expected a column, one of ${COLUMNS.join(", ")}, got ${JSON.stringify(value)}`);
+  return found;
+}
+
+/**
+ * Reads a board. `source` names it in errors (its file). Lines it cannot place (a card before any
+ * column, an unknown or repeated column, a subtask outside a card, text after a card that is not
+ * indented under it) are errors naming the line, never dropped.
+ */
+export function parseBoard(raw: string, source = "board"): ParsedBoard {
+  if (raw.length > BOARD_MAX_CHARS) throw new InputError(`${source}: ${raw.length} characters, more than the ${BOARD_MAX_CHARS} a board may hold; move old Done cards out of it`);
+  const bom = raw.startsWith(BOM);
+  const text = bom ? raw.slice(BOM.length) : raw;
+  const lines: string[] = [];
+  const endings: string[] = [];
+  let from = 0;
+  for (const m of text.matchAll(/\r?\n/g)) {
+    lines.push(text.slice(from, m.index));
+    endings.push(m[0]);
+    from = m.index + m[0].length;
+  }
+  const finalNewline = from === text.length;
+  if (!finalNewline) {
+    lines.push(text.slice(from));
+    endings.push("");
+  }
+  const crlf = endings.filter((e) => e === "\r\n").length;
+  const eol = crlf * 2 > endings.filter((e) => e !== "").length ? "\r\n" : "\n";
+  const fail = (i: number, why: string): never => {
+    throw new BoardLineError(source, i + 1, why);
+  };
+  let title: string | undefined;
+  const columns: ColumnAt[] = [];
+  const cards: CardAt[] = [];
+  let column: ColumnAt | undefined;
+  let card: CardAt | undefined;
+  lines.forEach((line, i) => {
+    const heading = HEADING.exec(line);
+    if (heading) {
+      const name = COLUMNS.find((c) => c.toLowerCase() === (heading[1] ?? "").toLowerCase());
+      if (name === undefined) fail(i, `unknown column ${JSON.stringify(heading[1])}: a board has the columns ${COLUMNS.join(", ")} (as "## Doing"); rename it to one of them`);
+      const twin = columns.find((c) => c.name === name);
+      if (twin) fail(i, `a second ${name} column (the first is at line ${twin.heading + 1}); move its cards under the first and remove this heading`);
+      if (column) column.end = i;
+      column = { name: name as ColumnName, heading: i, end: lines.length, cards: [] };
+      columns.push(column);
+      card = undefined;
+      return;
+    }
+    if (BLANK.test(line)) return;
+    if (column === undefined) {
+      if (!THEMATIC.test(line) && (CARD.test(line) || CARD_EMPTY.test(line))) fail(i, `a card before any column: put it under one of ${COLUMNS.map((c) => `"## ${c}"`).join(", ")}`);
+      title ??= TITLE.exec(line)?.[1];
+      return;
+    }
+    if (INDENTED.test(line)) {
+      if (card) return addBody(card, line, i, fail);
+      if (CHECKBOX.test(line)) fail(i, `a subtask before the column's first card: put it under its card`);
+      return; // text before the column's first card: kept where it is
+    }
+    if (CARD_EMPTY.test(line)) fail(i, "a card without a title");
+    const m = THEMATIC.test(line) ? null : CARD.exec(line);
+    if (m) {
+      card = { card: cardOf(m[2] ?? "", i, fail), column: column.name, start: i, end: i + 1, subtaskLines: [] };
+      column.cards.push(card);
+      cards.push(card);
+      return;
+    }
+    if (card) fail(i, `text after the card ${JSON.stringify(card.card.title)} that is not indented under it: indent it to keep it as the card's note, or move it above the column's first card`);
+  });
+  const board: Board = {
+    ...(title === undefined ? {} : { title }),
+    columns: COLUMNS.map((name) => ({ name, cards: (columns.find((c) => c.name === name)?.cards ?? []).map((c) => c.card) })),
+  };
+  return { board, lines, endings, eol, finalNewline, bom, columns, cards };
+}
+
+function cardOf(rest: string, i: number, fail: (i: number, why: string) => never): Card {
+  const lock = LOCK.exec(rest);
+  const title = lock ? (lock[1] ?? "").trim() : rest;
+  if (title === "") fail(i, "a card without a title");
+  if (CHECKBOX.test(`- ${title}`)) fail(i, `a subtask outside a card: indent it under its card ("  - [ ] ${title.replace(/^\[.?\]\s*/, "")}")`);
+  if (!lock) return { title, subtasks: [], links: [], notes: [] };
+  const session = lock[2];
+  if (session === undefined || !ID_PATTERN.test(session)) fail(i, `"[lock]" is followed by the id of the session working the card (letters, digits, "_" or "-", up to 128), got ${JSON.stringify(session ?? "")}`);
+  return { title, lock: session as string, subtasks: [], links: [], notes: [] };
+}
+
+function addBody(at: CardAt, line: string, i: number, fail: (i: number, why: string) => never): void {
+  at.end = i + 1;
+  const indent = leadOf(line);
+  if (at.indent === undefined || width(indent) < width(at.indent)) at.indent = indent;
+  const { card } = at;
+  if (CHECKBOX.test(line)) {
+    const s = SUBTASK.exec(line);
+    if (!s) fail(i, `a subtask is written "- [ ] what" or "- [x] what", got ${JSON.stringify(line.trim())}`);
+    card.subtasks.push({ text: s?.[2] ?? "", done: s?.[1] !== " " });
+    at.subtaskLines.push(i);
+    return;
+  }
+  const waits = WAITS.exec(line);
+  if (waits) {
+    if (at.waitsLine !== undefined) fail(i, `a second "waits:" line for the card ${JSON.stringify(card.title)} (the first is at line ${at.waitsLine + 1}); a card waits for one thing, so merge them`);
+    const why = (waits[1] ?? "").trim();
+    if (why === "") fail(i, `"waits:" without what the card waits for: write it after the colon, or remove the line`);
+    card.waits = why;
+    at.waitsLine = i;
+    return;
+  }
+  const links = LINKS.exec(line);
+  if (links) {
+    for (const m of (links[1] ?? "").matchAll(LINK)) card.links.push((m[1] ?? "").trim());
+    return;
+  }
+  card.notes.push(line.trim());
+}
+
+/**
+ * The card `ref` names: its exact title in any case, else the one title it begins. None, or several,
+ * is an error listing the candidates.
+ */
+export function findCard(parsed: ParsedBoard, ref: string): CardAt {
+  return pick(parsed.cards, ref, (c) => c.card.title, "card", (c) => `${JSON.stringify(c.card.title)} (${c.column})`);
+}
+
+const LISTED = 30;
+
+function pick<T>(items: readonly T[], ref: string, name: (item: T) => string, what: string, label: (item: T) => string): T {
+  const want = ref.trim().toLowerCase();
+  if (want === "") throw new InputError(`name the ${what}: its title, or the start of it`);
+  const exact = items.filter((item) => name(item).toLowerCase() === want);
+  const found = exact.length > 0 ? exact : items.filter((item) => name(item).toLowerCase().startsWith(want));
+  if (found.length === 1 && found[0] !== undefined) return found[0];
+  const list = (xs: readonly T[]) => `${xs.slice(0, LISTED).map(label).join(", ")}${xs.length > LISTED ? ` and ${xs.length - LISTED} more` : ""}`;
+  if (found.length > 1) throw new InputError(`${JSON.stringify(ref)} names more than one ${what}: ${list(found)}; give more of the title`);
+  throw new InputError(`no ${what} titled or beginning ${JSON.stringify(ref)}; ${items.length === 0 ? "there is none" : `there are: ${list(items)}`}`);
+}
+
+/** One line of text for the board: a card title, a subtask, a waits text. */
+export function boardLine(value: string, where: string): string {
+  const t = value.trim();
+  if (t === "") throw new InputError(`${where}: must not be empty`);
+  if (t.length > LINE_MAX) throw new InputError(`${where}: longer than ${LINE_MAX} characters; a card's details go in its notes, written in the file`);
+  if (CONTROL.test(t)) throw new InputError(`${where}: one line, without line breaks, tabs or other control characters`);
+  return t;
+}
+
+/** Adds a card at the end of `column`, with its waits line and subtasks. Its title must name no other card. */
+export function addCard(parsed: ParsedBoard, card: { title: string; column: ColumnName; waits?: string; subtasks?: readonly string[] }): Change {
+  const title = boardLine(card.title, "title");
+  if (LOCK.test(title)) throw new InputError(`title: ends in "[lock]" (and a word), which the board reads as the session working the card; reword it`);
+  if (CHECKBOX.test(`- ${title}`)) throw new InputError(`title: begins like a subtask ("[ ]"); reword it`);
+  if (THEMATIC.test(`- ${title}`)) throw new InputError(`title: only dashes, so its line reads as a Markdown thematic break, not a card; reword it`);
+  const twin = parsed.cards.find((c) => c.card.title.toLowerCase() === title.toLowerCase());
+  if (twin) throw new InputError(`a card titled ${JSON.stringify(twin.card.title)} is already in ${twin.column}; a title names one card`);
+  const subtasks: string[] = [];
+  for (const s of card.subtasks ?? []) {
+    const text = boardLine(s, "subtask");
+    if (subtasks.some((t) => t.toLowerCase() === text.toLowerCase())) throw new InputError(`subtask ${JSON.stringify(text)} is given twice; a subtask names one item of its card`);
+    subtasks.push(text);
+  }
+  const rows = [
+    `- ${title}`,
+    ...(card.waits === undefined ? [] : [`  waits: ${boardLine(card.waits, "waits")}`]),
+    ...subtasks.map((s) => `  - [ ] ${s}`),
+  ].map(fresh);
+  const what = `add ${JSON.stringify(title)} to ${card.column}`;
+  return changed(insertCard(parsed, card.column, rows, what), what);
+}
+
+/**
+ * Adds an open subtask to a card: after its last subtask of the least indentation and the lines nested
+ * under that one, in its indentation; a card without subtasks gets it at its end, in its own indentation.
+ */
+export function addSubtask(parsed: ParsedBoard, ref: string, subtask: string): Change {
+  const at = findCard(parsed, ref);
+  const text = boardLine(subtask, "subtask");
+  const twin = at.card.subtasks.find((s) => s.text.toLowerCase() === text.toLowerCase());
+  if (twin) throw new InputError(`${JSON.stringify(at.card.title)} already has the subtask ${JSON.stringify(twin.text)}; a subtask names one item of its card`);
+  const rows = rowsOf(parsed);
+  const depth = (i: number) => width(leadOf(parsed.lines[i] ?? ""));
+  const top = Math.min(...at.subtaskLines.map(depth));
+  const last = at.subtaskLines.findLast((i) => depth(i) === top);
+  let after = at.end;
+  if (last !== undefined) {
+    after = last + 1;
+    for (let i = last + 1; i < at.end; i++) {
+      const line = parsed.lines[i] ?? "";
+      if (BLANK.test(line)) continue;
+      if (width(leadOf(line)) <= top) break;
+      after = i + 1;
+    }
+  }
+  const indent = last === undefined ? (at.indent ?? "  ") : leadOf(parsed.lines[last] ?? "");
+  rows.splice(after, 0, fresh(`${indent}- [ ] ${text}`));
+  return changed(textOf(parsed, rows), `add subtask ${JSON.stringify(text)} to ${JSON.stringify(at.card.title)}`);
+}
+
+/**
+ * Moves a card to the end of `column`; `waits` sets its waits line. Leaving Waiting drops the waits line
+ * (unless `waits` sets one), and reaching Done releases its lock: who finished it no longer works it.
+ */
+export function moveCard(parsed: ParsedBoard, ref: string, column: ColumnName, waits?: string): Change {
+  const at = findCard(parsed, ref);
+  const why = waits === undefined ? undefined : boardLine(waits, "waits");
+  if (at.column === column && (why === undefined || why === at.card.waits)) return { changed: false, why: `${JSON.stringify(at.card.title)} is already in ${column}${why === undefined ? "" : " with that waits line"}; nothing changed` };
+  const rows = rowsOf(parsed);
+  const release = column === "Done" && at.column !== "Done" && at.card.lock !== undefined;
+  if (release) rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", at.card.title) };
+  if (why !== undefined) {
+    if (at.waitsLine === undefined) rows.splice(at.start + 1, 0, fresh(`${at.indent ?? "  "}waits: ${why}`));
+    else rows[at.waitsLine] = { ...rows[at.waitsLine], text: `${leadOf(parsed.lines[at.waitsLine] ?? "")}waits: ${why}` };
+  } else if (at.column === "Waiting" && at.waitsLine !== undefined) rows.splice(at.waitsLine, 1);
+  if (at.column === column) return changed(textOf(parsed, rows), `set what ${JSON.stringify(at.card.title)} waits for`);
+  const dropped = why === undefined && at.column === "Waiting" && at.card.waits !== undefined;
+  const what = [
+    `move ${JSON.stringify(at.card.title)} to ${column}`,
+    ...(dropped ? [`its waits line ${JSON.stringify(at.card.waits)} dropped`] : []),
+    ...(release ? [`released from session ${at.card.lock}`] : []),
+  ].join(", ");
+  // Re-read so the card's span takes in its changed lines; changing a card's own lines keeps the cards' order.
+  const now = reread(textOf(parsed, rows), what);
+  const moved = now.cards[parsed.cards.indexOf(at)];
+  if (moved === undefined) throw operationBug(what, "lost the card from the board it produced");
+  const { kept, cut } = withoutCard(now, moved);
+  return changed(insertCard(reread(textOf(now, kept), what), column, cut, what), what);
+}
+
+/** Ticks a card's subtask (`done` false: opens it again), changing only its box. */
+export function tickSubtask(parsed: ParsedBoard, ref: string, subtaskRef: string, done: boolean): Change {
+  const at = findCard(parsed, ref);
+  const n = at.card.subtasks.indexOf(pick(at.card.subtasks, subtaskRef, (s) => s.text, `subtask of ${JSON.stringify(at.card.title)}`, (s) => JSON.stringify(s.text)));
+  const subtask = at.card.subtasks[n];
+  const line = at.subtaskLines[n];
+  if (subtask === undefined || line === undefined) throw new Error(`subtask ${n} of ${JSON.stringify(at.card.title)} has no line: the parser lost track of it`);
+  if (subtask.done === done) return { changed: false, why: `${JSON.stringify(subtask.text)} is already ${done ? "done" : "open"}; nothing changed` };
+  const rows = rowsOf(parsed);
+  rows[line] = { ...rows[line], text: (parsed.lines[line] ?? "").replace(/^([ \t]+[-*+] \[)[ xX]\]/, `$1${done ? "x" : " "}]`) };
+  return changed(textOf(parsed, rows), `${done ? "tick" : "untick"} ${JSON.stringify(subtask.text)} on ${JSON.stringify(at.card.title)}`);
+}
+
+/**
+ * Marks the card as worked by `session` (`release`: unmarks it). A card another session holds is
+ * refused with CardLocked unless `force`.
+ */
+export function lockCard(parsed: ParsedBoard, ref: string, session: string, { release = false, force = false }: { release?: boolean; force?: boolean } = {}): Change {
+  if (!ID_PATTERN.test(session)) throw new InputError(`session: expected an id of letters, digits, "_" or "-" (max 128), got ${JSON.stringify(session)}`);
+  const at = findCard(parsed, ref);
+  const holder = at.card.lock;
+  const title = JSON.stringify(at.card.title);
+  if (holder !== undefined && holder !== session && !force) throw new CardLocked(`${title} is locked by session ${holder}`, holder);
+  if (release && holder === undefined) return { changed: false, why: `${title} is not locked; nothing changed` };
+  if (!release && holder === session) return { changed: false, why: `${title} is already locked by session ${session}; nothing changed` };
+  const rows = rowsOf(parsed);
+  rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", at.card.title, release ? undefined : session) };
+  const what = release ? `release ${title}${holder === session ? "" : ` from session ${holder}`}` : `lock ${title} for session ${session}${holder === undefined ? "" : ` (was ${holder})`}`;
+  return changed(textOf(parsed, rows), what);
+}
+
+/**
+ * A card's title line, its bullet kept: the title, and `[lock] <session>` when `lock` names one. A title
+ * of dashes written with a lock ("- - - [lock] s1") reads as a thematic break without it, its card lost.
+ */
+function cardLine(line: string, title: string, lock?: string): string {
+  const bullet = CARD.exec(line)?.[1] ?? "- ";
+  const text = `${bullet}${title}${lock === undefined ? "" : ` [lock] ${lock}`}`;
+  if (THEMATIC.test(text)) throw new InputError(`the card ${JSON.stringify(title)} would be written ${JSON.stringify(text)}, which reads as a Markdown thematic break, not a card; reword its title by hand`);
+  return text;
+}
+
+/**
+ * The lines without the card, and the card's lines. The blank lines that parted it from the next card
+ * go with it; a last card takes those that parted it from the card before.
+ */
+function withoutCard(parsed: ParsedBoard, at: CardAt): { kept: Row[]; cut: Row[] } {
+  const column = parsed.columns.find((c) => c.name === at.column);
+  if (!column) throw new Error(`card ${JSON.stringify(at.card.title)} is in no column: the parser lost track of it`);
+  const index = column.cards.indexOf(at);
+  const next = column.cards[index + 1];
+  const before = column.cards[index - 1];
+  const from = next === undefined && before !== undefined ? before.end : at.start;
+  const to = next === undefined ? at.end : next.start;
+  const kept = rowsOf(parsed);
+  const cut = kept.slice(at.start, at.end);
+  kept.splice(from, to - from);
+  return { kept, cut };
+}
+
+/**
+ * The board's text with `card` (rows) after the last non-blank line of `column`, after a blank line when
+ * the column's last two cards are parted by one; the column is added when missing. `what`: the operation.
+ */
+function insertCard(parsed: ParsedBoard, column: ColumnName, card: readonly Row[], what: string): string {
+  const rows = rowsOf(parsed);
+  let at = parsed.columns.find((c) => c.name === column);
+  if (at === undefined) {
+    const rank = COLUMNS.indexOf(column);
+    const later = parsed.columns.find((c) => COLUMNS.indexOf(c.name) > rank);
+    if (later) rows.splice(later.heading, 0, fresh(`## ${column}`), fresh(""));
+    else {
+      if (rows.length > 0 && !BLANK.test(rows.at(-1)?.text ?? "")) rows.push(fresh(""));
+      rows.push(fresh(`## ${column}`));
+    }
+    const now = reread(textOf(parsed, rows), what);
+    at = now.columns.find((c) => c.name === column);
+    if (at === undefined) throw operationBug(what, `lost the ${column} column it added`);
+  }
+  let end = at.heading + 1;
+  for (let i = at.heading + 1; i < Math.min(at.end, rows.length); i++) if (!BLANK.test(rows[i]?.text ?? "")) end = i + 1;
+  const [before, last] = at.cards.slice(-2);
+  const parted = before !== undefined && last !== undefined && last.start > before.end;
+  rows.splice(end, 0, ...(parted ? [fresh("")] : []), ...card);
+  return textOf(parsed, rows);
+}
+
+/** A line being written: its text and, for a line read from the file, its own ending. */
+type Row = { text: string; eol?: string };
+
+const fresh = (text: string): Row => ({ text });
+
+function rowsOf(parsed: ParsedBoard): Row[] {
+  return parsed.lines.map((text, i) => {
+    const eol = parsed.endings[i];
+    return eol ? { text, eol } : { text };
+  });
+}
+
+/** The board's text as read: every line, its line endings, BOM and final newline as they were. */
+export function boardText(parsed: ParsedBoard): string {
+  return textOf(parsed, rowsOf(parsed));
+}
+
+/** The text of `rows`: each line with its own ending, a new one (or one that was last without one) with the board's. */
+function textOf(parsed: Pick<ParsedBoard, "eol" | "finalNewline" | "bom">, rows: readonly Row[]): string {
+  const last = rows.length - 1;
+  const body = rows.map((r, i) => `${r.text}${i < last || parsed.finalNewline ? (r.eol ?? parsed.eol) : ""}`).join("");
+  return `${parsed.bom ? BOM : ""}${body}`;
+}
+
+/** A line's leading spaces and tabs. */
+function leadOf(line: string): string {
+  return /^[ \t]*/.exec(line)?.[0] ?? "";
+}
+
+/** The columns an indentation spans, a tab reaching the next multiple of 4 as in Markdown. */
+function width(indent: string): number {
+  let n = 0;
+  for (const c of indent) n = c === "\t" ? n + 4 - (n % 4) : n + 1;
+  return n;
+}
+
+/** A change, read back before it is written: what an operation writes must parse as a board. */
+function changed(text: string, what: string): Change {
+  reread(text, what);
+  return { changed: true, text, what };
+}
+
+/** The board an operation produced, read back: a line it cannot read is the operation's bug, not the file's. */
+function reread(text: string, what: string): ParsedBoard {
+  try {
+    return parseBoard(text);
+  } catch (error) {
+    if (!(error instanceof BoardLineError)) throw error;
+    throw operationBug(what, `produced a board whose line ${error.line} does not read back (${error.why})`, error);
+  }
+}
+
+/** An operation that produced a board it should not have: a bug of the command, the file left as it was. */
+function operationBug(what: string, why: string, cause?: unknown): Error {
+  return new Error(`internal error of agent-desk board: ${what} ${why}; board.md was left as it was, so report this bug with the command that ran`, { cause });
+}

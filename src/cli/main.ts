@@ -7,6 +7,8 @@ import { createInterface } from "node:readline";
 import * as path from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { compact, InputError, int, localUrl, nonEmpty, oneOf } from "../core/check.ts";
+import { addCard, addSubtask, type Board, type Card, CardLocked, type Change, columnName, lockCard, moveCard, type ParsedBoard, tickSubtask } from "../board/board.ts";
+import { boardFile, boardProject, boardsRoot, changeBoard, loadBoard, projectOfDir } from "../board/file.ts";
 import { ID_PATTERN, id } from "../core/ids.ts";
 import { AGENT_STATES, type Review, type ReviewProgress, reviewReason, reviewStatus, reviewTitle } from "../core/model.ts";
 import { optionsText } from "../core/options.ts";
@@ -81,6 +83,27 @@ Posting (from a session; the session is found from the calling process, or --ses
                     what the session's project already decided, newest first (${DECISIONS_SHOWN} by default): each
                     answer verbatim with how it was understood ("next message in the terminal" when it was only
                     what the developer typed next), and the decisions reported with results
+
+Board (one per project, outside every repository; works without the desk):
+  agent-desk board show [--json]
+                    the board: Doing, Waiting, Todo, Done; --json, the parsed cards
+  agent-desk board add "<title>" [--column Doing|Waiting|Todo|Done] [--waits "<why>"] [--subtask "<text>"]...
+                    a card at the end of its column (default Todo); its title names no other card
+  agent-desk board add "<subtask>" --to "<card>"
+                    an open subtask on a card
+  agent-desk board move "<card>" <column> [--waits "<why>"]
+                    the card to the end of that column; --waits sets what it waits for (leaving Waiting
+                    without it drops the waits line); reaching Done releases its lock
+  agent-desk board tick "<card>" "<subtask>" [--undo]
+                    ticks the subtask (--undo opens it again)
+  agent-desk board lock "<card>" [--release] [--force]
+                    marks the card as worked by the calling session (or --session ID); --release unmarks
+                    it; a card another session holds is refused unless --force
+                    Where: ~/boards/<project>/board.md (or AGENT_DESK_BOARDS), <project> being --project
+                    <name>, else the calling session's project, else the current folder's (a worktree's,
+                    its main checkout's). Each write is committed in that folder's own git repository; a
+                    commit that fails is said on stderr and in the error log, and the write stands. A card
+                    or subtask is named by its exact title in any case, else by the one title it begins.
 
 Reading and serving:
   agent-desk needs            open questions, oldest first
@@ -264,8 +287,8 @@ const COMMANDS: Record<string, Command> = {
   },
 
   reviews(args, store) {
-    parse(args, {}, 0);
-    const own = callingSession(store, undefined);
+    const { values } = parse(args, {}, 0);
+    const own = callingSession(store, values.session);
     const dir = (own === undefined ? undefined : store.getSession(own)?.project.dir) ?? locateProject(process.cwd()).dir;
     const problems: string[] = [];
     const mine = store.listReviews(problems).filter((r) => path.resolve(r.project.dir) === path.resolve(dir));
@@ -346,6 +369,13 @@ const COMMANDS: Record<string, Command> = {
     print(statusLines(state).join("\n"));
   },
 
+  board(args, store) {
+    const [name, ...rest] = args;
+    const sub = name !== undefined && Object.hasOwn(BOARD_COMMANDS, name) ? BOARD_COMMANDS[name] : undefined;
+    if (!sub) throw new InputError(`board: expected one of ${Object.keys(BOARD_COMMANDS).join(", ")}, got ${JSON.stringify(name ?? "nothing")}; agent-desk board --help shows how`);
+    return sub(rest, store);
+  },
+
   async serve(args, store) {
     const { values } = parse(args, { port: { type: "string" } }, 0);
     const port = Number(values.port ?? process.env.AGENT_DESK_PORT ?? 7420);
@@ -354,6 +384,120 @@ const COMMANDS: Record<string, Command> = {
     await startServer(store, port);
   },
 };
+
+const PROJECT_OPTION = { project: { type: "string" } } as const;
+
+const BOARD_COMMANDS: Record<string, Command> = {
+  show(args, store) {
+    const { values } = parse(args, { ...PROJECT_OPTION, json: { type: "boolean" } }, 0);
+    const { project, file } = boardOf(store, values);
+    const { parsed, exists } = onBoard(project, file, () => loadBoard(file, project));
+    if (values.json) return print(JSON.stringify({ project, file, exists, ...parsed.board }, null, 2));
+    if (!exists) return print(`No board for ${project} yet (${file}); agent-desk board add "<title>" starts it.`);
+    print(describeBoard(parsed.board, project, file));
+  },
+
+  add(args, store) {
+    const { values, positionals } = parse(args, { ...PROJECT_OPTION, column: { type: "string" }, waits: { type: "string" }, subtask: { type: "string", multiple: true }, to: { type: "string" } }, 1);
+    const text = nonEmpty(positionals[0], values.to === undefined ? "title" : "subtask", 4096);
+    if (values.to !== undefined) {
+      if (values.column !== undefined || values.waits !== undefined || values.subtask !== undefined) throw new InputError("--to adds one subtask to a card: agent-desk board add \"<subtask>\" --to \"<card>\", without --column, --waits or --subtask");
+      const card = values.to;
+      return writeBoard(store, "add", values, (p) => addSubtask(p, card, text));
+    }
+    const column = values.column === undefined ? "Todo" : columnName(values.column, "--column");
+    writeBoard(store, "add", values, (p) => addCard(p, compact({ title: text, column, waits: values.waits, subtasks: values.subtask })));
+  },
+
+  move(args, store) {
+    const { values, positionals } = parse(args, { ...PROJECT_OPTION, waits: { type: "string" } }, 2);
+    const card = nonEmpty(positionals[0], "card", 4096);
+    const column = columnName(nonEmpty(positionals[1], "column"), "column");
+    writeBoard(store, "move", values, (p) => moveCard(p, card, column, values.waits));
+  },
+
+  tick(args, store) {
+    const { values, positionals } = parse(args, { ...PROJECT_OPTION, undo: { type: "boolean" } }, 2);
+    const card = nonEmpty(positionals[0], "card", 4096);
+    const subtask = nonEmpty(positionals[1], "subtask", 4096);
+    writeBoard(store, "tick", values, (p) => tickSubtask(p, card, subtask, !values.undo));
+  },
+
+  lock(args, store) {
+    const { values, positionals } = parse(args, { ...PROJECT_OPTION, release: { type: "boolean" }, force: { type: "boolean" } }, 1);
+    const card = nonEmpty(positionals[0], "card", 4096);
+    const session = resolveSession(store, values.session);
+    writeBoard(store, "lock", values, (p) => {
+      try {
+        return lockCard(p, card, session, compact({ release: values.release, force: values.force }));
+      } catch (error) {
+        if (error instanceof CardLocked) throw new InputError(`${error.message}; pass --force to take it over, only when that session no longer works it`, { cause: error });
+        throw error;
+      }
+    });
+  },
+};
+
+type BoardFlags = { project?: string | undefined; session?: string | undefined };
+
+/**
+ * The board's project and file: --project, else the calling session's project as the desk recorded it
+ * (so the desk finds the board by the session), else the current folder's (`projectOfDir`).
+ */
+function boardOf(store: Store, flags: BoardFlags): { project: string; file: string } {
+  const project = boardProjectOf(store, flags);
+  return { project, file: boardFile(boardsRoot(), project) };
+}
+
+function boardProjectOf(store: Store, { project, session }: BoardFlags): string {
+  if (project !== undefined) return boardProject(project, "--project");
+  const own = callingSession(store, session, "pass --project <name>");
+  if (own !== undefined) {
+    const name = store.getSession(own)?.project.name;
+    if (name === undefined) throw new Error(`session ${own} left the store while it was read; run the command again`);
+    return boardProject(name, `the project of session ${own} (pass --project <name> to name it)`);
+  }
+  const dir = process.cwd();
+  return boardProject(projectOfDir(dir), `the project of ${dir} (pass --project <name> to name it)`);
+}
+
+/** Runs `fn` on a project's board, naming that board in what it refuses or fails at (a LockBusy or other subclass names it already). */
+function onBoard<T>(project: string, file: string, fn: () => T): T {
+  try {
+    return fn();
+  } catch (error) {
+    const board = `board of ${project} (${file})`;
+    if (error instanceof InputError) throw new InputError(`${board}: ${error.message}`, { cause: error });
+    if (error instanceof Error && Object.getPrototypeOf(error) === Error.prototype) throw new Error(`${board}: ${error.message}`, { cause: error });
+    throw error;
+  }
+}
+
+/** Changes the board and says what changed; a commit that failed is reported, the write standing. */
+function writeBoard(store: Store, command: string, flags: BoardFlags, operation: (parsed: ParsedBoard) => Change): void {
+  const { project, file } = boardOf(store, flags);
+  const { change, commitFailure } = onBoard(project, file, () => changeBoard(boardsRoot(), project, operation));
+  if (!change.changed) return print(change.why);
+  print(`board(${project}): ${change.what}`);
+  if (commitFailure !== undefined) store.errors.report("cli", `board ${command}: ${file} was written, but its git commit failed; the file is the board, and the next write commits it too`, commitFailure);
+}
+
+/** The board as a session reads it: each column with its cards, subtasks, waits, links and notes. */
+function describeBoard(board: Board, project: string, file: string): string {
+  const card = (c: Card) => {
+    const done = c.subtasks.filter((s) => s.done).length;
+    const head = [`- ${c.title}`, ...(c.lock === undefined ? [] : [`locked by ${c.lock}`]), ...(c.subtasks.length === 0 ? [] : [`${done}/${c.subtasks.length} done`])].join(" · ");
+    return [
+      head,
+      ...(c.waits === undefined ? [] : [`    waits: ${c.waits}`]),
+      ...c.subtasks.map((s) => `    [${s.done ? "x" : " "}] ${s.text}`),
+      ...c.links.map((l) => `    link: ${l}`),
+      ...c.notes.map((n) => `    ${n}`),
+    ].join("\n");
+  };
+  const columns = board.columns.map((col) => [`${col.name} (${col.cards.length})`, ...col.cards.map(card)].join("\n"));
+  return [`Board of ${project} (${file})`, ...columns].join("\n\n");
+}
 
 const SESSION_OPTION = { session: { type: "string" } } as const;
 
@@ -375,12 +519,15 @@ function resolveSession(store: Store, flag: string | undefined): string {
   return found;
 }
 
-/** The calling session as `resolveSession` finds it, or undefined when no registered session runs this command. */
-function callingSession(store: Store, flag: string | undefined): string | undefined {
+/**
+ * The calling session as `resolveSession` finds it, or undefined when no registered session runs this
+ * command. `instead`: what else the command takes, said when AGENT_DESK_SESSION names no session.
+ */
+function callingSession(store: Store, flag: string | undefined, instead = "pass --session ID"): string | undefined {
   const explicit = flag ?? (process.env.AGENT_DESK_SESSION || undefined);
   if (explicit !== undefined) {
-    const sessionId = id(explicit, "--session");
-    if (!store.getSession(sessionId)) throw new InputError(`no session ${sessionId} in the store`);
+    const sessionId = id(explicit, flag === undefined ? "AGENT_DESK_SESSION" : "--session");
+    if (!store.getSession(sessionId)) throw new InputError(flag === undefined ? `AGENT_DESK_SESSION names no session ${sessionId} in the store; ${instead}, or unset AGENT_DESK_SESSION` : `no session ${sessionId} in the store`);
     return sessionId;
   }
   const mine = new Set(ancestors(process.pid).map((p) => p.pid));

@@ -719,6 +719,9 @@ What a session reads: `review <id> [--out <new file>]`, a review's answers and s
 [--permissions] [--dismissed] [--json]`, what its project already decided, newest first, so it does
 not ask the developer again. It writes nothing.
 
+The project's board, `board show|add|move|tick|lock`, is a Markdown file outside the store and every
+repository, read and written without the desk: see [board.md](board.md).
+
 What the developer reads: `errors [--last N]`, the last N lines (default 50, 1–100000) of the error log,
 `logs/errors.log.1` then `logs/errors.log`, oldest first, then the errors still being counted
 (`… (N more times until <last> so far)`): what failed in the server, on the page, in a command or in a

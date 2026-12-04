@@ -12,24 +12,12 @@ import { procInfo } from "../src/core/proc.ts";
 import { isCode, LockBusy, treeBytes, withLock } from "../src/store/fsx.ts";
 import { LOCAL_ORIGIN } from "../src/web/input-rules.js";
 import { AlreadyDelivered, AlreadySent, fixedReason, HeldElsewhere, MissingError, StaleReplies, Store } from "../src/store/store.ts";
-import { addSession, PNG, tempHome, testStore } from "./helpers.ts";
+import { addSession, PNG, tempHome, testStore, withFsMock } from "./helpers.ts";
 
 const run = promisify(execFile);
 const WORKER = path.join(import.meta.dirname, "fixtures", "worker.ts");
 const workers = (home: string, task: string, count: number, n: number) =>
   Promise.all(Array.from({ length: n }, () => run(process.execPath, [WORKER, home, task, String(count)])));
-
-/** Runs `run` with fs's `name` replaced by what `fake` makes of the real one, also for fsx.ts's import. */
-function withFsMock<K extends "linkSync" | "lstatSync" | "renameSync" | "rmSync">(name: K, fake: (real: (typeof fs)[K]) => (typeof fs)[K], run: () => void): void {
-  const mocked = mock.method(fsModule, name, fake(fsModule[name]));
-  syncBuiltinESMExports();
-  try {
-    run();
-  } finally {
-    mocked.mock.restore();
-    syncBuiltinESMExports();
-  }
-}
 
 const lockOf = (file: string) => path.join(path.dirname(file), `.${path.basename(file)}.lock`);
 

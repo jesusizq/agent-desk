@@ -1,6 +1,8 @@
 // Child process used by the concurrency tests: `worker.ts <home> <task> <count>`.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { addCard } from "../../src/board/board.ts";
+import { boardsRoot, changeBoard } from "../../src/board/file.ts";
 import type { ResumeNote } from "../../src/core/model.ts";
 import { readJson, withLock, writeJson } from "../../src/store/fsx.ts";
 import { AlreadySent, Store } from "../../src/store/store.ts";
@@ -9,7 +11,13 @@ const [home, task, count] = process.argv.slice(2);
 if (!home || !task || !count) throw new Error("usage: worker.ts <home> <task> <count>");
 const store = new Store(home);
 
-if (task === "increment") {
+if (task === "board-add") {
+  // One writer of several adding cards to the board of project "shop" under AGENT_DESK_BOARDS.
+  for (let i = 0; i < Number(count); i++) {
+    const { commitFailure } = changeBoard(boardsRoot(), "shop", (p) => addCard(p, { title: `card ${process.pid}-${i}`, column: "Todo" }));
+    if (commitFailure !== undefined) throw commitFailure;
+  }
+} else if (task === "increment") {
   const file = path.join(home, "counter.json");
   for (let i = 0; i < Number(count); i++) {
     withLock(file, () => {

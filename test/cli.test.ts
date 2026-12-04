@@ -186,7 +186,7 @@ describe("cli", () => {
 
   it("prints each command's usage with --help or -h and exits 0, doing nothing", async () => {
     const home = tempHome();
-    const commands = ["ask", "result", "agent", "service", "interpret", "unanswered", "decisions", "review", "reviews", "needs", "pin", "scan", "status", "serve"];
+    const commands = ["ask", "result", "agent", "service", "interpret", "unanswered", "decisions", "review", "reviews", "needs", "pin", "scan", "status", "serve", "board"];
     const all = (await cli(home, "help")).stdout;
     for (const command of commands) {
       assert.ok(all.includes(`agent-desk ${command}`), `${command} is in agent-desk help`);
@@ -431,6 +431,16 @@ describe("cli reviews", () => {
       assert.match(out.stderr, new RegExp(`agent-desk: review: left as is, .*: ${ref.replace(/[.?/]/g, "\\$&")}\\n`), ref);
     }
     assert.match(out.stderr, /outside the page's folder \(symlinks resolved\): link\.png/);
+  });
+
+  it("lists the reviews of the session given by --session, over a stale AGENT_DESK_SESSION", async () => {
+    const store = new Store(tempHome());
+    store.upsertSession({ id: "s1", provider: "Test", project: { name: "shop", dir: "/work/shop" } });
+    const { id } = store.publishReview({ sessionId: "s1", title: "Proposals", html: "<html><head></head><body>1</body></html>" });
+    const env = { ...process.env, AGENT_DESK_HOME: store.paths.home, AGENT_DESK_SESSION: "gone" };
+    const { stdout, stderr } = await exec(process.execPath, [CLI, "reviews", "--session", "s1"], { env });
+    assert.equal(stderr, "");
+    assert.match(stdout, new RegExp(`^${id}  "Proposals"  round 1  `));
   });
 
   it("publishes the same title as the next round, and a session reads what was sent", async () => {
