@@ -11,7 +11,7 @@ import { readConversationEntry, readSession } from "../src/core/model.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { isCode, LockBusy, treeBytes, withLock } from "../src/store/fsx.ts";
 import { LOCAL_ORIGIN } from "../src/web/input-rules.js";
-import { AlreadyDelivered, fixedReason, HeldElsewhere, MissingError, StaleReplies, Store } from "../src/store/store.ts";
+import { AlreadyDelivered, AlreadySent, fixedReason, HeldElsewhere, MissingError, StaleReplies, Store } from "../src/store/store.ts";
 import { addSession, PNG, tempHome, testStore } from "./helpers.ts";
 
 const run = promisify(execFile);
@@ -738,7 +738,7 @@ describe("questions", () => {
     };
     const q = store.ask({ sessionId: "s1", kind: "question", text: "Keep the old endpoint?" });
     const problems: string[] = [];
-    assert.equal(store.answerFromDesk(q.id, "no", [], problems).status, "answered", "not failed: it reached the session, and sending it again would repeat it");
+    assert.equal(store.answerFromDesk(q.id, "no", [], { problems }).status, "answered", "not failed: it reached the session, and sending it again would repeat it");
     assert.match(problems.join("\n"), new RegExp(`answer to question ${q.id} reached session s1, but marking it as sent while it worked failed: disk full`));
     const r = store.ask({ sessionId: "s1", kind: "question", text: "And the old table?" });
     assert.throws(() => store.answerFromDesk(r.id, "keep it"), /reached session s1, but marking it/, "without a place for problems, it is raised");
@@ -2053,6 +2053,87 @@ describe("messages", () => {
       fs.writeFileSync(file, JSON.stringify({ ...raw, messageCount: bad }));
       assert.throws(() => store.getSession("s1"), (e: Error) => e.message.includes("s1.json.messageCount"), String(bad));
     }
+  });
+});
+
+describe("a message the page posts again with its send id", () => {
+  const SEND = "0b6f3c1e-8f4a-4d2b-9c7e-1a2b3c4d5e6f";
+  const OTHER = "7d1e2f3a-4b5c-4d6e-8f70-0123456789ab";
+  const working = (store: Store) => store.upsertSession({ id: "s1", provider: "Test", project: { name: "shop", dir: "/work/shop" }, state: "working", takesMessagesWhileWorking: true });
+  const sentAgain = (sent: { id: string }) => (e: Error) => e instanceof AlreadySent && e.sent.id === sent.id && e.sent.sendId === SEND;
+
+  it("delivers a message once per send id, also once its session took it or stopped taking messages, and keeps the id on its message", () => {
+    const store = testStore();
+    working(store);
+    const item = store.messageFromDesk("s1", "use pnpm", [], { sendId: SEND });
+    const [message] = store.listMessages("s1");
+    assert.deepEqual([message?.text, message?.via, message?.sendId], ["use pnpm", "desk", SEND]);
+    assert.throws(() => store.messageFromDesk("s1", "use pnpm", [], { sendId: SEND }), (e: Error) => sentAgain(message ?? { id: "" })(e) && /already in session s1's conversation/.test(e.message));
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["use pnpm"], "delivered once");
+    store.updateSession("s1", (s) => ({ ...s, state: "waiting" })); // no longer takes messages: not even the check stops a post again
+    assert.throws(() => store.messageFromDesk("s1", "use pnpm", [], { sendId: SEND }), sentAgain(message ?? { id: "" }));
+    assert.deepEqual(store.listMessages("s1").map((m) => m.id), [message?.id]);
+    assert.deepEqual(store.listQuestions().map((q) => [q.id, q.status]), [[item.id, "answered"]], "no item made for the post again");
+    working(store);
+    store.messageFromDesk("s1", "use pnpm", [], { sendId: OTHER });
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["use pnpm"], "the same words with another id are another message");
+    assert.equal(store.listMessages("s1").length, 2);
+  });
+
+  it("answers a question once per send id: posted again it is sent already, not refused as answered", () => {
+    const store = testStore();
+    addSession(store);
+    const stop = store.listen("s1");
+    const q = store.ask({ sessionId: "s1", kind: "question", text: "Which?", options: ["A", "B"] });
+    const answered = store.answerFromDesk(q.id, "B", [], { sendId: SEND });
+    const [message] = store.listMessages("s1");
+    assert.throws(() => store.answerFromDesk(q.id, "B", [], { sendId: SEND }), sentAgain(message ?? { id: "" }));
+    assert.throws(() => store.answerFromDesk(q.id, "A", [], { sendId: OTHER }), /already answered/, "another send to it is still refused");
+    stop();
+    assert.deepEqual(store.getQuestion(q.id)?.answer, answered.answer);
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["B"]);
+  });
+
+  it("delivers a message once when processes post it at once", async () => {
+    const store = testStore();
+    working(store);
+    fs.writeFileSync(path.join(store.paths.home, "go"), String(Date.now() + 1500)); // once every worker started
+    const runs = await workers(store.paths.home, "send-once", 5, 6);
+    assert.deepEqual(runs.map((r) => Number(r.stdout)).reduce((a, b) => a + b), 1, "one post of the thirty delivered it");
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["use pnpm"]);
+    assert.deepEqual(store.listMessages("s1").map((m) => m.sendId), [SEND]);
+    assert.equal(store.listQuestions().filter((q) => q.status === "answered").length, 1);
+    assert.deepEqual(fs.readdirSync(store.paths.messagesDir).filter((n) => n.endsWith(".lock")), [], "no lock left behind");
+  });
+
+  it("keeps no send id of a delivery refused or rolled back, so the post again delivers it", () => {
+    const store = testStore();
+    addSession(store);
+    assert.throws(() => store.messageFromDesk("s1", "use pnpm", [], { sendId: SEND }), /not taking messages/);
+    const q = store.ask({ sessionId: "s1", kind: "question", text: "Ok?" });
+    fs.mkdirSync(store.paths.inboxDir, { recursive: true });
+    fs.writeFileSync(store.paths.sessionInbox("s1"), "not a directory");
+    store.isListening = () => true; // the listener check cannot read a broken inbox; this test is about the write
+    assert.throws(() => store.answerFromDesk(q.id, "yes", [], { sendId: OTHER }), /question is open again/);
+    assert.deepEqual(store.listMessages("s1"), [], "taken back, its id with it");
+    fs.rmSync(store.paths.sessionInbox("s1"));
+    assert.equal(store.answerFromDesk(q.id, "yes", [], { sendId: OTHER }).status, "answered");
+    assert.equal(store.messageFromDesk("s1", "use pnpm", [], { sendId: SEND }).status, "answered");
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["yes", "use pnpm"]);
+    assert.deepEqual(store.listMessages("s1").map((m) => m.sendId), [OTHER, SEND]);
+  });
+
+  it("refuses a send id that is no random UUID, or on a message not sent from the desk", () => {
+    const store = testStore();
+    working(store);
+    for (const bad of ["out-1", SEND.toUpperCase(), `${SEND}x`, "", 42]) {
+      assert.throws(() => store.messageFromDesk("s1", "use pnpm", [], { sendId: bad as string }), (e: Error) => e instanceof InputError && /sendId: expected a send id/.test(e.message), JSON.stringify(bad));
+    }
+    assert.deepEqual([store.listMessages("s1"), store.listQuestions(), store.takeInbox("s1")], [[], [], []], "nothing written");
+    const entry = { id: "m-1", sessionId: "s1", from: "developer", text: "use pnpm", at: "2026-12-04T10:00:00.000Z", via: "desk", sendId: SEND };
+    assert.equal(readConversationEntry(entry).sendId, SEND);
+    assert.throws(() => readConversationEntry({ ...entry, via: "terminal" }), /sendId: only the developer's message from the desk/);
+    assert.throws(() => readConversationEntry({ ...entry, from: "session", via: undefined }), /sendId: only the developer's message from the desk/);
   });
 });
 

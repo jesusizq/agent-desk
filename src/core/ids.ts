@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { InputError } from "./check.ts";
+import { SEND_ID } from "../web/input-rules.js";
 
 // Ids end up in file paths and links: letters, digits, "_" and "-" only, never "." or "/".
 export const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -8,6 +9,12 @@ export function id(value: unknown, where: string): string {
   if (typeof value !== "string" || !ID_PATTERN.test(value)) {
     throw new InputError(`${where}: expected an id of letters, digits, "_" or "-" (max 128), got ${JSON.stringify(value)}`);
   }
+  return value;
+}
+
+/** The id the page gave a message it sends (SEND_ID). */
+export function sendId(value: unknown, where: string): string {
+  if (typeof value !== "string" || !SEND_ID.test(value)) throw new InputError(`${where}: expected a send id, a random UUID in lowercase (crypto.randomUUID()), got ${JSON.stringify(value)}`);
   return value;
 }
 

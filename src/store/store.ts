@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { bool, compact, fields, InputError, int, isoTime, list, oneOf, optional, text } from "../core/check.ts";
-import { ID_PATTERN, id, newId, slug } from "../core/ids.ts";
+import { ID_PATTERN, id, newId, sendId, slug } from "../core/ids.ts";
 import { addSamples, type PlanHistory } from "../core/limits.ts";
 import { isAlive, procInfo, sessionFinished } from "../core/proc.ts";
 import {
@@ -116,6 +116,22 @@ export type MarkedSeen = { seen: number; missing: string[]; failed: { id: string
 export class AlreadyDelivered extends InputError {
   override name = "AlreadyDelivered";
 }
+
+/**
+ * A message the page sent with an id (`sendId`) its session's conversation already holds: posted again
+ * because its answer was lost, it is delivered already and nothing more is done. `sent` is that message.
+ */
+export class AlreadySent extends Error {
+  override name = "AlreadySent";
+  readonly sent: ConversationEntry;
+  constructor(sent: ConversationEntry) {
+    super(`the message sent as ${sent.sendId ?? "?"} is already in session ${sent.sessionId}'s conversation, as message ${sent.id}; it is not delivered again`);
+    this.sent = sent;
+  }
+}
+
+/** How an answer or message from the desk goes: `sendId`, the page's id for it (see AlreadySent); `problems`, as `takeInbox`'s for what fails once delivered. */
+export type DeskSend = { sendId?: string | undefined; problems?: string[] | undefined };
 
 /** An answer or message from the desk being edited or deleted from another device, or changing hands: worth trying again. */
 export class HeldElsewhere extends InputError {
@@ -674,14 +690,32 @@ export class Store {
    * an inbox to reach a later, unrelated turn. If the inbox write fails the question is reopened.
    * It settles nothing of what the session's latest end replaced: it reaches the session
    * also while a check refuses that end, so the next end or prompt tells how that end went.
-   * Delivered, what only labels it fails into `problems` (raised without them).
+   * Delivered, what only labels it fails into `problems` (raised without them). Sent with an id the
+   * session's conversation holds already, it is refused with `AlreadySent`, before any other check.
    */
-  answerFromDesk(questionId: string, text: string, images: string[] = [], problems?: string[]): Question {
-    return this.settle(questionId, text, images, { problems });
+  answerFromDesk(questionId: string, text: string, images: string[] = [], how: DeskSend = {}): Question {
+    const q = this.getQuestion(questionId);
+    if (!q) throw new InputError(`no question ${questionId} in the store`);
+    return this.once(q.sessionId, how, () => this.settle(questionId, text, images, how));
+  }
+
+  /**
+   * Runs `send` unless the session's conversation holds a message sent with `how.sendId` already
+   * (`AlreadySent`): checked and delivered under one lock, so two posts of one message deliver it once.
+   * A delivery that fails takes its message back (`deliver`), so its id is not held after.
+   */
+  private once<T>(sessionId: string, how: DeskSend, send: () => T): T {
+    if (how.sendId === undefined) return send();
+    const wanted = sendId(how.sendId, "sendId");
+    return withLock(this.paths.sendsLock(sessionId), () => {
+      const sent = this.listMessages(sessionId, how.problems).find((m) => m.sendId === wanted);
+      if (sent) throw new AlreadySent(sent);
+      return send();
+    });
   }
 
   /** `answerFromDesk`; `message` when the item only carries a message to a session that asked nothing. */
-  private settle(questionId: string, text: string, images: string[], how: { message?: boolean; problems?: string[] | undefined }): Question {
+  private settle(questionId: string, text: string, images: string[], how: DeskSend & { message?: boolean }): Question {
     if (text.trim() === "" && images.length === 0) throw new InputError("the answer is empty");
     for (const image of images) if (!this.imageFile(image)) throw new InputError(`no image ${image} in the store; attach it again`);
     const attached = images.length > 0 ? images : undefined;
@@ -698,7 +732,7 @@ export class Store {
       return { ...q, status: "answered", closedAt: at, answer: compact({ text, at, via: "desk" as const, images: attached }) };
     });
     try {
-      this.deliver(answered, text, attached, how.message === true);
+      this.deliver(answered, text, attached, how.message === true, how.sendId);
     } catch (error) {
       const original = before;
       try {
@@ -724,14 +758,14 @@ export class Store {
 
   /**
    * Puts `text` in the session's inbox as the answer to `question` (`asMessage`: as a message, when
-   * `question` only carries it), and in its conversation as the developer's message from the desk.
-   * On failure neither is left behind.
+   * `question` only carries it), and in its conversation as the developer's message from the desk,
+   * with the page's `sendId` for it. On failure neither is left behind.
    */
-  private deliver(question: Question, text: string, images?: string[], asMessage = false): void {
+  private deliver(question: Question, text: string, images?: string[], asMessage = false, sendId?: string): void {
     let message: ConversationEntry | undefined;
     let written = false;
     try {
-      message = this.addMessage(compact({ sessionId: question.sessionId, from: "developer" as const, text, via: "desk" as const, images }));
+      message = this.addEntry(compact({ sessionId: question.sessionId, from: "developer" as const, text, via: "desk" as const, images, sendId }));
       const entry: InboxEntry = compact({ questionId: question.id, question: question.text, answer: text, at: question.closedAt ?? this.stamp(), images, message: asMessage || undefined, messageId: message.id });
       // What an earlier answer to it left set aside unreadable is not this one's: an edit must not say this one never arrived.
       fs.rmSync(rejectedPath(this.paths.inboxEntry(question.sessionId, question.id)), { force: true });
@@ -758,21 +792,23 @@ export class Store {
   /**
    * A message to a session that asked nothing: a reply to its last report while it waits, or a
    * message while it works, which it receives at its next step. It is kept in the history as an
-   * answered item whose text is that last report.
+   * answered item whose text is that last report. `how`: as `answerFromDesk`'s.
    */
-  messageFromDesk(sessionId: string, text: string, images: string[] = [], problems?: string[]): Question {
+  messageFromDesk(sessionId: string, text: string, images: string[] = [], how: DeskSend = {}): Question {
     const session = this.getSession(sessionId);
     if (!session) throw new InputError(`no session ${sessionId} in the store`);
-    if (text.trim() === "" && images.length === 0) throw new InputError("the message is empty");
-    if (!this.acceptsMessages(sessionId)) throw new InputError("the session is not taking messages from the desk right now; write in its terminal");
-    const said = session.lastMessage?.text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).at(-1) ?? "(no message)";
-    const item = this.ask({ sessionId, kind: "waiting", text: said.length > 600 ? `…${said.slice(-600)}` : said });
-    try {
-      return this.settle(item.id, text, images, { message: true, problems });
-    } catch (error) {
-      this.dismiss(item.id); // it was only created to carry this message; delivered, it is answered and stays
-      throw error;
-    }
+    return this.once(sessionId, how, () => {
+      if (text.trim() === "" && images.length === 0) throw new InputError("the message is empty");
+      if (!this.acceptsMessages(sessionId)) throw new InputError("the session is not taking messages from the desk right now; write in its terminal");
+      const said = session.lastMessage?.text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).at(-1) ?? "(no message)";
+      const item = this.ask({ sessionId, kind: "waiting", text: said.length > 600 ? `…${said.slice(-600)}` : said });
+      try {
+        return this.settle(item.id, text, images, { ...how, message: true });
+      } catch (error) {
+        this.dismiss(item.id); // it was only created to carry this message; delivered, it is answered and stays
+        throw error;
+      }
+    });
   }
 
   /**

@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import { fields, InputError, int, list, oneOf, optional, text } from "../core/check.ts";
 import { FRESH_COMMAND, sendTmuxAction, TMUX_ACTIONS, type TmuxAction } from "../core/tmux.ts";
-import { ID_PATTERN, id } from "../core/ids.ts";
+import { ID_PATTERN, id, sendId } from "../core/ids.ts";
 import { planForecasts } from "../core/limits.ts";
 import { sessionBranches } from "../core/branches.ts";
 import { type Agent, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, type Question, readSavedReplies, reviewNote, type Session, type SessionBranches } from "../core/model.ts";
@@ -24,7 +24,7 @@ import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX, SHELL_LINE_MAX } from "../web/input-rules.js";
 import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
 import { reviewDocument, reviewHeaders, reviewNeedsYou, roundKey } from "../web/review-rules.js";
-import { AlreadyDelivered, type ArchiveLimits, HeldElsewhere, heldOf, MissingError, readReviewChange, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
+import { AlreadyDelivered, AlreadySent, type ArchiveLimits, type DeskSend, HeldElsewhere, heldOf, MissingError, readReviewChange, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
 import { type FeedOptions, StateFeed } from "./feed.ts";
 import { PAGE_ERRORS_BODY_LIMIT, PageErrors, readPageErrors } from "./page-errors.ts";
 import { PinRefused, RemoteUnlock } from "./remote-unlock.ts";
@@ -198,11 +198,20 @@ const sentFromDesk = (s: Session, command: DeskCommand, text: string): Session =
 
 type Action = (store: Store, target: string, body: unknown) => unknown;
 
-/** What the developer sends a session from the desk: text, images attached, or both. */
-function reply(body: unknown): [text: string, images: string[]] {
+/**
+ * What the developer sends a session from the desk: text, images attached, or both. `sendId` only from the
+ * conversation, whose stand-in for the message is posted again with it: a card's box sends without one.
+ */
+function reply(body: unknown): [text: string, images: string[], sendId: string | undefined] {
   const f = fields(body, "body");
-  return [text(f.text ?? "", "text"), optional(f.images, "images", imageIds) ?? []];
+  return [text(f.text ?? "", "text"), optional(f.images, "images", imageIds) ?? [], optional(f.sendId, "sendId", sendId)];
 }
+
+/** Delivers what `reply` read from `body` with `deliver`; a side problem once delivered goes to the log. */
+const replied = (store: Store, body: unknown, deliver: (text: string, images: string[], how: DeskSend) => Question) => {
+  const [said, images, sent] = reply(body);
+  return reported(store, (problems) => deliver(said, images, { sendId: sent, problems }));
+};
 
 /** The new text of an answer from the desk not delivered yet: its images stay as they were sent. */
 function edited(body: unknown): string {
@@ -211,23 +220,25 @@ function edited(body: unknown): string {
   return text(f.text, "text");
 }
 
-/** Runs a delivery whose side problems (after it went through) must not fail the request: they go to the log. */
+/** Runs a delivery whose side problems must not fail the request: they go to the log, also when it fails. */
 function reported<T>(store: Store, act: (problems: string[]) => T): T {
   const problems: string[] = [];
-  const out = act(problems);
-  for (const p of problems) store.errors.report("server", p);
-  return out;
+  try {
+    return act(problems);
+  } finally {
+    for (const p of problems) store.errors.report("server", p);
+  }
 }
 
 const ACTIONS: Record<string, Action> = {
-  "questions/answer": (store, target, body) => reported(store, (problems) => store.answerFromDesk(target, ...reply(body), problems)),
+  "questions/answer": (store, target, body) => replied(store, body, (said, images, how) => store.answerFromDesk(target, said, images, how)),
   "questions/dismiss": (store, target) => store.dismiss(target),
   "questions/edit": (store, target, body) => reported(store, (problems) => store.editUndelivered(target, edited(body), problems)),
   "questions/delete": (store, target) => reported(store, (problems) => store.deleteUndelivered(target, problems)),
   "results/seen": (store, target) => store.markResultSeen(target),
   "sessions/read": (store, target) => store.markSessionRead(target),
   "sessions/unread": (store, target) => store.markSessionUnread(target),
-  "sessions/message": (store, target, body) => reported(store, (problems) => store.messageFromDesk(target, ...reply(body), problems)),
+  "sessions/message": (store, target, body) => replied(store, body, (said, images, how) => store.messageFromDesk(target, said, images, how)),
   "sessions/keys": (store, target, body) => {
     const f = fields(body, "body");
     const action = oneOf(Object.keys(TMUX_ACTIONS) as TmuxAction[])(f.action, "action");
@@ -421,6 +432,8 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
   } catch (error) {
     if (error instanceof MissingError) return sendJson(res, 404, { error: error.message });
     if (error instanceof AlreadyDelivered) return sendJson(res, 409, { error: error.message, delivered: true });
+    // Posted again after its answer was lost: delivered by the first post, which is what the page learns.
+    if (error instanceof AlreadySent) return sendJson(res, 200, { alreadySent: true, message: error.sent });
     if (error instanceof HeldElsewhere) return sendJson(res, 409, { error: error.message });
     if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
     throw error;

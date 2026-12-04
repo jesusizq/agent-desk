@@ -176,6 +176,24 @@ describe("server", () => {
     stop();
   });
 
+  it("delivers a message posted again with its send id once, answering it as sent, and refuses a send id that is no random UUID", async () => {
+    const stop = store.listen("s1");
+    const sendId = "3c9a7e52-1d4b-4f6a-a8e3-5b2c1d0e9f87";
+    const first = await post("/api/sessions/s1/message", { text: "use pnpm", sendId });
+    assert.equal(first.status, 200);
+    const again = await post("/api/sessions/s1/message", { text: "use pnpm", sendId });
+    assert.equal(again.status, 200, "its first post delivered it: the page learns it was sent");
+    const body = (await again.json()) as { alreadySent?: boolean; message?: { text: string; sendId?: string } };
+    assert.deepEqual([body.alreadySent, body.message?.text, body.message?.sendId], [true, "use pnpm", sendId]);
+    for (const bad of ["out-1", sendId.toUpperCase(), 7]) {
+      const res = await post("/api/sessions/s1/message", { text: "use pnpm", sendId: bad });
+      assert.equal(res.status, 400, JSON.stringify(bad));
+      assert.match(((await res.json()) as { error: string }).error, /^sendId: expected a send id, a random UUID in lowercase/);
+    }
+    stop();
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["use pnpm"], "delivered once, and nothing of the refused posts");
+  });
+
   it("rejects malformed ids and bodies", async () => {
     assert.equal((await post("/api/questions/..%2F..%2Fsecret/answer", { text: "x" })).status, 400);
     const q = store.ask({ sessionId: "s1", kind: "question", text: "Ok?" });

@@ -6,7 +6,7 @@ import { TEXT } from "./text.js";
 import { hm } from "./format.js";
 import { SAVED_AT_HEADER } from "./headers.js";
 import { report } from "./pieces.js";
-import { imageDeleted, imageUrl, post, routeOf, run, saveDrafts } from "./server.js";
+import { imageDeleted, imageUrl, OfflineError, post, routeOf, run, saveDrafts } from "./server.js";
 import { data, page, ui } from "./state.js";
 import { ATTACHED_IMAGES_MAX } from "./image-rules.js";
 import { zoom } from "./zoom.js";
@@ -32,8 +32,6 @@ export function markSending(key, sending) {
   }
 }
 
-/** @param {string} sid @param {string} text */
-const deskCount = (sid, text) => (ui.conversations.get(sid) ?? []).filter((m) => m.from === "developer" && m.via === "desk" && m.text === text).length;
 /** A draft whose text is in the conversation on its way: its box shows empty meanwhile, the draft kept until it is delivered. @param {string} key */
 export const leftTheBox = (key) => [...ui.outbox.values()].some((o) => o.key === key && o.state === "sending" && o.fromBox);
 /**
@@ -46,7 +44,7 @@ export function deliver(out, onSent) {
   if (!route || ui.sending.has(out.key)) return;
   out.state = "sending";
   delete out.error;
-  out.before = deskCount(out.sid, out.text);
+  delete out.held;
   ui.outbox.set(out.id, out);
   ui.sending.add(out.key);
   markSending(out.key, true);
@@ -56,17 +54,22 @@ export function deliver(out, onSent) {
   }
   saveDrafts();
   page.renderPanel();
-  post(route, out.images.length ? { text: out.text, images: out.images } : { text: out.text })
+  const sent = () => {
+    out.state = "sent";
+    out.sentAt = Date.now();
+    saveDrafts();
+    onSent?.();
+  };
+  // Its id goes with it: posted again (Retry) after an answer lost on the way back, the desk does not deliver it twice.
+  post(route, { text: out.text, ...(out.images.length ? { images: out.images } : {}), sendId: out.id })
     .then(
-      () => {
-        out.state = "sent";
-        out.sentAt = Date.now();
-        saveDrafts();
-        onSent?.();
-      },
+      sent,
       (/** @type {Error} */ e) => {
+        // Its answer lost on the way back: the conversation fetched meanwhile holds this very message.
+        if (out.held && e instanceof OfflineError) return sent();
         out.state = "failed";
         out.error = e.message;
+        delete out.held; // shown with its error; a conversation fetched holding it drops it
         // Its text is the failed message's now, kept on the device with it: the box is free for the next one.
         // A saved reply never left the box, so a draft that merely equals it stays.
         if (out.fromBox) {
@@ -143,9 +146,21 @@ export function loadConversation(sid, then) {
           return;
         }
         ui.conversations.set(sid, list);
-        // What was sent and is now in the conversation itself leaves its stand-in: one more message with
-        // its text, or a fetch asked for after it was delivered (the conversation keeps its latest messages only).
-        for (const [id, o] of ui.outbox) if (o.sid === sid && o.state === "sent" && (deskCount(sid, o.text) > o.before || asked > (o.sentAt ?? Infinity))) ui.outbox.delete(id);
+        // A stand-in whose message the conversation holds (by its id) leaves, also one failed whose answer was
+        // lost; one sent leaves too at a fetch asked after it was delivered (the conversation keeps its latest
+        // messages only). The desk writes it before answering the send: one still sending only hides, its box
+        // and draft kept until then.
+        const holds = new Set(list.flatMap((m) => m.sendId ?? []));
+        let failedGone = false;
+        for (const [id, o] of ui.outbox) {
+          if (o.sid !== sid) continue;
+          if (holds.has(id) && o.state === "sending") o.held = true;
+          else if (holds.has(id) || (o.state === "sent" && asked > (o.sentAt ?? Infinity))) {
+            failedGone ||= o.state === "failed";
+            ui.outbox.delete(id);
+          }
+        }
+        if (failedGone) saveDrafts(); // a failed one is kept on the device: forget it there too
         then(true);
       }),
   );
@@ -318,7 +333,7 @@ export function conversationView(list, whileWorking = new Set()) {
  */
 export function outgoingView(sid) {
   return [...ui.outbox.values()]
-    .filter((o) => o.sid === sid)
+    .filter((o) => o.sid === sid && !o.held)
     .map((o) =>
       h(
         "div",

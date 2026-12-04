@@ -161,7 +161,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
         if (dropCorrection(key)) ui.drafts.set(key, text);
         empty();
       }
-      deliver({ id: `out-${++outgoingSeq}`, key, sid, text, images, state: "sending", before: 0, fromBox }, delivered);
+      deliver({ id: crypto.randomUUID(), key, sid, text, images, state: "sending", fromBox }, delivered);
       return;
     }
     ui.sending.add(key);
@@ -533,5 +533,3 @@ function resolvedLine(q) {
     decide ? (reason ? h("span", { class: "resolved-answer" }, reason) : null) : text !== undefined ? h("span", { class: "resolved-answer" }, text) : null,
   );
 }
-
-let outgoingSeq = 0;

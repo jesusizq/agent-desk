@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ResumeNote } from "../../src/core/model.ts";
 import { readJson, withLock, writeJson } from "../../src/store/fsx.ts";
-import { Store } from "../../src/store/store.ts";
+import { AlreadySent, Store } from "../../src/store/store.ts";
 
 const [home, task, count] = process.argv.slice(2);
 if (!home || !task || !count) throw new Error("usage: worker.ts <home> <task> <count>");
@@ -30,6 +30,21 @@ if (task === "increment") {
   process.stdout.write(JSON.stringify(got));
 } else if (task === "message") {
   for (let i = 0; i < Number(count); i++) store.addMessage({ sessionId: "s1", from: "session", text: `step ${process.pid}-${i}`, step: true });
+} else if (task === "send-once") {
+  // One device of several posting the same message from the desk, with one send id, all from the time in
+  // <home>/go so the posts meet: prints how many it delivered.
+  const go = Number(fs.readFileSync(path.join(home, "go"), "utf8"));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(0, go - Date.now()));
+  let delivered = 0;
+  for (let i = 0; i < Number(count); i++) {
+    try {
+      store.messageFromDesk("s1", "use pnpm", [], { sendId: "0b6f3c1e-8f4a-4d2b-9c7e-1a2b3c4d5e6f" });
+      delivered++;
+    } catch (error) {
+      if (!(error instanceof AlreadySent)) throw error;
+    }
+  }
+  process.stdout.write(String(delivered));
 } else if (task === "activity") {
   for (let i = 0; i < Number(count); i++) store.updateSession("s1", (s) => ({ ...s, activity: `Edit ${process.pid}-${i}` }));
 } else if (task === "agent") {

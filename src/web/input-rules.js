@@ -44,3 +44,9 @@ export const SAVED_REPLY_MAX = 500;
 
 /** Results marked seen in one request at most: every result the desk lists, in one go. */
 export const SEEN_IDS_MAX = 5000;
+
+/**
+ * The id the page gives each message it sends from a conversation, posted with it so the desk delivers it
+ * once however often it is posted: a random UUID (crypto.randomUUID), unique across devices and reloads.
+ */
+export const SEND_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

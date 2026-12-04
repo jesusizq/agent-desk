@@ -40,10 +40,11 @@ export const secret = document.querySelector('meta[name="agent-desk-secret"]')?.
 
 /**
  * Something the developer sent from a session's conversation, shown there as a chat app shows it:
- * sending, delivered, or not sent with the error and a way to send it again. `before` is how many
- * messages from the desk with its text the conversation held when it was sent, to tell when the
- * conversation fetched holds it. `fromBox`: its text left the box for the conversation as it was sent.
- * @typedef {{ id: string, key: string, sid: string, text: string, images: string[], state: "sending" | "sent" | "failed", error?: string, before: number, sentAt?: number, fromBox?: boolean }} Outgoing
+ * sending, delivered, or not sent with the error and a way to send it again. `id` (SEND_ID) is posted
+ * with it and kept on the conversation's copy, to tell when the conversation fetched holds it; `held`,
+ * it does while its send still waits for the desk's answer.
+ * `fromBox`: its text left the box for the conversation as it was sent.
+ * @typedef {{ id: string, key: string, sid: string, text: string, images: string[], state: "sending" | "sent" | "failed", error?: string, held?: boolean, sentAt?: number, fromBox?: boolean }} Outgoing
  */
 
 /** @typedef {"agents" | "results" | "services" | "more"} PanelPart */

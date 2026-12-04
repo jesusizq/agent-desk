@@ -50,6 +50,8 @@ export class StorePaths {
   get messagesDir() { return path.join(this.home, "messages"); }
   messageDir(sessionId: string) { return this.inside(this.messagesDir, id(sessionId, "session id")); }
   message(sessionId: string, messageId: string) { return this.inside(this.messageDir(sessionId), `${id(messageId, "message id")}.json`); }
+  /** Held while a message the page sent with an id is delivered, so two posts of it deliver it once; beside the conversation's folder. */
+  sendsLock(sessionId: string) { return this.inside(this.messagesDir, `${id(sessionId, "session id")}.sends`); }
   project(projectId: string) { return this.inside(this.projectsDir, `${id(projectId, "project id")}.json`); }
   get reviewsDir() { return path.join(this.home, "reviews"); }
   /** Held while a page is published, so two publishing the same title make one review. */

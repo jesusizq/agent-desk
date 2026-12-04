@@ -1,6 +1,6 @@
 // Validators that read protocol records back from untrusted files and input.
 import { bool, compact, type Fields, fields, InputError, int, isoTime, list, localUrl, nonEmpty, num, oneOf, optional, text } from "./check.ts";
-import { id } from "./ids.ts";
+import { id, sendId } from "./ids.ts";
 import type { PlanHistory, PlanWindowHistory } from "./limits.ts";
 import { ATTACHED_IMAGES_MAX } from "../web/image-rules.js";
 import { CONTROL, INVISIBLE, SAVED_REPLIES_MAX, SAVED_REPLY_MAX, SHELL_LINE_MAX, shellLineProblem } from "../web/input-rules.js";
@@ -405,10 +405,12 @@ export function readConversationEntry(value: unknown, where = "message"): Conver
     via: optional(f.via, `${where}.via`, oneOf(ANSWER_CHANNELS)),
     images: optional(f.images, `${where}.images`, imageIds),
     editedAt: optional(f.editedAt, `${where}.editedAt`, isoTime),
+    sendId: optional(f.sendId, `${where}.sendId`, sendId),
     step: optional(f.step, `${where}.step`, bool),
     compaction: optional(f.compaction, `${where}.compaction`, (v, w) => compact({ trigger: optional(fields(v, w).trigger, `${w}.trigger`, oneOf(COMPACTION_TRIGGERS)) })),
   });
   if (entry.editedAt !== undefined && entry.via !== "desk") throw new InputError(`${where}.editedAt: only the developer's message from the desk is edited`);
+  if (entry.sendId !== undefined && (from !== "developer" || entry.via !== "desk")) throw new InputError(`${where}.sendId: only the developer's message from the desk is sent from the page`);
   const extra = (["sender", "via", "images", "step"] as const).filter((k) => entry[k] !== undefined);
   if (entry.compaction && (from !== "session" || entry.text !== "" || extra.length > 0)) {
     throw new InputError(`${where}.compaction: a compaction is the session's, with no text and nothing else; got from ${from}, ${entry.text.length} characters of text${extra.length ? `, ${extra.join(", ")}` : ""}`);

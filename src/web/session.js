@@ -296,7 +296,7 @@ function panelShows(s) {
     ui.conversations.get(s.id)?.at(-1)?.id, // at the store's cap a new message drops the oldest: the length stays
     [...ui.draftImages, ...ui.uploading, ...ui.sending], // the box below: images attached, a message on its way
     ui.deletedImages.size, // attached images the desk answered it does not have, drawn as placeholders
-    [...ui.outbox.values()].filter((o) => o.sid === s.id).map((o) => [o.id, o.state, o.error]),
+    [...ui.outbox.values()].filter((o) => o.sid === s.id).map((o) => [o.id, o.state, o.error, o.held]),
     statusShows(), // the status line: the desk out of reach, Reconnect, a failure said there
     [...ui.stepsOpen],
     [...ui.contextOpen],

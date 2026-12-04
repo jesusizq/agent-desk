@@ -382,6 +382,8 @@ export type ConversationEntry = {
   images?: string[];
   /** For the developer's messages from the desk: when last edited, before it reached the session. */
   editedAt?: string;
+  /** For the developer's messages from the desk: the id the page sent it with, which no later post of it delivers again. */
+  sendId?: string;
   /** For the session's messages: written between its tool calls, not at the end of its turn. */
   step?: boolean;
   /**

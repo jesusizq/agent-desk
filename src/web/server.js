@@ -4,6 +4,7 @@ import { DRAFTS_KEY, h, icon, patch, REVIEWS_KEY, topDialog, windowHead } from "
 import { LOCKED_HEADER, SAVED_AT_HEADER, SECRET_HEADER, UNLOCK_ENDS_HEADER } from "./headers.js";
 import { TEXT } from "./text.js";
 import { stamp } from "./format.js";
+import { SEND_ID } from "./input-rules.js";
 import { logRequestError, passOver } from "./errors.js";
 import { placeOf, report, saidLine, saidNow, sayAt } from "./pieces.js";
 import { data, ID, ON_THIS_MACHINE, page, S, secret, setData, ui } from "./state.js";
@@ -30,7 +31,7 @@ export function saveDrafts() {
   if (drafts.length || images.length || unsent.length) localStorage.setItem(DRAFTS_KEY, JSON.stringify({ drafts, images, unsent }));
   else localStorage.removeItem(DRAFTS_KEY);
 }
-/** A message kept as not sent, as saveDrafts wrote it. @param {unknown} v @returns {v is Omit<Outgoing, "state" | "before">} */
+/** A message kept as not sent, as saveDrafts wrote it. @param {unknown} v @returns {v is Omit<Outgoing, "state">} */
 function isUnsent(v) {
   if (typeof v !== "object" || v === null) return false;
   const o = /** @type {Record<string, unknown>} */ (v);
@@ -46,7 +47,11 @@ if (savedDrafts !== null) {
     if (bad !== undefined) throw new Error(`a message not sent is unreadable: ${JSON.stringify(bad)}`);
     ui.drafts = new Map(kept.drafts);
     ui.draftImages = new Map(kept.images);
-    for (const o of unsent.filter(isUnsent)) ui.outbox.set(o.id, { ...o, state: "failed", before: 0 });
+    // One kept before sends carried a random id has a counter's, which the desk refuses (and another device may share).
+    for (const o of unsent.filter(isUnsent)) {
+      const id = SEND_ID.test(o.id) ? o.id : crypto.randomUUID();
+      ui.outbox.set(id, { ...o, id, state: "failed" });
+    }
   } catch (error) {
     localStorage.removeItem(DRAFTS_KEY);
     report(TEXT.pageError(`saved drafts unreadable, dropped: ${/** @type {Error} */ (error).message}`), error);

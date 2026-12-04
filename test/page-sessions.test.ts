@@ -62,6 +62,241 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0, "nothing else says it was sent");
   });
 
+  it("shows a message once while its send is slow to answer and the conversation already holds it, and the same text sent again twice", async () => {
+    store.upsertSession({ id: "slow-send", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "slow send", takesMessagesWhileWorking: true });
+    const page = await open();
+    await page.click(".scard", "slow send");
+    await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
+    const text = "rebase onto main first";
+    const mine = `[...document.querySelectorAll('#session .msg.from-developer')].filter((m) => m.textContent.includes(${JSON.stringify(text)}))`;
+    const box = "document.querySelector('#session .chat-footer textarea')";
+    // As over a slow phone link: the desk writes the message and its change reaches the page (which fetches the
+    // conversation with it) before the answer to the send does. Every drawing between is counted.
+    await page.eval(`(() => {
+      const real = window.fetch;
+      window.most = 0;
+      new MutationObserver(() => (window.most = Math.max(window.most, ${mine}.length))).observe(document.getElementById('session'), { childList: true, subtree: true });
+      window.fetch = (url, init) => {
+        if (!String(url).endsWith('/message')) return real(url, init);
+        window.fetch = real;
+        return real(url, init).then((res) => new Promise((r) => (window.release = () => r(res))));
+      };
+    })()`);
+    await page.click("#session .chat-footer textarea");
+    await page.type(text);
+    await page.click("#session .chat-footer .send");
+    await page.waitFor(`${mine}.some((m) => !m.classList.contains('out'))`);
+    assert.deepEqual(await page.eval(`[${mine}.length, window.most, ${box}.value, ${box}.readOnly]`), [1, 1, "", true], "the conversation's own copy only, the box still empty and waiting for the answer");
+    await page.eval("window.release()");
+    await page.waitFor(`!${box}.readOnly && !document.querySelector('#session .msg.out')`);
+    assert.deepEqual(await page.eval(`[${mine}.length, window.most, ${box}.value]`), [1, 1, ""], "one bubble at every drawing, and the draft gone once delivered");
+    // The same words sent again are a second message: two bubbles.
+    await page.click("#session .chat-footer textarea");
+    await page.type(text);
+    await page.click("#session .chat-footer .send");
+    await page.waitFor(`${mine}.length === 2 && !document.querySelector('#session .msg.out') && !${box}.readOnly`);
+    assert.deepEqual(store.takeInbox("slow-send").map((e) => e.answer), [text, text], "both reached the session");
+  });
+
+  it("shows the same words sent again before the conversation holds the first as a second message, sending, until its own copy arrives", async () => {
+    store.upsertSession({ id: "said-twice", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "said twice", takesMessagesWhileWorking: true });
+    const page = await open();
+    await page.click(".scard", "said twice");
+    await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
+    const text = "yes, go ahead";
+    const mine = `[...document.querySelectorAll('#session .msg.from-developer')].filter((m) => m.textContent.includes(${JSON.stringify(text)}))`;
+    const box = "document.querySelector('#session .chat-footer textarea')";
+    // As over a slow link: the conversation fetched after the first send arrives only once released, and the
+    // second send leaves only once released, so the desk does not have it meanwhile. Every drawing is counted.
+    await page.eval(`(() => {
+      const real = window.fetch;
+      window.most = 0;
+      window.fewest = Infinity;
+      new MutationObserver(() => {
+        const n = ${mine}.length;
+        window.most = Math.max(window.most, n);
+        if (window.second && n >= 2) window.armed = true;
+        if (window.armed) window.fewest = Math.min(window.fewest, n);
+      }).observe(document.getElementById('session'), { childList: true, subtree: true });
+      const lists = [];
+      window.holdLists = true;
+      window.fetch = (url, init) => {
+        const u = String(url);
+        if (window.holdLists && u.endsWith('/messages')) {
+          const answer = real(url, init);
+          return new Promise((r) => lists.push(() => r(answer)));
+        }
+        if (window.second && u.endsWith('/message')) return new Promise((r) => (window.releaseSecond = () => r(real(url, init))));
+        return real(url, init);
+      };
+      window.releaseLists = () => ((window.holdLists = false), lists.splice(0).forEach((go) => go()));
+    })()`);
+    await page.click("#session .chat-footer textarea");
+    await page.type(text);
+    await page.click("#session .chat-footer .send");
+    await page.waitFor(`${mine}.length === 1 && ${mine}[0].querySelector('.msg-meta .delivered') && !${box}.readOnly`);
+    assert.equal(await page.eval<boolean>(`${mine}[0].classList.contains('out')`), true, "delivered, and not yet in the conversation fetched");
+    await page.eval("window.second = true");
+    await page.click("#session .chat-footer textarea");
+    await page.type(text);
+    await page.click("#session .chat-footer .send");
+    await page.waitFor(`${mine}.length === 2 && ${box}.readOnly`);
+    await page.eval("window.releaseLists()");
+    await page.waitFor(`${mine}.some((m) => !m.classList.contains('out'))`);
+    assert.deepEqual(
+      await page.eval(`[${mine}.length, ${mine}.filter((m) => m.classList.contains('out')).map((m) => m.querySelector('.msg-meta').textContent), ${box}.readOnly]`),
+      [2, ["You, from the desk · Sending…"], true],
+      "the conversation holds the first, and the second still shows as sending",
+    );
+    await page.eval("window.releaseSecond()");
+    await page.waitFor(`${mine}.length === 2 && !document.querySelector('#session .msg.out') && !${box}.readOnly`);
+    assert.deepEqual(await page.eval("[window.most, window.fewest]"), [2, 2], "at every drawing since the second was sent, both show, never one twice");
+    assert.deepEqual(store.takeInbox("said-twice").map((e) => e.answer), [text, text], "both reached the session");
+  });
+
+  it("takes a send whose answer is lost after the conversation showed it as sent, and one lost before the desk has it as not sent", async () => {
+    store.upsertSession({ id: "lost-answer", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "lost answer", takesMessagesWhileWorking: true });
+    const page = await open();
+    await page.click(".scard", "lost answer");
+    await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
+    const text = "ship it on friday";
+    const mine = `[...document.querySelectorAll('#session .msg.from-developer')].filter((m) => m.textContent.includes(${JSON.stringify(text)}))`;
+    const box = "document.querySelector('#session .chat-footer textarea')";
+    const retries = "[...document.querySelectorAll('#session .msg.out button')].map((b) => b.textContent)";
+    // The send reaches the desk, which writes it, and its answer is lost on the way back, as over a link that drops.
+    await page.eval(`(() => {
+      const real = window.fetch;
+      window.most = 0;
+      new MutationObserver(() => (window.most = Math.max(window.most, ${mine}.length))).observe(document.getElementById('session'), { childList: true, subtree: true });
+      window.fetch = (url, init) => {
+        if (!String(url).endsWith('/message')) return real(url, init);
+        window.fetch = real;
+        return real(url, init).then(() => new Promise((_, no) => (window.lose = () => no(new TypeError('Failed to fetch')))));
+      };
+    })()`);
+    await page.click("#session .chat-footer textarea");
+    await page.type(text);
+    await page.click("#session .chat-footer .send");
+    await page.waitFor(`${mine}.some((m) => !m.classList.contains('out')) && ${box}.readOnly`);
+    await page.eval("window.lose()");
+    await page.waitFor(`!${box}.readOnly`);
+    assert.deepEqual(
+      await page.eval(`[${mine}.length, window.most, ${retries}, ${box}.value]`),
+      [1, 1, [], ""],
+      "the conversation's own copy only, with nothing to send again, and the draft gone",
+    );
+    assert.deepEqual(store.takeInbox("lost-answer").map((e) => e.answer), [text], "delivered once");
+    // Lost before it reached the desk: not sent, with Retry and Edit.
+    const next = "and tag the release";
+    await page.eval(`(() => {
+      const real = window.fetch;
+      window.fetch = (url, init) => (String(url).endsWith('/message') ? ((window.fetch = real), Promise.reject(new TypeError('Failed to fetch'))) : real(url, init));
+    })()`);
+    await page.click("#session .chat-footer textarea");
+    await page.type(next);
+    await page.click("#session .chat-footer .send");
+    await page.waitFor("document.querySelector('#session .msg.out.failed')");
+    assert.deepEqual(await page.eval(retries), ["Retry", "Edit"]);
+    assert.equal(store.takeInbox("lost-answer").length, 0);
+    await page.click("#session .msg.out.failed button", "Retry");
+    await page.waitFor("!document.querySelector('#session .msg.out')");
+    assert.deepEqual(store.takeInbox("lost-answer").map((e) => e.answer), [next], "sent once, at Retry");
+  });
+
+  it("shows a send that never reached the desk as not sent, though another device sent the same words meanwhile", async () => {
+    store.upsertSession({ id: "same-words", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "same words", takesMessagesWhileWorking: true });
+    const page = await open();
+    await page.click(".scard", "same words");
+    await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
+    const text = "merge it after review";
+    const mine = `[...document.querySelectorAll('#session .msg.from-developer')].filter((m) => m.textContent.includes(${JSON.stringify(text)}))`;
+    const retries = "[...document.querySelectorAll('#session .msg.out button')].map((b) => b.textContent)";
+    // This page's send hangs on the way and then dies, never reaching the desk; every drawing is counted.
+    await page.eval(`(() => {
+      const real = window.fetch;
+      window.fewest = Infinity;
+      new MutationObserver(() => window.sent && (window.fewest = Math.min(window.fewest, ${mine}.length))).observe(document.getElementById('session'), { childList: true, subtree: true });
+      window.fetch = (url, init) => {
+        if (!String(url).endsWith('/message')) return real(url, init);
+        window.fetch = real;
+        return new Promise((_, no) => (window.die = () => no(new TypeError('Failed to fetch'))));
+      };
+    })()`);
+    await page.click("#session .chat-footer textarea");
+    await page.type(text);
+    await page.click("#session .chat-footer .send");
+    await page.waitFor(`${mine}.length === 1 && typeof window.die === 'function'`);
+    await page.eval("window.sent = true");
+    store.messageFromDesk("same-words", text); // the same words, from the desk on another device
+    await page.waitFor(`${mine}.some((m) => !m.classList.contains('out'))`);
+    assert.deepEqual(
+      await page.eval(`[${mine}.length, ${mine}.filter((m) => m.classList.contains('out')).map((m) => m.querySelector('.msg-meta').textContent)]`),
+      [2, ["You, from the desk · Sending…"]],
+      "the other device's message is not this one's: this one still shows as sending",
+    );
+    await page.eval("window.die()");
+    await page.waitFor("document.querySelector('#session .msg.out.failed')");
+    assert.deepEqual(await page.eval(`[${mine}.length, window.fewest, ${retries}]`), [2, 2, ["Retry", "Edit"]], "not sent, with Retry, never hidden as if delivered");
+    assert.deepEqual(store.takeInbox("same-words").map((e) => e.answer), [text], "only the other device's reached the session");
+    await page.click("#session .msg.out.failed button", "Retry");
+    await page.waitFor(`!document.querySelector('#session .msg.out') && ${mine}.length === 2`);
+    assert.deepEqual(store.takeInbox("same-words").map((e) => e.answer), [text], "sent at Retry, once");
+  });
+
+  it("sends once what is sent again after its answer was lost before the conversation showed it, and drops a lost one the conversation then holds", async () => {
+    store.upsertSession({ id: "lost-unseen", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "lost unseen", takesMessagesWhileWorking: true });
+    const page = await open();
+    await page.click(".scard", "lost unseen");
+    await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
+    const text = "bump the minor version";
+    const mine = `[...document.querySelectorAll('#session .msg.from-developer')].filter((m) => m.textContent.includes(${JSON.stringify(text)}))`;
+    const box = "document.querySelector('#session .chat-footer textarea')";
+    const retries = "[...document.querySelectorAll('#session .msg.out button')].map((b) => b.textContent)";
+    // Each send reaches the desk and its answer is lost, while no conversation is fetched until released.
+    await page.eval(`(() => {
+      const real = window.fetch;
+      window.most = 0;
+      new MutationObserver(() => (window.most = Math.max(window.most, ${mine}.length))).observe(document.getElementById('session'), { childList: true, subtree: true });
+      const lists = [];
+      window.holdLists = true;
+      window.loseAnswers = true;
+      window.fetch = (url, init) => {
+        const u = String(url);
+        if (window.holdLists && u.endsWith('/messages')) {
+          const answer = real(url, init);
+          return new Promise((r) => lists.push(() => r(answer)));
+        }
+        if (window.loseAnswers && u.endsWith('/message')) return real(url, init).then(() => Promise.reject(new TypeError('Failed to fetch')));
+        return real(url, init);
+      };
+      window.releaseLists = () => ((window.holdLists = false), lists.splice(0).forEach((go) => go()));
+    })()`);
+    await page.click("#session .chat-footer textarea");
+    await page.type(text);
+    await page.click("#session .chat-footer .send");
+    await page.waitFor("document.querySelector('#session .msg.out.failed')");
+    assert.deepEqual(await page.eval(`[${mine}.length, ${retries}, ${box}.value]`), [1, ["Retry", "Edit"], ""], "its answer lost and nothing seen of it: not sent, to send again");
+    await page.eval("window.loseAnswers = false");
+    await page.click("#session .msg.out.failed button", "Retry");
+    await page.waitFor(`${mine}.length === 1 && ${mine}[0].querySelector('.msg-meta .delivered') && !${box}.readOnly`);
+    await page.eval("window.releaseLists()");
+    await page.waitFor(`${mine}.length === 1 && !${mine}[0].classList.contains('out')`);
+    assert.equal(await page.eval<number>("window.most"), 1, "one bubble at every drawing");
+    assert.deepEqual(store.takeInbox("lost-unseen").map((e) => e.answer), [text], "delivered once: Retry found it delivered");
+    // Lost again, and this time the conversation fetched next holds it: its failed bubble leaves on its own.
+    const next = "and tag it";
+    const theirs = `[...document.querySelectorAll('#session .msg.from-developer')].filter((m) => m.textContent.includes(${JSON.stringify(next)}))`;
+    await page.eval("window.holdLists = true; window.loseAnswers = true");
+    await page.click("#session .chat-footer textarea");
+    await page.type(next);
+    await page.click("#session .chat-footer .send");
+    await page.waitFor("document.querySelector('#session .msg.out.failed')");
+    await page.eval("window.releaseLists()");
+    await page.waitFor(`${theirs}.length === 1 && !document.querySelector('#session .msg.out')`);
+    assert.deepEqual(await page.eval(`[${theirs}.length, ${retries}]`), [1, []], "the conversation's own copy only, nothing to send again");
+    assert.deepEqual(store.takeInbox("lost-unseen").map((e) => e.answer), [next], "delivered once");
+  });
+
   it("opens a question's box while its session works, puts the exact text in that session's inbox as its answer, and marks only that message", async () => {
     store.upsertSession({ id: "asked-at-work", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "endpoint cleanup", state: "working", takesMessagesWhileWorking: true });
     const text = "keep it a week,  then drop it";
