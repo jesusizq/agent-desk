@@ -7,7 +7,7 @@ import { after, before, describe, it } from "node:test";
 import { PNG, serve, tempHome } from "./helpers.ts";
 import { Store } from "../src/store/store.ts";
 import { writeJson } from "../src/store/fsx.ts";
-import { arrived, base, browser, cardOf, DRAWN, elsewhere, fetchNow, open, ownPhone, pages, setupPage, SKIP, STILL, store } from "./page-harness.ts";
+import { arrived, base, browser, cardOf, DRAWN, elsewhere, fetchNow, open, ownPhone, pages, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 describe("page: sessions, the unlock, the connection and the event stream", SKIP, () => {
@@ -16,6 +16,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("opens a session from its card, shows the turn at work, and closes with Escape", async () => {
     const page = await open();
     await page.click(".scard", "checkout redesign");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor("document.getElementById('session').open");
     await page.waitFor("document.querySelector('#session .working-now')?.textContent.includes('Edit: src/checkout/OrderSummary.tsx')");
     assert.match(await page.eval<string>("document.querySelector('#session .working-now').textContent"), /^\s*Working/);
@@ -40,6 +42,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.upsertSession({ id: "mid-turn", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "release notes", takesMessagesWhileWorking: true });
     const page = await open();
     await page.click(".scard", "release notes");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.click("#session .chat-footer textarea");
     assert.equal(await page.eval<string>("document.querySelector('#session .chat-footer textarea').placeholder"), "Write to it while it works…");
     await page.type("and push it when the tests pass");
@@ -66,6 +70,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.upsertSession({ id: "slow-send", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "slow send", takesMessagesWhileWorking: true });
     const page = await open();
     await page.click(".scard", "slow send");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
     const text = "rebase onto main first";
     const mine = `[...document.querySelectorAll('#session .msg.from-developer')].filter((m) => m.textContent.includes(${JSON.stringify(text)}))`;
@@ -102,6 +108,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.upsertSession({ id: "said-twice", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "said twice", takesMessagesWhileWorking: true });
     const page = await open();
     await page.click(".scard", "said twice");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
     const text = "yes, go ahead";
     const mine = `[...document.querySelectorAll('#session .msg.from-developer')].filter((m) => m.textContent.includes(${JSON.stringify(text)}))`;
@@ -158,6 +166,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.upsertSession({ id: "lost-answer", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "lost answer", takesMessagesWhileWorking: true });
     const page = await open();
     await page.click(".scard", "lost answer");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
     const text = "ship it on friday";
     const mine = `[...document.querySelectorAll('#session .msg.from-developer')].filter((m) => m.textContent.includes(${JSON.stringify(text)}))`;
@@ -207,6 +217,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.upsertSession({ id: "same-words", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "same words", takesMessagesWhileWorking: true });
     const page = await open();
     await page.click(".scard", "same words");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
     const text = "merge it after review";
     const mine = `[...document.querySelectorAll('#session .msg.from-developer')].filter((m) => m.textContent.includes(${JSON.stringify(text)}))`;
@@ -247,6 +259,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.upsertSession({ id: "lost-unseen", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "lost unseen", takesMessagesWhileWorking: true });
     const page = await open();
     await page.click(".scard", "lost unseen");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
     const text = "bump the minor version";
     const mine = `[...document.querySelectorAll('#session .msg.from-developer')].filter((m) => m.textContent.includes(${JSON.stringify(text)}))`;
@@ -314,6 +328,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
         "on the desk too, its box answers and Enter is not offered as the only way",
       );
       await page.click(".scard", "endpoint cleanup");
+      await page.waitFor(arrived("session"));
+      await toConversation(page);
       const panel = "document.querySelector('#session .panel-question')";
       await page.waitFor(`${panel}?.textContent.includes('Keep the old endpoint?')`);
       assert.deepEqual(
@@ -409,6 +425,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.addMessage({ sessionId: "live-steps", from: "developer", text: "migrate the schema", via: "terminal" });
     const page = await open();
     await page.click(".scard", "live steps");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes' && document.querySelector('#session').textContent.includes('migrate the schema')");
     // Mid-turn, neither its state nor its last message changes: only the conversation grows.
     store.addMessage({ sessionId: "live-steps", from: "session", text: "Generated the migration for the orders table.", step: true });
@@ -815,6 +833,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.addMessage({ sessionId: sid, from: "session", text: "Running the whole suite" });
     const page = await open();
     await page.click(".scard", "a computer at full load");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     const chat = "document.querySelector('#session .conversation.chat')";
     await page.waitFor(`${chat}?.textContent.includes('Running the whole suite') && ${STILL}`);
     // From now on the conversation comes from the copy the device saved before, as sw.js answers past its wait.
@@ -907,6 +927,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.upsertSession({ id: "with-image", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "hero picture", takesMessagesWhileWorking: true });
     const page = await open();
     await page.click(".scard", "hero picture");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.click("#session .chat-footer textarea");
     await page.type("like this one");
     await page.eval(`(() => {
@@ -960,6 +982,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.upsertSession({ id: "dropping-fast", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "screenshots dropped fast", takesMessagesWhileWorking: true });
     const page = await open();
     await page.click(".scard", "screenshots dropped fast");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
     // Every image stays on its way until `release()`.
     await page.eval(`(() => {
@@ -990,6 +1014,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.upsertSession({ id: "dropping-heic", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "screenshots from a phone", takesMessagesWhileWorking: true });
     const page = await open();
     await page.click(".scard", "screenshots from a phone");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
     // What each upload says it carries; how many conversions run at once, each from its decoding to its encoding (or its
     // failed decoding); and, while `window.hold` is set, every decoding waits for `release()`.
@@ -1108,6 +1134,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.upsertSession({ id: "mislabelled", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "images labelled oddly", takesMessagesWhileWorking: true });
     const page = await open();
     await page.click(".scard", "images labelled oddly");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
     // What each upload says it carries; `window.png` is the fixture PNG, `window.jpeg` a JPEG this browser made.
     const jpeg = await page.eval<string>(`(async () => {
@@ -1182,6 +1210,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.upsertSession({ id: "dropping", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "dropped screenshots", takesMessagesWhileWorking: true });
     const page = await open();
     await page.click(".scard", "dropped screenshots");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
     const png = PNG.toString("base64");
     /** A drag event on the box, as the browser sends one: its files (name, type) and text. */

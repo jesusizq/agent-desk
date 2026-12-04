@@ -48,6 +48,7 @@ export const secret = document.querySelector('meta[name="agent-desk-secret"]')?.
  */
 
 /** @typedef {"agents" | "results" | "services" | "more"} PanelPart */
+/** The session panel's two tabs: how its work stands, and its conversation. @typedef {"status" | "conversation"} PanelTab */
 
 /** @type {DeskState} */
 export let data = { sessions: [], questions: [], agents: [], results: [], services: [], metrics: [], seen: undefined, problems: [], now: new Date().toISOString(), gone: [], listening: [], checking: [], awaited: [], undelivered: [], disk: [], machine: [], planForecasts: [], projects: [], resumes: [], reviews: [], reviewAlertsSince: "", branches: [], boards: [], build: "" };
@@ -56,6 +57,9 @@ let projectColors = new Map();
 /** @param {DeskState} next */
 export function setData(next) {
   data = next;
+  // A box unfolded for a question no longer open (answered, dismissed, its session forgotten) has nothing left to hold.
+  const open = new Set(next.questions.filter((q) => q.status === "open").map(itemKey));
+  for (const key of ui.writing) if (!open.has(key)) ui.writing.delete(key);
   // Projects keep their colour as new ones arrive: the oldest session of each decides its turn.
   const firstSeen = new Map();
   for (const s of [...next.sessions].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) if (!firstSeen.has(s.project.name)) firstSeen.set(s.project.name, s.startedAt);
@@ -106,6 +110,9 @@ export const ui = {
   /** @type {string | null} the session shown in the side panel */ panelSession: null,
   /** @type {string | null} what the panel's session had said when its conversation was fetched */ panelHeard: null,
   /** @type {PanelPart | null} the part of the session panel unfolded under its chips */ panelPart: null,
+  /** @type {PanelTab} the session panel's tab: a session opens on its status */ panelTab: /** @type {PanelTab} */ ("status"),
+  /** @type {Set<string>} questions whose box for an answer of the developer's own words is unfolded in the Status tab */ writing: new Set(),
+  /** @type {Set<string>} sessions whose Done tasks are unfolded on a phone, where they fold to one line */ doneOpen: new Set(),
   /** @type {string | null} the item the session panel shows, when its session asks several things */ panelAsk: null,
   /** @type {Set<string>} items the session panel shows folded to one line, by item key: still open, answered later */ askFolded: new Set(),
   /** which part of the desk a phone shows; History is the history view */ tab: /** @type {"inbox" | "sessions" | "review"} */ ("inbox"),
@@ -113,6 +120,9 @@ export const ui = {
   /** @type {Set<string>} questions whose earlier conversation is unfolded */ unfolded: new Set(),
   /** @type {Map<string, ConversationEntry[]>} */ conversations: new Map(),
 };
+
+/** The session panel shows its conversation: its tab, with no part unfolded in its place. */
+export const onConversation = () => ui.panelPart === null && ui.panelTab === "conversation";
 
 /** @param {string} id */
 export const S = (id) => data.sessions.find((s) => s.id === id);
@@ -162,6 +172,10 @@ export const isLive = (s) => s.state !== "ended" && !data.gone.includes(s.id);
 const COMPACTING_SHOWN_MS = 10 * 60_000;
 /** The compaction of its context under way, if any: a session ended or gone compacts nothing. @param {Session} s */
 export const compactingNow = (s) => (s.compacting && isLive(s) && Date.now() - Date.parse(s.compacting.since) < COMPACTING_SHOWN_MS ? s.compacting : null);
+/** A turn's end a check refused before, its checks running again: the turn is not over yet. @param {Session} s */
+export const checksAgain = (s) => !!s.checkReopened && isLive(s) && data.checking.includes(s.id);
+/** The session's own turn at work: working, its checks running again, or compacting. @param {Session} s */
+export const turnAtWork = (s) => s.state === "working" || checksAgain(s) || !!compactingNow(s);
 /** Ended with a question open and not looked at since: its question must not vanish unseen. @param {Session} s */
 export const endedUnseen = (s) => s.state === "ended" && s.endedAsking === true && unread(s);
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { arrived, ownDesk, ownPhone, setupPage, SKIP, STILL } from "./page-harness.ts";
+import { arrived, ownDesk, ownPhone, setupPage, SKIP, STILL, toConversation } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 import { type Store } from "../src/store/store.ts";
 
@@ -27,6 +27,8 @@ function longTalk(own: Store): void {
 
 async function openLongTalk(page: Page): Promise<void> {
   await page.eval("location.hash = '#s=long-talk'");
+  await page.waitFor(arrived("session"));
+  await toConversation(page);
   await page.waitFor(`${arrived("session")} && ${BODY}?.dataset.fetched === 'yes' && ${STILL}`);
   await frames(page);
 }
@@ -194,6 +196,8 @@ describe("page: the session panel's conversation", SKIP, () => {
         await page.waitFor(`${card}?.querySelector('.quiet-line')?.textContent === 'Compacting…'`);
         assert.deepEqual(await page.eval(`(() => { const d = ${card}.querySelector('.s-l1 .live > .dot'); return [d.classList.contains('st-working'), d.title]; })()`), [true, "The session is working"], "its dot at work, named so");
         await page.click(".scard", "compacting its context");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .working-now .msg-meta')?.textContent.trim() === 'Compacting…'`);
         assert.equal(own.getSession("compactor")?.state, "waiting", "shown at work, its state, and so how the desk delivers to it, unchanged");
 
@@ -224,6 +228,8 @@ describe("page: the session panel's conversation", SKIP, () => {
       async (page) => {
         await page.eval("location.hash = '#s=pictures'");
         const placeholders = (where: string) => page.eval<string[]>(`[...document.querySelectorAll('${where} .msg-imgs .img-gone')].map((p) => p.textContent)`);
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelectorAll('#session .msg-imgs .img-gone').length === 2`);
         assert.deepEqual(await placeholders("#session"), ["Image deleted", "Image deleted"], "the message's and the answer's");
         const sizes = await page.eval<{ kept: number[]; gone: number[] }>(`(() => {

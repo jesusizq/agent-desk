@@ -29,11 +29,11 @@ export function revealNext(block = "nearest") {
   if (ONE_COLUMN.matches) document.querySelector(".next")?.scrollIntoView({ block });
 }
 
-/** The session's panel is open on top, on its conversation: what the session asks appears there. @param {string} sid */
-export const panelShowsConversation = (sid) => topDialog()?.id === "session" && ui.panelSession === sid && ui.panelPart === null;
+/** The session's panel is open on top, on a tab: what the session asks appears there, in the conversation's foot or under Needs you. @param {string} sid */
+export const panelShowsAsks = (sid) => topDialog()?.id === "session" && ui.panelSession === sid && ui.panelPart === null;
 /** The question shows where it lives: in its session's open panel, or under Needs you with nothing over it. @param {Question} q */
 export function questionInSight(q) {
-  if (panelShowsConversation(q.sessionId)) return true;
+  if (panelShowsAsks(q.sessionId)) return true;
   return !topDialog() && ui.view === "desk" && (!ONE_COLUMN.matches || ui.tab === "inbox") && inProject(q.sessionId);
 }
 

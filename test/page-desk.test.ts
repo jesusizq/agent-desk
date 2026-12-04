@@ -6,7 +6,7 @@ import { after, before, describe, it } from "node:test";
 import { execFileSync } from "node:child_process";
 import { Browser, type Page } from "./browser.ts";
 import { Store } from "../src/store/store.ts";
-import { arrived, base, browser, cardOf, DRAWN, fetchNow, open, pages, setupPage, SKIP, STILL, store, worktrees } from "./page-harness.ts";
+import { arrived, base, browser, cardOf, DRAWN, fetchNow, open, pages, setupPage, SKIP, STILL, store, toConversation, worktrees } from "./page-harness.ts";
 import { gitIn, landedRepo, runScript, serve, tempHome, waitingScript } from "./helpers.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { projectId, scanProject } from "../src/project/scan.ts";
@@ -120,6 +120,8 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     assert.equal(await page.eval<number>(`${jobCard}.querySelectorAll('.s-bad').length`), 0, "a session waiting on its own job is not quiet");
     assert.equal(await page.eval<string>(`${jobCard}.querySelector('.s-l1 .dot').title`), "Waiting on its job");
     await page.click(".scard", "stuck agents");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.click("#session .agents-fold > summary");
     const row = (goal: string, what = ".astuck") => `[...document.querySelectorAll('#session .arow')].find((r) => r.textContent.includes('${goal}'))?.querySelector('${what}')`;
     const stuck = (goal: string) => page.eval<string>(`${row(goal)}?.textContent ?? ''`);
@@ -154,6 +156,8 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
       let again: (() => void) | undefined;
       try {
         await page.click(".scard", "reopened by its check");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         await page.waitFor("document.querySelector('#session .working-now')?.textContent.includes('Its checks run again')");
         assert.match(await page.eval<string>("document.querySelector('#session .working-now').textContent"), /Its checks run again.*A check sent it back to work 2 times · verify failed/);
         // Its waiter cannot read them (an unreadable transcript) and listens on for answers: nothing says they run.
@@ -208,6 +212,8 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
       await page.waitFor(card);
       assert.equal(await page.eval<number>(`${card}.querySelectorAll('.s-bad').length`), 0, "an agent waiting for the machine is not quiet");
       await page.click(".scard", "agents at the gate");
+      await page.waitFor(arrived("session"));
+      await toConversation(page);
       await page.click("#session .agents-fold > summary");
       const row = "[...document.querySelectorAll('#session .arow')].find((r) => r.textContent.includes('Test agent'))";
       await page.waitFor(row);

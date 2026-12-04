@@ -1,7 +1,7 @@
 // @ts-check
 // The desk page: follows the store through the local server and renders it. All strings live in text.js.
 // This entry draws the view and wires the page; each area lives in its own module.
-import { byId, dialog, onWindowChange, patch, WINDOWS } from "./dom.js";
+import { byId, dialog, inTextField, onWindowChange, patch, WINDOWS } from "./dom.js";
 import { animateLists, fadeIn, stopLists } from "./motion.js";
 import { TEXT } from "./text.js";
 import { renderAlerts } from "./alerts.js";
@@ -135,7 +135,7 @@ byId("q").addEventListener("input", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;
-  const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName ?? "");
+  const typing = inTextField(document.activeElement);
   if (e.key === "/" && !typing) {
     e.preventDefault();
     if (ui.view === "history") focusHistorySearch();

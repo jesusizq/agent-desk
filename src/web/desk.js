@@ -2,8 +2,8 @@
 // The desk: the inbox, the sessions and what to review, side by side, or one per tab on a phone.
 import { h, icon } from "./dom.js";
 import { TEXT } from "./text.js";
-import { agentAge, agentDot, agentGist, agentQuiet, failedInARow, failedUnseen, failing, inTrouble, sessionAgents, sessionDot, sessionQuiet, spoken, stuckNote, troubleText } from "./agents.js";
-import { answersNow, askBody, decisionOf } from "./answer.js";
+import { agentAge, agentAtWork, agentDot, agentGist, agentQuiet, failedInARow, failedUnseen, failing, inTrouble, sessionAgents, sessionDot, sessionQuiet, spoken, stuckNote, troubleText } from "./agents.js";
+import { answersNow, askBody, decisionOf, dismissItem } from "./answer.js";
 import { forgetButton } from "./control.js";
 import { ago, firstLine, headline, heat, hm, stamp } from "./format.js";
 import { markCuts, ONE_COLUMN, revealNext } from "./layout.js";
@@ -65,7 +65,7 @@ function nextCard(item) {
       { class: "actions" },
       goLink(s, "linkish go-link", icon("go"), TEXT.goTo, canAnswer ? null : h("kbd", {}, "⏎")),
       h("span", { class: "spacer" }),
-      h("button", { class: "linkish faint", title: TEXT.dismissTitle, onclick: (/** @type {Event} */ e) => run(Promise.all(item.open.map((q) => post(`/api/questions/${q.id}/dismiss`))), undefined, /** @type {Element} */ (e.currentTarget)) }, TEXT.dismiss),
+      dismissItem(item),
     ),
   );
 }
@@ -335,8 +335,6 @@ const stopClick = (e) => e.stopPropagation();
 
 // A rich card's agent rows: the agents at work or in trouble; past them, one line counts the rest.
 const AGENT_LINES = 4;
-/** @param {Agent} a */
-const atWork = (a) => a.state === "working" || a.state === "waiting";
 
 /**
  * The agents that are live or need a look, trouble first, each on one row: its state, its goal, what
@@ -353,7 +351,7 @@ function agentLines(as) {
   const hidden = open.slice(AGENT_LINES);
   const done = as.length - open.length - told;
   const t = TEXT.sessionLine;
-  const rest = [hidden.length ? (hidden.every(atWork) ? t.moreAtWork(hidden.length) : t.moreAgents(hidden.length)) : "", done ? t.agentsDone(done) : "", told ? t.agentsFailed(told) : ""].filter(Boolean).join(" · ");
+  const rest = [hidden.length ? (hidden.every(agentAtWork) ? t.moreAtWork(hidden.length) : t.moreAgents(hidden.length)) : "", done ? t.agentsDone(done) : "", told ? t.agentsFailed(told) : ""].filter(Boolean).join(" · ");
   return h(
     "div",
     { class: "s-agents" },

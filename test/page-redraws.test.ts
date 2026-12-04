@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, describe, it } from "node:test";
 import { execFileSync } from "node:child_process";
 import { Store } from "../src/store/store.ts";
-import { arrived, base, browser, cardOf, DRAWN, open, openDialogs, openPhone, ownDesk, pages, setupPage, SKIP, STILL, store, underFinger } from "./page-harness.ts";
+import { arrived, base, browser, cardOf, DRAWN, open, openDialogs, openPhone, ownDesk, pages, setupPage, SKIP, STILL, store, toConversation, underFinger } from "./page-harness.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { serve, tempHome } from "./helpers.ts";
 import { type Page } from "./browser.ts";
@@ -439,6 +439,8 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       try {
         const page = await open();
         await page.click(".scard", "asks to run a command");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         await page.waitFor("document.querySelectorAll('#session .conversation pre[data-copy]').length === 5");
         assert.equal(await page.eval<number>("document.querySelectorAll('#session .shell-run').length"), 0, "none stored: every block only copies");
 
@@ -552,6 +554,8 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         await page.press("Escape");
         await page.waitFor("!document.getElementById('session').open");
         await page.click(".scard", "asks to run a command");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         await page.waitFor(`document.querySelector('${block}')`);
         assert.equal(await page.eval<boolean>(`!!${confirming}`), false, "a window opened again starts with no confirmation open");
         const shownSession = (id: string) => `document.querySelector('#session .session-body')?.dataset.session === '${id}'`;
@@ -561,6 +565,8 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         await page.eval(`location.hash = '#s=${other}'`);
         await page.waitFor(shownSession(other));
         await page.eval("location.hash = '#s=asks-run'");
+        await page.waitFor(shownSession("asks-run"));
+        await toConversation(page);
         await page.waitFor(`${shownSession("asks-run")} && document.querySelector('${block}')`);
         assert.equal(await page.eval<boolean>(`!!${confirming}`), false, "nor one left in another session the window showed meanwhile");
         await page.click(`${block} [data-key=shell]`, "Run in its terminal");
@@ -616,6 +622,8 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       try {
         const page = await open();
         await page.click(".scard", "cannot run its command");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         const blocked = "document.querySelector('#session .msg.from-session .shell-run.blocked')";
         await page.waitFor(blocked);
         assert.deepEqual(
@@ -684,6 +692,8 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       try {
         const page = await openPhone();
         await page.eval("location.hash = '#s=asks-run-phone'");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .shell-run')`);
         assert.equal(await page.eval<string>("document.querySelector('#session .shell-foot .faint').textContent"), "or tap the command twice");
         await page.tap("#session .shell-cmd", "", 2);
@@ -711,6 +721,8 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         for (const phone of [false, true]) {
           const page = phone ? await openPhone() : await open();
           await page.eval("location.hash = '#s=asks-run-where'");
+          await page.waitFor(arrived("session"));
+          await toConversation(page);
           await page.waitFor(`${arrived("session")} && document.querySelector('${block} [data-key=shell]')`);
           for (const up of [0, 20, 39, 60]) {
             for (const opener of ["button", "command"] as const) {
@@ -761,6 +773,8 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       try {
         const page = await open();
         await page.eval("location.hash = '#s=asks-run-marks'");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .shell-run [data-key=shell]')`);
         assert.equal(await page.eval<number>("document.querySelectorAll('#session .shell-run .shell-cp').length"), 0, "only the confirmation marks them");
         await page.click("#session .shell-run [data-key=shell]", "Run in its terminal");
@@ -914,6 +928,7 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       await page.eval("const f = window.fetch; window.fetch = (u, i) => String(u).endsWith('/messages') ? new Promise((r) => (window.release = () => r(f(u, i)))) : f(u, i)");
       await page.click(".scard", "payment webhooks");
       await page.waitFor("window.release && document.getElementById('session').open");
+      await toConversation(page);
       assert.equal(await page.eval<number>("document.querySelectorAll('#session .skel-msg').length"), 2, "the shape of what came before");
       assert.match(await page.eval<string>("document.querySelector('#session .msg').textContent"), /Both agents stopped/, "its latest message, already known");
       await page.eval("release()");

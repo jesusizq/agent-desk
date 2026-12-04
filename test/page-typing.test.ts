@@ -1,7 +1,7 @@
 // The page in a real headless Chrome, over the demo store: the answer box and what sessions wrote.
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { arrived, base, browser, coveringKeyboard, DRAWN, elsewhere, fetchNow, open, openDialogs, pages, setupPage, SKIP, STILL, store } from "./page-harness.ts";
+import { arrived, base, browser, coveringKeyboard, DRAWN, elsewhere, fetchNow, open, openDialogs, pages, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 import { PNG } from "./helpers.ts";
 
@@ -32,6 +32,8 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       const page = await open(390, 844);
       await page.click(".tabbar button", "Sessions");
       await page.click(".scard", "writing on a phone");
+      await page.waitFor(arrived("session"));
+      await toConversation(page);
       await page.click("#session .chat-footer textarea");
       await page.type("half a thought");
       const box = "document.querySelector('#session .chat-footer textarea')";
@@ -183,6 +185,8 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     store.addMessage({ sessionId: "steps", from: "session", text: "Now running the e2e suite.", step: true });
     const page = await open();
     await page.click(".scard", "steps folded");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor("document.querySelector('#session .act-line')");
     const texts = () => page.eval<string[]>("[...document.querySelectorAll('#session .msg:not(.working-now) .md')].map((m) => m.textContent)");
     assert.deepEqual(await texts(), ["fix the build", "Fixed and tested.", "Now running the e2e suite."], "the latest run, still being written, stays open");
@@ -203,6 +207,8 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     store.addMessage({ sessionId: "peers", from: "session", text: "Rebased, and the review found nothing." });
     const page = await open();
     await page.click(".scard", "told by peers");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor("document.querySelector('#session .msg.from-peer')");
     assert.equal(await page.eval<number>("document.querySelectorAll('#session .msg.from-developer').length"), 0);
     assert.match(await page.eval<string>("document.querySelector('#session .msg.from-peer .msg-meta').textContent"), /^From portfolio-78 · /);
@@ -231,6 +237,8 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     store.addMessage({ sessionId: sid, from: "session", text: "And the rays beside them." });
     const page = await open();
     await page.click(".scard", "activity line");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor("document.querySelectorAll('#session .act').length === 2");
     const lines = () => page.eval<{ sum: string; when: string; open: string | null }[]>("[...document.querySelectorAll('#session .act')].map((a) => ({ sum: a.querySelector('.act-sum').textContent, when: a.querySelector('.act-when').textContent, open: a.querySelector('.act-line').getAttribute('aria-expanded') }))");
     const shown = await lines();
@@ -261,6 +269,8 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     store.addMessage({ sessionId: "pasted", from: "session", text: "The push was\nrefused." });
     const page = await open();
     await page.click(".scard", "pasted output");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor("document.querySelector('#session .msg.from-developer')");
     const shown = (who: string) => page.eval<string>(`document.querySelector('#session .msg.from-${who} .md p').innerText`);
     assert.equal(await shown("developer"), "$ git push\nfatal: 403");
@@ -309,6 +319,8 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     const openPanel = async (page: Page, title: string) => {
       await page.click(".tabbar button", "Sessions");
       await page.click(".scard", title);
+      await page.waitFor(arrived("session"));
+      await toConversation(page);
       await page.waitFor(`document.querySelector('#session .chat-footer textarea') && ${STILL}`);
     };
 
@@ -565,6 +577,8 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
   it("shows the panel question's focus ring whole and folds it to nothing; a coarse pointer gets a finger's round buttons on a wide window", async () => {
     const page = await open();
     await page.click(".scard", "checkout redesign");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     const compose = "document.querySelector('#session .pq-body .answer > .compose')";
     await page.waitFor(`${arrived("session")} && ${compose}`);
     await page.eval(`${compose}.querySelector('textarea').focus()`);

@@ -395,6 +395,8 @@ export function byId(id) {
   return el;
 }
 
+/** Whether `el` is in something that takes typing (a field, a list, an editable part): the page's own keys and gestures leave it alone. @param {Element | null} el */
+export const inTextField = (el) => !!el?.closest("input, textarea, select, [contenteditable]");
 /** Every box of a draft on the page: the panel, the inbox's card and the arrival bubble can each show a question. @param {string} key */
 export const boxesOf = (key) => /** @type {HTMLTextAreaElement[]} */ ([...document.querySelectorAll(`textarea[data-key="${CSS.escape(key)}"]`)]);
 /** Where the page keeps what is being written on this device; a device behind the PIN drops it when its unlock ends. */

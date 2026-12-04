@@ -10,7 +10,7 @@ import { TICK_MS } from "../src/web/wave.js";
 import type { Page } from "./browser.ts";
 import { fakeWhisper, ON_CPU_START, ON_GPU_START } from "./fake-whisper.ts";
 import { tempHome } from "./helpers.ts";
-import { arrived, DRAWN, open, ownDesk, setupPage, SKIP, STILL } from "./page-harness.ts";
+import { arrived, DRAWN, open, ownDesk, setupPage, SKIP, STILL, toConversation } from "./page-harness.ts";
 
 const SID = "dictating";
 const atWork = (own: Store) => {
@@ -310,6 +310,34 @@ describe("page: dictation", SKIP, () => {
     );
   });
 
+  it("unfolds a question's box on the Status tab while a take records into it, so the take goes on there", async () => {
+    const fake = fakeWhisper();
+    let key = "";
+    const inStatus = (part: string) => `document.querySelector('#session .session-body[data-part="status"] .st-q ${part}')`;
+    await ownDesk(
+      async (page) => {
+        await page.eval(FAKE_MIC);
+        await openPanel(page);
+        await page.waitFor(`${inStatus("")}?.classList.contains('short')`);
+        await toConversation(page);
+        await page.click(`#session .panel-question ${LIVE_ROW} button.mic`);
+        await page.waitFor(`document.querySelector('#session .panel-question ${LIVE_ROW} .dict-wave')`);
+        await page.click("#session .ptab[data-tab='status']");
+        // Folded away, its box would be out of sight and the take dropped as its box gone.
+        await page.waitFor(`${inStatus("")} && !${inStatus("")}.matches('.short') && getComputedStyle(${inStatus(".answer > .compose")}).display !== 'none' && ${inStatus(`${LIVE_ROW} .dict-wave`)}`);
+        await new Promise((r) => setTimeout(r, TICK_MS * 4));
+        assert.deepEqual(await page.eval<unknown[]>(`(async () => (await import("/dictate.js")).shownMic().slice(2))()`), [key, "recording"], "the take still records");
+        await page.click(`#session .st-q ${LIVE_ROW} .dict-x`);
+        await page.waitFor(`!document.querySelector('${LIVE_ROW} .dict-x') && ${inStatus("")}.matches('.short')`);
+      },
+      (own) => {
+        atWork(own);
+        key = `answer-${own.ask({ sessionId: SID, kind: "question", text: "Open the pull request?", options: ["Yes", "Not yet"] }).id}`;
+      },
+      { speech: engineFor(fake.home) },
+    );
+  });
+
   it("hands the focus to the box beside the ✕ pressed when two places show the box that records", async () => {
     const fake = fakeWhisper();
     /** A part of the row of buttons the box on the desk, or in the session panel, shows now. */
@@ -324,6 +352,8 @@ describe("page: dictation", SKIP, () => {
         await page.waitFor(inView(".dict-wave"));
         // The question's session, opened over the desk, shows the same box recording.
         await page.click(".scard", "VAT rounding");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
         await page.waitFor(`${arrived("session")} && ${STILL} && ${inPanel(".dict-x")}`);
         // Each wave has as many bars as its own width has room for, also right after a redraw of both. With the
         // panel's wave taken off, the redraw puts a new one in, counted and drawn before any tick of the take can run.

@@ -1,7 +1,7 @@
 // The page in a real headless Chrome: Enter sends in a reply box with a mouse and keyboard, and is a new line under a finger.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { arrived, open, setupPage, SKIP, STILL, store } from "./page-harness.ts";
+import { arrived, open, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const BOX = "document.querySelector('#session .chat-footer textarea')";
@@ -203,6 +203,8 @@ describe("page: Enter in the edit box of a sent message", SKIP, () => {
     }
     const bubble = "[...document.querySelectorAll('#session .msg.sent')].find((m) => m.textContent.includes('old text'))";
     await page.click(".scard", `edit on ${id}`);
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes' && ${bubble} && ${STILL}`);
     await page.eval(`${bubble}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
     await page.waitFor(`document.querySelector('#msg-focus.open .mf-menu button') && ${STILL}`);

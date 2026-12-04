@@ -3,7 +3,7 @@ import * as http from "node:http";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { Store } from "../src/store/store.ts";
-import { arrived, browser, cardOf, LOW_DISK, loggedErrors, open, ownDesk, setupPage, SKIP, smooth, STILL, store, takeErrors } from "./page-harness.ts";
+import { arrived, browser, cardOf, LOW_DISK, loggedErrors, open, ownDesk, setupPage, SKIP, smooth, STILL, store, takeErrors, toConversation } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 describe("page: answering what a session asks", SKIP, () => {
@@ -463,6 +463,8 @@ describe("page: answering what a session asks", SKIP, () => {
         try {
           const page = await open(width, height);
           await page.eval("location.hash = '#s=demo-checkout'");
+          await page.waitFor(arrived("session"));
+          await toConversation(page);
           await page.waitFor(`${arrived("session")} && document.querySelector('#session .msg.from-session') && ${STILL}`);
           const scrolled = page.eval<{ at: number | null; target: number; end: number; turns: number; redraws: number }>(`new Promise((done) => {
             const body = document.querySelector('#session .session-body');

@@ -461,12 +461,24 @@ function earlierConversation(q) {
   const list = ui.conversations.get(q.sessionId);
   // Drawn once fetched: an empty block first would say "nothing earlier" and then grow.
   if (!open || !list) return toggle;
-  // A turn that ends asking: its message holds the question's sentences, already on the card with the rest as context.
-  const asked = q.text.replace(/^…/, "").split(/(?<=[?？][)\]"'»”’*_]*)\s+/).map((part) => part.trim());
-  const own = (/** @type {ConversationEntry} */ m) => m.from === "session" && asked.every((part) => m.text.includes(part));
+  const own = askedIn(q);
   const before = list.filter((m) => m.at <= q.askedAt && !own(m)).slice(-8);
   // It opens on the turn right before the question, so reading goes on into it.
   return [toggle, h("div", { class: "conversation", "data-scroll": `conv-${q.id}`, "data-scroll-end": true, "data-grow": true }, before.length ? conversationView(before) : h("div", { class: "faint" }, TEXT.conversation.none))];
+}
+
+/**
+ * Whether a message of the conversation is the one that asked `q`: a turn that ends asking holds the
+ * question's sentences in its message, already on the card with the rest as context. @param {Question} q
+ */
+export function askedIn(q) {
+  const asked = q.text.replace(/^…/, "").split(/(?<=[?？][)\]"'»”’*_]*)\s+/).map((part) => part.trim());
+  return (/** @type {ConversationEntry} */ m) => m.from === "session" && asked.every((part) => m.text.includes(part));
+}
+
+/** Takes what an item asks off Needs you without answering it: it goes to the history. @param {Item} item */
+export function dismissItem(item) {
+  return h("button", { class: "linkish faint", title: TEXT.dismissTitle, onclick: (/** @type {Event} */ e) => run(Promise.all(item.open.map((q) => post(`/api/questions/${q.id}/dismiss`))), undefined, /** @type {Element} */ (e.currentTarget)) }, TEXT.dismiss);
 }
 
 /**

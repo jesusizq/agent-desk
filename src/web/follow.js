@@ -4,7 +4,7 @@
 import { dialog, h, icon } from "./dom.js";
 import { COARSE } from "./layout.js";
 import { TEXT } from "./text.js";
-import { ui } from "./state.js";
+import { onConversation, ui } from "./state.js";
 
 /** Closer to the end than this, the conversation counts as at its end, as openSession counts it. */
 export const NEAR_END = 40;
@@ -38,7 +38,7 @@ const SHOW_FROM = 240;
 /** Not while a confirmation is open: its Run sits near the end, where the button would cover it. */
 const away = () => {
   const b = body();
-  return !!b && !ui.panelStick && !ui.panelPart && !ui.confirmShell && fromEnd(b) > SHOW_FROM;
+  return !!b && !ui.panelStick && onConversation() && !ui.confirmShell && fromEnd(b) > SHOW_FROM;
 };
 
 /** The button shows while the conversation is far from its end; it brings it down at once. */
@@ -69,14 +69,21 @@ function showButton() {
   if (button instanceof HTMLElement && button.hidden !== hide) button.hidden = hide;
 }
 
-// Layout runs these before the scroll events it causes, so a size change is followed before a scroll reads it.
+/** The body's size as the follower last saw it: a scroll at another size is the layout's (a phone turned), not the developer's. */
+const seen = { width: 0, height: 0 };
+/** @param {Element} b */
+const see = (b) => ((seen.width = b.clientWidth), (seen.height = b.clientHeight));
+
+// Layout runs these before the scroll events it causes, so a size change is followed before a scroll reads it;
+// a scroll it clamped in a layout before them comes first, and is told apart by the size it happened at.
 const sizes = new ResizeObserver(() => {
   const d = dialog("session");
   const b = body();
+  if (b) see(b);
   const foot = d.querySelector(".chat-footer");
   if (foot instanceof HTMLElement) d.style.setProperty("--chat-foot", `${foot.offsetHeight}px`);
   // An open confirmation keeps its distance from the end (openSession): its Run must not move under the pointer.
-  if (!b || ui.panelPart) return;
+  if (!b || !onConversation()) return;
   if (ui.panelStick && !ui.confirmShell && fromEnd(b) > 0) toEnd(b);
   // Shrunk to its end (a fold closed below) with no scroll event: from now on it follows the end again.
   else if (!ui.panelStick && fromEnd(b) < NEAR_END) ui.panelStick = true;
@@ -89,6 +96,8 @@ let watched = [];
 export function followPanel() {
   const d = dialog("session");
   const now = [d.querySelector(".session-body"), d.querySelector(".session-body > .conversation.chat"), d.querySelector(".chat-footer")].filter((el) => el !== null);
+  const b = body();
+  if (b) see(b);
   if (now.length === watched.length && now.every((el, i) => el === watched[i])) return showButton();
   sizes.disconnect();
   for (const el of now) sizes.observe(el);
@@ -101,7 +110,8 @@ dialog("session").addEventListener(
   "scroll",
   (e) => {
     const b = e.target;
-    if (!(b instanceof Element) || !b.classList.contains("session-body") || ui.panelPart) return;
+    if (!(b instanceof Element) || !b.classList.contains("session-body") || !onConversation()) return;
+    if (b.clientWidth !== seen.width || b.clientHeight !== seen.height) return; // its resize is followed next, by the observer
     ui.panelStick = fromEnd(b) < NEAR_END;
     showButton();
   },

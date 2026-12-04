@@ -114,6 +114,12 @@ export function sessionQuiet(s) {
 }
 /** @param {string} sid */
 export const sessionAgents = (sid) => data.agents.filter((a) => a.sessionId === sid).sort((a, b) => ATTENTION.indexOf(a.state) - ATTENTION.indexOf(b.state));
+/** An agent at work: working, or waiting on a job of its own. @param {Agent} a */
+export const agentAtWork = (a) => a.state === "working" || a.state === "waiting";
+/** The session's agents not finished (a failed, blocked or idle one included), trouble first. @param {string} sid */
+export const agentsLeft = (sid) => sessionAgents(sid).filter((a) => a.state !== "done");
+/** Whether any of the session's agents is at work. @param {string} sid */
+export const agentsAtWork = (sid) => sessionAgents(sid).some(agentAtWork);
 
 /**
  * One row per agent on a common time axis: its goal, the sentence saying what it must deliver, what it

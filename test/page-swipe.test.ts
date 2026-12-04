@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type Store } from "../src/store/store.ts";
-import { arrived, ownDesk, ownPhone, setupPage, SKIP, STILL, touch } from "./page-harness.ts";
+import { arrived, ownDesk, ownPhone, setupPage, SKIP, STILL, toConversation, touch } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const BODY = "document.querySelector('#session .session-body')";
@@ -11,6 +11,13 @@ const SHOWN = `${BODY}?.dataset.session`;
 /** The panel at rest on a session's conversation, fetched and at its end. */
 const atEnd = (sid: string) =>
   `${arrived("session")} && ${SHOWN} === '${sid}' && ${BODY}.dataset.fetched === 'yes' && ${BODY}.scrollTop > 0 && ${BODY}.scrollHeight - ${BODY}.clientHeight - ${BODY}.scrollTop < 2 && ${STILL}`;
+
+/** A session reached by a swipe: it opens on its Status tab; its conversation, gone to, opens at its end. */
+async function swipedTo(page: Page, sid: string): Promise<void> {
+  await page.waitFor(`${arrived("session")} && ${SHOWN} === '${sid}' && ${BODY}.dataset.part === 'status' && ${STILL}`);
+  await toConversation(page);
+  await page.waitFor(atEnd(sid));
+}
 
 /** The developer's long exchange with a session, so its panel scrolls and opening it at its end means something. */
 function longTalk(own: Store, sessionId: string): void {
@@ -30,6 +37,8 @@ async function openPanel(page: Page, title: string, sid: string): Promise<void> 
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
   if (await page.eval<boolean>("!!document.querySelector('.tabbar') && getComputedStyle(document.querySelector('.tabbar')).display !== 'none'")) await page.tap(".tabbar button", "Sessions");
   await page.click(".scard", title);
+  await page.waitFor(arrived("session"));
+  await toConversation(page);
   await page.waitFor(atEnd(sid));
 }
 
@@ -62,20 +71,20 @@ describe("page: a session's panel swiped sideways on a phone", SKIP, () => {
       assert.match(held.label, /payment webhooks/, "the next in Needs you: payments asked last");
       assert.equal(held.side, "right");
       await touch(page, "touchEnd", []);
-      await page.waitFor(atEnd("demo-pagos"));
+      await swipedTo(page, "demo-pagos");
       assert.equal(await page.eval<string>("document.querySelector('#session .dhead h3').textContent"), "payment webhooks");
       assert.equal(await page.eval<boolean>("!document.querySelector('#session .swipe-to')"), true, "the label goes with the finger");
       // Back the other way, then on past the first to the last.
       for (const [title, sid] of [["checkout redesign", "demo-checkout"], ["VAT rounding", "demo-iva"], ["payment webhooks", "demo-pagos"]] as const) {
         y = await onConversation(page);
         await swipe(page, [90, y], [260, y - 6]);
-        await page.waitFor(atEnd(sid));
+        await swipedTo(page, sid);
         assert.equal(await page.eval<string>("document.querySelector('#session .dhead h3').textContent"), title);
       }
       // And left from the last round to the first.
       y = await onConversation(page);
       await swipe(page, [300, y], [140, y]);
-      await page.waitFor(atEnd("demo-iva"));
+      await swipedTo(page, "demo-iva");
       assert.equal(await shift(page), 0, "the body comes to rest in its place");
     }, threeAsking);
   });
@@ -138,7 +147,7 @@ describe("page: a session's panel swiped sideways on a phone", SKIP, () => {
       await openPanel(page, "checkout redesign", "demo-checkout");
       let y = await onConversation(page);
       await swipe(page, [30, y], [200, y]);
-      await page.waitFor(atEnd("demo-iva"));
+      await swipedTo(page, "demo-iva");
       y = await onConversation(page);
       await touch(page, "touchStart", [[6, y]]);
       for (let x = 6; x <= 246; x += 30) await touch(page, "touchMove", [[x, y + 2]]);
@@ -168,7 +177,7 @@ describe("page: a session's panel swiped sideways on a phone", SKIP, () => {
         await openPanel(page, "payment webhooks", "demo-pagos");
         const from = await onConversation(page);
         await swipe(page, [90, from], [260, from]);
-        await page.waitFor(atEnd("demo-checkout"));
+        await swipedTo(page, "demo-checkout");
       },
       (own) => {
         own.closeOpen("demo-iva", { answer: "Per line" });
@@ -182,6 +191,8 @@ describe("page: a session's panel swiped sideways on a phone", SKIP, () => {
       await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
       await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "fine" }, { name: "hover", value: "hover" }] });
       await page.click(".scard", "checkout redesign");
+      await page.waitFor(arrived("session"));
+      await toConversation(page);
       await page.waitFor(atEnd("demo-checkout"));
       const wide = await page.eval<[number, number]>(`(() => { const r = ${BODY}.querySelector('.conversation').getBoundingClientRect(); return [Math.round(r.left + r.width * 0.7), Math.round(r.top + r.height / 2)]; })()`);
       await swipe(page, wide, [wide[0] - 260, wide[1]], { hold: true });

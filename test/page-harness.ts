@@ -230,6 +230,14 @@ export async function takeErrors(page: Page, text: string, count: number): Promi
   return taken;
 }
 
+/** The open session panel on its Conversation tab, drawn: a session opens on its Status tab. */
+export async function toConversation(page: Page): Promise<void> {
+  await page.click("#session .ptab[data-tab='conversation']");
+  await page.waitFor("document.querySelector('#session .ptab[data-tab=\"conversation\"]')?.getAttribute('aria-selected') === 'true' && document.querySelector('#session .session-body[data-part=\"conversation\"] .conversation.chat')");
+  // The tab goes to the conversation's end in the frame after it is drawn: a tap before it lands on the old scroll.
+  await page.eval("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
+}
+
 /** A phone held by a finger, the checkout session's panel open on its latest message. */
 export async function touchPanel(): Promise<Page> {
   const page = await open(390, 640);
@@ -237,6 +245,8 @@ export async function touchPanel(): Promise<Page> {
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
   await page.click(".tabbar button", "Sessions");
   await page.click(".scard", "checkout redesign");
+  await page.waitFor(arrived("session"));
+  await toConversation(page);
   await page.waitFor(`document.querySelector('#session .pchips button.chip') && document.querySelector('#session .session-body').scrollTop > 0 && ${STILL}`);
   return page;
 }

@@ -556,7 +556,50 @@ export const TEXT = {
   pageError: (m) => `Page error: ${m}`,
   /** @param {string} m */
   noSavedDesk: (m) => `This browser cannot keep the desk to show while the computer is off (${m}); the desk works as usual.`,
-  backToConversation: "← Conversation",
+  /** @param {"status" | "conversation"} tab */
+  backTo: (tab) => `← ${tab === "status" ? "Status" : "Conversation"}`,
+  /** The session panel's Status tab: what needs the developer, how each task of its project stands, its last message. */
+  work: {
+    tab: "Status",
+    conversation: "Conversation",
+    tabs: "The session's status and its conversation",
+    /** @param {string} t how long ago its file changed */
+    fromBoard: (t) => `From the project board · updated ${t === NOW ? "just now" : `${t} ago`}`,
+    needsYou: "Needs you",
+    /** @param {number} n replies of the session since it asked */
+    repliesAgo: (n) => `${plural(n, "reply", "replies")} ago`,
+    writeOther: "Write something else",
+    writeOtherHint: "Answer in your own words instead of an option",
+    stands: "How the work stands",
+    groups: { Doing: "In progress", Waiting: "Waiting on you", Todo: "To do", Done: "Done" },
+    /** @param {string} name @param {number} n */
+    counted: (name, n) => `${name} · ${n}`,
+    running: "Running",
+    thisSession: "This session",
+    anotherSession: "Another session",
+    /** @param {string} title */
+    openSession: (title) => `Open the session «${title}»`,
+    asksHere: "Waits for your answer above.",
+    asksThere: "Waits for your answer in its session.",
+    asksTag: "Waits for your answer",
+    /** @param {number} done @param {number} total */
+    reviewed: (done, total) => `${done} of ${total} reviewed`,
+    openReview: "Open review ›",
+    /** @param {number} n */
+    notPushed: (n) => `${n} not pushed`,
+    noUpstream: "no upstream",
+    /** @param {number} done @param {number} total */
+    subtasks: (done, total) => `${done} of ${total} subtasks done`,
+    showDone: "Show what is done",
+    noBoard: "No board for this project yet.",
+    emptyBoard: "The project board has no cards yet.",
+    /** @param {string} why */
+    unreadable: (why) => `The project board could not be read: ${why}`,
+    /** @param {string} t */
+    lastMessage: (t) => `Last message · ${t === NOW ? "just now" : `${t} ago`}`,
+    /** @param {number | null} n the session's replies, unknown until its conversation is fetched */
+    seeConversation: (n) => `See the conversation${n === null ? "" : ` · ${plural(n, "reply", "replies")}`} ›`,
+  },
   splitTitle: "Drag to resize the columns, or use ← →; double-click to reset",
   splitLabel: "Width of the sessions column",
   alerts: {

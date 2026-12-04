@@ -1,7 +1,7 @@
 // @ts-check
 // On a phone, a sideways swipe across the session panel's body opens the next (left) or previous
 // (right) session the Needs you list asks for, without going back to the desk.
-import { dialog, h } from "./dom.js";
+import { dialog, h, inTextField } from "./dom.js";
 import { slideIn, springBack } from "./motion.js";
 import { TEXT } from "./text.js";
 import { ONE_COLUMN } from "./layout.js";
@@ -80,7 +80,7 @@ export function sessionSwipe() {
       const from = e.target instanceof Element ? e.target : null;
       const body = from?.closest(".session-body");
       const allowed = ONE_COLUMN.matches && e.touches.length === 1 && t && t.clientX >= EDGE_PX && !ui.panelPart && !selecting();
-      if (!allowed || !from || !(body instanceof HTMLElement) || from.closest("input, textarea, select, [contenteditable]")) return;
+      if (!allowed || !from || !(body instanceof HTMLElement) || inTextField(from)) return;
       start = { x: t.clientX, y: t.clientY, at: e.timeStamp, from, body };
       mx = my = 0;
       // A touch's later events go to the element it started on even once a redraw took it out of the
