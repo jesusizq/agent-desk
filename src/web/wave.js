@@ -26,18 +26,17 @@ export const quietWave = () => ({ levels: new Array(LEVELS).fill(0), live: 0, le
  */
 export const follow = (shown, heard, ms) => heard + (shown - heard) * Math.exp(-Math.max(0, ms) / (heard > shown ? ATTACK_MS : RELEASE_MS));
 
-/** A frame later than this (a tab back from the background) cannot tell when in its span the voice was heard. */
-export const LATE_MS = 2 * TICK_MS;
-
 /**
  * The wave `ms` later, `peak` the loudest the microphone heard meanwhile (-1 when nothing reached the page:
  * the voice is taken to sound as last heard). A tick's bar keeps the loudest it showed, so a past bar never
- * changes. A frame later than LATE_MS leaves the ticks it missed silent and the voice unheard until the next
- * block, rather than every one of them at the span's loudest; it closes at most a row of ticks.
- * @param {Wave} w @param {number} peak @param {number} ms
+ * changes. A long frame of a page in view (a busy machine, a slow phone) follows the voice as many short ones
+ * do. A span the page was `hidden` for (a tab in the background, no frames) cannot tell when in it the voice
+ * was heard: it leaves the ticks it missed silent and the voice unheard until the next block, rather than every
+ * one of them at the span's loudest. Either closes at most a row of ticks.
+ * @param {Wave} w @param {number} peak @param {number} ms @param {boolean} [hidden]
  */
-export function advance(w, peak, ms) {
-  if (ms > LATE_MS) w.heard = w.level = 0;
+export function advance(w, peak, ms, hidden = false) {
+  if (hidden) w.heard = w.level = 0;
   else {
     if (peak >= 0) w.heard = Math.min(1, peak);
     w.level = follow(w.level, w.heard, ms);

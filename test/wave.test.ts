@@ -1,7 +1,7 @@
 // The dictation wave's motion (src/web/wave.js): the loudness it follows at display rate and the bars it leaves.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { advance, ATTACK_MS, follow, LATE_MS, LEVELS, quietWave, RELEASE_MS, TICK_MS } from "../src/web/wave.js";
+import { advance, ATTACK_MS, follow, LEVELS, quietWave, RELEASE_MS, TICK_MS } from "../src/web/wave.js";
 
 /** The wave after `ms` of frames `frame` ms apart, hearing `peak` at each. */
 function run(w: ReturnType<typeof quietWave>, peak: number, ms: number, frame: number) {
@@ -60,16 +60,24 @@ describe("dictation wave", () => {
     assert.equal(w.levels.length, LEVELS);
   });
 
-  it("leaves the ticks a late frame missed silent, not at the loudest heard in them", () => {
+  it("leaves the ticks a hidden page missed silent, not at the loudest heard in them", () => {
     const w = run(quietWave(), 1, TICK_MS * 3 + 50, 16.67);
     const held = w.live;
-    advance(w, 1, TICK_MS * 10); // a tab hidden for a second, loud all along
+    advance(w, 1, TICK_MS * 10, true); // a tab hidden for a second, loud all along
     assert.equal(w.levels.at(-10), held, "the tick under way closes with what it showed before");
     assert.deepEqual(w.levels.slice(-9), new Array(9).fill(0), `the missed ticks: ${w.levels.slice(-9).join(" ")}`);
     assert.equal(w.level, 0);
     advance(w, 1, 16.67);
     assert.ok(w.level > 0.3 && w.level < 1, `the voice comes back as it rises again: ${w.level}`);
-    advance(w, 1, LATE_MS);
-    assert.ok(w.level > 0.99, "a frame of two ticks is not late");
+  });
+
+  it("follows a voice through the long frames of a page in view, as through short ones", () => {
+    // A busy machine or a slow phone: frames a few ticks apart, each with the voice heard since the last.
+    for (const frame of [150, 217, 333, 450, 1000]) {
+      const w = run(quietWave(), 1, TICK_MS * 30, frame);
+      const shown = w.levels.slice(-29).map((l) => l.toFixed(2)); // after the tick it began in, still rising
+      assert.deepEqual(shown, new Array(29).fill("1.00"), `${frame} ms frames: every bar of a sustained voice full: ${shown.join(" ")}`);
+      assert.equal(w.live.toFixed(2), "1.00", `${frame} ms frames: the bar under way full too`);
+    }
   });
 });

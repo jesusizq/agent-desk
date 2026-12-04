@@ -262,6 +262,12 @@ function drawWave(t, wave) {
   if (track.style.transform !== glide) track.style.transform = glide;
 }
 
+/** How many times the page was hidden: a wave's frame after one is back from the background (wave.js). */
+let hides = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) hides++;
+});
+
 /**
  * Starts the take's waves flowing while it records: its loudness followed and its bars moved, no layout read,
  * at display rate, or under reduced motion only at the take's tick. Returns what the tick calls.
@@ -273,9 +279,12 @@ function flow(t) {
   let waves = [];
   let found = -1;
   let looping = false;
+  // Hidden at the last frame or since: the span between had no frames while it was.
+  let [hidesSeen, wasHidden] = [hides, document.hidden];
   /** @param {number} now */
   const step = (now) => {
-    advance(t.wave, t.peak, now - last);
+    advance(t.wave, t.peak, now - last, wasHidden || document.hidden || hides !== hidesSeen);
+    [hidesSeen, wasHidden] = [hides, document.hidden];
     t.peak = -1;
     last = now;
     // Looked up once a tick: a wave a redraw puts in meanwhile is drawn by its own redraw (waveOf).

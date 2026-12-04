@@ -6,6 +6,7 @@ import { ON_DEMAND } from "../src/server/dictation.ts";
 import { whisperEngine } from "../src/server/whisper.ts";
 import type { Store } from "../src/store/store.ts";
 import { LIVE_ROW } from "../src/web/answer-parts.js";
+import { TICK_MS } from "../src/web/wave.js";
 import type { Page } from "./browser.ts";
 import { fakeWhisper, ON_CPU_START, ON_GPU_START } from "./fake-whisper.ts";
 import { tempHome } from "./helpers.ts";
@@ -32,18 +33,38 @@ const fitOf = (wave: string) => `(() => {
   return { bars: b.length, clipped: b.filter((r) => r.left < at.left - 0.5 || r.right > at.right + 0.5).length, roomForOneMore: b[0].left - at.left >= b[1].left - b[0].left };
 })()`;
 /**
- * The wave at each frame for `ms`, `then` run at the first: each bar's place and height, the newest last, and the
- * wave's own place; `then` set the moment it starts.
+ * The wave at each frame of a display of the test's own, a steady 60 Hz however loaded the machine (its real frames
+ * come hundreds of ms apart then): each bar's place, height and level, the newest last, as the page drew it in that
+ * frame. `then` runs at the first, and the next comes `late` ms of the display's time after it; it runs for `ms` of
+ * the display's time, and on until `until` holds of `frames` (10 s at most), each frame with real time before it for
+ * what the microphone hears meanwhile.
  */
-const framesOf = (wave: string, ms: number, then = "") => `new Promise((done) => {
-  const w = ${wave}, frames = [];
-  const step = (now) => {
-    frames.push({ t: now, bars: [...w.querySelectorAll('i')].map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.height]; }) });
-    if (now - frames[0].t < ${ms}) requestAnimationFrame(step); else done(frames);
+const framesOf = (wave: string, ms: number, then = "", until = "true", late = 0) => `(async () => {
+  const w = ${wave}, frames = [], real = window.requestAnimationFrame, asked = [];
+  const shot = (t) => {
+    const b = [...w.querySelectorAll('i')];
+    frames.push({ t, bars: b.map((i) => { const r = i.getBoundingClientRect(); return [r.left, r.height]; }), levels: b.map((i) => i.style.getPropertyValue('--l')) });
   };
-  requestAnimationFrame((now) => { ${then}; step(now); });
-})`;
-type Frame = { t: number; bars: [number, number][] };
+  window.requestAnimationFrame = (cb) => asked.push(cb);
+  try {
+    // The page's frame asked for already runs on the real display, and asks this one for the next.
+    const start = await new Promise(real);
+    ${then};
+    shot(start);
+    for (let i = 1; i <= 600; i++) {
+      await new Promise((r) => setTimeout(r, 16));
+      const t = start + ${late} + (i * 1000) / 60;
+      for (const cb of asked.splice(0)) cb(t);
+      shot(t);
+      if (t - start >= ${ms} && (${until})) break;
+    }
+  } finally {
+    window.requestAnimationFrame = real;
+    for (const cb of asked.splice(0)) real(cb);
+  }
+  return frames;
+})()`;
+type Frame = { t: number; bars: [number, number][]; levels: string[] };
 /** A microphone that hears a tone as loud as `window.micGain` lets it, and every request the page makes, kept in `window.asked`. */
 const FAKE_MIC = `(() => {
   navigator.mediaDevices.getUserMedia = async () => {
@@ -128,17 +149,19 @@ describe("page: dictation", SKIP, () => {
         assert.deepEqual(await page.eval(fitOf(row("dict-wave"))), { bars: 48, clipped: 0, roomForOneMore: false });
         // A level scales a bar of the wave's full height, nothing laid out again, and with no CSS transition, which would part its round ends from it.
         assert.deepEqual(await page.eval(`(() => { const b = getComputedStyle(${row("dict-wave")}.querySelector('i:last-child')); return [b.height, b.transitionDuration]; })()`), ["34px", "0s"]);
-        // A second of the tone fills the newest, the oldest still silent.
-        const loud = await page.eval<string[]>(bars);
-        assert.deepEqual([loud[0], loud.at(-1)], ["0.00", "1.00"], loud.join(" "));
+        // The tone fills the newest, the oldest still silent: waited for, as the bar under way still rises in a frame or two
+        // after the page was slow to hear it.
+        await page.waitFor(`(() => { const l = ${bars}; return l[0] === "0.00" && l.at(-1) === "1.00"; })()`);
         // Silence moves in from the right, the loud moments move left; a redraw of the page keeps them.
         await page.eval("window.micGain.gain.value = 0");
         await page.waitFor(`(() => { const l = ${bars}; return l.at(-1) === "0.00" && l.at(-2) === "0.00" && l.includes("1.00"); })()`);
         // The wave flows at display rate: the voice back, the newest bar rises through the frames, not at once, and the bars
         // glide left a fraction of a bar's step each frame, rather than every level jumping a bar over at each tick.
-        const flowing = await page.eval<Frame[]>(framesOf(row("dict-wave"), 600, "window.micGain.gain.value = 1"));
-        const rise = flowing.slice(0, 10).map((f) => f.bars.at(-1)?.[1] ?? 0);
-        const [low, high] = [Math.min(...rise), Math.max(...flowing.map((f) => f.bars.at(-1)?.[1] ?? 0))];
+        // Framed until the newest bar has risen and stays, however long the voice takes to reach the page.
+        const risen = "(() => { const h = frames.map((f) => f.bars.at(-1)[1]); return h.at(-1) > h[0] + 0.5 && h.at(-1) === h.at(-2); })()";
+        const flowing = await page.eval<Frame[]>(framesOf(row("dict-wave"), 600, "window.micGain.gain.value = 1", risen));
+        const rise = flowing.map((f) => f.bars.at(-1)?.[1] ?? 0);
+        const [low, high] = [Math.min(...rise), Math.max(...rise)];
         const between = new Set(rise.filter((h) => h > low + 0.5 && h < high - 0.5).map((h) => h.toFixed(1)));
         assert.ok(between.size >= 1, `the newest bar rises through frames: ${rise.map((h) => h.toFixed(1)).join(" ")}`);
         // Each frame the oldest bar moves left as far as a step per tick takes it in that frame's time, less a whole step when a
@@ -150,6 +173,14 @@ describe("page: dictation", SKIP, () => {
           return { dx, off };
         });
         assert.ok(glides.every((g) => Math.abs(g.off) < 0.6) && glides.filter((g) => Math.abs(g.dx) > 0.05).length >= glides.length * 0.6, `the bars glide: ${glides.map((g) => `${g.dx.toFixed(2)}/${g.off.toFixed(2)}`).join(" ")}`);
+        // A page back from the background: its one frame back, a second on, leaves the ticks it missed silent rather than
+        // all at the hidden span's loudest, though the tone sounded throughout. `document.hidden` is faked on the document
+        // itself, so deleting it gives the browser's back.
+        await page.waitFor(`${bars}.at(-1) === "1.00"`);
+        const HIDDEN_MS = 1000;
+        const hideAndShow = `for (const v of [true, false]) { Object.defineProperty(document, "hidden", { configurable: true, get: () => v }); document.dispatchEvent(new Event("visibilitychange")); } delete document.hidden`;
+        const [shown, back] = await page.eval<Frame[]>(framesOf(row("dict-wave"), 0, hideAndShow, "true", HIDDEN_MS));
+        assert.ok(shown!.levels.at(-1) === "1.00" && back!.levels.slice(-HIDDEN_MS / TICK_MS).every((l) => l === "0.00") && back!.levels.includes("1.00"), `the ticks missed while hidden are silent: ${back!.levels.join(" ")}`);
         // The panel redraws only when what it shows changed: forgetting what it drew makes it redraw the row now.
         // Read in the same task as the redraw, so no tick of the take rewrites the row in between.
         const [redrawn, time, kept] = await page.eval<[string[], string, boolean]>(
@@ -157,7 +188,7 @@ describe("page: dictation", SKIP, () => {
             const now = [...${row("dict-wave")}.querySelectorAll('i')]; return [${bars}, ${row("dict-time")}.textContent, now.length === was.length && now.every((b, i) => b === was[i])]; })()`,
         );
         assert.ok(redrawn.length === 48 && redrawn.includes("1.00"), `the wave is drawn from the take's levels, not from scratch: ${redrawn.join(" ")}`);
-        assert.match(time, /^0:0\d$/, "and the time with it");
+        assert.match(time, /^0:\d\d$/, "and the time with it");
         assert.ok(kept, "the redraw keeps the wave's own bars");
         // Under reduced motion the wave stands still: only its newest bar follows the voice.
         await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
