@@ -576,8 +576,10 @@ describe("page: answering what a session asks", SKIP, () => {
           };
           requestAnimationFrame(tick);
         })`);
-        // A row a redraw every 70 ms, for longer than the fold could be held.
-        for (let i = 1; i <= 20; i++) {
+        // A row a redraw every 70 ms until the card is gone: the dismissal may reach the page late, and the fold start late.
+        let over = false;
+        seen.then(() => (over = true), () => (over = true));
+        for (let i = 1; !over; i++) {
           store.ask({ sessionId: id, kind: "question", text: `Asked in the burst, ${i}?`, options: ["Yes", "No"] });
           await new Promise((r) => setTimeout(r, 70));
         }
