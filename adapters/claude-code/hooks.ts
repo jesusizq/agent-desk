@@ -12,7 +12,7 @@ import { sessionStatus } from "../../src/project/refresh.ts";
 import { failureText, reasonOf } from "../../src/store/error-log.ts";
 import { isCode, withLock } from "../../src/store/fsx.ts";
 import type { InboxEntry } from "../../src/core/protocol.ts";
-import { type AgentFields, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
+import { type AgentFields, plainWaiting, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
 import { publishOpenedPages } from "./pages.ts";
 import { inHandoffs, refreshResumes, resumesIdOf, sweepStaleResumes } from "./resumes.ts";
 import { readTally, type Tally, tallyTranscript } from "./usage.ts";
@@ -138,7 +138,7 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
       if (!wasWorking) store.withdrawInbox(sid, prompt, problems);
       // The developer wrote: the end that replaced an item stood, so that item answers nothing, unless
       // its unread round refused it (the prompt then comes mid-turn), keeping that item for the prompt.
-      settleEarlierEnd(sid, store, refusedUnread(sid, transcript, store, problems), problems);
+      store.settleReplacement(sid, !refusedUnread(sid, transcript, store, problems), problems);
       // What was typed next may be about something else: probable, never a certain answer.
       store.closeOpen(sid, { answer: prompt, probable: true, problems });
       syncPermissionMarker(store, problems);
@@ -346,7 +346,9 @@ function endTurn(input: Common, { message, continued, running, shells }: StopInp
   // Continued by a Stop hook's refusal: the refusals so far are those counted on the session, or read
   // from the transcript's tail, whichever saw more (a long fix loop pushes the early ones out of it).
   const seen = continued ? reopenedBy(stopRounds(transcriptOf(input))) : undefined;
-  settleEarlierEnd(sid, store, continued, problems);
+  // The previous end, if no waiter recorded its checks: continued by a Stop hook, it was refused and
+  // keeps what it replaced; otherwise it stood. What it asked stays open either way.
+  store.settleReplacement(sid, !continued, problems);
   const texts = readTurnTexts(input, problems);
   const suggested = latestCompactSuggestion(message === "" ? texts : [...texts, message]);
   // Only the reply that ends the turn, the one the page runs it from: what the turn wrote before it is
@@ -374,20 +376,17 @@ function endTurn(input: Common, { message, continued, running, shells }: StopInp
   if (message === "") return;
   const { last, before } = splitLastParagraph(message);
   // A question still open here was not answered: this turn started without a typed prompt (e.g. a
-  // background task finishing). A turn that asks again replaces it; a report that asks nothing
-  // ("still waiting for your answer") leaves it open, or the developer would lose the question.
-  // One the session opened again (the reply did not answer it) stays until it is answered or asked again.
-  // A Stop hook may still refuse this end: the replaced ones go only once it stands (settleReplacement).
-  const replaced = () => store.replaceOnceStands(sid, (q) => q.kind === "waiting" && q.setAside === undefined && !q.checkFailing, problems);
+  // background task finishing), or an earlier end of this turn asked it. It stays open until the
+  // developer answers or writes, or an end asks it again in the same words, which replaces it; a
+  // question in other words, or a report that asks nothing, leaves it open beside it.
   const open = store.openQuestions(sid, problems);
   const reopened = open.filter((q) => q.setAside !== undefined);
   const asked = open.filter((q) => q.kind === "question" && q.setAside === undefined);
   if (asked.length > 0) {
     // The model asked through the CLI: the message it ended the turn with explains the question.
     // Its last paragraph is left out only when it repeats the question; anything more it says stays.
-    replaced();
-    // A refusal keeps the CLI question that asks it again open, so this one goes at once.
-    for (const r of reopened) if (asked.some((q) => sameWords(q.text, r.text))) store.dismiss(r.id);
+    // A refusal keeps the CLI question open, so what it asks again goes at once.
+    for (const r of open) if ((r.setAside !== undefined || plainWaiting(r)) && asked.some((q) => sameWords(q.text, r.text))) store.dismiss(r.id);
     const whole = [before, last].filter(Boolean).join("\n\n");
     for (const q of asked) store.addContext(q.id, sameWords(last, q.text) ? before : whole);
     return;
@@ -396,22 +395,10 @@ function endTurn(input: Common, { message, continued, running, shells }: StopInp
   const offered = offeredQuestion(last, before);
   if (offered === undefined && !asksSomething(last)) return;
   const { question, context, options, several } = offered ?? freeQuestion(last, before);
-  replaced();
+  // A Stop hook may still refuse this end: what it asks again goes only once it stands (settleReplacement).
+  store.replaceOnceStands(sid, (q) => plainWaiting(q) && sameWords(q.text, question), problems);
   if (reopened.some((r) => sameWords(r.text, question))) return;
   store.ask(compact({ sessionId: sid, kind: "waiting" as const, text: question, context: context || undefined, options: options.length > 0 ? options : undefined, several: several || undefined }));
-}
-
-/**
- * At a turn's end or a prompt, what the session's previous end left unsettled, its checks' reading not
- * recorded (no waiter read them, or a newer end overtook it): an end refused (`stop_hook_active` now, or
- * its round read at the prompt) keeps what it replaced and loses what it asked, the turn having gone on;
- * an end followed by a new turn or a prompt otherwise stood.
- */
-function settleEarlierEnd(sid: string, store: Store, continued: boolean, problems: string[]): void {
-  const ended = store.getSession(sid)?.turnEndedAt;
-  store.settleReplacement(sid, !continued, problems);
-  if (!continued || ended === undefined) return;
-  store.closeOpen(sid, { kinds: ["waiting"], which: (q) => !q.checkFailing && q.setAside === undefined && q.askedAt >= ended, status: "dismissed", problems });
 }
 
 /**
@@ -1986,16 +1973,24 @@ export async function waitForAnswer(sessionId: string, store: Store, options: Wa
     const answers = store.takeInbox(sessionId, forTheTurn(store), problems);
     if (answers.length > 0) {
       const message = answers.map((a) => deliveryText(a, imageFiles(store, a.images))).join("\n\n");
+      // The answers are already taken: they must reach the session whatever cannot be saved below.
+      const failures: string[] = [];
+      let stderr = message;
+      try {
+        // The turn goes on past this end: what it asked waits for the next end, as at a refusal.
+        store.holdWentOn(sessionId, session.turnEndedAt, problems);
+      } catch (error) {
+        failures.push(failureText(`wait (session ${sessionId}): the desk's answers were delivered, but agent-desk could not hold what the end asked while the turn goes on`, error));
+      }
       try {
         // The developer answered: a shell command asked for before it is for a reply that moved on.
-        store.updateSession(sessionId, ({ shellSuggestion: _shell, ...s }) => ({ ...s, state: "working" }));
+        store.updateSession(sessionId, ({ shellSuggestion: _shell, ...s }) => ({ ...s, state: "working", activityAt: new Date(now()).toISOString() }));
       } catch (error) {
-        // The answers are already taken: they must reach the session even if the state cannot be saved.
-        const failure = failureText(`wait (session ${sessionId}): the desk's answers were delivered, but the session could not be marked as working`, error);
-        return { code: 2, stderr: `${message}\n\n(agent-desk could not mark the session as working: ${reasonOf(error)})`, failure };
+        failures.push(failureText(`wait (session ${sessionId}): the desk's answers were delivered, but the session could not be marked as working`, error));
+        stderr = `${message}\n\n(agent-desk could not mark the session as working: ${reasonOf(error)})`;
       }
       // No systemMessage: from a background (asyncRewake) hook it reaches Claude, not the developer's terminal.
-      return { code: 2, stderr: message };
+      return failures.length > 0 ? { code: 2, stderr, failure: failures.join("\n") } : { code: 2, stderr };
     }
     return undefined;
   }, { checks: settle !== undefined, turn: true });

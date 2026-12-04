@@ -3112,13 +3112,15 @@ describe("checks at a turn's end", () => {
     return { store, set, a, b };
   };
 
-  it("a refused end dismisses only the item it asked: one asked before the turn ended stays", () => {
+  it("a refused end keeps what it was to replace and drops its own copy of it: one asked before the turn ended stays", () => {
     const { store, a, b } = askedAtTwoEnds();
     store.recordTurnCheck("s1", { outcome: "reopened", reopened: reopened(1) }, { checkedAt: at(24) });
-    assert.equal(store.getQuestion(b.id)?.status, "dismissed", "the turn went on: its end asked nothing yet");
+    assert.equal(store.getQuestion(b.id)?.status, "dismissed", "it asked A again: one copy is enough");
     assert.equal(store.getQuestion(a.id)?.status, "open", "asked before the turn ended: no question is lost");
-    assert.deepEqual([store.getQuestion(a.id)?.replacedAt, store.heldQuestions().has(a.id)], [undefined, false], "and it shows again in Needs you");
+    assert.deepEqual([store.getQuestion(a.id)?.replacedAt, store.getQuestion(a.id)?.wentOnAt, store.heldQuestions().has(a.id)], [undefined, at(20), true], "held, as its copy was, while the turn goes on");
     assert.equal(store.getSession("s1")?.state, "working");
+    store.updateSession("s1", (s) => ({ ...s, state: "waiting", turnEndedAt: at(40) }));
+    assert.equal(store.heldQuestions().has(a.id), false, "the turn ended again: it shows in Needs you");
   });
 
   it("only an end its checks let stand replaces the items asked before it with the one it asked", () => {
@@ -3171,6 +3173,41 @@ describe("checks at a turn's end", () => {
     assert.deepEqual([...store.heldQuestions()].sort(), [a.id, b.id].sort());
   });
 
+  it("holds what a refused end asked until the turn ends again, re-holds it at a later refusal, and shows it past ten quiet minutes", () => {
+    const { store, set } = clocked();
+    set(20);
+    store.updateSession("s1", (s) => ({ ...s, state: "waiting", turnEndedAt: at(20) }));
+    set(21);
+    const q = store.ask({ sessionId: "s1", kind: "waiting", text: "Shall I also migrate the old rows?" });
+    set(25);
+    store.recordTurnCheck("s1", { outcome: "reopened", reopened: reopened(1) }, { checkedAt: at(24) });
+    const held = (s: number) => store.heldQuestions(Date.parse(at(s))).has(q.id);
+    assert.deepEqual([store.getQuestion(q.id)?.status, store.getQuestion(q.id)?.wentOnAt, held(26)], ["open", at(20), true], "the turn went on past that end: held, not lost");
+    assert.deepEqual([held(25 + 599), held(25 + 601)], [true, false], "the turn went on when the refusal was recorded; an interrupted turn fires no Stop");
+    store.updateSession("s1", (s) => ({ ...s, state: "working", activityAt: at(900) }));
+    assert.deepEqual([held(900 + 599), held(900 + 601)], [true, false], "a tool call of the turn going on keeps it held");
+    store.updateSession("s1", (s) => ({ ...s, state: "waiting", turnEndedAt: at(1000) }));
+    assert.equal(held(1001), false, "the turn ended again: it shows");
+    set(1005);
+    store.recordTurnCheck("s1", { outcome: "reopened", reopened: reopened(2) }, { checkedAt: at(1004) });
+    assert.deepEqual([store.getQuestion(q.id)?.wentOnAt, held(1006)], [at(1000), true], "that end was refused too: held again");
+    store.recordTurnCheck("s1", { outcome: "unrefused" });
+    assert.deepEqual([store.getQuestion(q.id)?.wentOnAt, held(1007)], [undefined, false], "an end that stood ends the turn: no later refusal holds it");
+  });
+
+  it("releases what a refused end asked once a later end is recorded, also when that end began before the refusal was read", () => {
+    const { store, set } = clocked();
+    set(20);
+    store.updateSession("s1", (s) => ({ ...s, state: "waiting", turnEndedAt: at(20) }));
+    set(21);
+    const q = store.ask({ sessionId: "s1", kind: "waiting", text: "Shall I also migrate the old rows?" });
+    // The next end took its time at 29; the previous end's waiter records its refusal before that end is written.
+    set(30);
+    store.recordTurnCheck("s1", { outcome: "reopened", reopened: reopened(1) }, { checkedAt: at(24) });
+    store.updateSession("s1", (s) => ({ ...s, state: "waiting", turnEndedAt: at(29) }));
+    assert.equal(store.heldQuestions(Date.parse(at(31))).has(q.id), false, "the turn ended again, well within ten quiet minutes: it shows");
+  });
+
   it("holds what an end replaced only while that end may still be settled: past ten quiet minutes it shows again", () => {
     // The session reported no process (taken as live), so only time can end the hold.
     const { store, a } = askedAtTwoEnds();
@@ -3197,7 +3234,7 @@ describe("checks at a turn's end", () => {
     assert.deepEqual([store.getQuestion(a.id)?.replacedAt, store.getQuestion(b.id)?.status], [at(21), "open"]);
     refused();
     assert.deepEqual([store.getSession("s1")?.state, store.getSession("s1")?.checkReopened?.times], ["working", 1]);
-    assert.deepEqual([store.getQuestion(a.id)?.status, store.heldQuestions().has(a.id), store.getQuestion(b.id)?.status], ["open", false, "dismissed"]);
+    assert.deepEqual([store.getQuestion(a.id)?.status, store.heldQuestions().has(a.id), store.getQuestion(b.id)?.status], ["open", true, "dismissed"], "kept, held while the turn goes on");
   });
 
   it("tells a listener that reads the turn's checks from one that only listens, keeping when it started", () => {

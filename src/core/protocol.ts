@@ -190,11 +190,17 @@ export type Question = {
    */
   checkFailing?: boolean;
   /**
-   * When a later end of its session's turn asked again while it was open: it is dismissed once that
-   * end stands (no check refuses it, or the developer answers or writes), and stays open if a check
-   * refuses it. Held from Needs you meanwhile.
+   * When a later end of its session's turn asked it again in the same words while it was open: it is
+   * dismissed once that end stands (no check refuses it, or the developer answers or writes), and stays
+   * open if a check refuses it. Held from Needs you meanwhile.
    */
   replacedAt?: string;
+  /**
+   * The end (its session's `turnEndedAt`) past which the turn went on, a check refusing it or a message
+   * from the desk delivered at it, when that end asked it, asked it again or came while it was held: it
+   * is held from Needs you until a later end is recorded, and loses the mark once an end stands.
+   */
+  wentOnAt?: string;
   /** Asked together with other questions (one dialog), which waits until every one of them is answered. */
   group?: QuestionGroup;
   /**

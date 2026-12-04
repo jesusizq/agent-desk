@@ -212,10 +212,10 @@ describe("Claude Code hooks", () => {
     const other = store.openQuestions("cc-1").find((x) => x.id !== q?.id);
     handleHook(event("Stop", { last_assistant_message: "Hecho.\n\n¿Añado esa línea?" }), ctx(store));
     const held = store.heldQuestions();
-    assert.deepEqual(store.openQuestions("cc-1").filter((x) => !held.has(x.id)).map((x) => x.id), [q?.id], "asked again, it is the same question, still in its place");
+    assert.deepEqual(store.openQuestions("cc-1").filter((x) => !held.has(x.id)).map((x) => x.id), [q?.id, other?.id], "asked again, it is the same question, still in its place; the one in other words stays beside it");
     handleHook(event("UserPromptSubmit", { prompt: "sí, añádela" }), ctx(store));
     assert.deepEqual([store.getQuestion(q?.id ?? "")?.answer?.text, store.getQuestion(q?.id ?? "")?.setAside?.map((a) => a.text)], ["sí, añádela", ["esas frases en rojo, ¿por qué?"]]);
-    assert.deepEqual([store.getQuestion(other?.id ?? "")?.status, store.getQuestion(other?.id ?? "")?.answer], ["dismissed", undefined], "the question it replaced answers nothing");
+    assert.deepEqual([store.getQuestion(other?.id ?? "")?.status, store.getQuestion(other?.id ?? "")?.answer?.probable], ["answered", true], "still open when the developer wrote, it takes the prompt as its probable answer");
   });
 
   it("opens a question again exactly once while the developer types the next prompt at the same time", async () => {
@@ -301,7 +301,7 @@ describe("Claude Code hooks", () => {
     handleHook(event("Stop", { last_assistant_message: "Shall I fix only two?" }), ctx(store));
     assert.deepEqual(store.openQuestions("cc-1").map((q) => q.text), ["Shall I fix the four of them?", "Shall I fix only two?"], "until its Stop hooks let the end stand");
     store.recordTurnCheck("cc-1", { outcome: "unrefused" });
-    assert.deepEqual(store.openQuestions("cc-1").map((q) => q.text), ["Shall I fix only two?"], "a turn that asks again replaces it");
+    assert.deepEqual(store.openQuestions("cc-1").map((q) => q.text), ["Shall I fix the four of them?", "Shall I fix only two?"], "a question in other words replaces nothing");
   });
 
   it("keeps a report that asks nothing out of Needs you, as the session's last message", () => {
@@ -1244,6 +1244,23 @@ describe("Claude Code hooks", () => {
     assert.deepEqual(store.errors.last(5), [], "kept by the entry point once the answer is handed over, not while listening");
   });
 
+  it("hands over an answer delivered to a session whose end's questions it could not hold, still marking the session as working", async () => {
+    const store = testStore();
+    handleHook(event("Stop", { last_assistant_message: "Shall I push it?" }), ctx(store));
+    const [q] = store.openQuestions("cc-1");
+    const waiting = waitForAnswer("cc-1", store, { pollMs: 10, armWithinMs: 1000, deadline: Date.now() + 5000 });
+    await new Promise((r) => setTimeout(r, 50));
+    store.answerFromDesk(q?.id ?? "", "Push it.");
+    store.holdWentOn = () => {
+      throw new Error("the question's file cannot be written");
+    };
+    const out = await waiting;
+    assert.equal(out.code, 2);
+    assert.match(out.stderr ?? "", /\nTheir answer, verbatim:\nPush it\.$/, "the answer reaches the session, with nothing about the hold");
+    assert.match(out.failure ?? "", /^wait \(session cc-1\): the desk's answers were delivered, but agent-desk could not hold what the end asked while the turn goes on: Error: the question's file cannot be written\n {4}at /);
+    assert.equal(store.getSession("cc-1")?.state, "working");
+  });
+
   it("finds the asking sentences of a paragraph through Markdown, code and lists", () => {
     const cases: [string, string, string][] = [
       // Several questions in one paragraph, in order; what lies between them goes to the context.
@@ -2074,6 +2091,20 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     write(file, list);
     return file;
   };
+  // On the real clock: the hook stamps the end of the turn with it, the store the item it asks.
+  const realStore = async () => {
+    const { Store } = await import("../src/store/store.ts");
+    return new Store(tempHome());
+  };
+  const wake = "<task-notification>build done</task-notification>";
+  /** A waiter of the latest end reads a Stop hook's refusal of it in `file`. */
+  const refuse = async (store: Store, file: string) => {
+    const refused = waitForAnswer("cc-1", store, { pollMs: 10, armWithinMs: 1000, deadline: Date.now() + 5000 }, { transcript: file, since: new Date(Date.now() - 1).toISOString() });
+    await new Promise((r) => setTimeout(r, 50));
+    const now = new Date().toISOString();
+    write(file, [...rows.refusal(REASON, now), rows.summary([REASON], now)]);
+    assert.deepEqual(await refused, { code: 0 });
+  };
 
   it("reads each round of Stop hooks of the current turn, its refusals and what it told the developer", () => {
     const file = transcript([
@@ -2166,7 +2197,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     assert.match(store.getSession("cc-1")?.checkReopened?.reason ?? "", /no longer in the part of the transcript read/);
   });
 
-  it("a waiting item an end asked goes when a check refuses that end, and a later message of a check joins the failing one's context", async () => {
+  it("a waiting item an end asked is held when a check refuses that end, and a later message of a check joins the failing one's context", async () => {
     // On the real clock: the hook stamps the end of the turn with it, the store the item it asks.
     const { Store } = await import("../src/store/store.ts");
     const store = new Store(tempHome());
@@ -2176,7 +2207,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     const asked = store.openQuestions("cc-1").find((q) => !q.checkFailing);
     assert.ok(asked);
     store.recordTurnCheck("cc-1", { outcome: "reopened", reopened: { times: 1, reason: REASON, at: at(40) } });
-    assert.equal(store.getQuestion(asked.id)?.status, "dismissed", "the turn went on: its end asked nothing yet");
+    assert.deepEqual([store.getQuestion(asked.id)?.status, store.heldQuestions().has(asked.id)], ["open", true], "the turn went on: held until it ends again");
     assert.equal(store.getQuestion(failing?.id ?? "")?.status, "open");
     store.recordTurnCheck("cc-1", { outcome: "unrefused", said: "ahorro: verify failed again; I am not blocking." });
     const told = store.getQuestion(failing?.id ?? "");
@@ -2266,7 +2297,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     assert.equal(store.getQuestion(asked.id)?.status, "open", "what the newer end asked stays");
   });
 
-  it("an end a check refuses loses no question asked before it; only an end its checks let stand replaces it", async () => {
+  it("an end a check refuses loses no question, neither one asked before it nor its own, held while the turn goes on", async () => {
     const { Store } = await import("../src/store/store.ts");
     const store = new Store(tempHome());
     handleHook(event("Stop", { last_assistant_message: "Shall I fix the four of them?" }), ctx(store));
@@ -2283,8 +2314,8 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     const now = new Date().toISOString();
     write(file, [...rows.refusal(REASON, now), rows.summary([REASON], now)]);
     assert.deepEqual(await refused, { code: 0 });
-    assert.deepEqual([store.getQuestion(first.id)?.status, store.getQuestion(second.id)?.status], ["open", "dismissed"]);
-    // The turn goes on and ends with a report the checks let stand: the first question still waits.
+    assert.deepEqual([store.getQuestion(first.id)?.status, store.getQuestion(second.id)?.status, store.heldQuestions().has(second.id)], ["open", "open", true]);
+    // The turn goes on and ends with a report the checks let stand: both questions still wait.
     await new Promise((r) => setTimeout(r, 5));
     write(file, [rows.said("Fixed both; the tests pass.", new Date().toISOString())]);
     handleHook(event("Stop", { last_assistant_message: "Fixed both; the tests pass.", transcript_path: file, stop_hook_active: true }), ctx(store));
@@ -2294,7 +2325,8 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     const later = new Date().toISOString();
     write(file, [rows.summary([], later), rows.turnEnd(later)]);
     assert.deepEqual(await passed, { code: 0 });
-    assert.deepEqual(store.openQuestions("cc-1").map((q) => q.id), [first.id], "no question is lost");
+    assert.deepEqual(store.openQuestions("cc-1").map((q) => q.id), [first.id, second.id], "no question is lost");
+    assert.equal(store.heldQuestions().has(second.id), false, "the turn ended again: it shows");
     assert.equal(store.getSession("cc-1")?.checkReopened, undefined, "the check passed");
   });
 
@@ -2368,30 +2400,18 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
   });
 
   describe("an end that asks again replaces what was open only once it stands", () => {
-    const realStore = async () => {
-      const { Store } = await import("../src/store/store.ts");
-      return new Store(tempHome());
-    };
-    const wake = "<task-notification>build done</task-notification>";
-    /** Turn 1 asked A; a background task woke the session, and its end asked B (the round of its Stop hooks unread). */
+    /** Turn 1 asked A; a background task woke the session, and its end asked A again as B, in other case (the round of its Stop hooks unread). */
     const askedTwice = async (transcriptPath?: string) => {
       const store = await realStore();
       handleHook(event("Stop", { last_assistant_message: "Shall I fix the four of them?" }), ctx(store));
       const a = store.openQuestions("cc-1")[0];
       assert.ok(a);
       handleHook(event("UserPromptSubmit", { prompt: wake }), ctx(store));
-      handleHook(event("Stop", { last_assistant_message: "Build done. Shall I fix only two?", ...(transcriptPath ? { transcript_path: transcriptPath } : {}) }), ctx(store));
+      handleHook(event("Stop", { last_assistant_message: "Build done. Shall I fix the FOUR of them?", ...(transcriptPath ? { transcript_path: transcriptPath } : {}) }), ctx(store));
       const b = store.openQuestions("cc-1").find((q) => q.id !== a.id);
       assert.ok(b);
       assert.deepEqual([store.heldQuestions().has(a.id), store.heldQuestions().has(b.id)], [true, false], "Needs you shows only what the latest end asked");
       return { store, a, b };
-    };
-    const refuse = async (store: Store, file: string) => {
-      const refused = waitForAnswer("cc-1", store, { pollMs: 10, armWithinMs: 1000, deadline: Date.now() + 5000 }, { transcript: file, since: new Date(Date.now() - 1).toISOString() });
-      await new Promise((r) => setTimeout(r, 50));
-      const now = new Date().toISOString();
-      write(file, [...rows.refusal(REASON, now), rows.summary([REASON], now)]);
-      assert.deepEqual(await refused, { code: 0 });
     };
 
     it("keeps the question an end replaced when it asked again one the session had opened again, and a check refuses that end", async () => {
@@ -2429,7 +2449,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     it("keeps what the end replaced held when the developer answers on the desk before its checks are read, until the next end tells how it went", async () => {
       // An answer delivered says nothing of how the end went: the slow check may still refuse it.
       for (const refused of [true, false]) {
-        const file = transcript([rows.prompt(wake, at(30)), rows.said("Build done. Shall I fix only two?", at(31))]);
+        const file = transcript([rows.prompt(wake, at(30)), rows.said("Build done. Shall I fix the FOUR of them?", at(31))]);
         const { store, a, b } = await askedTwice(file);
         // A slow Stop hook still runs: the waiter delivers the answer before it reads the round.
         const waiting = waitForAnswer("cc-1", store, { pollMs: 10, armWithinMs: 1000, deadline: Date.now() + 5000 }, { transcript: file, since: new Date(Date.now() - 1).toISOString() });
@@ -2456,7 +2476,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     });
 
     it("a permission prompt of the turn a check sent back to work does not stop the waiter reading the refusal", async () => {
-      const file = transcript([rows.prompt(wake, at(30)), rows.said("Build done. Shall I fix only two?", at(31))]);
+      const file = transcript([rows.prompt(wake, at(30)), rows.said("Build done. Shall I fix the FOUR of them?", at(31))]);
       const { store, a, b } = await askedTwice(file);
       const waiting = waitForAnswer("cc-1", store, { pollMs: 300, armWithinMs: 1000, deadline: Date.now() + 5000 }, { transcript: file, since: new Date(Date.now() - 1).toISOString() });
       await new Promise((r) => setTimeout(r, 50));
@@ -2467,7 +2487,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
       try {
         assert.deepEqual(await waiting, { code: 0 });
         assert.equal(store.getSession("cc-1")?.state, "working");
-        assert.deepEqual([store.getQuestion(a.id)?.status, store.heldQuestions().has(a.id), store.getQuestion(b.id)?.status], ["open", false, "dismissed"]);
+        assert.deepEqual([store.getQuestion(a.id)?.status, store.heldQuestions().has(a.id), store.getQuestion(b.id)?.status], ["open", true, "dismissed"], "kept, held while the turn goes on");
       } finally {
         permission();
       }
@@ -2482,7 +2502,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
 
     it("a prompt typed while no waiter read the end's round settles that end as the round tells: refused, what it replaced takes the prompt", async () => {
       for (const refused of [true, false]) {
-        const file = transcript([rows.prompt(wake, at(30)), rows.said("Build done. Shall I fix only two?", at(31))]);
+        const file = transcript([rows.prompt(wake, at(30)), rows.said("Build done. Shall I fix the FOUR of them?", at(31))]);
         const { store, a, b } = await askedTwice(file);
         // No waiter read the round (none armed in time); refused, the turn goes on and the prompt comes mid-turn.
         const finished = new Date(Date.now() + 10).toISOString();
@@ -2492,13 +2512,13 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
         assert.deepEqual(
           [qa?.status, qa?.answer?.text, qa?.answer?.probable, qb?.status],
           refused ? ["answered", "and the title too", true, "dismissed"] : ["dismissed", undefined, undefined, "answered"],
-          refused ? "the refused end replaced nothing, and its own question went with the refusal" : "the end stood",
+          refused ? "the refused end replaced nothing, and its copy of the question went with the refusal" : "the end stood",
         );
       }
     });
 
     it("a waiter that cannot record how the checks ended the turn records it at a later poll, leaving the session as it was meanwhile", { skip: process.getuid?.() === 0 && "root writes into a read-only folder" }, async () => {
-      const file = transcript([rows.prompt(wake, at(30)), rows.said("Build done. Shall I fix only two?", at(31))]);
+      const file = transcript([rows.prompt(wake, at(30)), rows.said("Build done. Shall I fix the FOUR of them?", at(31))]);
       const { store, a, b } = await askedTwice(file);
       const closed = store.paths.questionDir("closed");
       fs.mkdirSync(closed, { recursive: true, mode: 0o700 });
@@ -2518,11 +2538,11 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
       assert.equal(out?.code, 0);
       assert.equal(out?.stderr?.match(/could not record how the checks ended the turn \(reopened\).*EACCES/g)?.length, 1, "told once");
       assert.equal(store.getSession("cc-1")?.state, "working");
-      assert.deepEqual([store.getQuestion(a.id)?.status, store.heldQuestions().has(a.id), store.getQuestion(b.id)?.status], ["open", false, "dismissed"]);
+      assert.deepEqual([store.getQuestion(a.id)?.status, store.heldQuestions().has(a.id), store.getQuestion(b.id)?.status], ["open", true, "dismissed"], "kept, held while the turn goes on");
     });
 
     it("a waiter that keeps failing to record how the checks ended the turn gives up, says so and stops reading the checks", { skip: process.getuid?.() === 0 && "root writes into a read-only folder" }, async () => {
-      const file = transcript([rows.prompt(wake, at(30)), rows.said("Build done. Shall I fix only two?", at(31))]);
+      const file = transcript([rows.prompt(wake, at(30)), rows.said("Build done. Shall I fix the FOUR of them?", at(31))]);
       const { store, a } = await askedTwice(file);
       const closed = store.paths.questionDir("closed");
       fs.mkdirSync(closed, { recursive: true, mode: 0o700 });
@@ -2563,7 +2583,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
       assert.deepEqual([store.getQuestion(a.id)?.status, store.getQuestion(b.id)?.status], ["open", "open"]);
     });
 
-    it("settles at the next end what no waiter read: a refused end keeps what it replaced and loses what it asked", async () => {
+    it("settles at the next end what no waiter read: a refused end keeps what it replaced and drops its copy of it", async () => {
       const { store, a, b } = await askedTwice();
       await new Promise((r) => setTimeout(r, 5));
       handleHook(event("Stop", { last_assistant_message: "Fixed both; the tests pass.", stop_hook_active: true }), ctx(store));
@@ -2616,6 +2636,133 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
       const out = await waiting;
       assert.equal(out.code, 0);
       assert.match(out.stderr ?? "", /could not read how the checks ended the turn .*EISDIR/);
+    });
+  });
+
+  describe("a question survives the turns that go on after it", () => {
+    const ASKS = "Done. Shall I also migrate the old rows?";
+    const REPORT = "Fixed the type; the tests pass.";
+    /** A turn whose end asks; `file` is its transcript, for a waiter to read that end's Stop hooks. */
+    const askedAtEnd = async (file?: string) => {
+      const store = await realStore();
+      handleHook(event("UserPromptSubmit", { prompt: "fix the table" }), ctx(store));
+      handleHook(event("Stop", { last_assistant_message: ASKS, ...(file ? { transcript_path: file } : {}) }), ctx(store));
+      const [q, ...more] = store.openQuestions("cc-1");
+      assert.ok(q);
+      assert.deepEqual(more, []);
+      return { store, q };
+    };
+    const shown = (store: Store) => {
+      const held = store.heldQuestions();
+      return store.openQuestions("cc-1").filter((x) => !held.has(x.id)).map((x) => x.id);
+    };
+
+    /** The turn ended, and last worked, an hour ago: the developer answers, or a long check refuses, that late. */
+    const endedAnHourAgo = (store: Store) => {
+      const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
+      store.updateSession("cc-1", (s) => ({ ...s, turnEndedAt: hourAgo, activityAt: hourAgo }));
+    };
+
+    it("holds a question while a check that refused its end sends the turn on, and shows it when the turn ends with a report", async () => {
+      const file = transcript([rows.prompt("fix the table", at(10)), rows.said(ASKS, at(11))]);
+      const { store, q } = await askedAtEnd(file);
+      await refuse(store, file);
+      assert.deepEqual([store.getQuestion(q.id)?.status, store.heldQuestions().has(q.id), store.getSession("cc-1")?.state], ["open", true, "working"], "the turn went on: held, not lost");
+      write(file, [rows.said(REPORT, new Date().toISOString())]);
+      handleHook(event("Stop", { last_assistant_message: REPORT, transcript_path: file, stop_hook_active: true }), ctx(store));
+      assert.deepEqual(shown(store), [q.id], "the turn ended again, asking nothing new: the question waits in Needs you");
+    });
+
+    it("holds a question while a check that refused its end an hour after it sends the turn on", async () => {
+      const file = transcript([rows.prompt("fix the table", at(10)), rows.said(ASKS, at(11))]);
+      const { store, q } = await askedAtEnd(file);
+      endedAnHourAgo(store);
+      await refuse(store, file);
+      assert.deepEqual([store.getQuestion(q.id)?.status, store.heldQuestions().has(q.id)], ["open", true], "the turn going on is activity: the quiet clock starts at the refusal");
+    });
+
+    it("keeps a question when no waiter read the check that refused its end", async () => {
+      const { store, q } = await askedAtEnd();
+      handleHook(event("Stop", { last_assistant_message: REPORT, stop_hook_active: true }), ctx(store));
+      assert.deepEqual(shown(store), [q.id]);
+    });
+
+    for (const late of [false, true]) it(`keeps a question when a message from the desk, delivered ${late ? "an hour after" : "at"} its end, sends the turn on`, async () => {
+      const { store, q } = await askedAtEnd();
+      if (late) endedAnHourAgo(store);
+      const waiting = waitForAnswer("cc-1", store, { pollMs: 10, armWithinMs: 1000, deadline: Date.now() + 5000 });
+      await new Promise((r) => setTimeout(r, 50));
+      store.messageFromDesk("cc-1", "and push it first");
+      const out = await waiting;
+      assert.equal(out.code, 2);
+      assert.match(out.stderr ?? "", /and push it first$/);
+      assert.equal(store.heldQuestions().has(q.id), true, "the turn goes on: held until it ends again");
+      handleHook(event("Stop", { last_assistant_message: "Pushed.", stop_hook_active: true }), ctx(store));
+      assert.deepEqual(shown(store), [q.id]);
+    });
+
+    it("holds at a refusal of a later turn only what that turn asked, not a question an earlier refusal held", async () => {
+      const file = transcript([rows.prompt("fix the table", at(10)), rows.said(ASKS, at(11))]);
+      const { store, q } = await askedAtEnd(file);
+      await refuse(store, file);
+      write(file, [rows.said(REPORT, new Date().toISOString())]);
+      handleHook(event("Stop", { last_assistant_message: REPORT, transcript_path: file, stop_hook_active: true }), ctx(store));
+      store.recordTurnCheck("cc-1", { outcome: "unrefused" });
+      assert.deepEqual(shown(store), [q.id], "that end stood: the turn is over");
+      // A background task wakes the session, no prompt typed, and a check refuses that turn's report.
+      handleHook(event("Stop", { last_assistant_message: "Build done." }), ctx(store));
+      store.recordTurnCheck("cc-1", { outcome: "reopened", reopened: { times: 1, reason: REASON, at: new Date().toISOString() } });
+      assert.deepEqual(shown(store), [q.id], "that turn never asked it");
+    });
+
+    it("dismisses at once a waiting item a question asked with agent-desk ask repeats, so a refused end leaves one copy", async () => {
+      const store = await realStore();
+      handleHook(event("Stop", { last_assistant_message: "Shall I migrate?" }), ctx(store));
+      const [waiting] = store.openQuestions("cc-1");
+      assert.ok(waiting);
+      // A background task wakes the session, which asks through the CLI and ends; a check refuses that end.
+      const asked = store.ask({ sessionId: "cc-1", kind: "question", text: "shall I MIGRATE", writing: true });
+      handleHook(event("Stop", { last_assistant_message: "Build done.\n\nshall I MIGRATE?" }), ctx(store));
+      store.recordTurnCheck("cc-1", { outcome: "reopened", reopened: { times: 1, reason: REASON, at: new Date().toISOString() } });
+      assert.deepEqual([store.getQuestion(waiting.id)?.status, store.openQuestions("cc-1").map((x) => x.id)], ["dismissed", [asked.id]]);
+      handleHook(event("Stop", { last_assistant_message: "Fixed.\n\nShall I migrate?", stop_hook_active: true }), ctx(store));
+      assert.deepEqual(store.openQuestions("cc-1").map((x) => x.id), [asked.id], "the next end asking it again adds no copy");
+    });
+
+    it("keeps a question beside one a later end asks in other words; one asked again in the same words replaces it", async () => {
+      const store = await realStore();
+      handleHook(event("Stop", { last_assistant_message: "Shall I fix the four of them?" }), ctx(store));
+      const [first] = store.openQuestions("cc-1");
+      assert.ok(first);
+      handleHook(event("UserPromptSubmit", { prompt: wake }), ctx(store));
+      handleHook(event("Stop", { last_assistant_message: "Build done. Shall I deploy it?" }), ctx(store));
+      store.recordTurnCheck("cc-1", { outcome: "unrefused" });
+      const second = store.openQuestions("cc-1").find((x) => x.id !== first.id);
+      assert.ok(second);
+      assert.deepEqual(shown(store), [first.id, second.id], "that end stood, and replaced nothing");
+      handleHook(event("UserPromptSubmit", { prompt: wake }), ctx(store));
+      handleHook(event("Stop", { last_assistant_message: "Tests pass.\n\nshall I fix the **FOUR** of them ?" }), ctx(store));
+      store.recordTurnCheck("cc-1", { outcome: "unrefused" });
+      const again = store.openQuestions("cc-1").find((x) => x.id !== first.id && x.id !== second.id);
+      assert.ok(again);
+      assert.deepEqual([store.getQuestion(first.id)?.status, shown(store)], ["dismissed", [second.id, again.id]]);
+    });
+
+    it("keeps one copy of a question a refused end asked again, and shows it once the turn ends with a report", async () => {
+      const store = await realStore();
+      handleHook(event("Stop", { last_assistant_message: "Shall I fix the four of them?" }), ctx(store));
+      const [q] = store.openQuestions("cc-1");
+      assert.ok(q);
+      const file = transcript([rows.prompt(wake, at(30)), rows.said("Build done. Shall I fix the four of them?", at(31))]);
+      handleHook(event("UserPromptSubmit", { prompt: wake }), ctx(store));
+      handleHook(event("Stop", { last_assistant_message: "Build done. Shall I fix the four of them?", transcript_path: file }), ctx(store));
+      assert.equal(store.openQuestions("cc-1").length, 2);
+      await refuse(store, file);
+      assert.deepEqual(store.openQuestions("cc-1").map((x) => x.id), [q.id], "the original stays, the refused end's copy goes");
+      assert.equal(store.heldQuestions().has(q.id), true, "held, as the copy was, while the turn goes on");
+      write(file, [rows.said(REPORT, new Date().toISOString())]);
+      handleHook(event("Stop", { last_assistant_message: REPORT, transcript_path: file, stop_hook_active: true }), ctx(store));
+      assert.deepEqual(shown(store), [q.id]);
     });
   });
 });
