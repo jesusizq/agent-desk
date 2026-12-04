@@ -3,4 +3,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 npm run --silent check
-npm test --silent 2>&1 | tail -40
+log="$(mktemp -t agent-desk-verify.XXXXXX.log)"
+if npm test --silent >"$log" 2>&1; then
+  grep -E '^ℹ (tests|pass|fail)' "$log"
+  rm -f "$log"
+else
+  status=$?
+  grep -E '^ℹ (tests|pass|fail)' "$log" || true
+  # The failing tests first: a long run's tail cuts their names off.
+  # One process, no pipe: under pipefail a head closing early would end verify with sed's SIGPIPE.
+  if grep -q '^✖ failing tests:' "$log"; then awk '/^✖ failing tests:/ { on = 1 } on && n++ < 40' "$log"; else tail -40 "$log"; fi
+  echo "full log: $log"
+  exit "$status"
+fi
