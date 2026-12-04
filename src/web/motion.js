@@ -6,6 +6,17 @@
 
 const MOTION = "motion"; // the id of every animation started here
 
+/**
+ * Starts one of the desk's motions on `el`, holding its first keyframe until it starts: Blink starts a redraw's
+ * motions with those it hands to the compositor, at the time the compositor did, which can come after the time
+ * of the frame a busy page draws next; unfilled, that frame would show each card where its motion ends.
+ * @param {Element} el @param {Keyframe[]} keyframes @param {KeyframeAnimationOptions} options
+ */
+function play(el, keyframes, options) {
+  const fill = options.fill === "forwards" || options.fill === "both" ? "both" : "backwards";
+  return el.animate(keyframes, { ...options, fill, id: MOTION });
+}
+
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
 export const reducedMotion = () => REDUCED.matches;
 
@@ -268,7 +279,7 @@ function retime(earlier, scroller, t) {
     const from = Object.fromEntries(props.map((p) => [p, value(p)]));
     const to = Object.fromEntries(props.map((p) => [p, end[p]]));
     const paused = a.playState === "paused";
-    const next = el.animate([from, to], { duration, easing: t.easing, fill: effect.getTiming().fill, id: MOTION });
+    const next = play(el, [from, to], { duration, easing: t.easing, fill: effect.getTiming().fill });
     origins.set(next, origin);
     if (stackings.has(a)) stackings.add(next);
     if (paused) next.pause();
@@ -291,7 +302,7 @@ function shift(scope, scroller, reach, t) {
   const by = from - scroller.scrollTop;
   const running = (shifts.get(scope) ?? []).filter((a) => a.playState === "running" || a.playState === "paused");
   for (const el of contentOf(scroller)) {
-    running.push(el.animate([{ transform: `translateY(${-by}px)` }, { transform: "translateY(0px)" }], { duration: t.move, easing: t.easing, composite: "add", id: MOTION }));
+    running.push(play(el, [{ transform: `translateY(${-by}px)` }, { transform: "translateY(0px)" }], { duration: t.move, easing: t.easing, composite: "add" }));
   }
   shifts.set(scope, running);
 }
@@ -307,7 +318,7 @@ function glide(scope, before, t) {
     if (!(el instanceof HTMLElement) || !shown(el)) continue;
     const was = before.get(el);
     if (!was) {
-      if (before.size) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: t.fade, easing: t.easing, id: MOTION });
+      if (before.size) play(el, [{ opacity: 0 }, { opacity: 1 }], { duration: t.fade, easing: t.easing });
       continue;
     }
     if (!was.width && !was.height) continue; // not shown before (a phone's other tab): it appears, it does not travel
@@ -319,7 +330,7 @@ function glide(scope, before, t) {
     else {
       slide(el, was, now, t);
       // Pushed along by the cards of a column that grew into its place, it passes under them.
-      el.animate([{ zIndex: -1 }, { zIndex: -1 }], { duration: t.move, id: MOTION });
+      play(el, [{ zIndex: -1 }, { zIndex: -1 }], { duration: t.move });
     }
   }
 }
@@ -365,7 +376,7 @@ function animateColumn({ list, items, was, now, added, leftovers }, leaving, out
     leave(g.el); // back in the page first: out of it, an element lists none of its animations, which would go on
   }
   const ends = new Map(added.map((el) => [el, tall(el)]));
-  const options = { duration: t.move, easing: t.easing, id: MOTION };
+  const options = { duration: t.move, easing: t.easing };
   // A card that stays but grows or shrinks (answered, a line more) changes height along the same curve.
   // A block marked `data-grow` that opened or changed inside it grows itself instead: what follows it in
   // the card (its answer box) is carried down, never clipped by the card's own height.
@@ -375,15 +386,16 @@ function animateColumn({ list, items, was, now, added, leftovers }, leaving, out
     if (!old || Math.abs(old.height - height) <= 0.5) continue;
     const inner = [...el.querySelectorAll("[data-grow]")].map((g) => ({ g, from: grows.get(g) ?? 0, to: g.getBoundingClientRect().height })).filter(({ from, to }) => Math.abs(from - to) > 0.5);
     if (inner.length) {
-      for (const { g, from, to } of inner) g.animate([{ height: `${from}px`, overflow: "hidden" }, { height: `${to}px`, overflow: "hidden" }], options);
+      for (const { g, from, to } of inner) play(g, [{ height: `${from}px`, overflow: "hidden" }, { height: `${to}px`, overflow: "hidden" }], options);
       continue;
     }
     const from = old.height - (height < old.height ? cutOf(old, Math.min(hidden(old), old.height - height)) : 0);
-    if (Math.abs(from - height) > 0.5) el.animate([{ height: `${from}px`, overflow: "hidden" }, { height: `${height}px`, overflow: "hidden" }], options);
+    if (Math.abs(from - height) > 0.5) play(el, [{ height: `${from}px`, overflow: "hidden" }, { height: `${height}px`, overflow: "hidden" }], options);
   }
   for (const g of folding) {
     const side = gapSide(g.el);
-    const fold = g.el.animate(
+    const fold = play(
+      g.el,
       [
         { ...tall(g.el, g.rect.height - g.cut), overflow: "hidden", ...(side ? { [side]: "0px" } : {}) },
         { ...FLAT, overflow: "hidden", ...(side ? { [side]: `${-gap}px` } : {}) },
@@ -392,17 +404,18 @@ function animateColumn({ list, items, was, now, added, leftovers }, leaving, out
     );
     g.el.scrollTop = g.cut; // what showed of it stays in place as it folds
     fold.onfinish = fold.oncancel = () => g.el.remove();
-    g.el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: t.fade, easing: "ease-in", fill: "forwards", id: MOTION });
+    play(g.el, [{ opacity: 1 }, { opacity: 0 }], { duration: t.fade, easing: "ease-in", fill: "forwards" });
   }
   for (const [el, end] of ends) {
     const from = outOf.get(el);
     if (from) {
-      el.animate([{ height: `${from.rect.height}px`, overflow: "hidden" }, { height: end.height, overflow: "hidden" }], options);
-      stackings.add(el.animate([{ zIndex: 2 }, { zIndex: 2 }], options)); // over the cards it crosses
+      play(el, [{ height: `${from.rect.height}px`, overflow: "hidden" }, { height: end.height, overflow: "hidden" }], options);
+      stackings.add(play(el, [{ zIndex: 2 }, { zIndex: 2 }], options)); // over the cards it crosses
       continue;
     }
     const side = gapSide(el);
-    el.animate(
+    play(
+      el,
       [
         { ...FLAT, overflow: "hidden", opacity: 0, transform: "translateY(8px)", ...(side ? { [side]: `${-gap}px` } : {}) },
         { ...end, overflow: "hidden", opacity: 1, transform: "none", ...(side ? { [side]: "0px" } : {}) },
@@ -449,10 +462,10 @@ function animateGrid({ list, was, now, added, leftovers }, leaving, scroll, t) {
       width: `${g.rect.width}px`,
       height: `${g.rect.height}px`,
     });
-    const fade = g.el.animate([{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(.96)" }], { duration: t.fade, easing: "ease-in", fill: "forwards", id: MOTION });
+    const fade = play(g.el, [{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(.96)" }], { duration: t.fade, easing: "ease-in", fill: "forwards" });
     fade.onfinish = fade.oncancel = () => g.el.remove();
   }
-  for (const el of added) el.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], { duration: t.move, easing: t.easing, id: MOTION });
+  for (const el of added) play(el, [{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], { duration: t.move, easing: t.easing });
   return () => {
     // A card of a column sharing its scroll was cut: what lies above the cut came down with the scroll.
     const kept = now.filter((el) => was.has(el));
@@ -485,8 +498,8 @@ const apart = (a, b) => a.right <= b.left + 0.5 || a.left >= b.right - 0.5;
 /** What crossed to another column fades in where it lands, from a little on the side it came from. @param {HTMLElement} el @param {DOMRect} from @param {DOMRect | undefined} to @param {Tokens} t */
 function land(el, from, to, t) {
   const dx = to ? Math.sign(from.left - to.left) * 16 : 0;
-  el.animate([{ transform: `translateX(${dx}px)` }, { transform: "translateX(0px)" }], { duration: t.move, easing: t.easing, composite: "add", id: MOTION });
-  el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: t.move, easing: t.easing, id: MOTION });
+  play(el, [{ transform: `translateX(${dx}px)` }, { transform: "translateX(0px)" }], { duration: t.move, easing: t.easing, composite: "add" });
+  play(el, [{ opacity: 0 }, { opacity: 1 }], { duration: t.move, easing: t.easing });
 }
 
 /**
@@ -514,9 +527,9 @@ function slide(el, from, to, t) {
   const dx = from.left - to.left;
   const dy = from.top - to.top;
   if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
-  slides.add(el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "translate(0px, 0px)" }], { duration: t.move, easing: t.easing, composite: "add", id: MOTION }));
+  slides.add(play(el, [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "translate(0px, 0px)" }], { duration: t.move, easing: t.easing, composite: "add" }));
   // A card moving up passes the ones making room for it: it goes over them, not under.
-  if (dy > 0.5) el.animate([{ zIndex: 1 }, { zIndex: 1 }], { duration: t.move, id: MOTION });
+  if (dy > 0.5) play(el, [{ zIndex: 1 }, { zIndex: 1 }], { duration: t.move });
 }
 
 /** An element just added to a column (a note under what it answers): it opens from no height, so the ones beside it glide. @param {HTMLElement} el */
@@ -526,12 +539,13 @@ export function grow(el) {
   const t = tokens();
   const side = gapSide(el);
   const gap = gapOf(list);
-  el.animate(
+  play(
+    el,
     [
       { ...FLAT, ...(side ? { [side]: `${-gap}px` } : {}) },
       { ...tall(el), ...(side ? { [side]: "0px" } : {}) },
     ],
-    { duration: t.move, easing: t.easing, id: MOTION },
+    { duration: t.move, easing: t.easing },
   );
 }
 
@@ -539,14 +553,14 @@ export function grow(el) {
 export function arrive(el, dy = 10) {
   if (reducedMotion()) return;
   const t = tokens();
-  el.animate([{ opacity: 0, transform: `translateY(${dy}px)` }, { opacity: 1, transform: "none" }], { duration: t.move, easing: t.easing, id: MOTION });
+  play(el, [{ opacity: 0, transform: `translateY(${dy}px)` }, { opacity: 1, transform: "none" }], { duration: t.move, easing: t.easing });
 }
 
 /** What takes the place of what was shown, sideways (the next session in its panel): it slides in from `dx` px off. @param {Element} el @param {number} dx */
 export function slideIn(el, dx) {
   if (reducedMotion()) return;
   const t = tokens();
-  el.animate([{ opacity: 0, transform: `translateX(${dx}px)` }, { opacity: 1, transform: "none" }], { duration: t.move, easing: t.easing, id: MOTION });
+  play(el, [{ opacity: 0, transform: `translateX(${dx}px)` }, { opacity: 1, transform: "none" }], { duration: t.move, easing: t.easing });
 }
 
 /** What followed a finger that let go too soon springs back from where it was left. @param {HTMLElement} el */
@@ -555,7 +569,7 @@ export function springBack(el) {
   el.style.transform = "";
   if (reducedMotion() || !from) return;
   const t = tokens();
-  el.animate([{ transform: from }, { transform: "none" }], { duration: t.fade, easing: t.easing, id: MOTION });
+  play(el, [{ transform: from }, { transform: "none" }], { duration: t.fade, easing: t.easing });
 }
 
 /**
@@ -572,14 +586,14 @@ export function retreat(el, to) {
   const end = at
     ? { opacity: 0, transform: `translate(${at.left + at.width / 2 - (from.left + from.width / 2)}px, ${at.top + at.height / 2 - (from.top + from.height / 2)}px) scale(.12)` }
     : { opacity: 0, transform: "scale(.96)" };
-  return el.animate([{ opacity: 1, transform: "none" }, end], { duration: at ? t.move : t.fade, easing: "ease-in", fill: "forwards", id: MOTION });
+  return play(el, [{ opacity: 1, transform: "none" }, end], { duration: at ? t.move : t.fade, easing: "ease-in", fill: "forwards" });
 }
 
 /** What replaces a placeholder fades in, rather than appearing in one frame. @param {(Element | null)[]} els */
 export function fadeIn(...els) {
   if (reducedMotion()) return;
   const t = tokens();
-  for (const el of els) el?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: t.fade, easing: t.easing, id: MOTION });
+  for (const el of els) if (el) play(el, [{ opacity: 0 }, { opacity: 1 }], { duration: t.fade, easing: t.easing });
 }
 
 /** A short double bump, the one loud cue of the header. @param {Element} el */

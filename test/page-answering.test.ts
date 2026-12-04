@@ -183,7 +183,9 @@ describe("page: answering what a session asks", SKIP, () => {
      * the scroll area's, the top of the box it held (where its content showed) and of the last row below it,
      * and whether a redraw started moving the page since the frame before. `then` runs on the card that took its
      * place (`card` again), 4 frames after the card started leaving, while it still folds; `heights` counts
-     * the animations of that card's height once it leaves too.
+     * the animations of that card's height once it leaves too. Every motion starts a frame past the one it would
+     * start on, as on a busy device: Blink starts a redraw's motions with those it hands to the compositor, at the
+     * time the compositor started them, which can be past the time of the next frame the page draws.
      */
     const recordFrames = (page: Page, phone: boolean, act: string, then?: string) =>
       page.eval<Frame[]>(`new Promise((done) => {
@@ -199,6 +201,16 @@ describe("page: answering what a session asks", SKIP, () => {
         const started = () => document.getAnimations().filter((a) => a.id === 'motion' && !known.has(a) && known.add(a)).length > 0;
         started();
         const sample = (t) => frames.push({ t, redraw: started(), scroll: scroller.scrollTop, card: card.isConnected ? card.getBoundingClientRect().top - edge() : null, box: box.isConnected ? box.getBoundingClientRect().top : null, row: row?.isConnected ? row.getBoundingClientRect().top : null, resolved: card.classList.contains('resolved'), leaving: card.hasAttribute('data-leaving'), heights: next?.hasAttribute('data-leaving') ? next.getAnimations().filter((a) => a.effect.getKeyframes().some((k) => 'height' in k)).length : 0 });
+        const animate = Element.prototype.animate;
+        Element.prototype.animate = function (...args) {
+          const a = animate.apply(this, args);
+          requestAnimationFrame((t) => {
+            if (!a.pending || a.playState !== 'running') return;
+            a.startTime = t + 1e6;
+            requestAnimationFrame((t) => a.playState === 'running' && (a.startTime = t));
+          });
+          return a;
+        };
         sample(document.timeline.currentTime);
         ${act};
         const end = performance.now() + 4000;
@@ -208,7 +220,10 @@ describe("page: answering what a session asks", SKIP, () => {
             next = document.querySelector('.next:not([data-leaving])');
             ((card) => { ${then}; })(next);
           }` : ""}
-          if ((!card.isConnected && !next?.isConnected && !document.getAnimations().some((a) => a.id === 'motion')) || performance.now() > end) done(frames);
+          if ((!card.isConnected && !next?.isConnected && !document.getAnimations().some((a) => a.id === 'motion')) || performance.now() > end) {
+            Element.prototype.animate = animate;
+            done(frames);
+          }
           else requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
