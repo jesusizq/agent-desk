@@ -489,10 +489,12 @@ describe("inlining a page's images", () => {
       ["a long srcset", `<img srcset="${"a.png 1x, ,,".repeat(n)}">`],
       ["many tags", "<i a=b c='d'>".repeat(n)],
     ] as const) {
-      const started = performance.now();
+      // The thread's CPU time, not the wall clock: on a loaded machine the wall clock counts the turns other processes take.
+      const started = process.threadCpuUsage();
       const out = inlinePage(page(html));
-      const ms = performance.now() - started;
-      assert.ok(ms < 3000, `${name}: ${Math.round(ms)} ms`);
+      const { user, system } = process.threadCpuUsage(started);
+      const ms = (user + system) / 1000;
+      assert.ok(ms < 3000, `${name}: ${Math.round(ms)} ms of CPU`);
       assert.equal(out.inlined, 0, name);
     }
   });
