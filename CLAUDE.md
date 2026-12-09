@@ -25,6 +25,7 @@ desk solves), read when a change needs its reasons.
   arguments, HTTP bodies) before use.
 - Prefer `as const` objects over `enum`.
 - Check the existing utilities before writing a new helper.
+- No coloured side stripes on cards: emphasis goes in the border or background, a project's identity in its dot and name.
 
 ## Workflow
 
