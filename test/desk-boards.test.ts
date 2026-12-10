@@ -246,7 +246,95 @@ describe("project boards in the desk's state", () => {
     assert.deepEqual(tree(root), before);
   });
 
-  it("gives no board, and reads nothing, for a session whose project name no board can have", () => {
+  it("lists every board under the root: boards without sessions, sessions without boards, unreadable ones", () => {
+    const store = storeWith("shop", "pipeline");
+    markRoot();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Todo" }));
+    changeBoard(root, "docs", (p) => addCard(p, { title: "Search the guides", column: "Doing" }));
+    fs.mkdirSync(path.join(root, "infra"));
+    fs.writeFileSync(path.join(root, "infra", "board.md"), "# infra\n\n## Blocked\n- Rotate keys\n");
+    // Beside the folders: a lock, a file, a hidden folder and one no project can be named: none is a board.
+    fs.writeFileSync(path.join(root, "shop.board.md.lock"), "");
+    fs.writeFileSync(path.join(root, "notes.txt"), "");
+    fs.mkdirSync(path.join(root, ".trash"));
+    fs.mkdirSync(path.join(root, "my shop"));
+    const before = tree(root);
+
+    const state = stateRunningNothing(store);
+    assert.deepEqual(state.boards.map((b) => [b.project, "unreadable" in b ? "unreadable" : b.exists ? "read" : "absent"]), [["docs", "read"], ["infra", "unreadable"], ["pipeline", "absent"], ["shop", "read"]]);
+    assert.deepEqual(titles(state, "docs"), [["Search the guides"], [], [], []], "a board no session works on is read like any other");
+    assert.equal(state.problems.length, 1, "only the unreadable board is a problem");
+    assert.ok(state.problems[0]?.includes(path.join(root, "infra", "board.md")), state.problems[0]);
+    assert.deepEqual(tree(root), before, "nothing written under the root");
+  });
+
+  it("lists no folder of a root the desk did not make, and none when there is no root", () => {
+    const store = storeWith("shop");
+    assert.deepEqual(stateRunningNothing(store).boards.map((b) => b.project), ["shop"], "no root: only the session's project, absent");
+    fs.mkdirSync(path.join(root, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(root, "docs", "board.md"), "# docs\n\n## Todo\n");
+    const before = tree(root);
+    const state = stateRunningNothing(store);
+    assert.deepEqual(state.boards.map((b) => [b.project, "unreadable" in b]), [["shop", true]], "the session's board says why the root is refused; its folders are not listed");
+    assert.deepEqual(tree(root), before, "no mark written");
+  });
+
+  it("keeps a board without sessions as the same object while unchanged, and forgets it once its folder goes", () => {
+    const store = storeWith("shop");
+    markRoot();
+    changeBoard(root, "docs", (p) => addCard(p, { title: "A", column: "Todo" }));
+    const first = boardOf(stateRunningNothing(store), "docs");
+    assert.ok(first !== undefined);
+    assert.equal(boardOf(stateRunningNothing(store), "docs"), first, "the same object while the file is unchanged");
+    changeBoard(root, "docs", (p) => moveCard(p, "A", "Doing"));
+    const edited = boardOf(stateRunningNothing(store), "docs");
+    assert.notEqual(edited, first);
+    assert.deepEqual(titles(stateRunningNothing(store), "docs"), [["A"], [], [], []]);
+    const file = path.join(root, "docs", "board.md");
+    const [text, mtime] = [fs.readFileSync(file, "utf8"), fs.statSync(file).mtime];
+    fs.rmSync(path.join(root, "docs"), { recursive: true });
+    assert.deepEqual(stateRunningNothing(store).boards.map((b) => b.project), ["shop"]);
+    // Back as it was, file and time: kept while gone, its old object would come back.
+    fs.mkdirSync(path.join(root, "docs"), { mode: 0o700 });
+    fs.writeFileSync(file, text, { mode: 0o600 });
+    fs.utimesSync(file, mtime, mtime);
+    const back = boardOf(stateRunningNothing(store), "docs");
+    assert.deepEqual(back, edited);
+    assert.notEqual(back, edited, "a new object: what was shown of it went with its folder");
+  });
+
+  it("lists a project folder under the root that is a symbolic link, and refuses it visibly, writing nothing", () => {
+    const store = storeWith("shop");
+    markRoot();
+    const away = path.join(fs.realpathSync(tempHome()), "docs");
+    fs.mkdirSync(away);
+    fs.writeFileSync(path.join(away, "board.md"), "# docs\n\n## Todo\n- Search the guides\n");
+    fs.symlinkSync(away, path.join(root, "docs"));
+    const before = [tree(root), tree(away)];
+    const state = stateRunningNothing(store);
+    const board = boardOf(state, "docs");
+    assert.ok(board !== undefined && "unreadable" in board, "listed, and not read through the link");
+    assert.match(board.unreadable, /symbolic link/);
+    assert.equal(state.problems.length, 1);
+    assert.ok(state.problems[0]?.includes(path.join(root, "docs")), state.problems[0]);
+    assert.deepEqual([tree(root), tree(away)], before, "nothing written here or there");
+  });
+
+  it("names a boards root it cannot list as a problem, and each session's board as unreadable", { skip: process.getuid?.() === 0 && "root lists any folder" }, () => {
+    const store = storeWith("shop");
+    markRoot();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "A", column: "Todo" }));
+    fs.chmodSync(root, 0o300); // enterable, not listable
+    try {
+      const state = stateRunningNothing(store);
+      assert.ok(state.problems.some((p) => p.startsWith(`project boards: cannot list ${root}: `)), state.problems.join("\n"));
+      assert.deepEqual(state.boards.map((b) => [b.project, "unreadable" in b]), [["shop", true]], "its read refuses the root it cannot list either");
+    } finally {
+      fs.chmodSync(root, 0o700);
+    }
+  });
+
+  it("gives no board, and reads nothing for it, for a session whose project name no board can have", () => {
     const store = storeWith("my shop", "..");
     markRoot();
     const looked: string[] = [];
@@ -273,7 +361,7 @@ describe("project boards in the desk's state", () => {
 
 describe("who may change a board", () => {
   // Only the CLI writes boards (history, lock, temp files); the desk reads them. Names outside this list are refused by default.
-  const READS = new Set(["boardView", "boardFile", "boardLabel", "boardsRoot", "isBoardProject", "loadBoard"]);
+  const READS = new Set(["BOARDS_ROOT_MARK", "boardView", "boardFile", "boardLabel", "boardsRoot", "isBoardProject", "loadBoard"]);
   const WRITERS = ["src/cli/", "src/board/"];
 
   function sources(dir: string): string[] {

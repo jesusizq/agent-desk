@@ -231,10 +231,13 @@ commits of its own, is left whole.
 
 ## Project boards
 
-`boards` in the state holds the board (`docs/board.md`) of each project the sessions work in, one per
-`project.name` (the name `agent-desk board` finds a registered session's board by), sorted by name;
-a name no board can have (`my shop`) gets none. Each is `DeskBoard` (`src/core/protocol.ts`), the shape
-`agent-desk board show --json` gives without `file`:
+`boards` in the state holds every board (`docs/board.md`) under the boards root and the board of each
+project the sessions work in, one per project, sorted by name: a session's `project.name` is the name
+`agent-desk board` finds its board by, and a name no board can have (`my shop`) gets none. The root's
+folders are listed only when it holds its mark (`.agent-desk-boards`): one folder per project, files
+beside them (their locks) and names no project can have skipped, a link listed so that its read refuses
+it; a root that cannot be listed is a problem, a missing one lists nothing. Each is `DeskBoard`
+(`src/core/protocol.ts`), the shape `agent-desk board show --json` gives without `file`:
 
 | Entry | When |
 | --- | --- |

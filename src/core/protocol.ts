@@ -622,7 +622,7 @@ export type Board = { title?: string; columns: Column[] };
 export type BoardView = { project: string; exists: boolean } & Board;
 
 /**
- * A session project's board (docs/board.md) as `agent-desk board show --json` gives it, without its file:
+ * A project's board (docs/board.md) as `agent-desk board show --json` gives it, without its file:
  * `updatedAt`, the file's mtime; or `unreadable`, why it could not be read (also in `problems`).
  */
 export type DeskBoard = (BoardView & { exists: true; updatedAt: string }) | (BoardView & { exists: false }) | { project: string; unreadable: string };
@@ -662,7 +662,7 @@ export type DeskState = {
   resumes: ProjectResumes[];
   /** Each running session's branches, from its project's last scan. */
   branches: SessionBranches[];
-  /** The board of each project the sessions work in (`project.name`), by name; none for a name no board can have. */
+  /** Every board under the boards root and the board of each project the sessions work in (`project.name`), by name; none for a name no board can have. */
   boards: DeskBoard[];
   /** Changes when the server restarts; the page reloads itself to pick up new code. */
   build: string;
