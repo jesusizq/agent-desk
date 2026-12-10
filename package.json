@@ -17,7 +17,7 @@
     "check": "tsc -p tsconfig.json && tsc -p tsconfig.web.json && tsc -p adapters/vscode/tsconfig.json --noEmit",
     "test": "node --test --test-timeout=120000 'test/*.test.ts'",
     "visual:update": "UPDATE_VISUAL=1 node --test --test-timeout=120000 test/visual.test.ts",
-    "package:vscode": "node scripts/package-vscode.ts",
+    "package:vscode": "node adapters/vscode/pack.mts",
     "demo": "node scripts/demo.ts"
   },
   "devDependencies": {

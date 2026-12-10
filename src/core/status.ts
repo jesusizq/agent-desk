@@ -58,7 +58,7 @@ export function statusLines(input: StatusInput): string[] {
   return out;
 }
 
-/** "agent summary (working) · agent/summary · .claude/worktrees/a · 3 ahead, 1 behind · 2 changed files · last «Fix x» 5 min ago · in use: vitest". */
+/** "agent summary (working) · agent/summary · worktrees/a · 3 ahead, 1 behind · 2 changed files · last «Fix x» 5 min ago · in use: vitest". */
 export function branchLine(r: BranchRow, projectDir: string, now: Date): string {
   const who = r.agent ? `agent ${r.agent.name} (${r.agent.state})` : r.main ? "main checkout" : "checkout";
   const parts = [r.session ? `${who}, this session's` : who, r.branch ?? (r.head ? `detached at ${r.head.slice(0, 9)}` : undefined)];

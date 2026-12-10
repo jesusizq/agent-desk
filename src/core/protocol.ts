@@ -14,7 +14,7 @@ export type SessionProcess = {
 
 export type Session = {
   id: string;
-  /** Display label of the AI tool, e.g. "Claude Code". The core never branches on it. */
+  /** Display label of the AI tool, as its adapter names it. The core never branches on it. */
   provider: string;
   /**
    * The project it works on. Inside a linked git worktree, `dir` is the repository's main checkout

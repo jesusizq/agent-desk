@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { filesUnder } from "./sources.ts";
 
 // CLAUDE.md › Code quality: no coloured side stripes on cards. Rather than parse CSS, every line of the
 // page's sources that names one side, an inset shadow, both block sides taken off or a per-side value
@@ -9,10 +10,7 @@ import { describe, it } from "node:test";
 // pseudo-element), a per-side border-color held in a variable or computed in JS, top and bottom
 // zeroed on different lines, and a property name built at run time.
 const WEB = path.join(import.meta.dirname, "..", "src", "web");
-const SOURCES = fs
-  .readdirSync(WEB, { recursive: true, encoding: "utf8" })
-  .filter((name) => /\.(?:css|js|html)$/.test(name))
-  .sort();
+const SOURCES = filesUnder(WEB, /\.(?:css|js|html)$/);
 
 /** What can paint one side alone, in any case and in CSS, camelCase or quoted form (radii aside). */
 const SIDE = /border-?(?:left|right|inline|start|end|image)(?![\w-]*radius)/i;

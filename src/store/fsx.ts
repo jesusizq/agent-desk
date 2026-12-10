@@ -327,8 +327,8 @@ function sameEntry(a: LockEntry, b: LockEntry): boolean {
 }
 
 /**
- * Stale when abandoned: its holder's process is gone (a hook or status line killed mid-write, which Claude
- * Code does to a status line that runs late), it was never given a token, it is older than any write, or
+ * Stale when abandoned: its holder's process is gone (a hook or status line killed mid-write, which a
+ * provider may do to a status line that runs late), it was never given a token, it is older than any write, or
  * it is a symlink, FIFO or socket, which no holder writes (a dangling link would read as gone forever).
  */
 function lockState(lock: string): LockState {

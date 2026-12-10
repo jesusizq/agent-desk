@@ -1,13 +1,13 @@
 // Builds the VS Code extension and packs it as a .vsix (a zip with a manifest) without extra tools:
-// `node scripts/package-vscode.ts` → dist/agent-desk-vscode-<version>.vsix
+// `npm run package:vscode` → dist/agent-desk-vscode-<version>.vsix
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
-import { fields, nonEmpty } from "../src/core/check.ts";
+import { fields, nonEmpty } from "../../src/core/check.ts";
 
-const root = path.join(import.meta.dirname, "..");
-const ext = path.join(root, "adapters", "vscode");
+const ext = import.meta.dirname;
+const root = path.join(ext, "..", "..");
 const out = path.join(ext, "out");
 
 fs.rmSync(out, { recursive: true, force: true });

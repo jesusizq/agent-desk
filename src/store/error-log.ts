@@ -30,7 +30,7 @@ export type ErrorSource = (typeof ERROR_SOURCES)[number];
 /**
  * Short-lived processes that may fail at every run (a status line each second, a hook at every tool call):
  * their bytes a minute are bounded across processes, in the record of repeats; and they never wait for the
- * log's lock, as whoever ran them waits on their exit (Claude Code reads a hook's result only then), so
+ * log's lock, as whoever ran them waits on their exit (a provider may read a hook's result only then), so
  * with the lock taken their failure stays on stderr only. The pages are bounded by the server (PageErrors).
  */
 const SHORT_LIVED = ["cli", "adapter"] as const satisfies readonly ErrorSource[];

@@ -18,5 +18,5 @@
     "allowJs": true,
     "checkJs": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "adapters/claude-code/**/*.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "adapters/claude-code/**/*.ts", "adapters/vscode/pack.mts"]
 }
