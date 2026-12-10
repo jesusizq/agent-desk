@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { boardView, parseBoard } from "../src/board/board.ts";
 import type { DeskBoard } from "../src/core/protocol.ts";
-import { COLUMN_ORDER, projectStatusOf, statusOf } from "../src/web/board-status.js";
+import { UNDO_MS as SERVER_UNDO_MS } from "../src/server/board-moves.ts";
+import { beforeAt, COLUMN_ORDER, drawnAs, projectStatusOf, staysPut, statusOf, stepped, UNDO_MS, without } from "../src/web/board-status.js";
 
 /** A board as the desk's state gives it, read from `text` by the board's own parser. */
 const board = (text: string): DeskBoard => ({ ...boardView("shop", true, parseBoard(text).board), exists: true, updatedAt: "2026-12-04T10:00:00.000Z" });
@@ -180,5 +181,52 @@ describe("a project's columns in the Projects view", () => {
   it("puts the project's open reviews under Waiting, after its cards", () => {
     const st = projectStatusOf(pof({ reviews: [{ id: "r1", title: "Copy" }] }));
     assert.deepEqual(rows(st, "Waiting").at(-1), { kind: "review", id: "r1", title: "Copy" });
+  });
+});
+
+describe("where a card moved on the desk lands", () => {
+  it("counts the undo down as long as the server keeps it", () => {
+    assert.equal(UNDO_MS, SERVER_UNDO_MS);
+  });
+
+  it("draws Done latest first with projects chosen, only its latest with All, every other column as the file", () => {
+    assert.equal(drawnAs("Doing", false), "file");
+    assert.equal(drawnAs("Todo", true), "file");
+    assert.equal(drawnAs("Done", true), "reversed");
+    assert.equal(drawnAs("Done", false), "latest");
+  });
+
+  it("names the card that follows in the file, the end as none", () => {
+    const titles = ["A", "B", "C"];
+    assert.deepEqual([0, 1, 2, 3].map((at) => beforeAt(titles, at, "file")), ["A", "B", "C", undefined]);
+    // Drawn C, B, A: on top is the file's end, at the bottom before A.
+    assert.deepEqual([0, 1, 2, 3].map((at) => beforeAt(titles, at, "reversed")), [undefined, "C", "B", "A"]);
+    assert.deepEqual([0, 1].map((at) => beforeAt(titles, at, "latest")), [undefined, undefined]);
+  });
+
+  it("tells a drop that leaves the card where it was", () => {
+    assert.ok(staysPut(["A", "B", "C"], "B", "C"));
+    assert.ok(staysPut(["A", "B", "C"], "C", undefined));
+    assert.ok(!staysPut(["A", "B", "C"], "B", "A"));
+    assert.ok(!staysPut(["A", "B"], "Z", undefined));
+  });
+
+  it("steps a card up and down in the order drawn, never past an end", () => {
+    const titles = ["A", "B", "C"];
+    assert.deepEqual(stepped(titles, "B", -1, "file"), { before: "A" });
+    assert.deepEqual(stepped(titles, "B", 1, "file"), { before: undefined });
+    assert.equal(stepped(titles, "A", -1, "file"), null);
+    assert.equal(stepped(titles, "C", 1, "file"), null);
+    // Drawn C, B, A: B up goes above C, the file's end; B down goes below A, before it.
+    assert.deepEqual(stepped(titles, "B", -1, "reversed"), { before: undefined });
+    assert.deepEqual(stepped(titles, "B", 1, "reversed"), { before: "A" });
+    assert.equal(stepped(titles, "C", -1, "reversed"), null);
+    assert.equal(stepped(titles, "C", 1, "latest"), null);
+    assert.equal(stepped(titles, "Z", 1, "file"), null);
+  });
+
+  it("leaves out only the first card of a title", () => {
+    assert.deepEqual(without(["A", "B", "A"], "A"), ["B", "A"]);
+    assert.deepEqual(without(["A"], "Z"), ["A"]);
   });
 });

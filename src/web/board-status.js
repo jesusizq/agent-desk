@@ -109,16 +109,69 @@ export function statusOf({ board, sessionId, known, asking, reviews, running }) 
  */
 export function projectStatusOf({ board, known, asking, atWork, reviews, whole }) {
   const { cards, task, waitRow, source } = cardRows({ board, own: null, known, asking, atWork: (id) => whole && atWork(id) });
-  const done = cards("Done");
   return {
     source,
     groups: inOrder({
       Waiting: [...cards("Waiting").map(waitRow), ...reviews.map(reviewRow)],
       Doing: cards("Doing").map((card) => task(card)),
       Todo: cards("Todo").map((card) => task(card)),
-      Done: (whole ? [...done].reverse() : done.slice(-1)).map((card) => task(card)),
+      Done: inDrawnOrder(cards("Done"), drawnAs("Done", whole)).map((card) => task(card)),
     }),
   };
+}
+
+// Where a card the developer moves on the desk lands: the page draws Done latest first, or only its
+// latest, while a move names its place by the card that follows it in the file.
+/** How long a move can be undone: the server's UNDO_MS (src/server/board-moves.ts), checked equal by a test. */
+export const UNDO_MS = 30_000;
+
+/**
+ * How a column's cards are drawn: as in the file, latest first (Done, projects chosen), or only the
+ * latest (Done with All), where a card dropped goes to the end and becomes the latest.
+ * @typedef {"file" | "reversed" | "latest"} Drawn
+ */
+
+/** @param {ColumnName} column @param {boolean} whole @returns {Drawn} */
+export const drawnAs = (column, whole) => (column !== "Done" ? "file" : whole ? "reversed" : "latest");
+
+/** A column's cards in the order drawn. @template T @param {T[]} cards @param {Drawn} drawn @returns {T[]} */
+const inDrawnOrder = (cards, drawn) => (drawn === "reversed" ? [...cards].reverse() : drawn === "latest" ? cards.slice(-1) : cards);
+
+/**
+ * A move's `before`: the title of the card that follows the moved one in the file once it lands at `at`,
+ * its place among the cards drawn; undefined, the column's end.
+ * @param {string[]} titles the column's cards in the file's order, the moved one left out @param {number} at @param {Drawn} drawn
+ */
+export function beforeAt(titles, at, drawn) {
+  if (drawn === "latest") return undefined;
+  return titles[drawn === "reversed" ? titles.length - at : at];
+}
+
+/** Whether a card put before `before` in its own column stays where it is. @param {string[]} titles the column's cards in the file's order @param {string} card @param {string | undefined} before */
+export function staysPut(titles, card, before) {
+  const i = titles.indexOf(card);
+  return i !== -1 && titles[i + 1] === before;
+}
+
+/**
+ * The `before` of one step up (-1) or down (1) of a card in its column, in the order drawn; null when it
+ * cannot take that step (the first going up, the last going down, Done with All).
+ * @param {string[]} titles the column's cards in the file's order @param {string} card @param {-1 | 1} step @param {Drawn} drawn
+ * @returns {{ before: string | undefined } | null}
+ */
+export function stepped(titles, card, step, drawn) {
+  if (drawn === "latest") return null;
+  const shown = drawn === "reversed" ? [...titles].reverse() : titles;
+  const i = shown.indexOf(card);
+  const at = i + step;
+  if (i === -1 || at < 0 || at >= shown.length) return null;
+  return { before: beforeAt(without(titles, card), at, drawn) };
+}
+
+/** A column's titles without the card moved (its first of that title). @param {string[]} titles @param {string} card */
+export function without(titles, card) {
+  const i = titles.indexOf(card);
+  return i === -1 ? titles : [...titles.slice(0, i), ...titles.slice(i + 1)];
 }
 
 /** @param {{ id: string, title: string, progress?: ReviewProgress }} r @returns {ReviewRow} */
