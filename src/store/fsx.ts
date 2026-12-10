@@ -14,18 +14,27 @@ export function ensureDir(dir: string): void {
 function atomicTemp(file: string): string {
   return path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
 }
-// What follows `.<name>` in an atomicTemp name.
-const TEMP_TAIL = /^\.(\d+)\.[0-9a-f]{8}\.tmp$/;
+// An atomicTemp name: `.<base>.<pid>.<8 hex>.tmp`, the base being all before the last such tail.
+const TEMP_NAME = /^\.(.+)\.(\d+)\.[0-9a-f]{8}\.tmp$/;
+
+/** The name of the file `name` is an atomicTemp of, and its writer's pid; undefined when it is none. */
+export function atomicTempOf(name: string): { base: string; pid: number } | undefined {
+  const m = TEMP_NAME.exec(name);
+  const pid = Number(m?.[2]);
+  return m?.[1] !== undefined && Number.isSafeInteger(pid) && pid > 0 ? { base: m[1], pid } : undefined;
+}
 
 /** The pid of the writer of `name` when it is an atomicTemp of a file named `base`, else undefined. */
 export function atomicTempWriter(name: string, base: string): number | undefined {
-  if (!name.startsWith(`.${base}`)) return undefined;
-  const pid = Number(TEMP_TAIL.exec(name.slice(base.length + 1))?.[1]);
-  return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+  const temp = atomicTempOf(name);
+  return temp?.base === base ? temp.pid : undefined;
 }
 
-/** Write via a temp file in the same directory and rename, so readers never see a partial file. */
-export function writeAtomic(file: string, data: string | Uint8Array): void {
+/** A file's new content written to its temp file: `commit` renames it into place, `discard` removes it unless committed. */
+export type StagedWrite = { commit(): void; discard(): void };
+
+/** Writes `data` to a temp file beside `file`, synced, for a rename the caller decides on (`writeAtomic`). */
+export function stageAtomic(file: string, data: string | Uint8Array): StagedWrite {
   ensureDir(path.dirname(file));
   const tmp = atomicTemp(file);
   try {
@@ -36,9 +45,114 @@ export function writeAtomic(file: string, data: string | Uint8Array): void {
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(tmp, file);
   } catch (error) {
     fs.rmSync(tmp, { force: true });
+    throw error;
+  }
+  let settled = false;
+  return {
+    commit() {
+      fs.renameSync(tmp, file);
+      settled = true;
+    },
+    discard() {
+      if (settled) return;
+      settled = true;
+      fs.rmSync(tmp, { force: true });
+    },
+  };
+}
+
+/** Write via a temp file in the same directory and rename, so readers never see a partial file. */
+export function writeAtomic(file: string, data: string | Uint8Array): void {
+  const staged = stageAtomic(file, data);
+  try {
+    staged.commit();
+  } finally {
+    staged.discard();
+  }
+}
+
+/** The generation appendRotating renamed `file` to: the one before the current. */
+export const rotatedFile = (file: string): string => `${file}.1`;
+
+/**
+ * Appends each of `lines` to `file` (0600, never through a symbolic link), first renaming it to
+ * `rotatedFile` (replacing the one before) when the line would take it past `maxBytes`; the caller holds its lock.
+ */
+export function appendRotating(file: string, lines: readonly string[], maxBytes: number): void {
+  const notAppended = (error: NotPlainFile) => new Error(`${error.message}, so nothing was appended to it: move it away, and the next append starts a new one`, { cause: error });
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  // Checked before the size is trusted: a folder or link past maxBytes would be rotated in place of a log.
+  if (stat !== undefined && !stat.isFile()) throw notAppended(new NotPlainFile(file, kindOf(stat)));
+  let size = stat?.size ?? 0;
+  for (const line of lines) {
+    const bytes = Buffer.byteLength(line);
+    if (size > 0 && size + bytes > maxBytes) {
+      fs.renameSync(file, rotatedFile(file));
+      size = 0;
+    }
+    let fd: number;
+    try {
+      fd = openPlainFile(file, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT).fd;
+    } catch (error) {
+      if (error instanceof NotPlainFile) throw notAppended(error);
+      throw error;
+    }
+    try {
+      fs.writeFileSync(fd, line);
+    } finally {
+      fs.closeSync(fd);
+    }
+    size += bytes;
+  }
+}
+
+/** What a path refused for not being a plain file is instead. */
+export type NotPlainKind = "a symbolic link" | "a folder" | "a FIFO" | "a socket" | "a device" | "an unknown kind of file";
+
+/** A path refused for not being a plain file: `kind` says what it is instead. */
+export class NotPlainFile extends Error {
+  override name = "NotPlainFile";
+  readonly file: string;
+  readonly kind: NotPlainKind;
+  constructor(file: string, kind: NotPlainKind, options?: ErrorOptions) {
+    super(`${file} is ${kind}, not a plain file`, options);
+    this.file = file;
+    this.kind = kind;
+  }
+}
+
+function kindOf(stat: fs.Stats | fs.BigIntStats): NotPlainKind {
+  if (stat.isSymbolicLink()) return "a symbolic link";
+  if (stat.isDirectory()) return "a folder";
+  if (stat.isFIFO()) return "a FIFO";
+  if (stat.isSocket()) return "a socket";
+  if (stat.isBlockDevice() || stat.isCharacterDevice()) return "a device";
+  return "an unknown kind of file";
+}
+
+/**
+ * `file` opened with `flags` (a new one 0600), never through a symbolic link and without waiting on a
+ * FIFO, and its stat; NotPlainFile, naming what it is, unless it is a plain file. The caller closes `fd`.
+ */
+export function openPlainFile(file: string, flags: number): { fd: number; stat: fs.BigIntStats } {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, flags | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, FILE_MODE);
+  } catch (error) {
+    // O_NOFOLLOW fails on a link with ELOOP; opening to write fails on a FIFO without a reader (O_NONBLOCK) or a socket with ENXIO, on a folder with EISDIR.
+    if (isCode(error, "ELOOP")) throw new NotPlainFile(file, "a symbolic link", { cause: error });
+    const stat = isCode(error, "ENXIO") || isCode(error, "EISDIR") ? fs.lstatSync(file, { throwIfNoEntry: false }) : undefined;
+    if (stat !== undefined && !stat.isFile()) throw new NotPlainFile(file, kindOf(stat), { cause: error });
+    throw error;
+  }
+  try {
+    const stat = fs.fstatSync(fd, { bigint: true });
+    if (!stat.isFile()) throw new NotPlainFile(file, kindOf(stat));
+    return { fd, stat };
+  } catch (error) {
+    fs.closeSync(fd);
     throw error;
   }
 }

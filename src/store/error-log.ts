@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { bool, fields, int, isoTime, list, oneOf, optional, text } from "../core/check.ts";
 import { describeError } from "../web/error-rules.js";
 import { HIDDEN } from "../web/input-rules.js";
-import { ensureDir, isCode, LockBusy, readJson, withLock, writeJson } from "./fsx.ts";
+import { appendRotating, ensureDir, isCode, LockBusy, readJson, rotatedFile, withLock, writeJson } from "./fsx.ts";
 import type { StorePaths } from "./paths.ts";
 
 /** Past it the log is renamed to `errors.log.1`, replacing the one before, so the two hold at most twice this. */
@@ -198,7 +198,7 @@ export class ErrorLog {
 
   /** The log rotated away, the one before the current. */
   get previous(): string {
-    return `${this.file}.1`;
+    return rotatedFile(this.file);
   }
 
   /** What one unattended source may write in a minute (LOG_SHARE_PER_MINUTE of the log). */
@@ -322,16 +322,7 @@ export class ErrorLog {
 
   /** Appends the lines, renaming a log that one would pass maxBytes; the caller holds the lock. */
   private write(lines: readonly string[]): void {
-    let size = fs.statSync(this.file, { throwIfNoEntry: false })?.size ?? 0;
-    for (const line of lines) {
-      const bytes = Buffer.byteLength(line);
-      if (size > 0 && size + bytes > this.maxBytes) {
-        fs.renameSync(this.file, this.previous);
-        size = 0;
-      }
-      fs.appendFileSync(this.file, line, { mode: 0o600 });
-      size += bytes;
-    }
+    appendRotating(this.file, lines, this.maxBytes);
   }
 
   /** The record of repeats, or an empty one and why it could not be read as one; the caller holds the lock. */

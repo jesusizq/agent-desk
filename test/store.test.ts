@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import fsModule from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { InputError } from "../src/core/check.ts";
 import { readConversationEntry, readSession } from "../src/core/model.ts";
 import { procInfo } from "../src/core/proc.ts";
-import { isCode, LockBusy, treeBytes, withLock } from "../src/store/fsx.ts";
+import { appendRotating, isCode, LockBusy, rotatedFile, treeBytes, withLock } from "../src/store/fsx.ts";
 import { LOCAL_ORIGIN } from "../src/web/input-rules.js";
 import { AlreadyDelivered, AlreadySent, fixedReason, HeldElsewhere, MissingError, StaleReplies, Store } from "../src/store/store.ts";
 import { addSession, PNG, tempHome, testStore, withFsMock } from "./helpers.ts";
@@ -150,6 +150,26 @@ describe("store files", () => {
     const raw = JSON.parse(fs.readFileSync(file, "utf8"));
     fs.writeFileSync(file, JSON.stringify({ ...raw, state: "sleeping" }));
     assert.throws(() => store.getSession("s1"), (e: Error) => e.message.includes("s1.json.state") && e.message.includes("sleeping"));
+  });
+
+  it("appends to no log that is a symbolic link, a FIFO or a folder, nor rotates it however big, saying which and what to do", () => {
+    const dir = fs.realpathSync(tempHome());
+    const target = path.join(dir, "elsewhere.log");
+    fs.writeFileSync(target, "theirs\n");
+    const cases: [string, (file: string) => void][] = [
+      ["a symbolic link", (file) => fs.symlinkSync(target, file)],
+      ["a FIFO", (file) => execFileSync("mkfifo", [file])],
+      ["a folder", (file) => fs.mkdirSync(file)],
+    ];
+    for (const [kind, make] of cases) {
+      const file = path.join(dir, `${kind.split(" ").at(-1)}.log`);
+      make(file);
+      const refused = new RegExp(`^Error: ${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} is ${kind}, not a plain file, so nothing was appended to it: move it away, and the next append starts a new one$`);
+      // A limit of 1 byte: the folder's or link's own lstat size is past it, so only the kind check stops a rotation.
+      for (const maxBytes of [1024 * 1024, 1]) assert.throws(() => appendRotating(file, ["line\n"], maxBytes), (e: Error) => refused.test(String(e)), `${kind}, ${maxBytes} bytes`);
+      assert.equal(fs.existsSync(rotatedFile(file)), false, `${kind} not rotated`);
+    }
+    assert.equal(fs.readFileSync(target, "utf8"), "theirs\n", "nothing written through the link");
   });
 });
 
