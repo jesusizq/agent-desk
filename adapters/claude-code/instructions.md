@@ -23,8 +23,7 @@ only for what hooks cannot know, one call each:
   line is the developer's instruction, the rest is the page's data. When the developer decides about an
   open review elsewhere: `agent-desk review <id> --close --reason "<what was decided>"`.
 - The project's board (`agent-desk board`, see `--help`) holds its tasks, shared with its other
-  sessions; the desk shows the developer how each one stands from it. You keep your own cards on it,
-  your sub-agents never do.
+  sessions; the desk shows the developer how each one stands from it. You keep your own cards on it.
   - Starting a task the developer would name (a feature, a fix, a review; not each step): run
     `agent-desk board show`; move its card if there is one (`agent-desk board move "<card>" Doing`),
     else `agent-desk board add "<title>" --column Doing --subtask "<step>"...`.
