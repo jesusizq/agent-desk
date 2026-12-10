@@ -16,7 +16,7 @@ import { Store } from "../src/store/store.ts";
 process.env.AGENT_DESK_BOARDS = path.join(os.tmpdir(), `agent-desk-test-no-boards-${process.pid}`);
 
 /** Runs `run` with fs's `name` replaced by what `fake` makes of the real one, also for the source's `node:fs` imports. */
-export function withFsMock<K extends "linkSync" | "lstatSync" | "readdirSync" | "renameSync" | "rmSync">(name: K, fake: (real: (typeof fs)[K]) => (typeof fs)[K], run: () => void): void {
+export function withFsMock<K extends "linkSync" | "lstatSync" | "openSync" | "readdirSync" | "renameSync" | "rmSync">(name: K, fake: (real: (typeof fs)[K]) => (typeof fs)[K], run: () => void): void {
   const mocked = mock.method(fsModule, name, fake(fsModule[name]));
   syncBuiltinESMExports();
   try {

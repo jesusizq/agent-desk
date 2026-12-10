@@ -14,8 +14,7 @@ const store = new Store(home);
 if (task === "board-add") {
   // One writer of several adding cards to the board of project "shop" under AGENT_DESK_BOARDS.
   for (let i = 0; i < Number(count); i++) {
-    const { commitFailure } = changeBoard(boardsRoot(), "shop", (p) => addCard(p, { title: `card ${process.pid}-${i}`, column: "Todo" }));
-    if (commitFailure !== undefined) throw commitFailure;
+    changeBoard(boardsRoot(), "shop", (p) => addCard(p, { title: `card ${process.pid}-${i}`, column: "Todo" }));
   }
 } else if (task === "increment") {
   const file = path.join(home, "counter.json");

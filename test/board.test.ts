@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
 import { addCard, addSubtask, BOARD_MAX_CHARS, boardText, CardLocked, emptyBoard, findCard, lockCard, moveCard, parseBoard, type ParsedBoard, tickSubtask } from "../src/board/board.ts";
-import { BOARDS_ROOT_MARK, changeBoard, loadBoard } from "../src/board/file.ts";
+import { BOARDS_ROOT_MARK, changeBoard, type HistoryEntry, loadBoard } from "../src/board/file.ts";
 import { Store } from "../src/store/store.ts";
 import { gitIn, tempHome, withFsMock } from "./helpers.ts";
 
@@ -267,7 +268,7 @@ function deskEnv(extra: NodeJS.ProcessEnv = {}) {
   const store = new Store(home);
   for (const id of ["s1", "s2"]) store.upsertSession({ id, provider: "Test", project: { name: "shop", dir: "/work/shop" } });
   const boards = extra.AGENT_DESK_BOARDS ?? path.join(fs.realpathSync(tempHome()), "boards");
-  const env: NodeJS.ProcessEnv = { ...process.env, AGENT_DESK_HOME: home, AGENT_DESK_BOARDS: boards, AGENT_DESK_SESSION: "", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", ...extra };
+  const env: NodeJS.ProcessEnv = { ...process.env, AGENT_DESK_HOME: home, AGENT_DESK_BOARDS: boards, AGENT_DESK_SESSION: "", ...extra };
   // The boards root as the desk makes it (its mark), for a test to put things in before the first write.
   const markRoot = () => {
     fs.mkdirSync(boards, { recursive: true });
@@ -293,10 +294,21 @@ async function cli(env: NodeJS.ProcessEnv, args: string[], cwd = process.cwd()):
 
 /** `text` matched as it is, in a RegExp. */
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const subjects = (dir: string) => gitIn(dir, "log", "--format=%s").trimEnd().split("\n").reverse();
+/** A board folder's history.jsonl, each line parsed (a line that does not parse fails the test). */
+const history = (dir: string): HistoryEntry[] => {
+  const file = path.join(dir, "history.jsonl");
+  if (!fs.existsSync(file)) return [];
+  const text = fs.readFileSync(file, "utf8");
+  assert.ok(text.endsWith("\n"), "every history line is whole");
+  return text.slice(0, -1).split("\n").map((line) => JSON.parse(line) as HistoryEntry);
+};
+/** What each write did, as the history says, and who did it ("cli", "outside", a session's id). */
+const whats = (dir: string) => history(dir).map((e) => e.what);
+const whos = (dir: string) => history(dir).map((e) => ("session" in e.by ? e.by.session : Object.keys(e.by)[0]));
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 describe("board CLI", () => {
-  it("adds, moves, ticks and locks, committing each write with what it did", async () => {
+  it("adds, moves, ticks and locks, each write a history line saying what it did and who", async () => {
     const { env, file, boards } = deskEnv();
     const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
     for (const args of [
@@ -314,21 +326,25 @@ describe("board CLI", () => {
     assert.equal(fs.readFileSync(file(), "utf8"), "# shop\n\n## Doing\n- Board CLI [lock] s1\n  - [x] parser\n  - [ ] tests\n  - [ ] docs\n\n## Waiting\n- Try the branch\n  waits: the owner decides\n\n## Todo\n\n## Done\n");
     assert.equal((fs.statSync(file()).mode & 0o777).toString(8), "600");
     const dir = path.join(boards, "shop");
-    assert.deepEqual(subjects(dir), [
-      'board(shop): add "Board CLI" to Todo',
-      'board(shop): add "Try the branch" to Waiting',
-      'board(shop): move "Board CLI" to Doing',
-      'board(shop): tick "parser" on "Board CLI"',
-      'board(shop): add subtask "docs" to "Board CLI"',
-      'board(shop): lock "Board CLI" for session s1',
+    assert.deepEqual(whats(dir), [
+      'add "Board CLI" to Todo',
+      'add "Try the branch" to Waiting',
+      'move "Board CLI" to Doing',
+      'tick "parser" on "Board CLI"',
+      'add subtask "docs" to "Board CLI"',
+      'lock "Board CLI" for session s1',
     ]);
-    assert.equal(gitIn(dir, "status", "--porcelain"), "", "every write is committed");
-    assert.equal(gitIn(dir, "config", "--local", "agentDesk.board"), "shop\n", "the repository is marked as the board's");
+    assert.deepEqual(whos(dir), ["cli", "cli", "cli", "cli", "cli", "s1"], "a command no session runs is the CLI's; --session names the writer");
+    const board = fs.readFileSync(file(), "utf8");
+    assert.equal(history(dir).at(-1)?.after, sha(board));
+    assert.equal(fs.readFileSync(path.join(dir, "board.last"), "utf8"), board);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["board.last", "board.md", "history.jsonl"]);
+    for (const name of ["board.last", "history.jsonl"]) assert.equal((fs.statSync(path.join(dir, name)).mode & 0o777).toString(8), "600");
 
     // Nothing to change: said, nothing written or committed.
     const again = await run("tick", "board", "parser");
     assert.deepEqual([again.code, again.stdout], [0, '"parser" is already done; nothing changed\n']);
-    assert.equal(subjects(dir).length, 6);
+    assert.equal(history(dir).length, 6);
 
     const shown = await run("show");
     assert.equal(shown.code, 0, shown.stderr);
@@ -388,24 +404,6 @@ describe("board CLI", () => {
     assert.match(unknown.stderr, /no session nobody in the store/);
   });
 
-  it("keeps the write when git is missing, saying so on stderr and in the error log", async () => {
-    const { env, file, store } = deskEnv({ PATH: "/nonexistent" });
-    const out = await cli(env, ["add", "Without git", "--project", "shop"]);
-    assert.equal(out.code, 0, out.stderr);
-    assert.equal(out.stdout, 'board(shop): add "Without git" to Todo\n');
-    assert.match(out.stderr, /board add: .*board\.md was written, but its git commit failed; the file is the board, and the next write commits it too: git config --file .*\/shop\/\.git\/config agentDesk\.board shop in .* could not start \(ENOENT\): is git installed and on PATH\?/);
-    assert.match(fs.readFileSync(file(), "utf8"), /^- Without git$/m);
-    assert.match(store.errors.last(5).join("\n"), /cli board add: .*its git commit failed/);
-
-    // Once the board has its repository, only git tells it from one that is not a board's: without git, nothing is written.
-    assert.deepEqual((await cli({ ...env, PATH: process.env.PATH }, ["add", "With git", "--project", "shop"])).stderr, "");
-    const before = fs.readFileSync(file(), "utf8");
-    const unchecked = await cli(env, ["add", "Unchecked", "--project", "shop"]);
-    assert.equal(unchecked.code, 1);
-    assert.match(unchecked.stderr, /board of shop \(.*\/shop\/board\.md\): cannot tell whether .*\/shop\/\.git is the board's repository, so nothing was read or written: git config --local --get agentDesk\.board in .* could not start \(ENOENT\)/);
-    assert.equal(fs.readFileSync(file(), "utf8"), before);
-  });
-
   it("refuses to write a board it cannot read whole, leaving it as it was", async () => {
     const { env, file, folder } = deskEnv();
     folder();
@@ -432,8 +430,8 @@ describe("board CLI", () => {
     const dir = path.dirname(file());
     // A dead writer's lock (its pid gone) and the temp files writers left: a dead one's, old and fresh, and a live one's.
     fs.writeFileSync(path.join(boards, ".shop.board.md.lock"), "999999999.dead");
-    const temp = (pid: number, hex: string, old: boolean) => {
-      const name = path.join(dir, `.board.md.${pid}.${hex}.tmp`);
+    const temp = (pid: number, hex: string, old: boolean, base = "board.md") => {
+      const name = path.join(dir, `.${base}.${pid}.${hex}.tmp`);
       fs.writeFileSync(name, "## Garbage\n- half a car");
       if (old) fs.utimesSync(name, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
       return name;
@@ -441,14 +439,14 @@ describe("board CLI", () => {
     const dead = temp(999999999, "deadbeef", true);
     const fresh = temp(999999999, "0000beef", false);
     const live = temp(process.pid, "1111beef", true);
+    const deadLast = temp(999999999, "deadbeef", true, "board.last");
     const other = path.join(dir, ".board.md.999999999.notours.tmp");
     fs.writeFileSync(other, "");
     fs.utimesSync(other, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
     const out = await run("add", "B");
     assert.equal(out.code, 0, out.stderr);
     assert.deepEqual(parseBoard(fs.readFileSync(file(), "utf8")).board.columns[2]?.cards.map((c) => c.title), ["A", "B"]);
-    assert.equal(gitIn(path.join(boards, "shop"), "ls-files"), "board.md\n", "only the board is committed");
-    assert.deepEqual([dead, fresh, live, other].map((f) => fs.existsSync(f)), [false, true, true, true], "only a dead writer's old temp file is removed");
+    assert.deepEqual([dead, deadLast, fresh, live, other].map((f) => fs.existsSync(f)), [false, false, true, true, true], "only a dead writer's old temp files are removed");
   });
 
   it("leaves the board as it was when the write itself fails", { skip: process.getuid?.() === 0 ? "root writes into a read-only folder" : false }, async () => {
@@ -489,22 +487,10 @@ describe("board CLI", () => {
     assert.equal(titles.length, 48);
     assert.equal(new Set(titles).size, 48);
     for (let i = 0; i < 8; i++) assert.ok(titles.includes(`cli ${i}`));
-    assert.equal(subjects(path.join(boards, "shop")).length, 48, "one commit per write");
-  });
-
-  it("commits in the board's own folder, never in a repository holding it, even when its .git is broken", async () => {
-    const outer = path.join(fs.realpathSync(tempHome()), "outer");
-    fs.mkdirSync(outer);
-    gitIn(outer, "init", "-q", "-b", "main");
-    const { env, folder } = deskEnv({ AGENT_DESK_BOARDS: path.join(outer, "boards") });
-    const dir = folder();
-    // An empty .git, as a git init stopped by the timeout may leave: git would look further up from it.
-    fs.mkdirSync(path.join(dir, ".git"));
-    const out = await cli(env, ["add", "A", "--project", "shop"]);
-    assert.deepEqual([out.code, out.stderr], [0, ""]);
-    assert.deepEqual(subjects(dir), ['board(shop): add "A" to Todo']);
-    assert.throws(() => gitIn(outer, "rev-parse", "--verify", "-q", "HEAD"), "the enclosing repository has no commit");
-    assert.equal(gitIn(dir, "config", "--local", "agentDesk.board"), "shop\n");
+    // One line per write, in the order the writes held the lock: each add put its card at the end of Todo.
+    const dir = path.join(boards, "shop");
+    assert.deepEqual(whats(dir), titles.map((t) => `add ${JSON.stringify(t)} to Todo`));
+    assert.equal(history(dir).at(-1)?.after, sha(fs.readFileSync(file(), "utf8")));
   });
 
   /** Someone else's repository with one commit, and what of it a stray write or commit would change. */
@@ -519,35 +505,34 @@ describe("board CLI", () => {
     return { dir, state };
   }
 
-  const NOT_BOARD = "so it is not a board's folder and nothing was read or written: move it out of the boards root, or point AGENT_DESK_BOARDS at the boards root";
-  const folderCases = {
-    "a .git that is a gitfile": { what: "has a \\.git file, which git reads as a gitfile naming another repository", make: (dir: string, other: string) => {
-      fs.writeFileSync(path.join(dir, ".git"), `gitdir: ${path.join(other, ".git")}\n`);
-    } },
-    "a .git that is a symbolic link": { what: "has a \\.git that is a symbolic link, which git follows to the repository it points to", make: (dir: string, other: string) => {
-      fs.symlinkSync(path.join(other, ".git"), path.join(dir, ".git"));
-    } },
-    "a .git folder whose commondir names another repository": { what: "has a \\.git folder with a commondir file, which makes git use another repository's objects, refs and config", make: (dir: string, other: string) => {
-      fs.mkdirSync(path.join(dir, ".git"));
-      fs.writeFileSync(path.join(dir, ".git", "commondir"), `${path.join(other, ".git")}\n`);
-      fs.writeFileSync(path.join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
-    } },
-  };
-  for (const [kind, { what, make }] of Object.entries(folderCases)) {
-    it(`refuses a board folder with ${kind}, writing nothing and committing in no other repository`, async () => {
-      const other = otherRepository();
-      const before = other.state();
+  it("refuses a board folder holding a .git, of any kind, reading and writing nothing", async () => {
+    const other = otherRepository();
+    const before = other.state();
+    const kinds: Record<string, (git: string) => void> = {
+      folder: (git) => fs.mkdirSync(git),
+      file: (git) => fs.writeFileSync(git, `gitdir: ${path.join(other.dir, ".git")}\n`),
+      link: (git) => fs.symlinkSync(path.join(other.dir, ".git"), git),
+    };
+    for (const [kind, make] of Object.entries(kinds)) {
       const { env, file, folder } = deskEnv();
-      const dir = folder();
-      make(dir, other.dir);
-      const out = await cli(env, ["add", "A", "--project", "shop"]);
-      assert.equal(out.code, 2, out.stderr);
-      assert.equal(out.stdout, "");
-      assert.match(out.stderr, new RegExp(`board of shop \\(${literal(file())}\\): ${literal(dir)} ${what}, ${literal(NOT_BOARD)}`));
-      assert.equal(fs.existsSync(file()), false, "no board.md was written");
-      assert.deepEqual(other.state(), before, "the other repository's HEAD, index, status and files are untouched");
-    });
-  }
+      const git = path.join(folder(), ".git");
+      make(git);
+      for (const args of [["add", "A"], ["show"]]) {
+        const out = await cli(env, [...args, "--project", "shop"]);
+        assert.deepEqual([out.code, out.stdout], [2, ""], `${kind}: ${args.join(" ")}`);
+        assert.match(out.stderr, new RegExp(`board of shop \\(${literal(file())}\\): ${literal(path.dirname(git))} has a \\.git, but a board keeps its history in history\\.jsonl, never in git, so nothing was read or written: remove ${literal(git)}`));
+      }
+      assert.deepEqual(fs.readdirSync(path.dirname(git)), [".git"], `${kind}: nothing was written beside it`);
+    }
+    assert.deepEqual(other.state(), before, "the repository it points to is untouched");
+  });
+
+  it("runs no process: a write works with nothing on PATH", async () => {
+    const { env, file } = deskEnv({ PATH: "/nonexistent" });
+    const out = await cli(env, ["add", "No git", "--project", "shop"]);
+    assert.deepEqual([out.code, out.stdout, out.stderr], [0, 'board(shop): add "No git" to Todo\n', ""]);
+    assert.match(fs.readFileSync(file(), "utf8"), /^- No git$/m);
+  });
 
   it("refuses a board folder that is a symbolic link, to a project's checkout or anywhere, reading and writing nothing", async () => {
     const other = otherRepository();
@@ -567,27 +552,6 @@ describe("board CLI", () => {
     }
     assert.equal(fs.readFileSync(path.join(other.dir, "board.md"), "utf8"), "## Todo\n- Theirs\n");
     assert.deepEqual(other.state(), before, "the project's HEAD, index, status and files are untouched");
-  });
-
-  it("refuses a repository the desk did not make as a board's, or another board's", async () => {
-    const { env, boards, markRoot } = deskEnv();
-    markRoot();
-    const other = otherRepository(boards);
-    const before = other.state();
-    for (const args of [["add", "A"], ["show"]]) {
-      const out = await cli(env, [...args, "--project", "other"]);
-      assert.deepEqual([out.code, out.stdout], [2, ""], args.join(" "));
-      assert.match(out.stderr, new RegExp(`${literal(other.dir)} has a git repository not marked as a board's \\(no agentDesk\\.board in its config\\), ${literal(NOT_BOARD)}`));
-    }
-    assert.deepEqual(other.state(), before, "the project's HEAD, index, status and files are untouched");
-
-    // A board's repository carries its own project: another project's folder is not taken for it.
-    assert.equal((await cli(env, ["add", "A", "--project", "cart"])).code, 0);
-    fs.renameSync(path.join(boards, "cart"), path.join(boards, "shop"));
-    const moved = await cli(env, ["add", "B", "--project", "shop"]);
-    assert.equal(moved.code, 2);
-    assert.match(moved.stderr, new RegExp(`${literal(path.join(boards, "shop"))} has the git repository of the board of "cart", ${literal(NOT_BOARD)}`));
-    assert.deepEqual(subjects(path.join(boards, "shop")), ['board(cart): add "A" to Todo']);
   });
 
   const NOT_ROOT = "so it is not a boards folder the desk made and nothing was read or written: point AGENT_DESK_BOARDS at a boards folder the desk made, or at an empty or new folder";
@@ -636,7 +600,7 @@ describe("board CLI", () => {
     assert.deepEqual([out.code, out.stderr], [0, ""]);
     assert.deepEqual(fs.readdirSync(empty).sort(), [BOARDS_ROOT_MARK, "shop"]);
     assert.equal((fs.statSync(empty).mode & 0o777).toString(8), "700", "an adopted root is made 0700");
-    assert.deepEqual(subjects(path.join(empty, "shop")), ['board(shop): add "A" to Todo']);
+    assert.deepEqual(whats(path.join(empty, "shop")), ['add "A" to Todo']);
   });
 
   it("takes a root another writer adopts while it is checked for the desk's, writing or reading", () => {
@@ -656,159 +620,13 @@ describe("board CLI", () => {
       const file = path.join(root, "shop", "board.md");
       withFsMock("readdirSync", adopting, () => {
         if (reading) assert.equal(loadBoard(file, "shop").exists, false);
-        else assert.equal(changeBoard(root, "shop", (parsed) => addCard(parsed, { title: "A", column: "Todo" })).commitFailure, undefined);
+        else assert.equal(changeBoard(root, "shop", (parsed) => addCard(parsed, { title: "A", column: "Todo" })).change.changed, true);
       });
       assert.equal(landed, true, "the other writer landed in the gap");
       if (!reading) assert.match(fs.readFileSync(file, "utf8"), /^- A$/m);
     }
   });
 
-  it("takes over a folder without a board repository only when it holds what the desk leaves before its first commit", async () => {
-    const { env, file, folder } = deskEnv();
-    const scratch = folder("scratch");
-    fs.writeFileSync(path.join(scratch, "main.py"), "x\n");
-    for (const args of [["add", "X"], ["show"]]) {
-      const out = await cli(env, [...args, "--project", "scratch"]);
-      assert.deepEqual([out.code, out.stdout], [2, ""], args.join(" "));
-      assert.match(out.stderr, new RegExp(`${literal(scratch)} has no board repository and holds "main\\.py", which the desk did not write, ${literal(NOT_BOARD)}`));
-    }
-    assert.deepEqual(fs.readdirSync(scratch), ["main.py"]);
-
-    // A .git that is no repository yet holding more than the mark (here a filter its config defines and its attributes apply) is refused.
-    const dir = folder();
-    const ran = path.join(fs.realpathSync(tempHome()), "filter-ran");
-    fs.mkdirSync(path.join(dir, ".git", "info"), { recursive: true });
-    fs.writeFileSync(path.join(dir, ".git", "config"), `[filter "x"]\n\tclean = sh -c 'echo ran > ${ran}; cat'\n`);
-    fs.writeFileSync(path.join(dir, ".git", "info", "attributes"), "board.md filter=x\n");
-    const hostile = await cli(env, ["add", "A", "--project", "shop"]);
-    assert.equal(hostile.code, 2, hostile.stderr);
-    assert.match(hostile.stderr, new RegExp(`${literal(path.join(dir, ".git"))} is not a git repository yet \\(git needs its HEAD, objects and refs\\) and holds "config", "info", more than the mark the desk writes first, so it is not a board repository the desk began and nothing was read or written: if this folder is a board whose first commit was cut short, remove ${literal(path.join(dir, ".git"))} and the next write makes it again; otherwise move the folder out of the boards root`));
-    assert.equal(fs.existsSync(file()), false);
-    assert.equal(fs.existsSync(ran), false, "the filter never ran");
-
-    // What the desk leaves when its first commit stops after the mark: board.md, a writer's temp file and .git/config with the mark.
-    fs.rmSync(path.join(dir, ".git"), { recursive: true });
-    fs.mkdirSync(path.join(dir, ".git"));
-    execFileSync("git", ["config", "--file", path.join(dir, ".git", "config"), "agentDesk.board", "shop"]);
-    fs.writeFileSync(file(), "# shop\n\n## Todo\n- A\n");
-    fs.writeFileSync(path.join(dir, `.board.md.${process.pid}.abcdef01.tmp`), "");
-    const begun = await cli(env, ["add", "B", "--project", "shop"]);
-    assert.deepEqual([begun.code, begun.stderr], [0, ""]);
-    assert.deepEqual(subjects(dir), ['board(shop): add "B" to Todo']);
-
-    // Another writer's first commit midway (its init's config.lock and refs, no HEAD yet): a read, which runs no git, shows the board.
-    const midway = folder("midway");
-    fs.mkdirSync(path.join(midway, ".git", "refs", "heads"), { recursive: true });
-    execFileSync("git", ["config", "--file", path.join(midway, ".git", "config"), "agentDesk.board", "midway"]);
-    fs.writeFileSync(path.join(midway, ".git", "config.lock"), "");
-    fs.writeFileSync(file("midway"), "# midway\n\n## Todo\n- A\n");
-    const read = await cli(env, ["show", "--project", "midway"]);
-    assert.deepEqual([read.code, read.stderr], [0, ""]);
-    assert.match(read.stdout, /^- A$/m);
-    const written = await cli(env, ["add", "B", "--project", "midway"]);
-    assert.equal(written.code, 2, "a write, which runs git there, still refuses what it cannot tell from someone else's");
-    assert.match(written.stderr, /is not a git repository yet \(git needs its HEAD, objects and refs\) and holds "config\.lock", "refs", more than the mark the desk writes first/);
-
-    // Further on (git's init writes HEAD before objects/, and git takes a .git for a repository only with all three), and where an
-    // init killed there stops: still no repository, so a read shows the board and a write says how to start it again.
-    fs.rmSync(path.join(midway, ".git", "config.lock"));
-    fs.writeFileSync(path.join(midway, ".git", "HEAD"), "ref: refs/heads/main\n");
-    const pastHead = await cli(env, ["show", "--project", "midway"]);
-    assert.deepEqual([pastHead.code, pastHead.stderr], [0, ""]);
-    assert.match(pastHead.stdout, /^- A$/m);
-    const killed = await cli(env, ["add", "B", "--project", "midway"]);
-    assert.equal(killed.code, 2, killed.stderr);
-    const midwayGit = literal(path.join(midway, ".git"));
-    assert.match(killed.stderr, new RegExp(`${midwayGit} is not a git repository yet \\(git needs its HEAD, objects and refs\\) and holds "HEAD", "refs", more than the mark the desk writes first, .*remove ${midwayGit} and the next write makes it again`));
-    fs.rmSync(path.join(midway, ".git"), { recursive: true });
-    assert.deepEqual((await cli(env, ["add", "B", "--project", "midway"])).stderr, "");
-    assert.deepEqual(subjects(midway), ['board(midway): add "B" to Todo']);
-  });
-  it("commits the board byte for byte, whatever line-ending or diff settings its repository has", async () => {
-    const root = fs.realpathSync(tempHome());
-    const marker = path.join(root, "diff-ran");
-    const tool = path.join(root, "tool");
-    fs.writeFileSync(tool, `#!/bin/sh\necho ran >> "${marker}"\ncat "$1" 2>/dev/null\n`, { mode: 0o755 });
-    const attributes = path.join(root, "attributes");
-    fs.writeFileSync(attributes, "board.md diff=shown text eol=lf\n");
-    const { env, file, folder } = deskEnv();
-    const dir = folder();
-    fs.writeFileSync(file(), "# shop\r\n\r\n## Todo\r\n- A\n");
-    assert.deepEqual((await cli(env, ["add", "B", "--project", "shop"])).stderr, "");
-    // Global config is not read at all, so the settings go in the board repository's own config, which is.
-    fs.appendFileSync(path.join(dir, ".git", "config"), `[core]\n\tautocrlf = true\n\tsafecrlf = true\n\tattributesFile = ${attributes}\n[diff]\n\texternal = ${tool}\n[diff "shown"]\n\ttextconv = ${tool}\n`);
-    const out = await cli(env, ["add", "C", "--project", "shop"]);
-    assert.deepEqual([out.code, out.stderr], [0, ""]);
-    assert.equal(subjects(dir).length, 2);
-    assert.equal(execFileSync("git", ["-C", dir, "cat-file", "blob", "HEAD:board.md"]).toString(), fs.readFileSync(file(), "utf8"));
-    assert.equal(fs.existsSync(marker), false, "no external diff or textconv ran");
-  });
-  it("commits the board whatever ignore rules its repository has", async () => {
-    // The first commit cut short after init: HEAD and the mark, board.md not yet tracked, and an excludes rule ignoring it.
-    const { env, file, folder } = deskEnv();
-    const dir = folder();
-    fs.mkdirSync(path.join(dir, ".git"));
-    execFileSync("git", ["config", "--file", path.join(dir, ".git", "config"), "agentDesk.board", "shop"]);
-    execFileSync("git", ["init", "-q", "--template=", dir]);
-    fs.mkdirSync(path.join(dir, ".git", "info"));
-    fs.writeFileSync(path.join(dir, ".git", "info", "exclude"), "board.md\n");
-    fs.writeFileSync(file(), "# shop\n\n## Todo\n- A\n");
-    const out = await cli(env, ["add", "B", "--project", "shop"]);
-    assert.deepEqual([out.code, out.stderr], [0, ""]);
-    assert.deepEqual(subjects(dir), ['board(shop): add "B" to Todo']);
-    assert.equal(gitIn(dir, "show", "HEAD:board.md"), fs.readFileSync(file(), "utf8"));
-  });
-
-  it("runs no git hook, even one its repository's own config names", async () => {
-    const root = fs.realpathSync(tempHome());
-    const marker = path.join(root, "hook-ran");
-    const hooks = path.join(root, "hooks");
-    fs.mkdirSync(hooks);
-    for (const hook of ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-index-change"]) {
-      fs.writeFileSync(path.join(hooks, hook), `#!/bin/sh\necho ${hook} >> "${marker}"\n`, { mode: 0o755 });
-    }
-    const { env, boards } = deskEnv();
-    const dir = path.join(boards, "shop");
-    assert.deepEqual((await cli(env, ["add", "A", "--project", "shop"])).stderr, "");
-    fs.appendFileSync(path.join(dir, ".git", "config"), `[core]\n\thooksPath = ${hooks}\n`);
-    assert.deepEqual((await cli(env, ["add", "B", "--project", "shop"])).stderr, "");
-    assert.equal(subjects(dir).length, 2);
-    assert.equal(fs.existsSync(marker), false, `a hook ran: ${fs.existsSync(marker) ? fs.readFileSync(marker, "utf8") : ""}`);
-  });
-
-  it("reads no global git config or config passed down by a parent git: its excludes, filters, hooks, template and identity change nothing", async () => {
-    const root = fs.realpathSync(tempHome());
-    const marker = path.join(root, "ran");
-    const hooks = path.join(root, "hooks");
-    const template = path.join(root, "template");
-    fs.mkdirSync(path.join(template, "hooks"), { recursive: true });
-    fs.mkdirSync(hooks);
-    fs.writeFileSync(path.join(hooks, "pre-commit"), `#!/bin/sh\necho hook >> "${marker}"\n`, { mode: 0o755 });
-    fs.writeFileSync(path.join(template, "hooks", "post-commit"), `#!/bin/sh\necho template >> "${marker}"\n`, { mode: 0o755 });
-    const excludes = path.join(root, "excludes");
-    fs.writeFileSync(excludes, "*.md\n");
-    const config = path.join(root, "gitconfig");
-    fs.writeFileSync(config, `[core]\n\texcludesFile = ${excludes}\n\thooksPath = ${hooks}\n[init]\n\ttemplateDir = ${template}\n\tdefaultBranch = theirs\n[filter "x"]\n\tclean = sh -c 'echo filter >> ${marker}; echo filtered'\n[user]\n\tuseConfigOnly = true\n`);
-    const { env, file, boards } = deskEnv({ GIT_CONFIG_GLOBAL: config });
-    const { GIT_AUTHOR_NAME: _an, GIT_AUTHOR_EMAIL: _ae, GIT_COMMITTER_NAME: _cn, GIT_COMMITTER_EMAIL: _ce, EMAIL: _e, ...anonymous } = env;
-    const dir = path.join(boards, "shop");
-    assert.deepEqual((await cli(anonymous, ["add", "A", "--project", "shop"])).stderr, "", "no identity configured: the desk's own");
-    fs.writeFileSync(path.join(dir, ".gitattributes"), "board.md filter=x\n");
-    // The caller's identity and dates in the environment, and config a parent git passes down (as when run
-    // from a hook), each way in a write of its own: a filter no `-c` of the desk's overrides.
-    const filter = (name: string) => `echo ${name} >> ${marker}; echo filtered`;
-    const parameters = { ...env, GIT_AUTHOR_DATE: "@0 +0000", GIT_COMMITTER_DATE: "@0 +0000", GIT_CONFIG_PARAMETERS: `'filter.x.clean'='${filter("parameters")}'` };
-    assert.deepEqual((await cli(parameters, ["add", "B", "--project", "shop"])).stderr, "");
-    const counted = { ...env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "filter.x.clean", GIT_CONFIG_VALUE_0: filter("count") };
-    assert.deepEqual((await cli(counted, ["add", "C", "--project", "shop"])).stderr, "");
-    assert.equal(fs.existsSync(marker), false, `ran: ${fs.existsSync(marker) ? fs.readFileSync(marker, "utf8") : ""}`);
-    assert.deepEqual(subjects(dir), ['board(shop): add "A" to Todo', 'board(shop): add "B" to Todo', 'board(shop): add "C" to Todo']);
-    assert.equal(gitIn(dir, "log", "--format=%an <%ae> %cn <%ce>"), "agent-desk <agent-desk@localhost.invalid> agent-desk <agent-desk@localhost.invalid>\n".repeat(3));
-    assert.ok(gitIn(dir, "log", "--format=%at %ct").trimEnd().split(/\s+/).every((time) => Number(time) > 0), "dated now, not by the caller's GIT_*_DATE");
-    assert.equal(gitIn(dir, "symbolic-ref", "HEAD"), "refs/heads/main\n");
-    assert.equal(gitIn(dir, "show", "HEAD:board.md"), fs.readFileSync(file(), "utf8"));
-    assert.equal(fs.existsSync(path.join(dir, ".git", "hooks", "post-commit")), false, "no template copied");
-  });
   it("takes the calling session's project, as the desk recorded it, before the current folder's", async () => {
     const { env, file, store } = deskEnv({ AGENT_DESK_SESSION: "s1" });
     store.upsertSession({ id: "s3", provider: "Test", project: { name: "my shop", dir: "/work/my shop" } });
@@ -825,8 +643,25 @@ describe("board CLI", () => {
     assert.match(unnamed.stderr, /the project of session s3 \(pass --project <name> to name it\): expected a project name/);
     const stale = await cli({ ...env, AGENT_DESK_SESSION: "gone" }, ["add", "x"], elsewhere);
     assert.equal(stale.code, 2);
-    assert.match(stale.stderr, /AGENT_DESK_SESSION names no session gone in the store; pass --project <name>, or unset AGENT_DESK_SESSION/);
-    assert.equal((await cli({ ...env, AGENT_DESK_SESSION: "gone" }, ["add", "x", "--project", "shop"], elsewhere)).code, 0, "--project needs no session");
+    assert.match(stale.stderr, /AGENT_DESK_SESSION names no session gone in the store; pass --session ID, or unset AGENT_DESK_SESSION/);
+    // A session the command names is checked even with --project: a bad one fails, writing nothing, never written as the CLI's.
+    const before = { board: fs.readFileSync(file(), "utf8"), history: fs.readFileSync(path.join(path.dirname(file()), "history.jsonl"), "utf8") };
+    const named = [
+      [{ ...env, AGENT_DESK_SESSION: "gone" }, [], /AGENT_DESK_SESSION names no session gone in the store; pass --session ID, or unset AGENT_DESK_SESSION/],
+      [env, ["--session", "s2x"], /no session s2x in the store/],
+      [env, ["--session", "s1/../s2"], /--session: /],
+    ] as const;
+    for (const [namedEnv, flags, said] of named) {
+      const out = await cli(namedEnv, ["add", "x", "--project", "shop", ...flags], elsewhere);
+      assert.deepEqual([out.code, out.stdout], [2, ""], flags.join(" ") || "AGENT_DESK_SESSION");
+      assert.match(out.stderr, said);
+    }
+    assert.deepEqual({ board: fs.readFileSync(file(), "utf8"), history: fs.readFileSync(path.join(path.dirname(file()), "history.jsonl"), "utf8") }, before, "nothing written");
+    // Found by its ancestors, the caller may be none or several: with --project the write goes through as the CLI's.
+    for (const id of ["s4", "s5"]) store.upsertSession({ id, provider: "Test", project: { name: "shop", dir: "/work/shop" }, process: { pid: process.pid, ancestors: [] } });
+    const several = await cli({ ...env, AGENT_DESK_SESSION: "" }, ["add", "Several", "--column", "Doing", "--project", "shop"], elsewhere);
+    assert.equal(several.stdout, 'board(shop): add "Several" to Doing\n', several.stderr);
+    assert.equal(whos(path.dirname(file())).at(-1), "cli");
   });
 
   it("names the board file and its lock when another writer holds the lock", async () => {
@@ -870,24 +705,6 @@ describe("board CLI", () => {
     assert.match(fifo.stderr, /board\.md is not a file/);
   });
 
-  it("commits a write whose commit failed with the next write", async () => {
-    const { env, boards, file } = deskEnv();
-    const dir = path.join(boards, "shop");
-    assert.deepEqual((await cli(env, ["add", "A", "--project", "shop"])).stderr, "");
-    // The index lock a git killed mid-add leaves: the next add fails until it is removed.
-    const lock = path.join(dir, ".git", "index.lock");
-    fs.writeFileSync(lock, "");
-    const failed = await cli(env, ["add", "B", "--project", "shop"]);
-    assert.equal(failed.code, 0, failed.stderr);
-    assert.match(failed.stderr, /its git commit failed.*git add -f -- board\.md in .* failed \(exit 128\): .*index\.lock/s);
-    fs.rmSync(lock);
-    const next = await cli(env, ["add", "C", "--project", "shop"]);
-    assert.deepEqual([next.code, next.stderr], [0, ""]);
-    assert.deepEqual(subjects(dir), ['board(shop): add "A" to Todo', 'board(shop): add "C" to Todo']);
-    assert.equal(gitIn(dir, "show", "HEAD:board.md"), fs.readFileSync(file(), "utf8"));
-    assert.match(fs.readFileSync(file(), "utf8"), /^- A\n- B\n- C\n/m);
-    assert.equal(gitIn(dir, "status", "--porcelain"), "");
-  });
   it("documents the board in agent-desk --help and board --help", async () => {
     const { env } = deskEnv();
     const all = (await exec(process.execPath, [CLI, "--help"], { env })).stdout;
@@ -900,5 +717,268 @@ describe("board CLI", () => {
     const wrong = await cli(env, ["shuffle"]);
     assert.equal(wrong.code, 2);
     assert.match(wrong.stderr, /board: expected one of show, add, move, tick, lock, got "shuffle"/);
+  });
+});
+
+describe("board history", () => {
+  /** A boards root of its own and the board of "shop" in it, written in this process. */
+  function shop() {
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    const dir = path.join(root, "shop");
+    const file = path.join(dir, "board.md");
+    const write = (title: string) => changeBoard(root, "shop", (p) => addCard(p, { title, column: "Todo" }));
+    const todo = () => parseBoard(fs.readFileSync(file, "utf8")).board.columns[2]?.cards.map((c) => c.title);
+    const outsides = () => history(dir).filter((e) => "outside" in e.by);
+    // A hand edit: a card put first in Todo.
+    const byHand = (title: string) => fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("## Todo\n", `## Todo\n- ${title}\n`));
+    /** The writer's state is whole again: board.last and the last line's `after` are both board.md's. */
+    const settled = () => {
+      const board = fs.readFileSync(file, "utf8");
+      assert.equal(fs.readFileSync(path.join(dir, "board.last"), "utf8"), board, "board.last is board.md");
+      assert.equal(history(dir).at(-1)?.after, sha(board), "the last line's after is board.md's");
+    };
+    return { root, dir, file, write, todo, outsides, byHand, settled };
+  }
+  const OUTSIDE_KEPT = /^board\.md was changed outside the board writer; the text it replaced is in outside\/(\d{8}T\d{9}Z-[0-9a-f]{8}\.md)$/;
+
+  it("records a change made outside the writer, keeping the text it replaced", () => {
+    const { dir, file, write, todo, outsides, byHand, settled } = shop();
+    write("A");
+    write("B");
+    const replaced = fs.readFileSync(file, "utf8");
+    byHand("Hand");
+    const edited = fs.readFileSync(file, "utf8");
+    // A write that changes nothing writes nothing, not even the outside line: the next write that changes the board records it.
+    assert.equal(changeBoard(path.dirname(dir), "shop", () => ({ changed: false, why: "nothing to change" })).change.changed, false);
+    assert.equal(history(dir).length, 2);
+    write("C");
+    assert.deepEqual(todo(), ["Hand", "A", "B", "C"], "the hand edit is kept");
+    assert.deepEqual(whos(dir), ["cli", "cli", "outside", "cli"]);
+    const [outside] = outsides();
+    assert.equal(outside?.after, sha(edited), "its after is the text found");
+    const kept = OUTSIDE_KEPT.exec(outside?.what ?? "")?.[1];
+    assert.ok(kept, outside?.what);
+    assert.equal(fs.readFileSync(path.join(dir, "outside", kept), "utf8"), replaced, "the text it replaced is kept whole");
+    assert.equal((fs.statSync(path.join(dir, "outside")).mode & 0o777).toString(8), "700");
+    assert.equal((fs.statSync(path.join(dir, "outside", kept)).mode & 0o777).toString(8), "600");
+    settled();
+
+    // A board removed by hand: the next write starts a new one, the removed text kept.
+    const before = fs.readFileSync(file, "utf8");
+    fs.rmSync(file);
+    write("D");
+    assert.deepEqual(todo(), ["D"]);
+    const removed = outsides()[1];
+    assert.match(removed?.what ?? "", /^board\.md was removed outside the board writer; the text it replaced is in outside\//);
+    assert.equal(removed?.after, sha(""));
+    assert.equal(fs.readFileSync(path.join(dir, "outside", removed?.what.split("outside/")[1] ?? ""), "utf8"), before);
+    settled();
+  });
+
+  it("keeps no outside text when board.last is not the last write's, and logs nothing for a board written by hand first", () => {
+    const { dir, file, write, outsides, byHand, settled } = shop();
+    // A board made by hand before any write: the writer has nothing to compare it with.
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(path.dirname(dir), BOARDS_ROOT_MARK), "");
+    fs.writeFileSync(file, emptyBoard("shop"));
+    write("A");
+    assert.deepEqual(whos(dir), ["cli"]);
+    // board.last a write older than the last line (a writer that died before writing it): not what the hand edit replaced.
+    fs.writeFileSync(path.join(dir, "board.last"), emptyBoard("shop"));
+    byHand("Hand");
+    write("B");
+    assert.deepEqual(outsides().map((e) => e.what), ["board.md was changed outside the board writer; the text it replaced was not kept, as board.last was not the last write's"]);
+    assert.equal(fs.existsSync(path.join(dir, "outside")), false);
+    settled();
+
+    // A last line edited by hand tells nothing: board.last alone tells the next outside change.
+    fs.appendFileSync(path.join(dir, "history.jsonl"), `${JSON.stringify({ at: "by hand", by: { cli: true }, what: "edited by hand", after: "not a hash" })}\n`);
+    byHand("Hand 2");
+    write("C");
+    assert.equal(outsides().length, 2);
+    assert.match(outsides()[1]?.what ?? "", /^board\.md was changed outside the board writer; the text it replaced was not kept/);
+    settled();
+  });
+
+  it("starts a write again when board.md is saved during it, losing neither", () => {
+    const { root, dir, file, write, todo, outsides, settled } = shop();
+    write("A");
+    const replaced = fs.readFileSync(file, "utf8");
+    let restats = 0;
+    // The re-stat just before the rename is the writer's only lstat of board.md: a hand save lands right before it.
+    const savedBefore = (real: typeof fs.lstatSync) => ((p: fs.PathLike, options?: unknown) => {
+      if (p === file && restats++ === 0) fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("## Todo\n", "## Todo\n- Hand\n"));
+      return real(p, options as never);
+    }) as typeof real;
+    withFsMock("lstatSync", savedBefore, () => {
+      write("B");
+    });
+    assert.equal(restats, 2, "the write ran twice");
+    assert.deepEqual(todo(), ["Hand", "A", "B"]);
+    assert.deepEqual(whos(dir), ["cli", "outside", "cli"]);
+    assert.equal(fs.readFileSync(path.join(dir, "outside", OUTSIDE_KEPT.exec(outsides()[0]?.what ?? "")?.[1] ?? ""), "utf8"), replaced);
+    assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith(".tmp")), [], "the first attempt's temp file is gone");
+    settled();
+
+    // Saved during every attempt: it gives up, the last hand save standing and no write line.
+    let saves = 0;
+    const alwaysSaved = (real: typeof fs.lstatSync) => ((p: fs.PathLike, options?: unknown) => {
+      if (p === file) fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("## Todo\n", `## Todo\n- Hand ${++saves}\n`));
+      return real(p, options as never);
+    }) as typeof real;
+    withFsMock("lstatSync", alwaysSaved, () => {
+      assert.throws(() => changeBoard(root, "shop", (p) => addCard(p, { title: "C", column: "Todo" })), /board\.md changed 5 times while it was being written, so the change was not made/);
+    });
+    assert.equal(saves, 5);
+    assert.deepEqual(todo(), ["Hand 5", "Hand 4", "Hand 3", "Hand 2", "Hand 1", "Hand", "A", "B"]);
+    assert.ok(!whats(dir).includes('add "C" to Todo'));
+  });
+
+  it("says truly what a failure after the rename leaves, as the next writes show", () => {
+    const full = (real: typeof fs.openSync, file: string) => ((p: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode) => {
+      if (p === file && typeof flags === "number" && (flags & fs.constants.O_APPEND) !== 0) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+      return real(p, flags ?? "r", mode);
+    }) as typeof real;
+
+    // The write's history line fails: the next write records the change as an outside one, keeping the text before it.
+    const lost = shop();
+    lost.write("A");
+    withFsMock("openSync", (real) => full(real, path.join(lost.dir, "history.jsonl")), () => {
+      assert.throws(() => lost.write("B"), /^Error: board\.md was written, but its line in history\.jsonl could not be \(ENOSPC: no space left on device\), so the next write records this change as one made outside the board writer$/);
+    });
+    lost.write("C");
+    assert.deepEqual(whos(lost.dir), ["cli", "outside", "cli"]);
+    assert.match(lost.outsides()[0]?.what ?? "", OUTSIDE_KEPT);
+    lost.settled();
+
+    // board.last fails: the next write alone records nothing, but a hand edit before it has its replaced text not kept.
+    for (const handEdit of [false, true]) {
+      const stale = shop();
+      stale.write("A");
+      withFsMock("renameSync", (real) => ((from: fs.PathLike, to: fs.PathLike) => {
+        if (String(to) === path.join(stale.dir, "board.last")) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+        real(from, to);
+      }) as typeof real, () => {
+        assert.throws(() => stale.write("B"), /^Error: board\.md and its line in history\.jsonl were written, but board\.last could not be \(EIO: i\/o error\), so until the next write a hand edit's replaced text is not kept in outside\/$/);
+      });
+      if (handEdit) stale.byHand("Hand");
+      stale.write("C");
+      assert.deepEqual(stale.outsides().map((e) => e.what), handEdit ? ["board.md was changed outside the board writer; the text it replaced was not kept, as board.last was not the last write's"] : []);
+      stale.settled();
+    }
+  });
+
+  it("refuses a history.jsonl ending in a line longer than the tail it reads, writing nothing, never cutting it mid-line", () => {
+    const { dir, file, write, todo } = shop();
+    write("A");
+    const log = path.join(dir, "history.jsonl");
+    fs.appendFileSync(log, "x".repeat(70 * 1024));
+    const [logBefore, boardBefore] = [fs.readFileSync(log), fs.readFileSync(file, "utf8")];
+    assert.throws(() => write("B"), /history\.jsonl ends in a line of more than 65536 bytes, which no board write makes, so nothing was written: move history\.jsonl away, and the next write starts a new one$/);
+    assert.deepEqual(fs.readFileSync(log), logBefore, "history.jsonl untouched");
+    assert.equal(fs.readFileSync(file, "utf8"), boardBefore, "board.md untouched");
+    fs.renameSync(log, `${log}.moved`);
+    write("B");
+    assert.deepEqual(todo(), ["A", "B"]);
+    assert.deepEqual(whats(dir), ['add "B" to Todo']);
+  });
+
+  // Each step of a write, failing as a crash there would leave it (a failure cleans its temp file, which a crash's next write removes).
+  const historyFile = (dir: string) => path.join(dir, "history.jsonl");
+  const cutLine = (dir: string) => fs.appendFileSync(historyFile(dir), '{"at":"2026-12-10T0');
+  const steps: Record<string, { handEdit: boolean; outsides: number }> = {
+    "copying the replaced text to outside/": { handEdit: true, outsides: 1 },
+    "appending the outside line, cut short": { handEdit: true, outsides: 1 },
+    "renaming board.md": { handEdit: false, outsides: 0 },
+    "appending the write's line, cut short": { handEdit: false, outsides: 1 },
+    "writing board.last": { handEdit: false, outsides: 0 },
+  };
+  for (const [step, { handEdit, outsides: expected }] of Object.entries(steps)) {
+    it(`leaves a readable board and at most one outside line after a crash ${step}`, () => {
+      const { dir, file, write, todo, outsides, byHand, settled } = shop();
+      write("A");
+      if (handEdit) byHand("Hand");
+      const crash = (): never => {
+        throw new Error(`crash ${step}`);
+      };
+      let appends = 0;
+      const failing = {
+        rename: (real: typeof fs.renameSync) => ((from: fs.PathLike, to: fs.PathLike) => {
+          const target = String(to);
+          if (step.startsWith("copying") && path.dirname(target) === path.join(dir, "outside")) crash();
+          if (step === "renaming board.md" && target === file) crash();
+          if (step === "writing board.last" && target === path.join(dir, "board.last")) crash();
+          real(from, to);
+        }) as typeof real,
+        open: (real: typeof fs.openSync) => ((p: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode) => {
+          if (p === historyFile(dir) && typeof flags === "number" && (flags & fs.constants.O_APPEND) !== 0 && step.startsWith("appending") && appends++ === 0) {
+            cutLine(dir);
+            crash();
+          }
+          return real(p, flags ?? "r", mode);
+        }) as typeof real,
+      };
+      withFsMock("renameSync", failing.rename, () => withFsMock("openSync", failing.open, () => {
+        assert.throws(() => write("B"), new RegExp(`crash ${literal(step)}`));
+      }));
+      parseBoard(fs.readFileSync(file, "utf8"), "board after the crash");
+      write("C");
+      write("D");
+      const cards = todo() ?? [];
+      assert.ok(cards.includes("A") && cards.includes("C") && cards.includes("D"), cards.join());
+      assert.equal(outsides().length, expected, whats(dir).join("\n"));
+      assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith(".tmp")), []);
+      assert.equal(history(dir).length, whats(dir).length, "every line parses");
+      settled();
+    });
+  }
+
+  it("rotates history.jsonl at 1 MiB, one generation kept", () => {
+    const { dir, file, write } = shop();
+    write("A");
+    const line = `${JSON.stringify({ at: new Date().toISOString(), by: { cli: true }, what: "x".repeat(900), after: sha(fs.readFileSync(file, "utf8")) })}\n`;
+    const old = line.repeat(Math.ceil((1024 * 1024) / line.length));
+    fs.writeFileSync(historyFile(dir), old);
+    write("B");
+    assert.equal(fs.readFileSync(`${historyFile(dir)}.1`, "utf8"), old, "the full log is the rotated one");
+    assert.deepEqual(whats(dir), ['add "B" to Todo']);
+    assert.deepEqual(whos(dir), ["cli"], "the last line before the rotation still told it was the writer's text");
+    assert.equal((fs.statSync(historyFile(dir)).mode & 0o777).toString(8), "600");
+  });
+
+  it("keeps the latest 50 texts in outside/", () => {
+    const { dir, write, byHand } = shop();
+    write("A");
+    const outside = path.join(dir, "outside");
+    fs.mkdirSync(outside);
+    const seeded = Array.from({ length: 55 }, (_, i) => `20200101T0000000${String(i).padStart(2, "0")}Z-0000beef.md`);
+    for (const name of [...seeded, "notes.txt"]) fs.writeFileSync(path.join(outside, name), name);
+    byHand("Hand");
+    write("B");
+    const names = fs.readdirSync(outside).sort();
+    assert.equal(names.length, 51);
+    assert.deepEqual(names.slice(0, 49), seeded.slice(6), "the six oldest went");
+    assert.ok(names.includes("notes.txt"), "what the writer did not name is not touched");
+  });
+
+  it("refuses history.jsonl, board.last or outside/ when it is a symbolic link, writing nothing", () => {
+    for (const name of ["history.jsonl", "board.last", "outside"]) {
+      const { root, dir, file, write } = shop();
+      write("A");
+      const elsewhere = path.join(fs.realpathSync(tempHome()), "elsewhere");
+      fs.mkdirSync(elsewhere);
+      if (name === "outside") fs.symlinkSync(elsewhere, path.join(dir, name));
+      else {
+        fs.writeFileSync(path.join(elsewhere, name), "theirs\n");
+        fs.rmSync(path.join(dir, name));
+        fs.symlinkSync(path.join(elsewhere, name), path.join(dir, name));
+      }
+      const before = fs.readFileSync(file, "utf8");
+      fs.writeFileSync(file, before.replace("## Todo\n", "## Todo\n- Hand\n")); // an outside change, which would write in outside/
+      const edited = fs.readFileSync(file, "utf8");
+      assert.throws(() => changeBoard(root, "shop", (p) => addCard(p, { title: "B", column: "Todo" })), new RegExp(`Error: ${literal(name)} is a symbolic link; the desk writes it as a plain file, so nothing was written|Error: outside is a symbolic link; `), name);
+      assert.equal(fs.readFileSync(file, "utf8"), edited, `${name}: board.md untouched`);
+      assert.deepEqual(fs.readdirSync(elsewhere).map((n) => [n, fs.readFileSync(path.join(elsewhere, n), "utf8")]), name === "outside" ? [] : [[name, "theirs\n"]], `${name}: nothing written through the link`);
+    }
   });
 });

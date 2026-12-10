@@ -40,7 +40,7 @@ export function deskBoards(sessions: readonly Session[], problems: string[]): De
 
 function readDeskBoard(project: string, file: string): Shown {
   try {
-    const loaded = loadBoard(file, project, { git: false });
+    const loaded = loadBoard(file, project);
     const view = boardView(project, loaded.exists, loaded.parsed.board);
     if (!loaded.exists) return { outcome: { kind: "absent" }, board: { ...view, exists: false } };
     return { outcome: { kind: "read", text: loaded.text, mtimeMs: loaded.mtime.getTime() }, board: { ...view, exists: true, updatedAt: loaded.mtime.toISOString() } };

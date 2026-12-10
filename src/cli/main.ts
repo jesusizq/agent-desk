@@ -101,9 +101,10 @@ Board (one per project, outside every repository; works without the desk):
                     it; a card another session holds is refused unless --force
                     Where: ~/boards/<project>/board.md (or AGENT_DESK_BOARDS), <project> being --project
                     <name>, else the calling session's project, else the current folder's (a worktree's,
-                    its main checkout's). Each write is committed in that folder's own git repository; a
-                    commit that fails is said on stderr and in the error log, and the write stands. A card
-                    or subtask is named by its exact title in any case, else by the one title it begins.
+                    its main checkout's). Each write adds a line to history.jsonl beside it, saying who
+                    wrote and what; a change made outside the board commands is recorded there at the
+                    next write, the text it replaced kept in outside/. A card or subtask is named by its
+                    exact title in any case, else by the one title it begins.
 
 Reading and serving:
   agent-desk needs            open questions, oldest first
@@ -403,31 +404,31 @@ const BOARD_COMMANDS: Record<string, Command> = {
     if (values.to !== undefined) {
       if (values.column !== undefined || values.waits !== undefined || values.subtask !== undefined) throw new InputError("--to adds one subtask to a card: agent-desk board add \"<subtask>\" --to \"<card>\", without --column, --waits or --subtask");
       const card = values.to;
-      return writeBoard(store, "add", values, (p) => addSubtask(p, card, text));
+      return writeBoard(store, values, (p) => addSubtask(p, card, text));
     }
     const column = values.column === undefined ? "Todo" : columnName(values.column, "--column");
-    writeBoard(store, "add", values, (p) => addCard(p, compact({ title: text, column, waits: values.waits, subtasks: values.subtask })));
+    writeBoard(store, values, (p) => addCard(p, compact({ title: text, column, waits: values.waits, subtasks: values.subtask })));
   },
 
   move(args, store) {
     const { values, positionals } = parse(args, { ...PROJECT_OPTION, waits: { type: "string" } }, 2);
     const card = nonEmpty(positionals[0], "card", 4096);
     const column = columnName(nonEmpty(positionals[1], "column"), "column");
-    writeBoard(store, "move", values, (p) => moveCard(p, card, column, values.waits));
+    writeBoard(store, values, (p) => moveCard(p, card, column, values.waits));
   },
 
   tick(args, store) {
     const { values, positionals } = parse(args, { ...PROJECT_OPTION, undo: { type: "boolean" } }, 2);
     const card = nonEmpty(positionals[0], "card", 4096);
     const subtask = nonEmpty(positionals[1], "subtask", 4096);
-    writeBoard(store, "tick", values, (p) => tickSubtask(p, card, subtask, !values.undo));
+    writeBoard(store, values, (p) => tickSubtask(p, card, subtask, !values.undo));
   },
 
   lock(args, store) {
     const { values, positionals } = parse(args, { ...PROJECT_OPTION, release: { type: "boolean" }, force: { type: "boolean" } }, 1);
     const card = nonEmpty(positionals[0], "card", 4096);
     const session = resolveSession(store, values.session);
-    writeBoard(store, "lock", values, (p) => {
+    writeBoard(store, values, (p) => {
       try {
         return lockCard(p, card, session, compact({ release: values.release, force: values.force }));
       } catch (error) {
@@ -451,7 +452,7 @@ function boardOf(store: Store, flags: BoardFlags): { project: string; file: stri
 
 function boardProjectOf(store: Store, { project, session }: BoardFlags): string {
   if (project !== undefined) return boardProject(project, "--project");
-  const own = callingSession(store, session, "pass --project <name>");
+  const own = callingSession(store, session);
   if (own !== undefined) {
     const name = store.getSession(own)?.project.name;
     if (name === undefined) throw new Error(`session ${own} left the store while it was read; run the command again`);
@@ -461,13 +462,20 @@ function boardProjectOf(store: Store, { project, session }: BoardFlags): string 
   return boardProject(projectOfDir(dir), `the project of ${dir} (pass --project <name> to name it)`);
 }
 
-/** Changes the board and says what changed; a commit that failed is reported, the write standing. */
-function writeBoard(store: Store, command: string, flags: BoardFlags, operation: (parsed: ParsedBoard) => Change): void {
+/** Changes the board, its history saying who did (`writerOf`), and says what changed. */
+function writeBoard(store: Store, flags: BoardFlags, operation: (parsed: ParsedBoard) => Change): void {
   const { project, file } = boardOf(store, flags);
-  const { change, commitFailure } = onBoard(project, file, () => changeBoard(boardsRoot(), project, operation));
+  const session = writerOf(store, flags.session);
+  const { change } = onBoard(project, file, () => changeBoard(boardsRoot(), project, operation, { by: session === undefined ? { cli: true } : { session } }));
   if (!change.changed) return print(change.why);
   print(`board(${project}): ${change.what}`);
-  if (commitFailure !== undefined) store.errors.report("cli", `board ${command}: ${file} was written, but its git commit failed; the file is the board, and the next write commits it too`, commitFailure);
+}
+
+/** The session writing a board, as `callingSession` finds it; undefined (written as the CLI's) when none or several match. */
+function writerOf(store: Store, flag: string | undefined): string | undefined {
+  // A session the command names must be valid and in the store; only one looked for among its ancestors may be missing or ambiguous.
+  const found = callerCandidates(store, flag);
+  return found.length === 1 ? found[0] : undefined;
 }
 
 /** The board as a session reads it: each column with its cards, subtasks, waits, links and notes. */
@@ -508,22 +516,31 @@ function resolveSession(store: Store, flag: string | undefined): string {
 }
 
 /**
- * The calling session as `resolveSession` finds it, or undefined when no registered session runs this
- * command. `instead`: what else the command takes, said when AGENT_DESK_SESSION names no session.
+ * The calling session as `resolveSession` finds it (`callerCandidates`), or undefined when no registered
+ * session runs this command; refused when several do.
  */
-function callingSession(store: Store, flag: string | undefined, instead = "pass --session ID"): string | undefined {
+function callingSession(store: Store, flag: string | undefined): string | undefined {
+  const found = callerCandidates(store, flag);
+  if (found.length > 1) throw new InputError(`several sessions match this process (${found.join(", ")}); pass --session ID`);
+  return found[0];
+}
+
+/**
+ * The sessions that may be running this command: the one --session or AGENT_DESK_SESSION names, refused
+ * unless a valid id in the store, else every live registered one whose process is an ancestor of this one.
+ */
+function callerCandidates(store: Store, flag: string | undefined): string[] {
   const explicit = flag ?? (process.env.AGENT_DESK_SESSION || undefined);
   if (explicit !== undefined) {
     const sessionId = id(explicit, flag === undefined ? "AGENT_DESK_SESSION" : "--session");
-    if (!store.getSession(sessionId)) throw new InputError(flag === undefined ? `AGENT_DESK_SESSION names no session ${sessionId} in the store; ${instead}, or unset AGENT_DESK_SESSION` : `no session ${sessionId} in the store`);
-    return sessionId;
+    if (!store.getSession(sessionId)) throw new InputError(flag === undefined ? `AGENT_DESK_SESSION names no session ${sessionId} in the store; pass --session ID, or unset AGENT_DESK_SESSION` : `no session ${sessionId} in the store`);
+    return [sessionId];
   }
   const mine = new Set(ancestors(process.pid).map((p) => p.pid));
-  const found = store
+  return store
     .listSessions()
-    .filter((s) => s.process !== undefined && mine.has(s.process.pid) && !sessionFinished(s));
-  if (found.length > 1) throw new InputError(`several sessions match this process (${found.map((s) => s.id).join(", ")}); pass --session ID`);
-  return found[0]?.id;
+    .filter((s) => s.process !== undefined && mine.has(s.process.pid) && !sessionFinished(s))
+    .map((s) => s.id);
 }
 
 /**

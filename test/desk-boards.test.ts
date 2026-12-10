@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import childProcess, { execFileSync } from "node:child_process";
+import childProcess from "node:child_process";
 import * as fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
@@ -88,7 +88,7 @@ describe("project boards in the desk's state", () => {
   it("gives a board's columns, cards, lock, subtasks and waits, and its file's time, read without git", () => {
     const store = storeWith("shop", "other");
     markRoot();
-    // A real board, as the CLI writes it: its folder its own git repository, marked as the desk's.
+    // A real board, as the CLI writes it: its history beside it.
     changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Todo", subtasks: ["Wire it", "Test it"] }));
     changeBoard(root, "shop", (p) => moveCard(p, "Pay button", "Doing"));
     changeBoard(root, "shop", (p) => lockCard(p, "Pay button", "s1"));
@@ -173,43 +173,19 @@ describe("project boards in the desk's state", () => {
     assert.deepEqual(titles(state), [[], [], ["A"], []]);
   });
 
-  /** A real board repository for "shop", and what its state says is wrong with it (undefined: none). */
-  const boardRepository = () => {
+  it("says a board folder holding a .git is unreadable, and reads it again once it is removed", () => {
     const store = storeWith("shop");
     markRoot();
     changeBoard(root, "shop", (p) => addCard(p, { title: "A", column: "Todo" }));
-    const gitDir = path.join(root, "shop", ".git");
     const unreadable = () => {
       const board = boardOf(stateRunningNothing(store));
       return board !== undefined && "unreadable" in board ? board.unreadable : undefined;
     };
-    return { gitDir, config: path.join(gitDir, "config"), unreadable };
-  };
-
-  it("takes a repository as the board's again once its .git/config regains its mark", () => {
-    const { config, unreadable } = boardRepository();
-    const marked = fs.readFileSync(config, "utf8");
-    fs.writeFileSync(config, marked.replace(/^\[agentDesk\]\n\tboard = shop\n/, ""));
-    assert.match(unreadable() ?? "", /does not begin with the mark the desk writes first \(agentDesk\.board = shop\)/);
-    fs.writeFileSync(config, marked);
+    const git = path.join(root, "shop", ".git");
+    fs.mkdirSync(git);
+    assert.match(unreadable() ?? "", /has a \.git, but a board keeps its history in history\.jsonl, never in git, so nothing was read or written: remove /);
+    fs.rmdirSync(git);
     assert.equal(unreadable(), undefined);
-  });
-
-  it("takes a repository as the board's again once its .git/commondir is gone", () => {
-    const { gitDir, unreadable } = boardRepository();
-    fs.writeFileSync(path.join(gitDir, "commondir"), "../../other/.git\n");
-    assert.match(unreadable() ?? "", /commondir/);
-    fs.rmSync(path.join(gitDir, "commondir"));
-    assert.equal(unreadable(), undefined);
-  });
-
-  it("says a .git/config that is a symbolic link is one", () => {
-    const { config, unreadable } = boardRepository();
-    const elsewhere = path.join(tempHome(), "config");
-    fs.copyFileSync(config, elsewhere);
-    fs.rmSync(config);
-    fs.symlinkSync(elsewhere, config);
-    assert.match(unreadable() ?? "", /\.git\/config that is a symbolic link/);
   });
 
   it("marks a malformed board unreadable and names its file and why in the problems", () => {
@@ -231,7 +207,7 @@ describe("project boards in the desk's state", () => {
     assert.deepEqual(tree(root), before);
   });
 
-  it("refuses visibly, writing nothing, a root without its mark, a symlinked board and a repository not the desk's", () => {
+  it("refuses visibly, writing nothing, a root without its mark, a symlinked board and a folder holding a .git", () => {
     const store = storeWith("shop");
     // A folder of projects at the root: not the desk's.
     fs.mkdirSync(path.join(root, "shop"), { recursive: true });
@@ -258,15 +234,15 @@ describe("project boards in the desk's state", () => {
     assert.ok(state.problems[0]?.includes(path.join(root, "shop", "board.md")));
     assert.deepEqual(tree(root), before);
 
-    // A folder holding a git repository the desk did not make (no mark in its config).
+    // A folder holding a git repository.
     fs.rmSync(path.join(root, "shop", "board.md"));
     fs.writeFileSync(path.join(root, "shop", "board.md"), "# shop\n\n## Todo\n");
-    execFileSync("git", ["init", "-q", "--template=", path.join(root, "shop")], { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+    fs.mkdirSync(path.join(root, "shop", ".git"));
     before = tree(root);
     state = stateRunningNothing(store);
     board = boardOf(state);
     assert.ok(board !== undefined && "unreadable" in board);
-    assert.match(board.unreadable, /does not begin with the mark the desk writes first \(agentDesk\.board = shop\)/);
+    assert.match(board.unreadable, /has a \.git, but a board keeps its history in history\.jsonl/);
     assert.deepEqual(tree(root), before);
   });
 
@@ -296,7 +272,7 @@ describe("project boards in the desk's state", () => {
 });
 
 describe("who may change a board", () => {
-  // Only the CLI writes boards (git, lock, temp files); the desk reads them. Names outside this list are refused by default.
+  // Only the CLI writes boards (history, lock, temp files); the desk reads them. Names outside this list are refused by default.
   const READS = new Set(["boardView", "boardFile", "boardLabel", "boardsRoot", "isBoardProject", "loadBoard"]);
   const WRITERS = ["src/cli/", "src/board/"];
 
