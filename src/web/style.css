@@ -184,7 +184,8 @@ body.resizing { cursor: col-resize; user-select: none; }
 .scard { text-align: left; padding: 11px 14px 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; background: var(--surface); }
 .scard:first-child { border-top: 0; }
 .scard:hover { background: var(--surface-2); }
-.scard.needs { box-shadow: inset 3px 0 0 var(--accent); }
+.scard.needs { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.scard.needs:hover { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
 .s-l1 { display: flex; align-items: center; gap: 7px; min-width: 0; font-weight: 600; }
 .s-meta { margin-left: auto; padding-left: 8px; flex: none; color: var(--faint); font: 400 0.7812rem var(--sans); white-space: nowrap; }
 .s-ask, .s-more, .s-l3, .scard > .quiet-line { padding-left: 21px; font-size: 0.8125rem; min-width: 0; }
@@ -206,6 +207,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .slist.rich { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); gap: 10px; align-items: start;
   background: transparent; border-color: transparent; overflow: visible; }
 .slist.rich > .scard { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; gap: 6px; }
+.slist.rich > .scard.needs { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
 .scard.rich > :is(.s-ask, .s-bad, .s-more, .quiet-line) { padding-left: 0; }
 .s-agents { display: flex; flex-direction: column; padding-top: 4px; border-top: 1px solid var(--border); }
 /* Each agent's mark at the card's size, under the session's own, so its goal lines up with the session's name. */
@@ -302,7 +304,7 @@ ul.plain { margin: 0; padding-left: 18px; }
 .metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 18px; }
 .bar { height: 5px; border-radius: 3px; background: var(--border); margin-top: 4px; overflow: hidden; }
 .suggest { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 8px 12px; border-radius: 8px; font-size: 0.8125rem;
-  background: color-mix(in srgb, var(--doing) 9%, var(--surface)); border-left: 3px solid var(--doing); }
+  background: color-mix(in srgb, var(--doing) 9%, var(--surface)); border: 1px solid color-mix(in srgb, var(--doing) 40%, var(--border)); }
 .suggest code { background: var(--surface); border: 1px solid var(--border); border-radius: 5px; padding: 2px 7px; font-size: 0.7812rem; }
 .attach { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; font-size: 0.8125rem; color: var(--muted); }
 .attach code { color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; padding: 2px 7px; font-size: 0.7812rem; }
@@ -389,8 +391,8 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
    Over a window it comes from the top, under the window's head (arrivals.js measures it), clear of its title and of the box at its foot;
    over a sheet, from the screen's top, clear of the sheet's rows. */
 .arrival { position: fixed; inset: auto 18px 46px auto; margin: 0; width: min(380px, calc(100vw - 36px)); max-height: min(72vh, 640px);
-  overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding: 11px 12px 12px 16px;
-  color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: inset 3px 0 0 var(--accent), var(--shadow-lg); }
+  overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding: 11px 12px 12px 13px;
+  color: var(--text); background: var(--surface); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 14px; box-shadow: var(--shadow-lg); }
 .arrival:not(:popover-open) { display: none; }
 .arrival.open { width: min(460px, calc(100vw - 36px)); }
 .arrival[data-edge="top"] { top: max(calc(var(--dialog-head, 0px) + 10px), calc(var(--viewport-top, 0px) + max(12px, env(safe-area-inset-top)))); bottom: auto; }
@@ -411,9 +413,9 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
   .e-live { animation: none; }
 }
 
-/* The next thing to do: calm and still; a bar in the colour of its age marks it, nothing pulses */
+/* The next thing to do: calm and still; a border in the colour of its age marks it, nothing pulses */
 .next { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: 12px; flex: none;
-  background: var(--surface); border: 1px solid var(--border); box-shadow: inset 4px 0 0 var(--pc), var(--shadow);
+  background: var(--surface); border: 1px solid color-mix(in srgb, var(--pc) 45%, var(--border)); box-shadow: var(--shadow);
 }
 .next .qtext { font: 650 1.125rem/1.35 var(--sans); }
 .next .qtext.long { font: 500 1rem/1.5 var(--sans); }
@@ -437,7 +439,7 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 .beacon.on-accent { --pc: var(--accent-text); margin-right: 2px; }
 .qrow .age { display: inline-flex; align-items: center; }
 /* Answered from the desk: the card says so for a moment, then the next question takes its place. */
-.next.resolved { --pc: var(--done); border-color: color-mix(in srgb, var(--done) 45%, var(--border)); background: color-mix(in srgb, var(--done) 7%, var(--surface));
+.next.resolved { --pc: var(--done); background: color-mix(in srgb, var(--done) 7%, var(--surface));
   transition: background-color var(--dur-2), border-color var(--dur-2); }
 .resolved-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 0.875rem; color: color-mix(in srgb, var(--done) 75%, var(--text)); }
 .resolved-line .dot { transform: translateY(2px); }
@@ -807,6 +809,7 @@ dialog[open]::backdrop { background: rgb(10 12 18 / .38); backdrop-filter: blur(
 .seg button, .tabbar .i, .menu label { transition: background-color var(--dur-2), color var(--dur-2), border-color var(--dur-2), box-shadow var(--dur-2), transform var(--dur-1) var(--ease-out); }
 .linkish:active { opacity: .65; }
 .scard:active, .hitem.open:active, .menu label:not(.off):active { background: color-mix(in srgb, var(--text) 6%, var(--surface)); }
+.scard.needs:active { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
 /* A press on a row's own button (Go, dismiss) presses that button, not the row under it. */
 :is(.qrow, .rrow):active:not(:has(button:active, a:active)) { box-shadow: none; background: color-mix(in srgb, var(--text) 4%, var(--surface)); }
 .rtile:active:not(:has(button:active)) { border-color: var(--border-strong); background: var(--surface-2); }
@@ -1078,7 +1081,7 @@ dialog.sess .dhead .find-open[aria-pressed="true"] { border-color: color-mix(in 
 .st-h .count { font-size: 0.7188rem; line-height: 18px; }
 .st-needs { display: grid; gap: 10px; }
 .st-needs > .st-h { margin-bottom: 0; }
-.st-q { position: relative; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 12px 14px; box-shadow: inset 3px 0 0 var(--accent); display: grid; gap: 8px; }
+.st-q { position: relative; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 12px; background: var(--surface); padding: 12px 14px; display: grid; gap: 8px; }
 .st-q-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; font-size: 0.75rem; color: var(--faint); }
 .st-q-meta > span { white-space: nowrap; }
 .st-q-meta .qkind { font-weight: 650; color: color-mix(in srgb, var(--c) 80%, var(--text)); }
@@ -1751,7 +1754,7 @@ dialog.msg-focus::backdrop, dialog.msg-focus[open]::backdrop { background: trans
 .mf-sheet .mf-del { color: var(--danger); }
 .mf-sheet .mf-cancel { margin-top: 8px; font-weight: 600; }
 /* A correction on its way: the message it corrects quoted above the box, with the words the message starts with. */
-.correction { position: relative; margin: 0 0 6px; padding: 6px 34px 6px 10px; border-left: 3px solid var(--accent); border-radius: 8px; background: var(--surface-2);
+.correction { position: relative; margin: 0 0 6px; padding: 6px 34px 6px 10px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border)); border-radius: 8px; background: var(--surface-2);
   font-size: 0.8125rem; color: var(--muted); max-height: 8em; overflow: auto; overflow-wrap: anywhere; }
 .correction .corr-text { white-space: pre-wrap; }
 .correction b { color: var(--accent); font-weight: 600; }
