@@ -108,15 +108,15 @@ describe("page: a session's Status tab", SKIP, () => {
     await page.waitFor(`${arrived("session")} && document.querySelector('${status} .st-grid')`);
   });
 
-  it("groups the board's columns as In progress, Waiting on you, To do and Done, each task with how it stands", async () => {
+  it("groups the board's columns as Waiting on you, In progress, To do and Done, each task with how it stands", async () => {
     const page = await open();
     await openStatus(page, "checkout redesign");
-    assert.deepEqual(await page.eval<string[]>(heads), ["In progress", "Waiting on you", "To do · 3", "Done · 2 | main | 3 not pushed"]);
+    assert.deepEqual(await page.eval<string[]>(heads), ["Waiting on you", "In progress", "To do · 3", "Done · 2 | main | 3 not pushed"]);
     assert.deepEqual(await page.eval<string[]>(`[...document.querySelectorAll('${group("Doing")} .st-t-n')].map((e) => e.firstChild.textContent)`), ["Order summary beside the cart", "Stripe webhooks", "Cart rebase on the new summary"]);
     assert.equal(await page.eval<string>(`document.querySelector('${group("Doing")} .st-t-s').textContent`), "Keeps the pay button in view at 1280 × 720.", "a task's first note under it");
     assert.ok((await page.eval<string[]>(texts(`.st-task[data-key="grp-Waiting"] .st-t-s`))).includes("you decide whether it ships this week"), "a waiting task says what it waits for");
     // The subtasks: counted on every card that has some, listed only In progress.
-    assert.deepEqual(await page.eval<string[]>(texts(".st-prog")), ["2/3", "0/1", "2/3", "1/2"]);
+    assert.deepEqual(await page.eval<string[]>(texts(".st-prog")), ["2/3", "2/3", "0/1", "1/2"], "Waiting on you first: the copy of the card whose session asks");
     assert.deepEqual(await page.eval<string[]>(texts(`.st-task[data-key="grp-Doing"] .st-gh + .st-t .st-sub li`)), ["Summary column on desktop", "Pay button variants in Storybook", "Checkout e2e suite green"]);
     assert.equal(await page.eval<number>(`document.querySelectorAll('${status} .st-sub').length`), 2, "only the two In progress cards with subtasks list them");
     assert.equal(await page.eval<number>(`document.querySelectorAll('${group("Todo")} .st-sub, ${group("Waiting")} .st-sub, ${group("Done")} .st-sub').length`), 0);

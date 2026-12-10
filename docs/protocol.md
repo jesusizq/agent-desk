@@ -248,8 +248,8 @@ it; a root that cannot be listed is a problem, a missing one lists nothing. Each
 The page finds a session's board by its `project.name`, its card by `lock` equal to the session's id,
 and whether the work of the checkout the session works in is pushed by that worktree's `unpushed` and
 `noUpstream` in `projects` (`projectOf`, `src/web/projects.js`). The session panel opens on its Status
-tab, which draws the board's columns one to one as In progress, Waiting on you, To do and Done
-(`statusOf`, `src/web/board-status.js`): a Doing card whose session has an open question also under
+tab, which draws the board's columns one to one as Waiting on you, In progress, To do and Done, the
+order of the Projects tab too (`COLUMN_ORDER` and `statusOf`, `src/web/board-status.js`): a Doing card whose session has an open question also under
 Waiting on you, the session's open reviews there too, its running agents under the card it holds in
 Doing (else on a Running row), its questions answerable in place (a digit key picks an option of the
 first one there too), and in place of the groups a line saying there is no board yet, or why it cannot be
