@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import { promisify } from "node:util";
 import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, emptyBoard, findCard, lockCard, moveCard, moveSeen, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing } from "../src/board/board.ts";
 import { BOARDS_ROOT_MARK, changeBoard, type HistoryEntry, loadBoard } from "../src/board/file.ts";
+import { BoardMoves } from "../src/server/board-moves.ts";
 import { Store } from "../src/store/store.ts";
 import { gitIn, tempHome, withFsMock } from "./helpers.ts";
 
@@ -471,6 +472,58 @@ describe("board CLI", () => {
     assert.match(fs.readFileSync(file(), "utf8"), /## Todo\n- C\n- A\n- B\n/);
     const refused = await run("move", "a", "Done", "--before", "b");
     assert.deepEqual([refused.code, refused.stderr.includes('"B" is in Todo, not Done, so "A" cannot go before it there')], [2, true]);
+  });
+
+  it("refuses once a session's write to a card the desk moved since, with the notice, which board show only shows", async () => {
+    const { env, file, store } = deskEnv();
+    const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
+    assert.equal((await run("add", "Pay button", "--column", "Doing", "--subtask", "wire", "--session", "s1")).code, 0);
+    changeBoard(path.dirname(path.dirname(file())), "shop", (p) => moveCard(p, "Pay button", "Todo"), { by: { desk: true } });
+    store.noteBoardMove({ project: "shop", card: "Pay button", from: "Doing", to: "Todo", lock: undefined }, "s1");
+    const shown = await run("show", "--json", "--session", "s1");
+    assert.equal(shown.code, 0);
+    assert.equal((JSON.parse(shown.stdout) as { project: string }).project, "shop", "one JSON document on stdout");
+    assert.match(shown.stderr, /^Notice from agent-desk, written by the desk \(not a message from the developer\): on the desk page, the developer moved your card "Pay button" on the board of shop from Doing to Todo\./);
+    assert.equal(store.pendingNotices("s1").length, 1, "board show takes nothing");
+    assert.equal((await run("show", "--session", "s2")).stderr, "", "another session is told nothing");
+    const before = fs.readFileSync(file(), "utf8");
+    const refused = await run("tick", "pay", "wire", "--session", "s1");
+    assert.equal(refused.code, 2);
+    assert.match(refused.stderr, /^agent-desk board: refused once, nothing written, as the developer moved this card on the desk since you last changed it:\nNotice from agent-desk/);
+    assert.match(refused.stderr, /This means: stop working on it\./);
+    assert.equal(fs.readFileSync(file(), "utf8"), before, "nothing written");
+    assert.deepEqual(store.pendingNotices("s1"), [], "the refusal took it");
+    assert.equal(fs.existsSync(path.join(env.AGENT_DESK_HOME ?? "", "logs", "errors.log")), false, "an intended refusal, not a failure");
+    const again = await run("tick", "pay", "wire", "--session", "s1");
+    assert.deepEqual([again.code, again.stdout], [0, 'board(shop): tick "wire" on "Pay button"\n']);
+    // Another session, and a card the desk did not move, are never refused for it.
+    store.noteBoardMove({ project: "shop", card: "Pay button", from: "Todo", to: "Done", lock: undefined }, "s1");
+    assert.equal((await run("add", "Other", "--session", "s1")).code, 0);
+    assert.equal((await run("move", "other", "Doing", "--session", "s1")).code, 0);
+    assert.equal(store.pendingNotices("s1").length, 1);
+  });
+
+  it("gives a card the desk released back to no session once another session's write locked it", async () => {
+    const { env, file, store, boards } = deskEnv();
+    const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
+    assert.equal((await run("add", "Pay", "--column", "Doing", "--session", "s1")).code, 0);
+    const saved = process.env.AGENT_DESK_BOARDS;
+    process.env.AGENT_DESK_BOARDS = boards;
+    try {
+      const moves = new BoardMoves(store);
+      moves.move("shop", { card: "Pay", from: "Doing", to: "Todo" });
+      assert.deepEqual(store.pendingNotices("s1").map((n) => [n.to, n.yours]), [["Todo", true]], "released from s1, nobody holding it since");
+      assert.equal((await run("move", "Pay", "Doing", "--session", "s2")).code, 0);
+      assert.equal((await run("move", "Pay", "Done", "--session", "s2")).code, 0);
+      assert.deepEqual(store.pendingNotices("s1").map((n) => [n.to, n.yours]), [["Todo", false]], "s2 held it since");
+      moves.move("shop", { card: "Pay", from: "Done", to: "Doing" });
+      assert.match(fs.readFileSync(file(), "utf8"), /## Doing\n- Pay\n/, "locked for nobody: not given back to s1");
+      assert.deepEqual(store.pendingNotices("s1").map((n) => [n.from, n.to, n.yours]), [["Doing", "Doing", false]], "s1 told it is no longer its");
+      assert.deepEqual(store.pendingNotices("s2"), [], "s2 released it itself");
+    } finally {
+      if (saved === undefined) delete process.env.AGENT_DESK_BOARDS;
+      else process.env.AGENT_DESK_BOARDS = saved;
+    }
   });
 
   it("finds the project of the current folder, a worktree's being its main checkout's", async () => {

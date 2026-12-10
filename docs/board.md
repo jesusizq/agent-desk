@@ -131,6 +131,27 @@ caller names the board), takes no lock and is refused for none; its history line
 (`src/board/board.ts`) get the session and the sessions still running from the CLI (`BoardWriter`),
 and keep these rules without reading anything themselves.
 
+## Moves made on the desk
+
+The developer moves cards on the desk too (docs/protocol.md › Project boards › The developer moves a
+card): the server writes the board through the same writer, as `{"desk": true}`, only at that action,
+and never makes a root, a folder or a board. The session that held the card is told by a notice, kept
+in the desk's store, not on the board. A card the desk released (to Todo or Done) and then moves to Doing
+or Waiting while that notice is still untold, and no other session has locked it since, is locked for
+that session again, so the card stays where the session knew it. Until it has taken it, that session's write to that card
+(`move`, `tick`, `add --to`, `lock`) is refused once, exit 2, nothing written, with the notice on stderr:
+
+```
+agent-desk board: refused once, nothing written, as the developer moved this card on the desk since you last changed it:
+Notice from agent-desk, written by the desk (not a message from the developer): on the desk page, the developer moved your card "Pay button" on the board of shop from Doing to Todo.
+This means: stop working on it. It is back in Todo and no longer locked by you; take it up again only if the developer asks.
+agent-desk board show prints the board as it is now.
+Run the command again if it still applies.
+```
+
+The refusal takes the notice, so the same command then goes through. `board show` prints the calling
+session's pending notices on stderr and takes none (`--json` keeps one JSON document on stdout).
+
 ## Writing
 
 A write runs under the board's lock (`<root>/.<project>.board.md.lock`, `withLock` in

@@ -7,8 +7,9 @@ import { createInterface } from "node:readline";
 import * as path from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { compact, InputError, int, localUrl, nonEmpty, oneOf } from "../core/check.ts";
-import { addCard, addSubtask, type Board, type BoardWriter, boardView, type Card, CardLocked, type Change, columnName, lockCard, moveCard, type ParsedBoard, tickSubtask, WaitsMissing } from "../board/board.ts";
-import { boardFile, boardProject, boardsRoot, changeBoard, loadBoard, onBoard, projectOfDir } from "../board/file.ts";
+import { addCard, addSubtask, AmbiguousName, type Board, type BoardWriter, boardView, type Card, CardLocked, type Change, columnName, findCard, lockCard, moveCard, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing } from "../board/board.ts";
+import { noticeText } from "../board/notice.ts";
+import { BOARD_FILE, boardFile, boardProject, boardsRoot, changeBoard, loadBoard, onBoard, projectOfDir } from "../board/file.ts";
 import { ID_PATTERN, id } from "../core/ids.ts";
 import { AGENT_STATES, type Review, type ReviewProgress, reviewReason, reviewStatus, reviewTitle } from "../core/model.ts";
 import type { Session } from "../core/protocol.ts";
@@ -401,6 +402,9 @@ const BOARD_COMMANDS: Record<string, Command> = {
     const found = callerCandidates(store, values.session);
     const { project, file } = boardOf(store, values.project, () => onlyCaller(found));
     const { parsed, exists } = onBoard(project, file, () => loadBoard(file, project));
+    // Several sessions running it with --project read the board as the CLI's: none of them is told.
+    const caller = found.length === 1 ? found[0] : undefined;
+    if (caller !== undefined) sayPendingNotices(store, caller);
     if (values.json) return print(JSON.stringify({ ...boardView(project, exists, parsed.board), file }, null, 2));
     if (!exists) return print(`No board for ${project} yet (${file}); agent-desk board add "<title>" starts it.`);
     print(describeBoard(parsed.board, project, file));
@@ -412,7 +416,7 @@ const BOARD_COMMANDS: Record<string, Command> = {
     if (values.to !== undefined) {
       if (values.column !== undefined || values.waits !== undefined || values.subtask !== undefined) throw new InputError("--to adds one subtask to a card: agent-desk board add \"<subtask>\" --to \"<card>\", without --column, --waits or --subtask");
       const card = values.to;
-      return writeBoard(store, values, (p, writer) => addSubtask(p, card, text, writer));
+      return writeBoard(store, values, (p, writer) => addSubtask(p, card, text, writer), { card });
     }
     const column = values.column === undefined ? "Todo" : columnName(values.column, "--column");
     writeBoard(store, values, (p, writer) => addCard(p, compact({ title: text, column, waits: values.waits, subtasks: values.subtask }), writer));
@@ -422,21 +426,21 @@ const BOARD_COMMANDS: Record<string, Command> = {
     const { values, positionals } = parse(args, { ...PROJECT_OPTION, waits: { type: "string" }, before: { type: "string" } }, 2);
     const card = nonEmpty(positionals[0], "card", 4096);
     const column = columnName(nonEmpty(positionals[1], "column"), "column");
-    writeBoard(store, values, (p, writer) => moveCard(p, card, column, compact({ waits: values.waits, before: values.before }), writer));
+    writeBoard(store, values, (p, writer) => moveCard(p, card, column, compact({ waits: values.waits, before: values.before }), writer), { card });
   },
 
   tick(args, store) {
     const { values, positionals } = parse(args, { ...PROJECT_OPTION, undo: { type: "boolean" } }, 2);
     const card = nonEmpty(positionals[0], "card", 4096);
     const subtask = nonEmpty(positionals[1], "subtask", 4096);
-    writeBoard(store, values, (p, writer) => tickSubtask(p, card, subtask, !values.undo, writer));
+    writeBoard(store, values, (p, writer) => tickSubtask(p, card, subtask, !values.undo, writer), { card });
   },
 
   lock(args, store) {
     const { values, positionals } = parse(args, { ...PROJECT_OPTION, release: { type: "boolean" }, force: { type: "boolean" } }, 1);
     const card = nonEmpty(positionals[0], "card", 4096);
     const session = resolveSession(store, values.session);
-    writeBoard(store, values, (p, writer) => lockCard(p, card, session, compact({ release: values.release, force: values.force, live: writer?.live })), { session, takeOver: "pass --force to take it over" });
+    writeBoard(store, values, (p, writer) => lockCard(p, card, session, compact({ release: values.release, force: values.force, live: writer?.live })), { session, card, takeOver: "pass --force to take it over" });
   },
 };
 
@@ -464,8 +468,11 @@ function boardProjectOf(store: Store, project: string | undefined, caller: () =>
   return boardProject(projectOfDir(dir), `the project of ${dir} (pass --project <name> to name it)`);
 }
 
-/** How a board write is made: as `session` when the command already resolved it; `takeOver`, what a CardLocked refusal adds. */
-type BoardWriteAs = { session?: string; takeOver?: string };
+/**
+ * How a board write is made: as `session` when the command already resolved it; `card`, the card it touches
+ * (refused once while the caller has a notice of it: refuseUntold); `takeOver`, what a CardLocked refusal adds.
+ */
+type BoardWriteAs = { session?: string; card?: string; takeOver?: string };
 
 /**
  * Changes the board as the session running the command, resolved once (`callerCandidates`, one listing of
@@ -473,16 +480,68 @@ type BoardWriteAs = { session?: string; takeOver?: string };
  * the store; found among its ancestors, none, or several with --project, write as the CLI's, keeping no
  * lock rules. The operation gets the session with the sessions still running, for the lock rules it keeps.
  */
-function writeBoard(store: Store, flags: BoardFlags, operation: (parsed: ParsedBoard, writer: BoardWriter | undefined) => Change, { session, takeOver = "only that session changes it, unless agent-desk board lock --force takes it over" }: BoardWriteAs = {}): void {
+function writeBoard(store: Store, flags: BoardFlags, operation: (parsed: ParsedBoard, writer: BoardWriter | undefined) => Change, { session, card, takeOver = "only that session changes it, unless agent-desk board lock --force takes it over" }: BoardWriteAs = {}): void {
   const sessions = store.listSessions();
   const found = session === undefined ? callerCandidates(store, flags.session, sessions) : [session];
   // Without --project the caller names the board, so several are refused, as callingSession does.
   const caller = flags.project === undefined ? onlyCaller(found) : found.length === 1 ? found[0] : undefined;
   const { project, file } = boardOf(store, flags.project, () => caller);
   const writer = caller === undefined ? undefined : { session: caller, live: new Set(sessions.filter((s) => !sessionFinished(s)).map((s) => s.id)) };
-  const { change } = onBoard(project, file, () => changeBoard(boardsRoot(), project, (parsed) => hinted(() => operation(parsed, writer), takeOver), { by: caller === undefined ? { cli: true } : { session: caller } }));
+  const { change } = onBoard(project, file, () =>
+    changeBoard(boardsRoot(), project, (parsed) => {
+      // Under the board's lock, as the desk writes a move and its notice: none can slip in between.
+      if (caller !== undefined && card !== undefined) refuseUntold(store, caller, project, parsed, card);
+      return hinted(() => operation(parsed, writer), takeOver);
+    }, { by: caller === undefined ? { cli: true } : { session: caller }, written: (done) => noteLock(store, project, done) }),
+  );
   if (!change.changed) return print(change.why);
   print(`board(${project}): ${change.what}`);
+}
+
+/**
+ * A write that leaves its card locked by a session: the desk's later moves give that card back to no other
+ * session (Store.noteBoardLock). Run under the board's lock, as the desk writes its notices.
+ */
+function noteLock(store: Store, project: string, change: Change & { changed: true }): void {
+  if (change.card === undefined) return;
+  const lock = parseBoard(change.text, BOARD_FILE).cards.find((c) => c.card.title === change.card)?.card.lock;
+  if (lock === undefined) return;
+  const problems: string[] = [];
+  store.noteBoardLock(project, change.card, lock, problems);
+  for (const p of problems) warn("board", p);
+}
+
+/** A session's write refused once because the developer moved the card on the desk since: its message is the notice. */
+class NoticeRefusal extends Error {
+  override name = "NoticeRefusal";
+}
+
+/**
+ * Refuses the session's write to `ref`'s card while the desk has a notice of it for the session, taking
+ * that notice (the refusal is how it learns, once). A card the name does not find is left to the
+ * operation, which refuses it in its own words.
+ */
+function refuseUntold(store: Store, session: string, project: string, parsed: ParsedBoard, ref: string): void {
+  let title: string;
+  try {
+    title = findCard(parsed, ref).card.title;
+  } catch (error) {
+    if (error instanceof UnknownName || error instanceof AmbiguousName) return; // the operation names it again, with the candidates
+    throw error;
+  }
+  const problems: string[] = [];
+  const [notice] = store.takeNotices(session, { project, card: title }, problems);
+  for (const p of problems) warn("board", p);
+  if (notice === undefined) return;
+  throw new NoticeRefusal(`agent-desk board: refused once, nothing written, as the developer moved this card on the desk since you last changed it:\n${noticeText(notice)}\nRun the command again if it still applies.`);
+}
+
+/** The calling session's notices not taken yet, on stderr: read, never taken (a sub-agent's `board show` must not swallow one). */
+function sayPendingNotices(store: Store, session: string): void {
+  const problems: string[] = [];
+  const notices = store.pendingNotices(session, problems);
+  for (const p of problems) warn("board", p);
+  for (const n of notices) process.stderr.write(`${noticeText(n)}\n(Until you take it, your next change to that card is refused once with this notice.)\n\n`);
 }
 
 /** What a refused board operation says, with what the command takes to do it (`takeOver` for a card another session holds). */
@@ -825,6 +884,11 @@ export async function main(argv: string[]): Promise<number> {
     await command(args, store);
     return 0;
   } catch (error) {
+    // The intended outcome of a write the desk's notice stops, once: said to the session, not kept as a failure.
+    if (error instanceof NoticeRefusal) {
+      process.stderr.write(`${error.message}\n`);
+      return 2;
+    }
     const usage = error instanceof InputError || (error instanceof TypeError && "code" in error && String(error.code).startsWith("ERR_PARSE_ARGS"));
     // Kept for later too (a desk that could not start, a session's refused post); a refusal of the input without its stack.
     if (store) store.errors.report("cli", name, usage ? reasonOf(error) : error);
