@@ -11,7 +11,7 @@ desk solves), read when a change needs its reasons.
   enters only through its connector in `adapters/<provider>/`; the core (protocol, store, server, UI)
   names no provider, imports no adapter or SDK, and depends on no tool-specific event or format.
   Adding a provider means writing one adapter; a capability a tool lacks degrades through a typed
-  capability flag, never a branch on the provider.
+  capability flag, never a branch on the provider. Enforced by `test/architecture.test.ts`.
 - Local only: AGENTS.md (Principles) and `.claude/rules/security.md` (with the path-scoped
   `security-*.md` beside it).
 - Data outside every repository: `~/.cache/agent-desk/` (override with `AGENT_DESK_HOME`). The desk
