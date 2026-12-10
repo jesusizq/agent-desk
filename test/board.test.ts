@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import { addCard, addSubtask, BOARD_MAX_CHARS, boardText, CardLocked, emptyBoard, findCard, lockCard, moveCard, parseBoard, type ParsedBoard, tickSubtask } from "../src/board/board.ts";
+import { addCard, addSubtask, BOARD_MAX_CHARS, boardText, CardLocked, emptyBoard, findCard, lockCard, moveCard, parseBoard, type ParsedBoard, tickSubtask, WaitsMissing } from "../src/board/board.ts";
 import { BOARDS_ROOT_MARK, changeBoard, type HistoryEntry, loadBoard } from "../src/board/file.ts";
 import { Store } from "../src/store/store.ts";
 import { gitIn, tempHome, withFsMock } from "./helpers.ts";
@@ -159,6 +159,32 @@ describe("board format", () => {
     assert.throws(() => addCard(p, { title: "two\nlines", column: "Todo" }), /one line/);
     assert.throws(() => addCard(p, { title: "x".repeat(301), column: "Todo" }), /longer than 300/);
     assert.throws(() => addCard(p, { title: "ok", column: "Todo", subtasks: [" "] }), /subtask: must not be empty/);
+  });
+
+  it("keeps the lock rules for a writer: locks in Doing, takes an ended lock, refuses a running one's card", () => {
+    const writer = (session: string, ...live: string[]) => ({ session, live: new Set([session, ...live]) });
+    const board = "## Doing\n- Held [lock] s2\n  - [ ] wire\n\n## Waiting\n\n## Todo\n- Free\n\n## Done\n";
+    const p = parseBoard(board);
+    assert.match(apply(board, (b) => addCard(b, { title: "New", column: "Doing" }, writer("s1"))), /^- New \[lock\] s1$/m);
+    assert.match(apply(board, (b) => addCard(b, { title: "New", column: "Todo" }, writer("s1"))), /^- New$/m);
+    assert.match(apply(board, (b) => moveCard(b, "free", "Doing", undefined, writer("s1"))), /^## Doing\n- Held \[lock\] s2\n  - \[ \] wire\n- Free \[lock\] s1$/m);
+    for (const op of [() => moveCard(p, "held", "Todo", undefined, writer("s1", "s2")), () => tickSubtask(p, "held", "wire", true, writer("s1", "s2")), () => addSubtask(p, "held", "more", writer("s1", "s2")), () => lockCard(p, "held", "s1", { live: new Set(["s1", "s2"]) })]) {
+      assert.throws(op, (e: unknown) => e instanceof CardLocked && e.holder === "s2" && /"Held" is locked by session s2, which is still running/.test(e.message));
+    }
+    // s2 ended (not among the running): its card is changed, and taken by a move to Doing or a lock.
+    assert.equal(apply(board, (b) => tickSubtask(b, "held", "wire", true, writer("s1"))), board.replace("[ ] wire", "[x] wire"));
+    const taken = moveCard(p, "held", "Doing", undefined, writer("s1"));
+    assert.ok(taken.changed);
+    assert.equal(taken.what, 'lock "Held" for session s1 (was s2, which has ended)');
+    assert.equal(changed(lockCard(p, "held", "s1", { live: new Set(["s1"]) })), board.replace("[lock] s2", "[lock] s1"));
+    // Without a writer (the desk, the developer's own command), no lock is taken or kept.
+    assert.equal(apply(board, (b) => tickSubtask(b, "held", "wire", true)), board.replace("[ ] wire", "[x] wire"));
+    assert.match(apply(board, (b) => moveCard(b, "free", "Doing")), /^- Free$/m);
+    // Waiting needs what the card waits for, given or already on the card.
+    assert.throws(() => moveCard(p, "free", "Waiting"), (e: unknown) => e instanceof WaitsMissing && /"Free" has no waits line, and a card in Waiting says what it waits for/.test(e.message));
+    assert.throws(() => addCard(p, { title: "Asked", column: "Waiting" }), (e: unknown) => e instanceof WaitsMissing && /"Asked" would be added to Waiting without a waits line, and a card in Waiting says what it waits for/.test(e.message));
+    assert.match(apply(board, (b) => addCard(b, { title: "Asked", column: "Waiting", waits: "the owner" })), /^## Waiting\n- Asked\n  waits: the owner$/m);
+    assert.match(apply("## Todo\n- Free\n  waits: the owner\n\n## Waiting\n", (b) => moveCard(b, "free", "Waiting")), /^## Waiting\n- Free\n  waits: the owner$/m);
   });
 
   it("refuses to lock a card another session holds, unless forced", () => {
@@ -408,7 +434,7 @@ describe("board CLI", () => {
     const before = fs.readFileSync(file(), "utf8");
     const refused = await run("lock", "pay", "--session", "s2");
     assert.equal(refused.code, 2);
-    assert.match(refused.stderr, /"Pay button" is locked by session s1; pass --force to take it over/);
+    assert.match(refused.stderr, /"Pay button" is locked by session s1, which is still running; pass --force to take it over/);
     const notReleased = await run("lock", "pay", "--release", "--session", "s2");
     assert.equal(notReleased.code, 2);
     assert.equal(fs.readFileSync(file(), "utf8"), before);
@@ -419,6 +445,53 @@ describe("board CLI", () => {
     const unknown = await run("lock", "pay", "--session", "nobody");
     assert.equal(unknown.code, 2);
     assert.match(unknown.stderr, /no session nobody in the store/);
+  });
+
+  it("locks a card a session adds to or moves to Doing, taking an ended session's lock", async () => {
+    const { env, file, store, boards } = deskEnv({ AGENT_DESK_SESSION: "s1" });
+    store.upsertSession({ id: "s0", provider: "Test", project: { name: "shop", dir: "/work/shop" }, state: "ended" });
+    const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
+    const line = (title: string) => fs.readFileSync(file(), "utf8").split("\n").find((l) => l.startsWith(`- ${title}`));
+    assert.equal((await run("add", "Started", "--column", "Doing")).stdout, 'board(shop): add "Started" to Doing, locked for session s1\n');
+    assert.equal(line("Started"), "- Started [lock] s1");
+    assert.equal((await run("add", "Later")).stdout, 'board(shop): add "Later" to Todo\n', "Todo takes no lock");
+    assert.equal((await run("move", "later", "Doing")).stdout, 'board(shop): move "Later" to Doing, locked for session s1\n');
+    assert.equal(line("Later"), "- Later [lock] s1");
+    // Already in Doing, locked by an ended session and by one unknown to the store: moving it there takes the lock.
+    fs.writeFileSync(file(), fs.readFileSync(file(), "utf8").replace("## Doing\n", "## Doing\n- Orphan [lock] s0\n- Stranger [lock] gone99\n"));
+    assert.equal((await run("move", "orphan", "Doing")).stdout, 'board(shop): lock "Orphan" for session s1 (was s0, which has ended)\n');
+    assert.equal((await run("lock", "stranger")).stdout, 'board(shop): lock "Stranger" for session s1 (was gone99, which has ended)\n', "lock takes it without --force");
+    // No session found running the command: written as the CLI's, and no lock taken.
+    const anonymous = await cli({ ...env, AGENT_DESK_SESSION: "" }, ["add", "Nobody's", "--column", "Doing", "--project", "shop"]);
+    assert.equal(anonymous.stdout, 'board(shop): add "Nobody\'s" to Doing\n');
+    assert.deepEqual(whos(path.join(boards, "shop")), ["s1", "s1", "s1", "outside", "s1", "s1", "cli"]);
+  });
+
+  it("refuses a session's move, tick or subtask on a card a running other session holds, and Waiting without what it waits for", async () => {
+    const { env, file } = deskEnv({ AGENT_DESK_SESSION: "s1" });
+    const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
+    assert.equal((await run("add", "Mine", "--column", "Doing", "--subtask", "wire")).code, 0);
+    const before = fs.readFileSync(file(), "utf8");
+    const held = /"Mine" is locked by session s1, which is still running; only that session changes it, unless agent-desk board lock --force takes it over/;
+    for (const args of [["move", "mine", "Done"], ["tick", "mine", "wire"], ["add", "docs", "--to", "mine"]]) {
+      const out = await run(...args, "--session", "s2");
+      assert.deepEqual([out.code, out.stdout], [2, ""], args.join(" "));
+      assert.match(out.stderr, held, args.join(" "));
+    }
+    assert.equal(fs.readFileSync(file(), "utf8"), before);
+    // The holder itself, and a command no session runs (the developer's), go through.
+    assert.equal((await run("tick", "mine", "wire")).code, 0);
+    assert.equal((await cli({ ...env, AGENT_DESK_SESSION: "" }, ["add", "docs", "--to", "mine", "--project", "shop"])).code, 0);
+
+    const waiting = await run("move", "mine", "Waiting");
+    assert.equal(waiting.code, 2);
+    assert.match(waiting.stderr, /"Mine" has no waits line, and a card in Waiting says what it waits for: pass --waits "<what it waits for>"/);
+    const added = await run("add", "Asked", "--column", "Waiting");
+    assert.deepEqual([added.code, added.stdout], [2, ""]);
+    assert.match(added.stderr, /"Asked" would be added to Waiting without a waits line, and a card in Waiting says what it waits for: pass --waits "<what it waits for>"/);
+    assert.equal(fs.readFileSync(file(), "utf8").includes("Asked"), false, "no card added");
+    assert.equal((await run("move", "mine", "Waiting", "--waits", "the owner")).code, 0);
+    assert.match(fs.readFileSync(file(), "utf8"), /^## Waiting\n- Mine \[lock\] s1\n  waits: the owner\n/m);
   });
 
   it("refuses to write a board it cannot read whole, leaving it as it was", async () => {
@@ -661,7 +734,7 @@ describe("board CLI", () => {
     const stale = await cli({ ...env, AGENT_DESK_SESSION: "gone" }, ["add", "x"], elsewhere);
     assert.equal(stale.code, 2);
     assert.match(stale.stderr, /AGENT_DESK_SESSION names no session gone in the store; pass --session ID, or unset AGENT_DESK_SESSION/);
-    // A session the command names is checked even with --project: a bad one fails, writing nothing, never written as the CLI's.
+    // A session the command names is checked even with --project, by show too: a bad one fails, writing nothing, never written as the CLI's.
     const before = { board: fs.readFileSync(file(), "utf8"), history: fs.readFileSync(path.join(path.dirname(file()), "history.jsonl"), "utf8") };
     const named = [
       [{ ...env, AGENT_DESK_SESSION: "gone" }, [], /AGENT_DESK_SESSION names no session gone in the store; pass --session ID, or unset AGENT_DESK_SESSION/],
@@ -669,9 +742,11 @@ describe("board CLI", () => {
       [env, ["--session", "s1/../s2"], /--session: /],
     ] as const;
     for (const [namedEnv, flags, said] of named) {
-      const out = await cli(namedEnv, ["add", "x", "--project", "shop", ...flags], elsewhere);
-      assert.deepEqual([out.code, out.stdout], [2, ""], flags.join(" ") || "AGENT_DESK_SESSION");
-      assert.match(out.stderr, said);
+      for (const command of [["add", "x"], ["show"]]) {
+        const out = await cli(namedEnv, [...command, "--project", "shop", ...flags], elsewhere);
+        assert.deepEqual([out.code, out.stdout], [2, ""], `${command[0]} ${flags.join(" ") || "AGENT_DESK_SESSION"}`);
+        assert.match(out.stderr, said);
+      }
     }
     assert.deepEqual({ board: fs.readFileSync(file(), "utf8"), history: fs.readFileSync(path.join(path.dirname(file()), "history.jsonl"), "utf8") }, before, "nothing written");
     // Found by its ancestors, the caller may be none or several: with --project the write goes through as the CLI's.
@@ -679,6 +754,11 @@ describe("board CLI", () => {
     const several = await cli({ ...env, AGENT_DESK_SESSION: "" }, ["add", "Several", "--column", "Doing", "--project", "shop"], elsewhere);
     assert.equal(several.stdout, 'board(shop): add "Several" to Doing\n', several.stderr);
     assert.equal(whos(path.dirname(file())).at(-1), "cli");
+    // Without --project the caller names the board: several are refused, writing nothing.
+    const unsure = await cli({ ...env, AGENT_DESK_SESSION: "" }, ["add", "Unsure"], elsewhere);
+    assert.deepEqual([unsure.code, unsure.stdout], [2, ""]);
+    assert.match(unsure.stderr, /several sessions match this process \((s4, s5|s5, s4)\); pass --session ID/);
+    assert.equal(fs.readFileSync(file(), "utf8").includes("Unsure"), false);
   });
 
   it("names the board file and its lock when another writer holds the lock", async () => {
