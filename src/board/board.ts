@@ -428,6 +428,11 @@ function followingIn(parsed: ParsedBoard, at: CardAt): CardAt | undefined {
   return cards[cards.indexOf(at) + 1];
 }
 
+/** A board's whole earlier text put back (the desk's undo of its move), read back first as any change is. */
+export function restoreBoard(text: string, what: string, facts: ChangeFacts): Change {
+  return changed(text, what, facts);
+}
+
 /** Ticks a card's subtask (`done` false: opens it again), changing only its box. */
 export function tickSubtask(parsed: ParsedBoard, ref: string, subtaskRef: string, done: boolean, writer?: BoardWriter): Change {
   const at = findCard(parsed, ref);

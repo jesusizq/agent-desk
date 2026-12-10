@@ -20,7 +20,10 @@ import { DICTATION_BODY_MAX, DICTATION_SECONDS_MAX, DictationError, NO_SPEECH, N
 import { NO_PIN, Push, subscription } from "./push.ts";
 import { whisperEngine, whisperHome } from "./whisper.ts";
 import { describeError, reasonOf, RecurringFailure } from "../store/error-log.ts";
-import { isCode } from "../store/fsx.ts";
+import { isCode, LockBusy } from "../store/fsx.ts";
+import { AmbiguousName, BoardChanged, UnknownName } from "../board/board.ts";
+import { BoardMissing, isBoardProject } from "../board/file.ts";
+import { BoardMoves, MoveWritten } from "./board-moves.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX, SHELL_LINE_MAX } from "../web/input-rules.js";
 import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
@@ -310,8 +313,9 @@ export function createDeskServer(store: Store, port: number, remote: Access["rem
   };
   const feed = new StateFeed(() => version().etag, () => store.stateDirs(), { report: (problem) => store.errors.report("server", problem), ...feedOptions });
   const failures: Failures = { page: new PageErrors(store.errors), replies: new RecurringFailure() };
+  const moves = new BoardMoves(store);
   return createServer((req, res) => {
-    handle(store, access, secret, unlock, feed, version, speech, failures, req, res).catch((error: unknown) => {
+    handle(store, access, secret, unlock, feed, version, speech, failures, moves, req, res).catch((error: unknown) => {
       store.errors.report("server", `${req.method} ${req.url}`, error);
       if (!res.headersSent) sendJson(res, 500, { error: reasonOf(error) });
       else res.destroy();
@@ -322,7 +326,7 @@ export function createDeskServer(store: Store, port: number, remote: Access["rem
 /** What the desk keeps of failures across requests: the page's errors and their limits, and the saved replies' unreadable file, logged once while it lasts. */
 type Failures = { page: PageErrors; replies: RecurringFailure };
 
-async function handle(store: Store, access: Access, secret: string, unlock: RemoteUnlock, feed: StateFeed, version: () => StateVersion, speech: SpeechEngine, failures: Failures, req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function handle(store: Store, access: Access, secret: string, unlock: RemoteUnlock, feed: StateFeed, version: () => StateVersion, speech: SpeechEngine, failures: Failures, moves: BoardMoves, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const reach = reachOf(req, access);
   if ("refused" in reach) {
     // Opened directly, a sentence for the person; the page's own requests read the status.
@@ -426,6 +430,8 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
       throw error;
     }
   }
+  const b = /^\/api\/boards\/([^/]+)\/(move|undo)$/.exec(route);
+  if (b?.[1] && b[2]) return boardAction(store, moves, b[1], b[2] === "move", req, res);
   const r = /^\/api\/reviews\/([^/]+)\/(state|send|opened|close)$/.exec(route);
   if (r?.[1] && r[2]) return reviewAction(store, r[1], r[2], reach.from, req, res);
   const m = /^\/api\/(questions|results|sessions)\/([^/]+)\/(answer|dismiss|edit|delete|seen|message|keys|read|unread|end|forget)$/.exec(route);
@@ -441,6 +447,30 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
     if (error instanceof AlreadySent) return sendJson(res, 200, { alreadySent: true, message: error.sent });
     if (error instanceof HeldElsewhere) return sendJson(res, 409, { error: error.message });
     if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
+    throw error;
+  }
+}
+
+/**
+ * The developer moves a card on the desk, or undoes that move (BoardMoves): 404 no such card or board,
+ * 409 the board is not as the page saw it (it redraws), 503 the board is busy, 400 naming what failed (two
+ * cards of one title among them: a redraw shows them still, the file must be changed); 500 for a move
+ * written whose follow-up failed, logged, with its undo token and board as a move answers them.
+ */
+async function boardAction(store: Store, moves: BoardMoves, project: string, move: boolean, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!isBoardProject(project)) return sendJson(res, 400, { error: `project: expected a board's project name, got ${JSON.stringify(project.slice(0, 200))}` });
+  try {
+    const body = await readBody(req);
+    return sendJson(res, 200, move ? moves.move(project, body) : moves.undo(project, body));
+  } catch (error) {
+    if (error instanceof UnknownName || error instanceof BoardMissing) return sendJson(res, 404, { error: error.message });
+    if (error instanceof BoardChanged) return sendJson(res, 409, { error: error.message, redraw: true });
+    if (error instanceof LockBusy) return sendJson(res, 503, { error: `the board is being written by another command; try again: ${error.message}` });
+    if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
+    if (error instanceof MoveWritten) {
+      store.errors.report("server", `${req.method} ${req.url}`, error);
+      return sendJson(res, 500, { error: error.message, ...error.moved });
+    }
     throw error;
   }
 }

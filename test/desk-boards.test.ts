@@ -9,16 +9,7 @@ import { BOARDS_ROOT_MARK, changeBoard } from "../src/board/file.ts";
 import type { DeskBoard, DeskState } from "../src/core/model.ts";
 import { deskState } from "../src/server/server.ts";
 import type { Store } from "../src/store/store.ts";
-import { QUIET_MACHINE, serve, tempHome, testStore, withFsMock } from "./helpers.ts";
-
-/** What is under `dir`, each entry with its mode, size and mtime: equal before and after means nothing was written. */
-function tree(dir: string): string[] {
-  if (!fs.existsSync(dir)) return [];
-  return (fs.readdirSync(dir, { recursive: true }) as string[]).sort().map((name) => {
-    const stat = fs.lstatSync(path.join(dir, name));
-    return `${name} ${stat.mode} ${stat.size} ${stat.mtimeMs}`;
-  });
-}
+import { QUIET_MACHINE, serve, tempHome, testStore, tree, withFsMock } from "./helpers.ts";
 
 /** The state with no process run while it is computed: the desk runs no git (nor anything else) for a board. */
 function stateRunningNothing(store: Store): DeskState {
@@ -360,9 +351,10 @@ describe("project boards in the desk's state", () => {
 });
 
 describe("who may change a board", () => {
-  // Only the CLI writes boards (history, lock, temp files); the desk reads them. Names outside this list are refused by default.
-  const READS = new Set(["BOARDS_ROOT_MARK", "boardView", "boardFile", "boardLabel", "boardsRoot", "isBoardProject", "loadBoard"]);
-  const WRITERS = ["src/cli/", "src/board/"];
+  // Only the CLI and the desk's move of a card (one module, at the developer's action) write boards; the rest of
+  // the desk reads them, tells their refusals apart and keeps notices. Names outside this list are refused by default.
+  const READS = new Set(["BOARDS_ROOT_MARK", "boardView", "boardFile", "boardLabel", "boardsRoot", "isBoardProject", "loadBoard", "AmbiguousName", "BoardChanged", "BoardMissing", "UnknownName", "nextNotice", "noticeKey", "noticeLine", "noticeText", "readBoardNotice"]);
+  const WRITERS = ["src/cli/", "src/board/", "src/server/board-moves.ts"];
 
   // The store keeps the desk's notices of moved cards (src/board/notice.ts) with these, which touch no board.
   for (const name of ["nextNotice", "noticeKey", "readBoardNotice"]) READS.add(name);
@@ -381,7 +373,7 @@ describe("who may change a board", () => {
       .flatMap((file) => [...fs.readFileSync(file, "utf8").matchAll(/import\s+(type\s+)?\{([^}]*)\}\s+from\s+"[^"]*\/board\/[^"]+"/g)].flatMap((m) => (m[1] || m[2] === undefined ? [] : m[2].split(",").map((name) => ({ file: path.relative(src, file), name: name.trim() })))))
       .filter(({ name }) => name !== "" && !name.startsWith("type "));
     assert.ok(imports.some(({ name }) => name === "loadBoard"), "the server reads boards, so the scan sees its imports");
-    assert.deepEqual(imports.filter(({ name }) => !READS.has(name)), [], "only the CLI changes a board: the desk reads it");
+    assert.deepEqual(imports.filter(({ name }) => !READS.has(name)), [], "only the CLI and the desk's move module change a board");
     assert.ok(sources(src).every((file) => !/import\s+\*\s+as\s+\w+\s+from\s+"[^"]*\/board\//.test(fs.readFileSync(file, "utf8"))), "no namespace import hides what is taken from src/board");
   });
 });

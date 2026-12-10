@@ -27,6 +27,15 @@ export function withFsMock<K extends "linkSync" | "lstatSync" | "openSync" | "re
   }
 }
 
+/** What is under `dir`, each entry with its mode, size and mtime: equal before and after means nothing was written. */
+export function tree(dir: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  return (fs.readdirSync(dir, { recursive: true }) as string[]).sort().map((name) => {
+    const stat = fs.lstatSync(path.join(dir, name));
+    return `${name} ${stat.mode} ${stat.size} ${stat.mtimeMs}`;
+  });
+}
+
 export function tempHome(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "agent-desk-test-"));
 }

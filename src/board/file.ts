@@ -103,15 +103,23 @@ export function loadBoard(file: string, project: string): LoadedBoard {
   return { parsed: parseBoard(read.text, BOARD_FILE), exists: true, text: read.text, mtime: read.mtime };
 }
 
+/** A write that makes no root, folder or board (`create: false`), refused because the board or its root does not exist. */
+export class BoardMissing extends InputError {
+  override name = "BoardMissing";
+}
+
 /** Who wrote a board, as its history says: an identified session, the desk, or a command run by no session found. */
 export type BoardActor = { session: string } | { desk: true } | { cli: true };
 /** A line of history.jsonl: `after` is the sha256 of board.md's text once the change was made. */
 export type HistoryEntry = { at: string; by: BoardActor | { outside: true }; what: string; after: string };
 /**
  * `create`: false never makes a boards root, a project's folder or a board, refusing a write to one that
- * does not exist; `waitMs`: how long another writer's lock is waited for (`withLock`); `by`: who writes.
+ * does not exist (BoardMissing); `waitMs`: how long another writer's lock is waited for (`withLock`); `by`:
+ * who writes; `written`: run with the change as soon as board.md is written, before its history line and
+ * board.last, still under the board's lock, so what it records follows the board's writes in their order;
+ * its failure is raised once that bookkeeping is done, saying the board was written.
  */
-export type BoardWriteOptions = { create?: boolean; waitMs?: number; by?: BoardActor };
+export type BoardWriteOptions = { create?: boolean; waitMs?: number; by?: BoardActor; written?: (change: Change & { changed: true }) => void };
 /** A write: what changed, and the file. */
 export type BoardWrite = { change: Change; file: string };
 
@@ -124,16 +132,16 @@ export type BoardWrite = { change: Change; file: string };
  * nothing and leaves no project folder behind; so does a boards root or a folder that is not the desk's
  * (`boardsRootOwn`, `boardFolder`). `by` is `{ cli }` unless said (`BoardWriteOptions`).
  */
-export function changeBoard(root: string, project: string, operation: (parsed: ParsedBoard) => Change, { create = true, waitMs, by = { cli: true } }: BoardWriteOptions = {}): BoardWrite {
+export function changeBoard(root: string, project: string, operation: (parsed: ParsedBoard) => Change, { create = true, waitMs, by = { cli: true }, written }: BoardWriteOptions = {}): BoardWrite {
   const file = boardFile(root, project);
   const dir = path.dirname(file);
-  if (!boardsRootOwn(path.dirname(dir), { adopt: create })) throw new InputError(`${path.dirname(dir)} is not a boards folder yet, and this write makes none, so nothing was written`);
+  if (!boardsRootOwn(path.dirname(dir), { adopt: create })) throw new BoardMissing(`${path.dirname(dir)} is not a boards folder yet, and this write makes none, so nothing was written`);
   // The lock lives in the root, so a write that fails before writing creates no project folder.
   return withLock(path.join(path.dirname(dir), `${path.basename(dir)}.${BOARD_FILE}`), () => {
     for (let attempt = 1; ; attempt++) {
       boardFolder(dir);
       const read = readPlain(file, BOARD_WHY);
-      if (read === undefined && !create) throw new InputError(`there is no ${BOARD_FILE} yet, and this write makes none, so nothing was written`);
+      if (read === undefined && !create) throw new BoardMissing(`there is no ${BOARD_FILE} yet, and this write makes none, so nothing was written`);
       const writer = writerState(dir);
       const change = operation(parseBoard(read?.text ?? emptyBoard(project), BOARD_FILE));
       if (!change.changed) return { change, file };
@@ -149,16 +157,25 @@ export function changeBoard(root: string, project: string, operation: (parsed: P
       } finally {
         staged.discard();
       }
+      // Right after the write, so a bookkeeping failure below cannot keep what follows it from happening.
+      let follows: Error | undefined;
       try {
-        appendHistory(dir, { at: new Date().toISOString(), by, what: change.what, after: sha256(change.text) });
+        written?.(change);
       } catch (error) {
-        throw new Error(`${BOARD_FILE} was written, but its line in ${BOARD_HISTORY} could not be (${reasonOf(error)}), so the next write records this change as one made outside the board writer`, { cause: error });
+        follows = new Error(`${BOARD_FILE} was written (${change.what}), but what follows the write failed: ${reasonOf(error)}`, { cause: error });
+      }
+      const also = follows === undefined ? "" : `; also, ${follows.message}`;
+      try {
+        appendHistory(dir, { at: new Date().toISOString(), by, what: change.what, after: boardSha(change.text) });
+      } catch (error) {
+        throw new Error(`${BOARD_FILE} was written, but its line in ${BOARD_HISTORY} could not be (${reasonOf(error)}), so the next write records this change as one made outside the board writer${also}`, { cause: follows === undefined ? error : new AggregateError([error, follows]) });
       }
       try {
         writeAtomic(path.join(dir, BOARD_LAST), change.text);
       } catch (error) {
-        throw new Error(`${BOARD_FILE} and its line in ${BOARD_HISTORY} were written, but ${BOARD_LAST} could not be (${reasonOf(error)}), so until the next write a hand edit's replaced text is not kept in ${BOARD_OUTSIDE}/`, { cause: error });
+        throw new Error(`${BOARD_FILE} and its line in ${BOARD_HISTORY} were written, but ${BOARD_LAST} could not be (${reasonOf(error)}), so until the next write a hand edit's replaced text is not kept in ${BOARD_OUTSIDE}/${also}`, { cause: follows === undefined ? error : new AggregateError([error, follows]) });
       }
+      if (follows !== undefined) throw follows;
       return { change, file };
     }
   }, { guards: file, ...(waitMs === undefined ? {} : { waitMs }) });
@@ -172,7 +189,7 @@ function writerState(dir: string): WriterState {
   outsideFolder(dir);
   const last = readPlain(path.join(dir, BOARD_LAST), OWN_WHY);
   const lastAfter = historyTail(path.join(dir, BOARD_HISTORY));
-  return { ...(last === undefined ? {} : { last: { text: last.text, sha: sha256(last.text) } }), ...(lastAfter === undefined ? {} : { lastAfter }) };
+  return { ...(last === undefined ? {} : { last: { text: last.text, sha: boardSha(last.text) } }), ...(lastAfter === undefined ? {} : { lastAfter }) };
 }
 
 /**
@@ -182,7 +199,7 @@ function writerState(dir: string): WriterState {
  */
 function recordOutside(dir: string, read: PlainRead | undefined, writer: WriterState): void {
   const known = [writer.last?.sha, writer.lastAfter].filter((sha) => sha !== undefined);
-  const now = sha256(read?.text ?? "");
+  const now = boardSha(read?.text ?? "");
   if (known.length === 0 || known.includes(now)) return;
   let kept = `the text it replaced was not kept, as ${BOARD_LAST} was not the last write's`;
   if (writer.last !== undefined && writer.last.sha === writer.lastAfter) {
@@ -267,7 +284,8 @@ function dropCutLine(file: string): void {
   }
 }
 
-const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
+/** The sha256 of a board's text, as its history's `after` names it. */
+export const boardSha = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 /** What tells one version of a file from another: a save changes one at least. */
 type FileId = { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint };

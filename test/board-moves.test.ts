@@ -1,0 +1,255 @@
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { addCard, BoardChanged, lockCard, moveCard } from "../src/board/board.ts";
+import { noticeText } from "../src/board/notice.ts";
+import { type HistoryEntry, changeBoard } from "../src/board/file.ts";
+import type { DeskBoard } from "../src/core/protocol.ts";
+import { BoardMoves, MoveWritten } from "../src/server/board-moves.ts";
+import type { Store } from "../src/store/store.ts";
+import { addSession, serve, tempHome, testStore, tree } from "./helpers.ts";
+
+const BOARD = ["Pay button", "Search", "Refunds"];
+
+describe("the desk moves a card", () => {
+  let root = "";
+  let saved: string | undefined;
+  let store: Store;
+  let server: Awaited<ReturnType<typeof serve>>;
+  let secret = "";
+  beforeEach(async () => {
+    saved = process.env.AGENT_DESK_BOARDS;
+    root = path.join(fs.realpathSync(tempHome()), "boards");
+    process.env.AGENT_DESK_BOARDS = root;
+    store = testStore();
+    addSession(store, "s1");
+    addSession(store, "s2");
+    for (const title of BOARD) changeBoard(root, "shop", (p) => addCard(p, { title, column: "Todo" }));
+    changeBoard(root, "shop", (p) => moveCard(p, "Pay button", "Doing", {}, { session: "s1", live: new Set(["s1"]) }));
+    secret = store.secret();
+    server = await serve(store);
+  });
+  afterEach(async () => {
+    await server.close();
+    if (saved === undefined) delete process.env.AGENT_DESK_BOARDS;
+    else process.env.AGENT_DESK_BOARDS = saved;
+  });
+
+  const post = (route: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(server.base + route, { method: "POST", headers: { "Content-Type": "application/json", Origin: server.base, "X-Agent-Desk-Secret": secret, ...headers }, body: JSON.stringify(body) });
+  const board = () => fs.readFileSync(path.join(root, "shop", "board.md"), "utf8");
+  const history = (): HistoryEntry[] => fs.readFileSync(path.join(root, "shop", "history.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as HistoryEntry);
+  const shopBoard = async (): Promise<DeskBoard | undefined> => ((await (await fetch(`${server.base}/api/state`)).json()) as { boards: DeskBoard[] }).boards.find((b) => b.project === "shop");
+
+  it("moves it as the developer, tells the session that held it, and shows it at the next state", async () => {
+    const res = await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Todo", before: "Search" });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { token: string; board: DeskBoard };
+    assert.match(body.token, /^[0-9a-f]{32}$/);
+    assert.equal(board(), "# shop\n\n## Doing\n\n## Waiting\n\n## Todo\n- Pay button\n- Search\n- Refunds\n\n## Done\n", "released, before Search");
+    assert.deepEqual(history().at(-1)?.by, { desk: true });
+    assert.equal(history().at(-1)?.what, 'move "Pay button" to Todo before "Search", released from session s1');
+    const notices = store.pendingNotices("s1");
+    assert.deepEqual(notices.map((n) => [n.card, n.from, n.to]), [["Pay button", "Doing", "Todo"]]);
+    assert.deepEqual(store.pendingNotices("s2"), [], "only the session holding the card");
+    assert.deepEqual(store.takeInbox("s1"), [], "never an inbox entry");
+    const shown = await shopBoard();
+    assert.deepEqual(shown && "columns" in shown && shown.columns.find((c) => c.name === "Todo")?.cards.map((c) => c.title), ["Pay button", "Search", "Refunds"]);
+    // A reorder within a column is a change too, told to nobody.
+    assert.equal((await post("/api/boards/shop/move", { card: "Refunds", from: "Todo", to: "Todo", before: "Pay button" })).status, 200);
+    assert.match(board(), /## Todo\n- Refunds\n- Pay button\n- Search\n/);
+    assert.equal((await post("/api/boards/shop/move", { card: "Refunds", from: "Todo", to: "Todo" })).status, 200);
+    assert.match(board(), /## Todo\n- Pay button\n- Search\n- Refunds\n/);
+    assert.equal(store.pendingNotices("s1").length, 1);
+  });
+
+  it("asks the reason of a move to Waiting the card does not have, and quotes the developer's", async () => {
+    const refused = await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Waiting" });
+    assert.equal(refused.status, 400);
+    assert.match(((await refused.json()) as { error: string }).error, /has no waits line/);
+    assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Waiting", waits: "the owner tries it" })).status, 200);
+    assert.match(board(), /## Waiting\n- Pay button \[lock\] s1\n {2}waits: the owner tries it\n/);
+    assert.deepEqual(store.pendingNotices("s1").map((n) => [n.to, n.waits]), [["Waiting", "the owner tries it"]]);
+  });
+
+  it("refuses without the page's secret or origin, a bad project, an unknown or ambiguous card, a missing root or board, writing nothing", async () => {
+    changeBoard(root, "twins", (p) => addCard(p, { title: "Twin", column: "Todo" }));
+    fs.appendFileSync(path.join(root, "twins", "board.md"), "- Twin\n");
+    const before = tree(root);
+    const cases: [string, unknown, Record<string, string>, number][] = [
+      ["/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Todo" }, { "X-Agent-Desk-Secret": "0".repeat(64) }, 403],
+      ["/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Todo" }, { Origin: "http://evil.example" }, 403],
+      ["/api/boards/shop/undo", { token: "0".repeat(32) }, { Origin: "http://evil.example" }, 403],
+      ["/api/boards/..%2F..%2Fetc/move", { card: "Pay button", from: "Doing", to: "Todo" }, {}, 400],
+      ["/api/boards/.shop/move", { card: "Pay button", from: "Doing", to: "Todo" }, {}, 400],
+      // The URL parser takes %2e%2e for "..": /api/move, no route.
+      ["/api/boards/%2e%2e/move", { card: "Pay button", from: "Doing", to: "Todo" }, {}, 404],
+      ["/api/boards/a%20b/move", { card: "Pay button", from: "Doing", to: "Todo" }, {}, 400],
+      ["/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Elsewhere" }, {}, 400],
+      ["/api/boards/shop/move", { card: "", from: "Doing", to: "Todo" }, {}, 400],
+      ["/api/boards/shop/move", { card: ["Pay button"], from: "Doing", to: "Todo" }, {}, 400],
+      ["/api/boards/shop/move", { card: "Pay", from: "Doing", to: "Todo" }, {}, 404],
+      ["/api/boards/shop/move", { card: "pay button", from: "Doing", to: "Todo" }, {}, 404],
+      ["/api/boards/twins/move", { card: "Twin", from: "Todo", to: "Done" }, {}, 400],
+      ["/api/boards/nothing/move", { card: "Pay button", from: "Doing", to: "Todo" }, {}, 404],
+      ["/api/boards/shop/undo", { token: "../../x" }, {}, 400],
+      ["/api/boards/shop/undo", { token: "0".repeat(32) }, {}, 409],
+    ];
+    for (const [route, body, headers, status] of cases) assert.equal((await post(route, body, headers)).status, status, `${route} ${JSON.stringify(body)} ${JSON.stringify(headers)}`);
+    assert.deepEqual(tree(root), before, "nothing written under the boards root");
+    assert.equal(fs.existsSync(path.join(root, "nothing")), false);
+    assert.equal(fs.existsSync(store.paths.noticesDir), false, "no notice written");
+    // No root at all: refused, and none is made.
+    process.env.AGENT_DESK_BOARDS = path.join(fs.realpathSync(tempHome()), "boards");
+    assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Todo" })).status, 404);
+    assert.equal(fs.existsSync(process.env.AGENT_DESK_BOARDS), false, "no root made");
+  });
+
+  it("answers 409 when the card is no longer where the page saw it, or the one it goes before is not in the column", async () => {
+    const before = board();
+    for (const body of [
+      { card: "Pay button", from: "Todo", to: "Done" },
+      { card: "Search", from: "Todo", to: "Doing", before: "Refunds" },
+      { card: "Search", from: "Todo", to: "Todo", before: "Gone" },
+    ]) {
+      const res = await post("/api/boards/shop/move", body);
+      assert.equal(res.status, 409, JSON.stringify(body));
+      assert.equal(((await res.json()) as { redraw?: boolean }).redraw, true);
+    }
+    assert.equal(board(), before);
+  });
+
+  it("answers 503 while another writer holds the board, without waiting for it", async () => {
+    fs.writeFileSync(path.join(root, ".shop.board.md.lock"), `${process.pid}.abcdef`);
+    const before = board();
+    const started = Date.now();
+    const res = await post("/api/boards/shop/move", { card: "Search", from: "Todo", to: "Done" });
+    assert.equal(res.status, 503);
+    assert.ok(Date.now() - started < 2000, "the lock's wait is short");
+    assert.equal(board(), before);
+  });
+
+  it("undoes a move while the board is as it left it, its pending notice with it", async () => {
+    const before = board();
+    const { token } = (await (await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Done" })).json()) as { token: string };
+    assert.equal(store.pendingNotices("s1").length, 1);
+    const res = await post("/api/boards/shop/undo", { token });
+    assert.equal(res.status, 200);
+    assert.equal(board(), before, "the text before the move, its lock included");
+    assert.deepEqual(store.pendingNotices("s1"), [], "the notice of a move undone before it was told is gone");
+    assert.match(history().at(-1)?.what ?? "", /^undo the desk's move of "Pay button" to Done$/);
+    assert.equal((await post("/api/boards/shop/undo", { token })).status, 409, "once");
+  });
+
+  it("tells the session going on again when the move it was already told of is undone", async () => {
+    const { token } = (await (await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Todo" })).json()) as { token: string };
+    assert.equal(store.takeNotices("s1", undefined, []).length, 1, "told: stop");
+    assert.equal((await post("/api/boards/shop/undo", { token })).status, 200);
+    assert.deepEqual(store.pendingNotices("s1").map((n) => [n.from, n.to]), [["Todo", "Doing"]]);
+  });
+
+  it("gives the card back, locked, to the session it released before that one read it: no notice and no untold card left", async () => {
+    for (const away of ["Todo", "Done"] as const) {
+      assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: away })).status, 200);
+      assert.deepEqual(store.pendingNotices("s1").map((n) => [n.to, n.yours]), [[away, true]], "told: stop, released");
+      assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: away, to: "Doing" })).status, 200);
+      assert.match(board(), /## Doing\n- Pay button \[lock\] s1\n/, `back from ${away}: locked for s1 again`);
+      assert.match(history().at(-1)?.what ?? "", /locked again for session s1, which held it before the desk's moves$/);
+      assert.deepEqual(store.pendingNotices("s1"), [], "the board is as s1 knew it, so nothing to tell");
+    }
+  });
+
+  it("keeps a card paused on the desk the session's, so its notice saying so is true", async () => {
+    assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Todo" })).status, 200);
+    assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Todo", to: "Waiting", waits: "the owner" })).status, 200);
+    assert.match(board(), /## Waiting\n- Pay button \[lock\] s1\n {2}waits: the owner\n/);
+    const [notice] = store.pendingNotices("s1");
+    assert.deepEqual(notice && [notice.from, notice.to, notice.yours], ["Doing", "Waiting", true]);
+    assert.match(noticeText(notice ?? assert.fail("no notice")), /it stays yours/);
+  });
+
+  it("tells a session its card is no longer its own once another session took it after the desk released it", async () => {
+    assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Todo" })).status, 200);
+    changeBoard(root, "shop", (p) => moveCard(p, "Pay button", "Doing", {}, { session: "s2", live: new Set(["s1", "s2"]) }));
+    assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Waiting", waits: "the owner" })).status, 200);
+    assert.match(board(), /- Pay button \[lock\] s2\n/, "not taken from s2");
+    const [s1] = store.pendingNotices("s1");
+    assert.deepEqual(s1 && [s1.from, s1.to, s1.yours], ["Doing", "Waiting", false]);
+    const text = noticeText(s1 ?? assert.fail("no notice"));
+    assert.match(text, /it is no longer yours/);
+    assert.doesNotMatch(text, /it stays yours/);
+    assert.deepEqual(store.pendingNotices("s2").map((n) => [n.to, n.yours]), [["Waiting", true]]);
+    // Back in Todo and to Doing: s2 held it last, so the card is s2's again, never s1's.
+    assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Waiting", to: "Todo" })).status, 200);
+    assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Todo", to: "Doing" })).status, 200);
+    assert.match(board(), /## Doing\n- Pay button \[lock\] s2\n/);
+    assert.deepEqual(store.pendingNotices("s1").map((n) => [n.to, n.yours]), [["Doing", false]]);
+  });
+
+  it("tells the session an undo of a give-back released its card again", async () => {
+    assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Todo" })).status, 200);
+    const { token } = (await (await post("/api/boards/shop/move", { card: "Pay button", from: "Todo", to: "Doing" })).json()) as { token: string };
+    assert.deepEqual(store.pendingNotices("s1"), []);
+    assert.equal((await post("/api/boards/shop/undo", { token })).status, 200);
+    assert.match(board(), /- Refunds\n- Pay button\n\n## Done/);
+    assert.deepEqual(store.pendingNotices("s1").map((n) => [n.from, n.to, n.yours]), [["Doing", "Todo", true]]);
+  });
+
+  it("refuses an undo once the board changed after the move, leaving the change", async () => {
+    const { token } = (await (await post("/api/boards/shop/move", { card: "Search", from: "Todo", to: "Done" })).json()) as { token: string };
+    changeBoard(root, "shop", (p) => lockCard(p, "Refunds", "s2"));
+    const after = board();
+    const res = await post("/api/boards/shop/undo", { token });
+    assert.equal(res.status, 409);
+    assert.match(((await res.json()) as { error: string }).error, /the board changed since that move: move it back/);
+    assert.equal(board(), after);
+    assert.equal((await post("/api/boards/shop/undo", { token })).status, 409, "and it stays refused");
+  });
+
+  it("says the board was written but the session not told when its notice cannot be written, keeping the history and the undo", async () => {
+    const notices = store.paths.sessionNotices("s1");
+    fs.mkdirSync(notices, { recursive: true });
+    fs.chmodSync(notices, 0o500);
+    const moves = new BoardMoves(store);
+    let written: MoveWritten | undefined;
+    assert.throws(() => moves.move("shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => {
+      written = e instanceof MoveWritten ? e : undefined;
+      return /^MoveWritten: board\.md was written \(move "Pay button" to Todo, released from session s1\), but what follows the write failed: the session holding "Pay button" was not told of the move \(.+\); tell it in its terminal$/.test(String(e));
+    });
+    assert.match(board(), /## Todo\n- Search\n- Refunds\n- Pay button\n/);
+    assert.equal(history().at(-1)?.what, 'move "Pay button" to Todo, released from session s1', "its history line written all the same");
+    assert.equal(fs.readFileSync(path.join(root, "shop", "board.last"), "utf8"), board());
+    // The move stands, and is undone as any other: its undo was registered before the session was told.
+    assert.deepEqual(written?.moved.board.columns.find((c) => c.name === "Todo")?.cards.map((c) => c.title), ["Search", "Refunds", "Pay button"]);
+    fs.chmodSync(notices, 0o700);
+    moves.undo("shop", { token: written?.moved.token });
+    assert.match(board(), /## Doing\n- Pay button \[lock\] s1\n/);
+    // Through the server: a 500 that carries the undo, and the failure in the log.
+    fs.chmodSync(notices, 0o500);
+    const res = await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Todo" });
+    assert.equal(res.status, 500);
+    const body = (await res.json()) as { error: string; token: string; board: DeskBoard };
+    assert.match(body.error, /^board\.md was written .+ was not told of the move/);
+    fs.chmodSync(notices, 0o700);
+    assert.equal((await post("/api/boards/shop/undo", { token: body.token })).status, 200);
+    assert.match(board(), /## Doing\n- Pay button \[lock\] s1\n/);
+    assert.match(store.errors.last(5).join("\n"), /POST \/api\/boards\/shop\/move.*board\.md was written/);
+  });
+
+  it("tells the session even when the board's history line cannot be written", () => {
+    fs.chmodSync(path.join(root, "shop", "history.jsonl"), 0o400);
+    const moves = new BoardMoves(store);
+    assert.throws(() => moves.move("shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => e instanceof MoveWritten && /board\.md was written, but its line in history\.jsonl could not be/.test(e.message) && /^[0-9a-f]{32}$/.test(e.moved.token));
+    assert.deepEqual(store.pendingNotices("s1").map((n) => [n.from, n.to]), [["Doing", "Todo"]]);
+  });
+
+  it("forgets an undo after its time", () => {
+    let now = 1_000;
+    const moves = new BoardMoves(store, { undoMs: 30_000, now: () => now });
+    const { token } = moves.move("shop", { card: "Search", from: "Todo", to: "Done" });
+    now += 30_000;
+    assert.throws(() => moves.undo("shop", { token }), (e: unknown) => e instanceof BoardChanged && /can no longer be undone \(an undo lasts 30 s, once\)/.test(e.message));
+    assert.match(board(), /## Done\n- Search\n/);
+  });
+});
