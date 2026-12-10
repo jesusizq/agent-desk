@@ -39,8 +39,10 @@ export type ParsedBoard = {
   readonly cards: readonly CardAt[];
 };
 
-/** What an operation did: the board's new text and what it did (a commit subject), or why nothing changed. */
-export type Change = { changed: true; text: string; what: string } | { changed: false; why: string };
+/** The card an operation changed (its title) and, for one it put in a column, from which and to which. */
+export type ChangeFacts = { card?: string; from?: ColumnName; to?: ColumnName };
+/** What an operation did: the board's new text, what it did (its history line) and its facts; or why nothing changed. */
+export type Change = ({ changed: true; text: string; what: string } & ChangeFacts) | { changed: false; why: string };
 
 /** A board line that does not read as the board's format: `line` counts from 1. */
 export class BoardLineError extends InputError {
@@ -259,7 +261,7 @@ export function addCard(parsed: ParsedBoard, card: { title: string; column: Colu
     ...subtasks.map((s) => `  - [ ] ${s}`),
   ].map(fresh);
   const what = `add ${JSON.stringify(title)} to ${card.column}`;
-  return changed(insertCard(parsed, card.column, rows, what), what);
+  return changed(insertCard(parsed, card.column, rows, what), what, { card: title, to: card.column });
 }
 
 /**
@@ -287,7 +289,7 @@ export function addSubtask(parsed: ParsedBoard, ref: string, subtask: string): C
   }
   const indent = last === undefined ? (at.indent ?? "  ") : leadOf(parsed.lines[last] ?? "");
   rows.splice(after, 0, fresh(`${indent}- [ ] ${text}`));
-  return changed(textOf(parsed, rows), `add subtask ${JSON.stringify(text)} to ${JSON.stringify(at.card.title)}`);
+  return changed(textOf(parsed, rows), `add subtask ${JSON.stringify(text)} to ${JSON.stringify(at.card.title)}`, { card: at.card.title });
 }
 
 /**
@@ -305,7 +307,8 @@ export function moveCard(parsed: ParsedBoard, ref: string, column: ColumnName, w
     if (at.waitsLine === undefined) rows.splice(at.start + 1, 0, fresh(`${at.indent ?? "  "}waits: ${why}`));
     else rows[at.waitsLine] = { ...rows[at.waitsLine], text: `${leadOf(parsed.lines[at.waitsLine] ?? "")}waits: ${why}` };
   } else if (at.column === "Waiting" && at.waitsLine !== undefined) rows.splice(at.waitsLine, 1);
-  if (at.column === column) return changed(textOf(parsed, rows), `set what ${JSON.stringify(at.card.title)} waits for`);
+  const facts = { card: at.card.title, from: at.column, to: column };
+  if (at.column === column) return changed(textOf(parsed, rows), `set what ${JSON.stringify(at.card.title)} waits for`, facts);
   const dropped = why === undefined && at.column === "Waiting" && at.card.waits !== undefined;
   const what = [
     `move ${JSON.stringify(at.card.title)} to ${column}`,
@@ -317,7 +320,7 @@ export function moveCard(parsed: ParsedBoard, ref: string, column: ColumnName, w
   const moved = now.cards[parsed.cards.indexOf(at)];
   if (moved === undefined) throw operationBug(what, "lost the card from the board it produced");
   const { kept, cut } = withoutCard(now, moved);
-  return changed(insertCard(reread(textOf(now, kept), what), column, cut, what), what);
+  return changed(insertCard(reread(textOf(now, kept), what), column, cut, what), what, facts);
 }
 
 /** Ticks a card's subtask (`done` false: opens it again), changing only its box. */
@@ -330,7 +333,7 @@ export function tickSubtask(parsed: ParsedBoard, ref: string, subtaskRef: string
   if (subtask.done === done) return { changed: false, why: `${JSON.stringify(subtask.text)} is already ${done ? "done" : "open"}; nothing changed` };
   const rows = rowsOf(parsed);
   rows[line] = { ...rows[line], text: (parsed.lines[line] ?? "").replace(/^([ \t]+[-*+] \[)[ xX]\]/, `$1${done ? "x" : " "}]`) };
-  return changed(textOf(parsed, rows), `${done ? "tick" : "untick"} ${JSON.stringify(subtask.text)} on ${JSON.stringify(at.card.title)}`);
+  return changed(textOf(parsed, rows), `${done ? "tick" : "untick"} ${JSON.stringify(subtask.text)} on ${JSON.stringify(at.card.title)}`, { card: at.card.title });
 }
 
 /**
@@ -348,7 +351,7 @@ export function lockCard(parsed: ParsedBoard, ref: string, session: string, { re
   const rows = rowsOf(parsed);
   rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", at.card.title, release ? undefined : session) };
   const what = release ? `release ${title}${holder === session ? "" : ` from session ${holder}`}` : `lock ${title} for session ${session}${holder === undefined ? "" : ` (was ${holder})`}`;
-  return changed(textOf(parsed, rows), what);
+  return changed(textOf(parsed, rows), what, { card: at.card.title });
 }
 
 /**
@@ -444,9 +447,9 @@ function width(indent: string): number {
 }
 
 /** A change, read back before it is written: what an operation writes must parse as a board. */
-function changed(text: string, what: string): Change {
+function changed(text: string, what: string, facts: ChangeFacts): Change {
   reread(text, what);
-  return { changed: true, text, what };
+  return { changed: true, text, what, ...facts };
 }
 
 /** The board an operation produced, read back: a line it cannot read is the operation's bug, not the file's. */

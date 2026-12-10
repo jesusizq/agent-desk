@@ -255,6 +255,23 @@ describe("board format", () => {
     assert.match(changed(lockCard(parsed, "* *", "s1", { release: true })), /^- \* \*$/m);
   });
 
+  it("says which card each operation changed, and from and to which column it put one", () => {
+    const parsed = parseBoard(EXAMPLE);
+    const facts = (change: ReturnType<typeof addCard>) => {
+      assert.ok(change.changed);
+      return { card: change.card, from: change.from, to: change.to };
+    };
+    assert.deepEqual(facts(addCard(parsed, { title: "New", column: "Waiting", waits: "you" })), { card: "New", from: undefined, to: "Waiting" });
+    const card = parsed.cards[0]?.card.title ?? "";
+    const column = parsed.cards[0]?.column;
+    assert.deepEqual(facts(moveCard(parsed, card, "Done")), { card, from: column, to: "Done" });
+    assert.deepEqual(facts(addSubtask(parsed, card, "One more")), { card, from: undefined, to: undefined });
+    assert.deepEqual(facts(lockCard(parsed, card, "s9", { force: true })), { card, from: undefined, to: undefined });
+    const subtask = parsed.cards.find((c) => c.card.subtasks.length > 0);
+    assert.ok(subtask);
+    assert.deepEqual(facts(tickSubtask(parsed, subtask.card.title, subtask.card.subtasks[0]?.text ?? "", !subtask.card.subtasks[0]?.done)), { card: subtask.card.title, from: undefined, to: undefined });
+  });
+
   it("parts a card added or moved into a column whose cards are parted by blank lines", () => {
     const board = "## Doing\n- X\n\n## Todo\n- A\n\n- B\n\n## Done\n";
     assert.equal(apply(board, (p) => moveCard(p, "x", "Todo")), "## Doing\n\n## Todo\n- A\n\n- B\n\n- X\n\n## Done\n");
@@ -932,6 +949,39 @@ describe("board history", () => {
       settled();
     });
   }
+
+  it("with create: false makes no root, folder or board, writing nothing", () => {
+    const { root, dir, file, write } = shop();
+    const add = (title: string) => changeBoard(root, "shop", (p) => addCard(p, { title, column: "Todo" }), { create: false });
+    const NO_ROOT = new RegExp(`${literal(root)} is not a boards folder yet, and this write makes none, so nothing was written`);
+    assert.throws(() => add("A"), NO_ROOT, "a missing root");
+    assert.equal(fs.existsSync(root), false);
+    fs.mkdirSync(root);
+    assert.throws(() => add("A"), NO_ROOT, "an empty root without the mark");
+    assert.deepEqual(fs.readdirSync(root), []);
+    fs.writeFileSync(path.join(root, BOARDS_ROOT_MARK), "");
+    const NO_BOARD = /there is no board\.md yet, and this write makes none, so nothing was written/;
+    assert.throws(() => add("A"), NO_BOARD, "a root without the project's folder");
+    assert.deepEqual(fs.readdirSync(root), [BOARDS_ROOT_MARK], "no folder, and the lock is gone");
+    fs.mkdirSync(dir);
+    assert.throws(() => add("A"), NO_BOARD, "a folder without board.md");
+    assert.deepEqual(fs.readdirSync(dir), []);
+    write("A");
+    assert.equal(add("B").change.changed, true, "an existing board is written");
+    assert.deepEqual(whats(dir), ['add "A" to Todo', 'add "B" to Todo']);
+    fs.rmSync(file);
+    assert.throws(() => add("C"), NO_BOARD, "a board removed by hand is not made again");
+    assert.deepEqual(whats(dir), ['add "A" to Todo', 'add "B" to Todo'], "nor its removal logged");
+  });
+
+  it("waits waitMs for another writer's lock", () => {
+    const { root, write } = shop();
+    write("A");
+    fs.writeFileSync(path.join(root, ".shop.board.md.lock"), `${process.pid}.live`);
+    const started = Date.now();
+    assert.throws(() => changeBoard(root, "shop", (p) => addCard(p, { title: "B", column: "Todo" }), { waitMs: 0 }), /board\.md: locked by .*\.shop\.board\.md\.lock/);
+    assert.ok(Date.now() - started < 1000, "not the default 5 s");
+  });
 
   it("rotates history.jsonl at 1 MiB, one generation kept", () => {
     const { dir, file, write } = shop();

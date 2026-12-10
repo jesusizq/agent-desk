@@ -107,7 +107,11 @@ export function loadBoard(file: string, project: string): LoadedBoard {
 export type BoardActor = { session: string } | { desk: true } | { cli: true };
 /** A line of history.jsonl: `after` is the sha256 of board.md's text once the change was made. */
 export type HistoryEntry = { at: string; by: BoardActor | { outside: true }; what: string; after: string };
-export type BoardWriteOptions = { by?: BoardActor };
+/**
+ * `create`: false never makes a boards root, a project's folder or a board, refusing a write to one that
+ * does not exist; `waitMs`: how long another writer's lock is waited for (`withLock`); `by`: who writes.
+ */
+export type BoardWriteOptions = { create?: boolean; waitMs?: number; by?: BoardActor };
 /** A write: what changed, and the file. */
 export type BoardWrite = { change: Change; file: string };
 
@@ -118,17 +122,18 @@ export type BoardWrite = { change: Change; file: string };
  * rename and its history line) is first recorded as a change from outside (`recordOutside`); a hand save
  * during the write starts it again from the read. An operation that throws, or changes nothing, writes
  * nothing and leaves no project folder behind; so does a boards root or a folder that is not the desk's
- * (`boardsRootOwn`, `boardFolder`). `by`: who writes, `{ cli }` unless said.
+ * (`boardsRootOwn`, `boardFolder`). `by` is `{ cli }` unless said (`BoardWriteOptions`).
  */
-export function changeBoard(root: string, project: string, operation: (parsed: ParsedBoard) => Change, { by = { cli: true } }: BoardWriteOptions = {}): BoardWrite {
+export function changeBoard(root: string, project: string, operation: (parsed: ParsedBoard) => Change, { create = true, waitMs, by = { cli: true } }: BoardWriteOptions = {}): BoardWrite {
   const file = boardFile(root, project);
   const dir = path.dirname(file);
-  boardsRootOwn(path.dirname(dir), { adopt: true });
+  if (!boardsRootOwn(path.dirname(dir), { adopt: create })) throw new InputError(`${path.dirname(dir)} is not a boards folder yet, and this write makes none, so nothing was written`);
   // The lock lives in the root, so a write that fails before writing creates no project folder.
   return withLock(path.join(path.dirname(dir), `${path.basename(dir)}.${BOARD_FILE}`), () => {
     for (let attempt = 1; ; attempt++) {
       boardFolder(dir);
       const read = readPlain(file, BOARD_WHY);
+      if (read === undefined && !create) throw new InputError(`there is no ${BOARD_FILE} yet, and this write makes none, so nothing was written`);
       const writer = writerState(dir);
       const change = operation(parseBoard(read?.text ?? emptyBoard(project), BOARD_FILE));
       if (!change.changed) return { change, file };
@@ -156,7 +161,7 @@ export function changeBoard(root: string, project: string, operation: (parsed: P
       }
       return { change, file };
     }
-  }, { guards: file });
+  }, { guards: file, ...(waitMs === undefined ? {} : { waitMs }) });
 }
 
 /** What the writer left: board.last's text and its sha256, and the history's last `after`. */
@@ -334,8 +339,9 @@ function removeDeadTemps(dir: string, ours: (base: string) => boolean): void {
  * Refuses, before anything in it is read or written, a boards root the desk did not make: one that holds
  * anything but no `BOARDS_ROOT_MARK` (a folder of projects, a checkout), where every project's folder
  * would be taken for a board's. With `adopt`, a missing or empty root is made the desk's (0700) by writing the mark.
+ * Whether the root is the desk's once it returns: false only for a missing or empty root not adopted.
  */
-function boardsRootOwn(root: string, { adopt }: { adopt: boolean }): void {
+function boardsRootOwn(root: string, { adopt }: { adopt: boolean }): boolean {
   const notRoot = (what: string) => new InputError(`${root} ${what}, so it is not a boards folder the desk made and nothing was read or written: point AGENT_DESK_BOARDS at a boards folder the desk made, or at an empty or new folder`);
   const stat = fs.statSync(root, { throwIfNoEntry: false });
   if (stat !== undefined) {
@@ -344,13 +350,13 @@ function boardsRootOwn(root: string, { adopt }: { adopt: boolean }): void {
     // the mark leaves only the mark's temp file, which may be renamed meanwhile, so only the mark (never removed) is looked at.
     const names = fs.readdirSync(root);
     if (names.includes(BOARDS_ROOT_MARK)) {
-      if (fs.lstatSync(path.join(root, BOARDS_ROOT_MARK)).isFile()) return;
+      if (fs.lstatSync(path.join(root, BOARDS_ROOT_MARK)).isFile()) return true;
       throw notRoot(`has a ${BOARDS_ROOT_MARK} that is not a plain file`);
     }
     const held = names.filter((name) => atomicTempWriter(name, BOARDS_ROOT_MARK) === undefined);
     if (held.length > 0) throw notRoot(`holds ${listed(held)} and no ${BOARDS_ROOT_MARK}`);
   }
-  if (!adopt) return;
+  if (!adopt) return false;
   ensureDir(root);
   try {
     fs.chmodSync(root, 0o700);
@@ -360,6 +366,7 @@ function boardsRootOwn(root: string, { adopt }: { adopt: boolean }): void {
     throw error;
   }
   writeAtomic(path.join(root, BOARDS_ROOT_MARK), BOARDS_ROOT_MARK_TEXT);
+  return true;
 }
 
 /** Up to 5 of `names`, sorted and quoted, and how many more. */
