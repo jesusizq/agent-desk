@@ -37,7 +37,8 @@ function skipped(): string | false {
 type Renderer = { chrome: string; fonts: string[] };
 type Device = "desktop" | "phone";
 type Theme = "light" | "dark";
-type Screen = { name: string; device: Device; theme: Theme; quiet?: boolean; marked?: boolean; sent?: boolean; activity?: boolean; servers?: boolean; boards?: boolean; show?: (page: Page) => Promise<void> };
+/** `moving`: the busy desk with a session at work without a card, on boards of its own that its show moves cards of. */
+type Screen = { name: string; device: Device; theme: Theme; quiet?: boolean; marked?: boolean; sent?: boolean; activity?: boolean; servers?: boolean; boards?: boolean; moving?: boolean; show?: (page: Page) => Promise<void> };
 
 const STILL = "document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity)";
 const arrived = (id: string) => `document.getElementById('${id}').open && !document.getElementById('${id}').getAnimations().length`;
@@ -109,7 +110,7 @@ const desktop = (name: string, extra: Omit<Screen, "name" | "device" | "theme"> 
 describe("what the page looks like", { skip: skipped() }, () => {
   let browser: Browser;
   let busy: Store;
-  let urls: { busy: string; quiet: string; marked: string; sent: string; activity: string; servers: string };
+  let urls: { busy: string; quiet: string; marked: string; sent: string; activity: string; servers: string; moving: string };
   let closers: (() => Promise<void>)[] = [];
   let boards = "";
   const noBoards = process.env.AGENT_DESK_BOARDS;
@@ -164,14 +165,14 @@ describe("what the page looks like", { skip: skipped() }, () => {
     for (const [name, port] of [["next dev", 3000], ["python3 -m http.server", 8000], ["@storybook/cli dev", 6007]] as const) {
       withServers.addService({ sessionId: "demo-checkout", name, url: `http://localhost:${port}` });
     }
-    const servers = [await serve(busy), await serve(quiet), await serve(marked), await serve(sent), await serve(activity), await serve(withServers)];
+    // The busy desk and a session of the web shop at work that holds no card on its board.
+    const moving = demoStore();
+    moving.upsertSession({ id: "demo-cart", provider: "Claude Code", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "cart test fixes", terminal: "vscode", state: "working", startedAt: NOW });
+    moving.updateSession("demo-cart", (s) => ({ ...s, workedWithoutCardAt: NOW }));
+    const servers = [await serve(busy), await serve(quiet), await serve(marked), await serve(sent), await serve(activity), await serve(withServers), await serve(moving)];
     closers = servers.map((s) => s.close);
-    urls = { busy: servers[0]?.base ?? "", quiet: servers[1]?.base ?? "", marked: servers[2]?.base ?? "", sent: servers[3]?.base ?? "", activity: servers[4]?.base ?? "", servers: servers[5]?.base ?? "" };
-    // The Projects mock's boards, changed three minutes before the frozen now.
-    boards = path.join(tempHome(), "boards");
-    writeBoards(boards, { "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD, infra: INFRA_BOARD });
-    const changed = new Date(Date.parse(NOW) - 3 * 60_000);
-    for (const project of ["web-shop", "invoices-api", "docs-site", "infra"]) fs.utimesSync(path.join(boards, project, "board.md"), changed, changed);
+    urls = { busy: servers[0]?.base ?? "", quiet: servers[1]?.base ?? "", marked: servers[2]?.base ?? "", sent: servers[3]?.base ?? "", activity: servers[4]?.base ?? "", servers: servers[5]?.base ?? "", moving: servers[6]?.base ?? "" };
+    boards = mockBoards();
     browser = await Browser.launch(chrome ?? "");
     lab = await browser.newPage(64, 64);
     renderer = await measureRenderer();
@@ -201,8 +202,17 @@ describe("what the page looks like", { skip: skipped() }, () => {
     }
   });
 
+  /** The Projects mock's boards in a folder of their own, changed three minutes before the frozen now. */
+  function mockBoards(): string {
+    const root = path.join(tempHome(), "boards");
+    writeBoards(root, { "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD, infra: INFRA_BOARD });
+    const changed = new Date(Date.parse(NOW) - 3 * 60_000);
+    for (const project of ["web-shop", "invoices-api", "docs-site", "infra"]) fs.utimesSync(path.join(root, project, "board.md"), changed, changed);
+    return root;
+  }
+
   /** The desk as `device` shows it, in `theme`, drawn and at rest. */
-  async function open(device: Device, theme: Theme, quiet = false, marked = false, sent = false, activity = false, withServers = false): Promise<Page> {
+  async function open(device: Device, theme: Theme, quiet = false, marked = false, sent = false, activity = false, withServers = false, moving = false): Promise<Page> {
     const size = SIZES[device];
     const page = await browser.newPage(size.width, size.height);
     pages.push(page);
@@ -214,8 +224,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
     await page.send("Emulation.setTimezoneOverride", { timezoneId: "Europe/Madrid" });
     await page.send("Emulation.setLocaleOverride", { locale: "en-GB" });
     await page.send("Page.addScriptToEvaluateOnNewDocument", { source: FIRST_VISIT });
-    await page.goto((quiet ? urls.quiet : marked ? urls.marked : sent ? urls.sent : activity ? urls.activity : withServers ? urls.servers : urls.busy) + "/");
-    await page.waitFor(quiet ? "document.querySelector('.board.quiet .all-clear')" : "document.querySelector('.next') && document.querySelectorAll('.scard').length === 3");
+    await page.goto((quiet ? urls.quiet : marked ? urls.marked : sent ? urls.sent : activity ? urls.activity : withServers ? urls.servers : moving ? urls.moving : urls.busy) + "/");
+    await page.waitFor(quiet ? "document.querySelector('.board.quiet .all-clear')" : `document.querySelector('.next') && document.querySelectorAll('.scard').length === ${moving ? 4 : 3}`);
     await page.waitFor(`document.documentElement.dataset.theme === '${theme}'`);
     // Inherited by every box: a blinking caret would make two captures differ.
     await page.eval("document.documentElement.style.caretColor = 'transparent'");
@@ -292,6 +302,23 @@ describe("what the page looks like", { skip: skipped() }, () => {
     ...desktop("projects-two", { boards: true, show: (page) => showProjects(page, false, ["invoices-api", "web-shop"]) }),
     { name: "phone-projects-all", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, true, []) },
     { name: "phone-projects-two", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, true, ["invoices-api", "web-shop"]) },
+    // Moving cards: the bar after a drop, the Waiting window, «Move to…» by a card from the keyboard, and on a phone its sheet and bar.
+    { name: "projects-move-bar-light", device: "desktop", theme: "light", boards: true, moving: true, show: (page) => moveCard(page, "todo", "Todo") },
+    { name: "projects-move-waits-light", device: "desktop", theme: "light", boards: true, moving: true, show: (page) => moveCard(page, "waiting", "Doing") },
+    { name: "projects-move-menu-light", device: "desktop", theme: "light", boards: true, moving: true, show: (page) => openMoveTo(page, false) },
+    { name: "phone-projects-move-sheet", device: "phone", theme: "light", boards: true, moving: true, show: (page) => openMoveTo(page, true) },
+    {
+      name: "phone-projects-move-bar",
+      device: "phone",
+      theme: "light",
+      boards: true,
+      moving: true,
+      show: async (page) => {
+        await openMoveTo(page, true);
+        await page.tap("#board-move .mv-row", "To do");
+        await page.waitFor(`document.querySelector('#move-bar .mv-bar') && !document.getElementById('board-move').open && ${STILL}`);
+      },
+    },
     ...desktop("desk-quiet", { quiet: true }),
     ...desktop("session-agents", {
       show: async (page) => {
@@ -574,6 +601,33 @@ describe("what the page looks like", { skip: skipped() }, () => {
   }
 
   /** A phone's Sessions tab, at rest. */
+  /**
+   * The web shop's "Stripe webhooks" dragged on the Projects tab with nothing chosen, from In progress to
+   * the end of `column` (`then`: "Todo" waits for the bar, "Doing" for the Waiting window).
+   */
+  async function moveCard(page: Page, column: string, then: "Todo" | "Doing"): Promise<void> {
+    await showProjects(page, false, []);
+    const group = `[...document.querySelectorAll('.pv-${column} > .pv-g')].find((g) => g.dataset.key === 'g-web-shop')`;
+    const from = await page.centre(`document.querySelector('.pv-card[data-title="Stripe webhooks"]')`);
+    await page.drag(from, () => page.eval<[number, number]>(`(() => { const r = (${group}).getBoundingClientRect(); return [r.x + r.width / 2, r.bottom - 3]; })()`), { lifted: "document.querySelector('.mv-ghost')" });
+    await page.waitFor(then === "Todo" ? `document.querySelector('#move-bar .mv-bar') && ${STILL}` : `${arrived("board-waits")} && ${STILL}`);
+  }
+  /** «Move to…» of the web shop's "Stripe webhooks": from Enter on the card on a computer, from its ⋯ on a phone. */
+  async function openMoveTo(page: Page, phone: boolean): Promise<void> {
+    await showProjects(page, phone, []);
+    const card = `document.querySelector('.pv-card[data-title="Stripe webhooks"]')`;
+    if (phone) {
+      await page.tap(".pv-doing .pv-fold", "Stripe webhooks");
+      await page.waitFor(`${card} && ${STILL}`);
+      await page.eval(`${card}.scrollIntoView({ block: "center" })`);
+      await page.tap('.pv-card[data-title="Stripe webhooks"] .mv-more');
+    } else {
+      await page.eval(`${card}.focus()`);
+      await page.press("Enter");
+    }
+    await page.waitFor(`${arrived("board-move")} && ${STILL}`);
+  }
+
   async function showSessions(page: Page): Promise<void> {
     await page.tap(".tabbar button", "Sessions");
     await page.waitFor(`document.querySelector('.tabbar button[aria-pressed="true"]')?.textContent.includes('Sessions') && ${STILL}`);
@@ -594,12 +648,12 @@ describe("what the page looks like", { skip: skipped() }, () => {
     it(screen.name, async (t) => {
       if (mismatch) return t.skip(mismatch);
       // Only these screens read boards: the Status tab of every other one shows a desk without them.
-      if (screen.boards) process.env.AGENT_DESK_BOARDS = boards;
+      if (screen.boards) process.env.AGENT_DESK_BOARDS = screen.moving ? mockBoards() : boards;
       t.after(() => {
         if (noBoards === undefined) delete process.env.AGENT_DESK_BOARDS;
         else process.env.AGENT_DESK_BOARDS = noBoards;
       });
-      const page = await open(screen.device, screen.theme, screen.quiet, screen.marked, screen.sent, screen.activity, screen.servers);
+      const page = await open(screen.device, screen.theme, screen.quiet, screen.marked, screen.sent, screen.activity, screen.servers, screen.moving);
       await screen.show?.(page);
       const actual = await capture(page, screen.device);
       const file = path.join(BASELINES, `${screen.name}.png`);
