@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import { addCard, addSubtask, BOARD_MAX_CHARS, boardText, CardLocked, emptyBoard, findCard, lockCard, moveCard, parseBoard, type ParsedBoard, tickSubtask, WaitsMissing } from "../src/board/board.ts";
+import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, emptyBoard, findCard, lockCard, moveCard, moveSeen, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing } from "../src/board/board.ts";
 import { BOARDS_ROOT_MARK, changeBoard, type HistoryEntry, loadBoard } from "../src/board/file.ts";
 import { Store } from "../src/store/store.ts";
 import { gitIn, tempHome, withFsMock } from "./helpers.ts";
@@ -119,14 +119,14 @@ describe("board format", () => {
 
   it("moves a card with its waits line, and adds a column the board lacks in its place", () => {
     const noWaiting = "# x\n\n## Doing\n- A\n  note\n\n## Todo\n- B\n";
-    const moved = apply(noWaiting, (p) => moveCard(p, "a", "Waiting", "the owner"));
+    const moved = apply(noWaiting, (p) => moveCard(p, "a", "Waiting", { waits: "the owner" }));
     assert.equal(moved, "# x\n\n## Doing\n\n## Waiting\n- A\n  waits: the owner\n  note\n\n## Todo\n- B\n");
     assert.equal(parseBoard(moved).board.columns[1]?.cards[0]?.waits, "the owner");
     const done = apply(noWaiting, (p) => moveCard(p, "B", "Done"));
     assert.equal(done, "# x\n\n## Doing\n- A\n  note\n\n## Todo\n\n## Done\n- B\n");
     const unchanged = moveCard(parseBoard(noWaiting), "a", "Doing");
     assert.deepEqual(unchanged, { changed: false, why: '"A" is already in Doing; nothing changed' });
-    const rewaited = apply(moved, (p) => moveCard(p, "a", "Waiting", "the tests"));
+    const rewaited = apply(moved, (p) => moveCard(p, "a", "Waiting", { waits: "the tests" }));
     assert.equal(rewaited, moved.replace("waits: the owner", "waits: the tests"));
   });
 
@@ -167,13 +167,13 @@ describe("board format", () => {
     const p = parseBoard(board);
     assert.match(apply(board, (b) => addCard(b, { title: "New", column: "Doing" }, writer("s1"))), /^- New \[lock\] s1$/m);
     assert.match(apply(board, (b) => addCard(b, { title: "New", column: "Todo" }, writer("s1"))), /^- New$/m);
-    assert.match(apply(board, (b) => moveCard(b, "free", "Doing", undefined, writer("s1"))), /^## Doing\n- Held \[lock\] s2\n  - \[ \] wire\n- Free \[lock\] s1$/m);
-    for (const op of [() => moveCard(p, "held", "Todo", undefined, writer("s1", "s2")), () => tickSubtask(p, "held", "wire", true, writer("s1", "s2")), () => addSubtask(p, "held", "more", writer("s1", "s2")), () => lockCard(p, "held", "s1", { live: new Set(["s1", "s2"]) })]) {
+    assert.match(apply(board, (b) => moveCard(b, "free", "Doing", {}, writer("s1"))), /^## Doing\n- Held \[lock\] s2\n  - \[ \] wire\n- Free \[lock\] s1$/m);
+    for (const op of [() => moveCard(p, "held", "Todo", {}, writer("s1", "s2")), () => tickSubtask(p, "held", "wire", true, writer("s1", "s2")), () => addSubtask(p, "held", "more", writer("s1", "s2")), () => lockCard(p, "held", "s1", { live: new Set(["s1", "s2"]) })]) {
       assert.throws(op, (e: unknown) => e instanceof CardLocked && e.holder === "s2" && /"Held" is locked by session s2, which is still running/.test(e.message));
     }
     // s2 ended (not among the running): its card is changed, and taken by a move to Doing or a lock.
     assert.equal(apply(board, (b) => tickSubtask(b, "held", "wire", true, writer("s1"))), board.replace("[ ] wire", "[x] wire"));
-    const taken = moveCard(p, "held", "Doing", undefined, writer("s1"));
+    const taken = moveCard(p, "held", "Doing", {}, writer("s1"));
     assert.ok(taken.changed);
     assert.equal(taken.what, 'lock "Held" for session s1 (was s2, which has ended)');
     assert.equal(changed(lockCard(p, "held", "s1", { live: new Set(["s1"]) })), board.replace("[lock] s2", "[lock] s1"));
@@ -231,7 +231,7 @@ describe("board format", () => {
     assert.equal(apply("## Todo\n- A\n  - [ ] s\n    - [ ] deep\n\n      more of deep\n  note\n", (p) => addSubtask(p, "a", "t")), "## Todo\n- A\n  - [ ] s\n    - [ ] deep\n\n      more of deep\n  - [ ] t\n  note\n");
     // No subtask yet: at the card's end, in its least indentation; a new waits line likewise.
     assert.equal(apply("## Todo\n- A\n      code\n  note\n", (p) => addSubtask(p, "a", "t")), "## Todo\n- A\n      code\n  note\n  - [ ] t\n");
-    assert.equal(apply("## Todo\n- A\n      code\n  note\n", (p) => moveCard(p, "a", "Todo", "x")), "## Todo\n- A\n  waits: x\n      code\n  note\n");
+    assert.equal(apply("## Todo\n- A\n      code\n  note\n", (p) => moveCard(p, "a", "Todo", { waits: "x" })), "## Todo\n- A\n  waits: x\n      code\n  note\n");
     assert.throws(() => addSubtask(parseBoard("## Todo\n- A\n  - [ ] Docs\n"), "a", "docs"), /"A" already has the subtask "Docs"; a subtask names one item of its card/);
     assert.throws(() => addCard(parseBoard(""), { title: "A", column: "Todo", subtasks: ["a", "A"] }), /subtask "A" is given twice/);
   });
@@ -239,12 +239,12 @@ describe("board format", () => {
   it("drops the waits line of a card leaving Waiting, unless one is given, and releases a card reaching Done", () => {
     const board = "## Doing\n\n## Waiting\n- A [lock] s1\n  waits: the owner\n  note\n\n## Done\n";
     assert.equal(apply(board, (p) => moveCard(p, "a", "Doing")), "## Doing\n- A [lock] s1\n  note\n\n## Waiting\n\n## Done\n");
-    assert.equal(apply(board, (p) => moveCard(p, "a", "Doing", "the tests")), "## Doing\n- A [lock] s1\n  waits: the tests\n  note\n\n## Waiting\n\n## Done\n");
+    assert.equal(apply(board, (p) => moveCard(p, "a", "Doing", { waits: "the tests" })), "## Doing\n- A [lock] s1\n  waits: the tests\n  note\n\n## Waiting\n\n## Done\n");
     const done = moveCard(parseBoard(board), "a", "Done");
     assert.deepEqual(done.changed && [done.what, done.text], ['move "A" to Done, its waits line "the owner" dropped, released from session s1', "## Doing\n\n## Waiting\n\n## Done\n- A\n  note\n"]);
     const doing = moveCard(parseBoard(board), "a", "Doing");
     assert.equal(doing.changed && doing.what, 'move "A" to Doing, its waits line "the owner" dropped');
-    const kept = moveCard(parseBoard(board), "a", "Doing", "the tests");
+    const kept = moveCard(parseBoard(board), "a", "Doing", { waits: "the tests" });
     assert.equal(kept.changed && kept.what, 'move "A" to Doing');
     // A waits line outside Waiting stays when the card moves on.
     assert.equal(apply("## Todo\n- A\n  waits: x\n\n## Doing\n", (p) => moveCard(p, "a", "Doing")), "## Todo\n\n## Doing\n- A\n  waits: x\n");
@@ -296,6 +296,71 @@ describe("board format", () => {
     const subtask = parsed.cards.find((c) => c.card.subtasks.length > 0);
     assert.ok(subtask);
     assert.deepEqual(facts(tickSubtask(parsed, subtask.card.title, subtask.card.subtasks[0]?.text ?? "", !subtask.card.subtasks[0]?.done)), { card: subtask.card.title, from: undefined, to: undefined });
+  });
+
+  it("moves a card before another of the column, also within its own, and to the end only when asked within it", () => {
+    const board = "## Doing\n- X [lock] s1\n  - [ ] wire\n\n## Todo\n- A\n- B\n  note\n- C\n\n## Done\n";
+    assert.equal(apply(board, (p) => moveCard(p, "x", "Todo", { before: "b" })), "## Doing\n\n## Todo\n- A\n- X\n  - [ ] wire\n- B\n  note\n- C\n\n## Done\n");
+    assert.equal(apply(board, (p) => moveCard(p, "x", "Todo", { before: "a" })), "## Doing\n\n## Todo\n- X\n  - [ ] wire\n- A\n- B\n  note\n- C\n\n## Done\n");
+    assert.equal(apply(board, (p) => moveCard(p, "c", "Todo", { before: "a" })), "## Doing\n- X [lock] s1\n  - [ ] wire\n\n## Todo\n- C\n- A\n- B\n  note\n\n## Done\n");
+    assert.equal(apply(board, (p) => moveCard(p, "a", "Todo", { before: "c" })), "## Doing\n- X [lock] s1\n  - [ ] wire\n\n## Todo\n- B\n  note\n- A\n- C\n\n## Done\n");
+    const reorder = moveCard(parseBoard(board), "a", "Todo", { toEnd: true });
+    assert.deepEqual(reorder.changed && [reorder.what, reorder.text], ['move "A" to the end of Todo', "## Doing\n- X [lock] s1\n  - [ ] wire\n\n## Todo\n- B\n  note\n- C\n- A\n\n## Done\n"]);
+    const before = moveCard(parseBoard(board), "c", "Todo", { before: "b" });
+    assert.equal(before.changed && before.what, 'move "C" before "B"');
+    // Already there: within its column without toEnd or before (the CLI's move), right before the card named, or last with toEnd.
+    for (const place of [{}, { before: "b" }]) assert.equal(moveCard(parseBoard(board), "a", "Todo", place).changed, false, JSON.stringify(place));
+    assert.deepEqual(moveCard(parseBoard(board), "c", "Todo", { toEnd: true }), { changed: false, why: '"C" is already in Todo; nothing changed' });
+    assert.deepEqual(moveCard(parseBoard(board), "a", "Todo", { before: "b" }), { changed: false, why: '"A" is already in Todo before "B"; nothing changed' });
+    // Parted columns stay parted.
+    assert.equal(apply("## Doing\n- X\n\n## Todo\n- A\n\n- B\n", (p) => moveCard(p, "x", "Todo", { before: "b" })), "## Doing\n\n## Todo\n- A\n\n- X\n\n- B\n");
+    const p = parseBoard(board);
+    assert.throws(() => moveCard(p, "x", "Todo", { before: "nothing" }), (e: unknown) => e instanceof UnknownName && /no card titled or beginning "nothing"/.test(e.message));
+    assert.throws(() => moveCard(p, "x", "Done", { before: "a" }), /"A" is in Todo, not Done, so "X" cannot go before it there/);
+    assert.throws(() => moveCard(p, "a", "Todo", { before: "a" }), /"A" cannot go before itself/);
+    assert.throws(() => moveCard(parseBoard("## Todo\n- Pay one\n- Pay two\n- X\n"), "x", "Todo", { before: "pay" }), (e: unknown) => e instanceof AmbiguousName);
+  });
+
+  it("releases a card reaching Todo, as Done: nobody works a card waiting to be started", () => {
+    const moved = moveCard(parseBoard("## Doing\n- A [lock] s1\n\n## Todo\n"), "a", "Todo");
+    assert.deepEqual(moved.changed && [moved.what, moved.text], ['move "A" to Todo, released from session s1', "## Doing\n\n## Todo\n- A\n"]);
+    assert.deepEqual(moved.changed && { held: moved.held, from: moved.from, to: moved.to }, { held: "s1", from: "Doing", to: "Todo" });
+    const waiting = moveCard(parseBoard("## Doing\n- A [lock] s1\n\n## Waiting\n"), "a", "Waiting", { waits: "the owner" });
+    assert.deepEqual(waiting.changed && [waiting.text, waiting.waits], ["## Doing\n\n## Waiting\n- A [lock] s1\n  waits: the owner\n", "the owner"]);
+  });
+
+  it("moves a card as the desk's page saw the board, refusing when the board is no longer so", () => {
+    const board = "## Doing\n- Pay [lock] s1\n\n## Waiting\n\n## Todo\n- Payroll\n- Search\n\n## Done\n";
+    assert.equal(apply(board, (p) => moveSeen(p, { card: "Pay", from: "Doing", to: "Todo", before: "Search" })), "## Doing\n\n## Waiting\n\n## Todo\n- Payroll\n- Pay\n- Search\n\n## Done\n");
+    assert.equal(apply(board, (p) => moveSeen(p, { card: "Payroll", from: "Todo", to: "Todo" })), "## Doing\n- Pay [lock] s1\n\n## Waiting\n\n## Todo\n- Search\n- Payroll\n\n## Done\n");
+    const p = parseBoard(board);
+    // Only an exact title: "Pa" begins two, "pay" is another case, "Payrol" begins one.
+    for (const card of ["Pa", "pay", "Payrol"]) assert.throws(() => moveSeen(p, { card, from: "Todo", to: "Done" }), (e: unknown) => e instanceof UnknownName, card);
+    assert.throws(() => moveSeen(p, { card: "Pay", from: "Todo", to: "Done" }), (e: unknown) => e instanceof BoardChanged && /"Pay" is in Doing now, not Todo/.test(e.message));
+    assert.throws(() => moveSeen(p, { card: "Pay", from: "Doing", to: "Done", before: "Search" }), (e: unknown) => e instanceof BoardChanged && /"Search" is in Todo now, not Done/.test(e.message));
+    assert.throws(() => moveSeen(p, { card: "Pay", from: "Doing", to: "Todo", before: "Gone" }), (e: unknown) => e instanceof BoardChanged && /"Gone" is no longer on the board/.test(e.message));
+    assert.throws(() => moveSeen(p, { card: "Pay", from: "Doing", to: "Waiting" }), (e: unknown) => e instanceof WaitsMissing);
+    assert.throws(() => moveSeen(parseBoard("## Todo\n- Twin\n- Twin\n"), { card: "Twin", from: "Todo", to: "Done" }), (e: unknown) => e instanceof AmbiguousName && /2 cards are titled "Twin"/.test(e.message));
+    // The developer's move keeps no lock rule: another session's card moves, and Doing locks for nobody.
+    assert.match(apply("## Todo\n- Free\n\n## Doing\n", (q) => moveSeen(q, { card: "Free", from: "Todo", to: "Doing" })), /^- Free$/m);
+  });
+
+  it("gives a card the desk released back to its keeper when the desk moves it to Doing or Waiting, and says who holds it after", () => {
+    const released = "## Doing\n\n## Waiting\n\n## Todo\n- Pay\n\n## Done\n- Old\n";
+    const doing = moveSeen(parseBoard(released), { card: "Pay", from: "Todo", to: "Doing" }, "s1");
+    assert.deepEqual(doing.changed && [doing.text, doing.what, doing.held, doing.lock], ["## Doing\n- Pay [lock] s1\n\n## Waiting\n\n## Todo\n\n## Done\n- Old\n", `move "Pay" to Doing, locked again for session s1, which held it before the desk's moves`, undefined, "s1"]);
+    const waiting = moveSeen(parseBoard(released), { card: "Pay", from: "Todo", to: "Waiting", waits: "the owner" }, "s1");
+    assert.deepEqual(waiting.changed && [waiting.text, waiting.lock, waiting.waits], ["## Doing\n\n## Waiting\n- Pay [lock] s1\n  waits: the owner\n\n## Todo\n\n## Done\n- Old\n", "s1", "the owner"]);
+    // Todo and Done hold no lock; a card another session locked since is not taken from it.
+    const done = moveSeen(parseBoard(released), { card: "Pay", from: "Todo", to: "Done" }, "s1");
+    assert.deepEqual(done.changed && [done.text.includes("[lock]"), done.lock], [false, undefined]);
+    const taken = moveSeen(parseBoard("## Doing\n- Pay [lock] s2\n\n## Waiting\n"), { card: "Pay", from: "Doing", to: "Waiting", waits: "x" }, "s1");
+    assert.deepEqual(taken.changed && [taken.text, taken.held, taken.lock], ["## Doing\n\n## Waiting\n- Pay [lock] s2\n  waits: x\n", "s2", "s2"]);
+    const kept = moveSeen(parseBoard("## Doing\n- Pay [lock] s1\n\n## Todo\n"), { card: "Pay", from: "Doing", to: "Todo" });
+    assert.deepEqual(kept.changed && [kept.held, kept.lock], ["s1", undefined]);
+    // A move to where the card already is stays a no-op, a keeper or not: nothing locked, nothing written.
+    const unlocked = parseBoard("## Doing\n- Pay\n\n## Todo\n");
+    for (const keeper of ["s1", undefined]) assert.deepEqual(moveSeen(unlocked, { card: "Pay", from: "Doing", to: "Doing" }, keeper).changed, false, `keeper ${keeper}`);
   });
 
   it("parts a card added or moved into a column whose cards are parted by blank lines", () => {
@@ -395,6 +460,17 @@ describe("board CLI", () => {
     const json = JSON.parse((await run("show", "--json")).stdout) as { project: string; exists: boolean; columns: { name: string; cards: { title: string; lock?: string }[] }[] };
     assert.deepEqual([json.project, json.exists, json.columns.map((c) => c.cards.map((x) => x.title))], ["shop", true, [["Board CLI"], ["Try the branch"], [], []]]);
     assert.equal(json.columns[0]?.cards[0]?.lock, "s1");
+  });
+
+  it("moves a card before another with --before, within its column too", async () => {
+    const { env, file } = deskEnv();
+    const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
+    for (const title of ["A", "B", "C"]) assert.equal((await run("add", title)).code, 0);
+    const out = await run("move", "c", "Todo", "--before", "a");
+    assert.deepEqual([out.code, out.stdout], [0, 'board(shop): move "C" before "A"\n']);
+    assert.match(fs.readFileSync(file(), "utf8"), /## Todo\n- C\n- A\n- B\n/);
+    const refused = await run("move", "a", "Done", "--before", "b");
+    assert.deepEqual([refused.code, refused.stderr.includes('"B" is in Todo, not Done, so "A" cannot go before it there')], [2, true]);
   });
 
   it("finds the project of the current folder, a worktree's being its main checkout's", async () => {

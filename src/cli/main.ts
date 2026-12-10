@@ -93,10 +93,11 @@ Board (one per project, outside every repository; works without the desk):
                     to Waiting, it needs --waits; added to Doing by a session, it is locked for that session
   agent-desk board add "<subtask>" --to "<card>"
                     an open subtask on a card
-  agent-desk board move "<card>" <column> [--waits "<why>"]
-                    the card to the end of that column; --waits sets what it waits for, which a card
-                    reaching Waiting must have (leaving Waiting without it drops the waits line); moved
-                    to Doing by a session, it is locked for that session; reaching Done releases its lock
+  agent-desk board move "<card>" <column> [--before "<card>"] [--waits "<why>"]
+                    the card to the end of that column, or before the card --before names there (also
+                    within its own column); --waits sets what it waits for, which a card reaching
+                    Waiting must have (leaving Waiting without it drops the waits line); moved to Doing
+                    by a session, it is locked for that session; reaching Todo or Done releases its lock
   agent-desk board tick "<card>" "<subtask>" [--undo]
                     ticks the subtask (--undo opens it again)
   agent-desk board lock "<card>" [--release] [--force]
@@ -418,10 +419,10 @@ const BOARD_COMMANDS: Record<string, Command> = {
   },
 
   move(args, store) {
-    const { values, positionals } = parse(args, { ...PROJECT_OPTION, waits: { type: "string" } }, 2);
+    const { values, positionals } = parse(args, { ...PROJECT_OPTION, waits: { type: "string" }, before: { type: "string" } }, 2);
     const card = nonEmpty(positionals[0], "card", 4096);
     const column = columnName(nonEmpty(positionals[1], "column"), "column");
-    writeBoard(store, values, (p, writer) => moveCard(p, card, column, values.waits, writer));
+    writeBoard(store, values, (p, writer) => moveCard(p, card, column, compact({ waits: values.waits, before: values.before }), writer));
   },
 
   tick(args, store) {

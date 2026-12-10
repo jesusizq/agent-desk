@@ -100,14 +100,14 @@ in git: remove the `.git`), reading and writing nothing and exiting 2.
 | `board show [--json]` | the board, column by column, with locks, `done/total` subtasks, waits, links and notes; `--json` gives `{ project, exists, title?, columns: [{ name, cards: [{ title, lock?, subtasks: [{ text, done }], waits?, links, notes }] }], file }`, always the four columns in order; the desk's state shows the same without `file` (`boards`, docs/protocol.md) |
 | `board add "<title>" [--column C] [--waits "<why>"] [--subtask "<text>"]...` | a card at the end of its column (default Todo), after a blank line when the column's last two cards are parted by one; refused when its title (any case) names another card, or a subtask is given twice, and in Waiting without `--waits` (as `move`); added to Doing by a session, locked for it (Locks) |
 | `board add "<subtask>" --to "<card>"` | an open subtask after the card's last least-indented subtask and the lines nested under it, in that subtask's indentation (a card without subtasks: at its end, in its lines' indentation); refused when the card has that subtask (any case) |
-| `board move "<card>" <column> [--waits "<why>"]` | the card, with all its lines, to the end of the column (parted as `add` does); `--waits` sets its waits line (also without moving it), which a card reaching Waiting must have, given or already on the card; leaving Waiting without `--waits` drops the waits line, and reaching Done releases its lock; moved to Doing by a session, locked for it (Locks) |
+| `board move "<card>" <column> [--before "<card>"] [--waits "<why>"]` | the card, with all its lines, to the end of the column (parted as `add` does), or just before the card `--before` names in that column (also within the card's own column: a reorder; parted from it when the cards around it are); `--waits` sets its waits line (also without moving it), which a card reaching Waiting must have, given or already on the card; leaving Waiting without `--waits` drops the waits line, and reaching Todo or Done releases its lock (nobody works a card waiting to be started, or finished); moved to Doing by a session, locked for it (Locks) |
 | `board tick "<card>" "<subtask>" [--undo]` | ticks the subtask (`--undo`: opens it again) |
 | `board lock "<card>" [--release] [--force] [--session ID]` | locks the card for the calling session, or `--release`s it; a card a running other session holds is refused unless `--force` (Locks) |
 
 A card is named by its exact title in any case, else by the one title the name begins; a subtask the
 same way within its card. No match, or several, is an error listing the candidates (up to 30). A
-command that would change nothing (a tick already done, a move to the card's own column) says so and
-writes nothing. Card titles, subtasks and waits texts are one line of at most 300 characters, without
+command that would change nothing (a tick already done, a move to the card's own column without
+`--before`, or to where it already is) says so and writes nothing. Card titles, subtasks and waits texts are one line of at most 300 characters, without
 control characters.
 
 ## Locks
