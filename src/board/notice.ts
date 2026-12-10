@@ -57,6 +57,18 @@ export function noticeText(n: BoardNotice): string {
   ].join("\n");
 }
 
+/** How the turn-end reminder begins, so the one who gives it can tell it already did this turn. */
+export const NO_CARD_OPENING = "agent-desk: this turn changed files or committed while you hold no card";
+
+/** What a session that worked without a card is told at its turn's end, once: the desk's words, the project a validated name. */
+export function noCardText(project: string): string {
+  return [
+    `${NO_CARD_OPENING} on the board of ${project}, so the developer cannot see this work on the desk.`,
+    `Put it on the board: agent-desk board add "<title>" --column Doing (locked for you), or agent-desk board move "<card>" Doing for a card already there.`,
+    "If this work needs no card, end the turn again: this is said once a turn.",
+  ].join("\n");
+}
+
 /** The one line a terminal shows the developer for a notice handed to a session. */
 export function noticeLine(n: BoardNotice): string {
   return `agent-desk: told the session that ${JSON.stringify(n.card)} moved from ${n.from} to ${n.to}`;

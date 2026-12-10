@@ -8,7 +8,7 @@ import { fields, InputError } from "../core/check.ts";
 import { gitDirs, locateProject } from "../project/locate.ts";
 import { reasonOf } from "../store/error-log.ts";
 import { appendRotating, atomicTempOf, atomicTempWriter, ensureDir, isCode, isRunning, NotPlainFile, openPlainFile, stageAtomic, withLock, writeAtomic } from "../store/fsx.ts";
-import { BOARD_MAX_CHARS, type Change, emptyBoard, type ParsedBoard, parseBoard } from "./board.ts";
+import { BOARD_MAX_CHARS, type Change, emptyBoard, heldBy, type ParsedBoard, parseBoard } from "./board.ts";
 
 export const BOARD_FILE = "board.md";
 /** One line per write (`HistoryEntry`): an audit, read back only for its last line's `after`. */
@@ -101,6 +101,11 @@ export function loadBoard(file: string, project: string): LoadedBoard {
   const read = readPlain(file, BOARD_WHY);
   if (read === undefined) return { parsed: parseBoard(emptyBoard(project), BOARD_FILE), exists: false };
   return { parsed: parseBoard(read.text, BOARD_FILE), exists: true, text: read.text, mtime: read.mtime };
+}
+
+/** Whether `session` holds a card on `project`'s board (a board not made yet holds none); reads only, as loadBoard. */
+export function holdsCard(root: string, project: string, session: string): boolean {
+  return heldBy(loadBoard(boardFile(root, project), project).parsed.board, session);
 }
 
 /** A write that makes no root, folder or board (`create: false`), refused because the board or its root does not exist. */

@@ -4,13 +4,17 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { inspect } from "node:util";
-import { checkExcerpt, deliverWhileWorking, guardBoardWrite, shownInTerminal, ENVELOPES_REVISED, fromAnother, handleHook, type HookContext, plainSummary, waitForDialog, readablePrompt, readHookInput, splitLastParagraph, splitQuestion, stopRounds, turnCheck, turnTexts, waitForAnswer, waitForPermission } from "../adapters/claude-code/hooks.ts";
+import { changedFiles, checkExcerpt, deliverWhileWorking, guardBoardWrite, shownInTerminal, ENVELOPES_REVISED, fromAnother, handleHook, type HookContext, plainSummary, waitForDialog, readablePrompt, readHookInput, splitLastParagraph, splitQuestion, stopRounds, turnCheck, turnTexts, waitForAnswer, waitForPermission } from "../adapters/claude-code/hooks.ts";
 import { metricsFromStatusLine, sessionNameFromStatusLine } from "../adapters/claude-code/statusline.ts";
 import { slug } from "../src/core/ids.ts";
 import { reviewStatus } from "../src/core/model.ts";
 import { inToReview } from "../src/web/review-rules.js";
 import type { Store } from "../src/store/store.ts";
-import { PNG, tempHome, testStore } from "./helpers.ts";
+import { PNG, QUIET_MACHINE, tempHome, testStore } from "./helpers.ts";
+import { addCard, lockCard } from "../src/board/board.ts";
+import { changeBoard } from "../src/board/file.ts";
+import { noCardText } from "../src/board/notice.ts";
+import { deskState } from "../src/server/server.ts";
 
 const MAIN = path.join(import.meta.dirname, "..", "adapters", "claude-code", "main.ts");
 const CLI = path.join(import.meta.dirname, "..", "src", "cli", "main.ts");
@@ -18,7 +22,8 @@ const CLI = path.join(import.meta.dirname, "..", "src", "cli", "main.ts");
 // A live pid: a session whose process is gone is finished, and Needs you holds none of its questions.
 const SESSION_PROCESS = { pid: process.pid, ancestors: [4241, 100] };
 function ctx(store: Store, env: NodeJS.ProcessEnv = {}): HookContext {
-  return { store, env: { TERM_PROGRAM: "vscode", CLAUDE_PROJECT_DIR: "/work/shop", ...env }, sessionProcess: () => SESSION_PROCESS };
+  // The boards root of helpers.ts (never made), so no test reads the developer's own boards.
+  return { store, env: { TERM_PROGRAM: "vscode", CLAUDE_PROJECT_DIR: "/work/shop", AGENT_DESK_BOARDS: process.env.AGENT_DESK_BOARDS, ...env }, sessionProcess: () => SESSION_PROCESS };
 }
 /**
  * Waits until session `id`'s waiter listens, however long a loaded machine takes to start it (the desk takes
@@ -2916,5 +2921,63 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
       handleHook(event("Stop", { last_assistant_message: REPORT, transcript_path: file, stop_hook_active: true }), ctx(store));
       assert.deepEqual(shown(store), [q.id]);
     });
+  });
+
+  it("counts a Bash call as changing files only when git runs its commit subcommand", () => {
+    const problems: string[] = [];
+    const bash = (command: string) => changedFiles([{ type: "tool_use", name: "Bash", input: { command } }], problems);
+    for (const command of ['git commit -m "Fix pay"', "git add pay.ts && git commit -am x", "git -C /work/shop commit --amend --no-edit", "git -c user.name=x commit", "/usr/bin/git commit", "git --no-pager commit\n", "git commit", "for f in a b; do git add $f; done; if true; then git commit -m x; fi", "env GIT_AUTHOR_NAME=x git commit -m y", "sudo -u dev git commit", "bash -c 'git commit -m x'", '"git" commit', "git --git-dir /work/shop/.git --work-tree=/work/shop commit", "echo $(git commit -m x)"]) assert.equal(bash(command), true, command);
+    for (const command of ["git commit-tree abc -m x", "git log --grep commit", "git log --oneline | grep commit", "git show HEAD:commit.md", "git status", "echo committed", 'echo "remember to git commit later"', "grep -n 'git commit' docs/*.md", 'git log -m "git commit"', "cat <<EOF\ngit commit\nEOF", "ls # git commit", "git -C commit status"]) assert.equal(bash(command), false, command);
+    assert.deepEqual(problems, []);
+    // A command it cannot read is said, not raised: the reminder is best-effort, and the turn's other calls still count.
+    const unreadable = { type: "tool_use", id: "toolu_9", name: "Bash", input: { command: `${"$(".repeat(40)}x; git commit -m y` } };
+    assert.equal(changedFiles([unreadable], problems), false);
+    assert.match(problems[0] ?? "", /^could not read this turn's Bash call toolu_9 to tell whether it committed, so it is not counted as a change and no card is asked for it: shell command line nested more than 32 levels deep/);
+    assert.equal(changedFiles([unreadable, { type: "tool_use", name: "Edit", input: {} }], []), true);
+  });
+
+  it("tells a session that changed files or committed without a card, once a turn, and the desk's state says so until it holds one", () => {
+    const store = testStore();
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Todo" }));
+    const c = ctx(store, { AGENT_DESK_BOARDS: root });
+    const noCard = () => {
+      const saved = process.env.AGENT_DESK_BOARDS;
+      process.env.AGENT_DESK_BOARDS = root;
+      try {
+        return deskState(store, new Date(), QUIET_MACHINE).noCard;
+      } finally {
+        process.env.AGENT_DESK_BOARDS = saved;
+      }
+    };
+    const call = (name: string, input: object, s: number) => ({ ...base, type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: `t${s}`, name, input }] }, timestamp: at(s) });
+    const stop = (file: string, extra: object = {}) => handleHook(event("Stop", { transcript_path: file, last_assistant_message: "Done.", ...extra }), c);
+    handleHook(event("SessionStart", { source: "startup" }), c);
+    const file = transcript([rows.prompt("fix the pay button", at(1)), call("Edit", { file_path: "/work/shop/pay.ts" }, 2), rows.said("Done.", at(3))]);
+    const told = JSON.parse(stop(file).stdout ?? "{}") as { decision?: string; reason?: string };
+    assert.deepEqual(told, { decision: "block", reason: noCardText("shop") });
+    assert.match(told.reason ?? "", /^agent-desk: this turn changed files or committed while you hold no card on the board of shop/);
+    assert.ok(store.getSession("cc-1")?.workedWithoutCardAt);
+    assert.deepEqual(noCard(), ["cc-1"]);
+    // The end it refused is in the turn's rounds: the next end of the same turn is let through.
+    write(file, [...rows.refusal(noCardText("shop"), at(4)), rows.summary([], at(4)), rows.said("Done.", at(5))]);
+    assert.equal(stop(file, { stop_hook_active: true }).stdout, undefined, "once a turn");
+    assert.deepEqual(noCard(), ["cc-1"], "still without a card");
+    // A new turn that only talks is not told; one that commits is.
+    write(file, [rows.turnEnd(at(6)), rows.prompt("what is left?", at(7)), rows.said("Nothing.", at(8))]);
+    assert.equal(stop(file).stdout, undefined);
+    // A Bash call it cannot read ends the turn as one that changed nothing, and the failure is reported.
+    write(file, [rows.turnEnd(at(8)), rows.prompt("try this", at(8)), call("Bash", { command: `${"$(".repeat(40)}x; git commit -m y` }, 8), rows.said("Done.", at(8))]);
+    const unread = stop(file);
+    assert.equal(unread.stdout, undefined);
+    assert.match(unread.stderr ?? "", /agent-desk: could not read this turn's Bash call t8 to tell whether it committed.*nested more than 32 levels deep/);
+    write(file, [rows.turnEnd(at(9)), rows.prompt("commit it", at(10)), call("Bash", { command: 'git add pay.ts && git commit -m "Fix pay"' }, 11), rows.said("Done.", at(12))]);
+    assert.equal((JSON.parse(stop(file).stdout ?? "{}") as { decision?: string }).decision, "block");
+    // Holding a card: not told, and the record cleared.
+    changeBoard(root, "shop", (p) => lockCard(p, "Pay button", "cc-1"));
+    assert.deepEqual(noCard(), [], "the state reads the board now");
+    write(file, [rows.turnEnd(at(13)), rows.prompt("and the tests", at(14)), call("Write", { file_path: "/work/shop/pay.test.ts" }, 15), rows.said("Done.", at(16))]);
+    assert.equal(stop(file).stdout, undefined);
+    assert.equal(store.getSession("cc-1")?.workedWithoutCardAt, undefined);
   });
 });

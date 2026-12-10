@@ -352,8 +352,8 @@ describe("project boards in the desk's state", () => {
 
 describe("who may change a board", () => {
   // Only the CLI and the desk's move of a card (one module, at the developer's action) write boards; the rest of
-  // the desk reads them, tells their refusals apart and keeps notices. Names outside this list are refused by default.
-  const READS = new Set(["BOARDS_ROOT_MARK", "boardView", "boardFile", "boardLabel", "boardsRoot", "isBoardProject", "loadBoard", "AmbiguousName", "BoardChanged", "BoardMissing", "UnknownName", "nextNotice", "noticeKey", "noticeLine", "noticeText", "readBoardNotice"]);
+  // the desk and the adapters read them, tell their refusals apart and keep notices. Names outside this list are refused by default.
+  const READS = new Set(["BOARDS_ROOT_MARK", "boardView", "boardFile", "boardLabel", "boardsRoot", "holdsCard", "isBoardProject", "loadBoard", "AmbiguousName", "BoardChanged", "BoardMissing", "heldBy", "UnknownName", "noticeLine", "noticeText", "noCardText", "NO_CARD_OPENING"]);
   const WRITERS = ["src/cli/", "src/board/", "src/server/board-moves.ts"];
 
   // The store keeps the desk's notices of moved cards (src/board/notice.ts) with these, which touch no board.
@@ -366,14 +366,16 @@ describe("who may change a board", () => {
     });
   }
 
-  it("lets nothing outside the CLI import from src/board more than its read-only functions", () => {
-    const src = path.join(import.meta.dirname, "..", "src");
-    const imports = sources(src)
-      .filter((file) => !WRITERS.some((w) => path.relative(path.dirname(src), file).startsWith(w)))
-      .flatMap((file) => [...fs.readFileSync(file, "utf8").matchAll(/import\s+(type\s+)?\{([^}]*)\}\s+from\s+"[^"]*\/board\/[^"]+"/g)].flatMap((m) => (m[1] || m[2] === undefined ? [] : m[2].split(",").map((name) => ({ file: path.relative(src, file), name: name.trim() })))))
+  it("lets nothing outside the CLI import from src/board more than its read-only functions, the adapters included", () => {
+    const root = path.join(import.meta.dirname, "..");
+    const files = [...sources(path.join(root, "src")), ...sources(path.join(root, "adapters"))];
+    const imports = files
+      .filter((file) => !WRITERS.some((w) => path.relative(root, file).startsWith(w)))
+      .flatMap((file) => [...fs.readFileSync(file, "utf8").matchAll(/import\s+(type\s+)?\{([^}]*)\}\s+from\s+"[^"]*\/board\/[^"]+"/g)].flatMap((m) => (m[1] || m[2] === undefined ? [] : m[2].split(",").map((name) => ({ file: path.relative(root, file), name: name.trim() })))))
       .filter(({ name }) => name !== "" && !name.startsWith("type "));
     assert.ok(imports.some(({ name }) => name === "loadBoard"), "the server reads boards, so the scan sees its imports");
+    assert.ok(imports.some(({ file, name }) => file.startsWith("adapters/") && name === "holdsCard"), "an adapter reads boards, so the scan sees its imports");
     assert.deepEqual(imports.filter(({ name }) => !READS.has(name)), [], "only the CLI and the desk's move module change a board");
-    assert.ok(sources(src).every((file) => !/import\s+\*\s+as\s+\w+\s+from\s+"[^"]*\/board\//.test(fs.readFileSync(file, "utf8"))), "no namespace import hides what is taken from src/board");
+    assert.ok(files.every((file) => !/import\s+\*\s+as\s+\w+\s+from\s+"[^"]*\/board\//.test(fs.readFileSync(file, "utf8"))), "no namespace import hides what is taken from src/board");
   });
 });

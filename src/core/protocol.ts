@@ -78,6 +78,11 @@ export type Session = {
   waitsForJob?: boolean;
   /** When its latest turn ended: an answer given after it belongs to the turn now running. */
   turnEndedAt?: string;
+  /**
+   * When a turn of it last ended having changed files or committed while it held no card on its project's
+   * board (its adapter tells); removed at a turn's end while it holds one. The state's `noCard` uses it.
+   */
+  workedWithoutCardAt?: string;
   /** The session's last message at the end of a turn: shown quietly unless it asks something. */
   lastMessage?: { text: string; at: string };
   /** How many entries its conversation has received (messages and compactions), so a reader sees one added mid-turn. */
@@ -673,6 +678,8 @@ export type DeskState = {
   branches: SessionBranches[];
   /** Every board under the boards root and the board of each project the sessions work in (`project.name`), by name; none for a name no board can have. */
   boards: DeskBoard[];
+  /** Running sessions that worked without a card (`workedWithoutCardAt`) and whose board, read now, still shows none locked by them. */
+  noCard: string[];
   /** Changes when the server restarts; the page reloads itself to pick up new code. */
   build: string;
 };

@@ -13,7 +13,8 @@ import { sessionStatus } from "../../src/project/refresh.ts";
 import { failureText, reasonOf } from "../../src/store/error-log.ts";
 import { isCode, withLock } from "../../src/store/fsx.ts";
 import type { InboxEntry } from "../../src/core/protocol.ts";
-import { noticeLine, noticeText } from "../../src/board/notice.ts";
+import { NO_CARD_OPENING, noCardText, noticeLine, noticeText } from "../../src/board/notice.ts";
+import { boardsRoot, holdsCard, isBoardProject } from "../../src/board/file.ts";
 import { type AgentFields, plainWaiting, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
 import { publishOpenedPages } from "./pages.ts";
 import { inHandoffs, refreshResumes, resumesIdOf, sweepStaleResumes } from "./resumes.ts";
@@ -204,11 +205,12 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
     case "Stop": {
       const end = stopInput(input); // all of it checked before anything changes
       retireContinued(input, ctx, problems);
-      endTurn(input, end, ctx, problems);
+      const blocks = readTurnBlocks(input, problems);
+      endTurn(input, end, textsOf(blocks), ctx, problems);
       store.releaseQuestions(sid, problems); // last: with the turn's message already on them
       ctx.startScan?.(locateProject(workDir(input, ctx)).dir);
       recordResumes(input, ctx, problems); // a handoff loaded this turn is gone
-      return { code: 0 };
+      return remindOfCard(input, ctx, changedFiles(blocks, problems), problems);
     }
 
     case "SessionEnd":
@@ -342,7 +344,7 @@ function stopInput(input: Common): StopInput {
 }
 
 /** The turn ended: the session waits for the developer. Unless it already asked a question, its last message is what waits. */
-function endTurn(input: Common, { message, continued, running, shells }: StopInput, ctx: HookContext, problems: string[]): void {
+function endTurn(input: Common, { message, continued, running, shells }: StopInput, texts: string[], ctx: HookContext, problems: string[]): void {
   const { store } = ctx;
   const sid = input.sessionId;
   store.closeOpen(sid, { kinds: ["permission"], problems });
@@ -354,7 +356,6 @@ function endTurn(input: Common, { message, continued, running, shells }: StopInp
   // The previous end, if no waiter recorded its checks: continued by a Stop hook, it was refused and
   // keeps what it replaced; otherwise it stood. What it asked stays open either way.
   store.settleReplacement(sid, !continued, problems);
-  const texts = readTurnTexts(input, problems);
   const suggested = latestCompactSuggestion(message === "" ? texts : [...texts, message]);
   // Only the reply that ends the turn, the one the page runs it from: what the turn wrote before it is
   // kept as steps, and a command asked for there was already answered or dropped.
@@ -407,6 +408,37 @@ function endTurn(input: Common, { message, continued, running, shells }: StopInp
 }
 
 /**
+ * A turn that changed files or committed (`changed`) while the session holds no card on its project's board
+ * (holdsCard) is refused its end once, the reason telling it to put the work on the board (noCardText); its
+ * record says so (`workedWithoutCardAt`) for the desk, until a turn ends with a card held. A board that
+ * cannot be read reminds of nothing, said in `problems`.
+ */
+function remindOfCard(input: Common, ctx: HookContext, changed: boolean, problems: string[]): HookOutput {
+  const { store } = ctx;
+  const sid = input.sessionId;
+  const session = store.getSession(sid);
+  // Nothing to tell and nothing to clear: the board is not read.
+  if (session === undefined || !isBoardProject(session.project.name) || (!changed && session.workedWithoutCardAt === undefined)) return { code: 0 };
+  const project = session.project.name;
+  let holds: boolean;
+  try {
+    holds = holdsCard(boardsRoot(ctx.env), project, sid);
+  } catch (error) {
+    problems.push(`could not read the board of ${project} to tell whether this session holds a card, so it is not reminded of one: ${reasonOf(error)}`);
+    return { code: 0 };
+  }
+  if (holds) {
+    if (session.workedWithoutCardAt !== undefined) store.updateSession(sid, ({ workedWithoutCardAt: _gone, ...s }) => s);
+    return { code: 0 };
+  }
+  if (!changed) return { code: 0 };
+  store.updateSession(sid, (s) => ({ ...s, workedWithoutCardAt: new Date().toISOString() }));
+  // Once a turn: an end this reminder already refused shows in the turn's rounds of Stop hooks.
+  if (stopRounds(transcriptOf(input)).some((r) => r.refusals.some((reason) => reason.startsWith(NO_CARD_OPENING)))) return { code: 0 };
+  return { code: 0, stdout: JSON.stringify({ decision: "block", reason: noCardText(project) }) };
+}
+
+/**
  * The latest end replaced items its waiter never settled, and its round of Stop hooks, read now from the
  * transcript, refused it. Undecided (no round to read: the prompt already cut it, or there is no
  * transcript) reads as the end having stood, the usual case.
@@ -433,12 +465,17 @@ export type StopRound = { refusals: string[]; said: string[]; finishedAt: string
 
 /** What the session wrote between its tool calls this turn (turnTexts); none when its transcript cannot be read, said in `problems`. */
 function readTurnTexts(input: Common, problems: string[]): string[] {
+  return textsOf(readTurnBlocks(input, problems));
+}
+
+/** The blocks of this turn's entries (turnBlocks); none when its transcript cannot be read, said in `problems`. */
+function readTurnBlocks(input: Common, problems: string[]): Fields[] {
   const transcript = transcriptOf(input);
   if (!transcript.endsWith(".jsonl")) return [];
   try {
-    return turnTexts(transcript);
+    return turnBlocks(transcript);
   } catch (error) {
-    problems.push(`could not read this turn's texts in ${transcript}, so neither what it wrote between its tool calls nor a /compact suggested there was read: ${reasonOf(error)}`);
+    problems.push(`could not read this turn's entries in ${transcript}, so neither what it wrote between its tool calls, a /compact suggested there, nor whether it changed files was read: ${reasonOf(error)}`);
     return [];
   }
 }
@@ -1098,8 +1135,51 @@ function runs(agent: Agent, agents: Agent[], running: RunningTasks, seen = new S
  * another session starts a turn like a prompt, and so does any entry after the previous turn's end.
  */
 export function turnTexts(transcript: string): string[] {
+  return textsOf(turnBlocks(transcript));
+}
+
+/** The texts among a turn's blocks (turnBlocks), trimmed, empty ones left out. */
+const textsOf = (blocks: readonly Fields[]): string[] => blocks.flatMap((b) => (b.type === "text" && typeof b.text === "string" && b.text.trim() !== "" ? [b.text.trim()] : []));
+
+/** Tools that change files in the session's checkout; a Bash call does when it commits. */
+const FILE_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
+/** git's options before its subcommand that take the next word as their value (`git -C dir commit`). */
+const GIT_VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"]);
+
+/** Whether a shell command line runs `git commit` as one of its simple commands: not `commit-tree`, not `log --grep commit`, not a text naming it. */
+function commits(command: string): boolean {
+  return simpleCommands(command).some(({ program, argv }) => {
+    if (program !== "git") return false;
+    let i = 1;
+    while (argv[i]?.startsWith("-")) i += GIT_VALUE_OPTIONS.has(argv[i] ?? "") ? 2 : 1;
+    return argv[i] === "commit";
+  });
+}
+
+/**
+ * Whether a turn's blocks (turnBlocks) hold a call of the session's own that changed files or committed; a Bash
+ * command too long or nested to be read counts as not committing, said in `problems` (the reminder is best-effort).
+ */
+export function changedFiles(blocks: readonly Fields[], problems: string[]): boolean {
+  return blocks.some((b) => {
+    if (b.type !== "tool_use" || typeof b.name !== "string") return false;
+    if (FILE_TOOLS.has(b.name)) return true;
+    const input = typeof b.input === "object" && b.input !== null ? (b.input as Fields) : {};
+    if (b.name !== "Bash" || typeof input.command !== "string") return false;
+    try {
+      return commits(input.command);
+    } catch (error) {
+      if (!(error instanceof UnreadableCommandLine)) throw error;
+      problems.push(`could not read this turn's Bash call ${typeof b.id === "string" ? b.id : "(no id)"} to tell whether it committed, so it is not counted as a change and no card is asked for it: ${error.message}`);
+      return false;
+    }
+  });
+}
+
+/** The content blocks of Claude's entries in the session's current turn, oldest first, read as turnTexts reads them. */
+function turnBlocks(transcript: string): Fields[] {
   const tail = readTail(transcript, TRANSCRIPT_TAIL);
-  const texts: string[] = [];
+  const out: Fields[] = [];
   for (const line of tail.split("\n").reverse()) {
     let entry: unknown;
     try {
@@ -1120,9 +1200,9 @@ export function turnTexts(transcript: string): string[] {
       continue;
     }
     if (e.type !== "assistant") continue;
-    for (const b of blocks.reverse()) if (b.type === "text" && typeof b.text === "string" && b.text.trim() !== "") texts.unshift(b.text.trim());
+    out.unshift(...blocks);
   }
-  return texts;
+  return out;
 }
 
 /** What a tool call says about the session or sub-agent that made it. */

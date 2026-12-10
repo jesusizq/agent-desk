@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { addCard, BoardChanged, lockCard, moveCard } from "../src/board/board.ts";
 import { noticeText } from "../src/board/notice.ts";
-import { type HistoryEntry, changeBoard } from "../src/board/file.ts";
+import { type HistoryEntry, changeBoard, holdsCard } from "../src/board/file.ts";
 import type { DeskBoard } from "../src/core/protocol.ts";
 import { BoardMoves, MoveWritten } from "../src/server/board-moves.ts";
 import type { Store } from "../src/store/store.ts";
@@ -157,6 +157,7 @@ describe("the desk moves a card", () => {
       assert.match(board(), /## Doing\n- Pay button \[lock\] s1\n/, `back from ${away}: locked for s1 again`);
       assert.match(history().at(-1)?.what ?? "", /locked again for session s1, which held it before the desk's moves$/);
       assert.deepEqual(store.pendingNotices("s1"), [], "the board is as s1 knew it, so nothing to tell");
+      assert.equal(holdsCard(root, "shop", "s1"), true, "s1 holds a card: no no-card reminder");
     }
   });
 

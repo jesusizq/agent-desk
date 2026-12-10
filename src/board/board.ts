@@ -428,6 +428,11 @@ function followingIn(parsed: ParsedBoard, at: CardAt): CardAt | undefined {
   return cards[cards.indexOf(at) + 1];
 }
 
+/** Whether a card of the board is locked by `session`: the session holds a card. */
+export function heldBy(board: Pick<Board, "columns">, session: string): boolean {
+  return board.columns.some((c) => c.cards.some((card) => card.lock === session));
+}
+
 /** A board's whole earlier text put back (the desk's undo of its move), read back first as any change is. */
 export function restoreBoard(text: string, what: string, facts: ChangeFacts): Change {
   return changed(text, what, facts);

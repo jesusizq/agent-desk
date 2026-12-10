@@ -83,6 +83,7 @@ export function readSession(value: unknown, where = "session"): Session {
     failedWhat: optional(f.failedWhat, `${where}.failedWhat`, line),
     waitsForJob: optional(f.waitsForJob, `${where}.waitsForJob`, bool),
     turnEndedAt: optional(f.turnEndedAt, `${where}.turnEndedAt`, isoTime),
+    workedWithoutCardAt: optional(f.workedWithoutCardAt, `${where}.workedWithoutCardAt`, isoTime),
     lastMessage: optional(f.lastMessage, `${where}.lastMessage`, readMessage),
     messageCount: optional(f.messageCount, `${where}.messageCount`, int),
     readAt: optional(f.readAt, `${where}.readAt`, isoTime),

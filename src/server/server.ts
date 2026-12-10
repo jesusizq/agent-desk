@@ -10,7 +10,7 @@ import { ID_PATTERN, id, sendId } from "../core/ids.ts";
 import { planForecasts } from "../core/limits.ts";
 import { sessionBranches } from "../core/branches.ts";
 import { deskBoards } from "./boards.ts";
-import { type Agent, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, type Question, readSavedReplies, reviewNote, type Session, type SessionBranches } from "../core/model.ts";
+import { type Agent, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskBoard, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, type Question, readSavedReplies, reviewNote, type Session, type SessionBranches } from "../core/model.ts";
 import { MACHINE, type MachineSources, machineWarnings } from "../core/machine.ts";
 import { agentsAtLoadGate } from "../project/busy.ts";
 import { OPTIONS_TEXT_MAX, optionsText } from "../core/options.ts";
@@ -21,7 +21,7 @@ import { NO_PIN, Push, subscription } from "./push.ts";
 import { whisperEngine, whisperHome } from "./whisper.ts";
 import { describeError, reasonOf, RecurringFailure } from "../store/error-log.ts";
 import { isCode, LockBusy } from "../store/fsx.ts";
-import { AmbiguousName, BoardChanged, UnknownName } from "../board/board.ts";
+import { BoardChanged, heldBy, UnknownName } from "../board/board.ts";
 import { BoardMissing, isBoardProject } from "../board/file.ts";
 import { BoardMoves, MoveWritten } from "./board-moves.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
@@ -124,6 +124,7 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
     const shown = sessionBranches(s, snap.agents, scan);
     return shown && scan ? [{ s, scan, shown }] : [];
   });
+  const boards = deskBoards(snap.sessions, snap.problems);
   const gated = new Set(branches.flatMap(({ s, scan, shown }) => atLoadGate(s, shown, scan, snap.problems).map((name) => `${s.id}/${name}`)));
   return {
     ...snap,
@@ -143,10 +144,24 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
     machine: machineWarnings(snap.problems, machine),
     planForecasts: planForecasts(store.planHistory(snap.problems), now),
     branches: branches.map((b) => b.shown),
-    boards: deskBoards(snap.sessions, snap.problems),
+    boards,
+    noCard: withoutCard(snap.sessions, boards),
     reviewAlertsSince: store.reviewAlertsSince(snap.problems),
     build: BUILD,
   };
+}
+
+/**
+ * The running sessions that worked without a card and still hold none on their project's board, as read for
+ * this state; a board that cannot be read tells nothing either way.
+ */
+function withoutCard(sessions: readonly Session[], boards: readonly DeskBoard[]): string[] {
+  return sessions.flatMap((s) => {
+    if (s.workedWithoutCardAt === undefined || sessionFinished(s)) return [];
+    const board = boards.find((b) => b.project === s.project.name);
+    if (board !== undefined && !("columns" in board)) return [];
+    return board !== undefined && heldBy(board, s.id) ? [] : [s.id];
+  });
 }
 
 /** Each closed question without its context, made once per record read, so an unchanged history keeps its objects (stateVersion). */
