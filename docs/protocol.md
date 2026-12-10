@@ -251,11 +251,10 @@ Waiting on you, the session's open reviews there too, its running agents under t
 Doing (else on a Running row), its questions answerable in place (a digit key picks an option of the
 first one there too), and in place of the groups a line saying there is no board yet, or why it cannot be
 read; what of the checkout is not pushed goes on Done's head, or on How the work stands' head when no
-Done group shows; board text is drawn as text, and `[[path]]` links as plain text. The desk only reads boards: it writes nothing under the boards
-root, makes no missing root or folder, and runs no git, reading a board repository's mark from the
-start of its `.git/config` (`loadBoard` without `git`, `src/board/file.ts`). Every state reads each
-board again with all of `loadBoard`'s checks, so any change (an edit in place within one mtime tick, a
-permission, a `.git/config` or `commondir`) shows at the next state: at the latest the 1.5 s check of How
+Done group shows; board text is drawn as text, and `[[path]]` links as plain text. The desk's state only reads boards: it writes nothing under the
+boards root, makes no missing root or folder, and runs no process (`loadBoard`, `src/board/file.ts`).
+Every state reads each board again with all of `loadBoard`'s checks, so any change (an edit in place
+within one mtime tick, a permission, a `.git` put in its folder) shows at the next state: at the latest the 1.5 s check of How
 the page follows the store, as the boards root is not watched. An entry stays the same object while what
 was read is the same (the same reason it is unreadable, or the same text and mtime), so an unchanged
 board leaves the state's version as it was.

@@ -35,10 +35,12 @@ another user, which cannot be made 0700, is refused the same way (`cannot make <
 to another user, so nothing was written: …`). `board show` never writes the file, so it reads an empty or
 missing root as one without boards.
 
-Each project's folder is its own git repository, made at the first write and never pushed; a command
-that writes nothing creates no folder. A folder per repository keeps writers of different projects
-from contending for one repository's index lock, and a project's history moves or goes with its
-folder. The folder is 0700 and the file 0600.
+Each project has a folder (0700), made at its first write (a command that writes nothing makes
+none), holding `board.md` (0600) and what the writer keeps beside it (see Writing), so a project's
+history moves or goes with its folder. Before reading or writing `board.md`, a command refuses a
+folder that is a symbolic link (remove it, and the next write makes the folder), anything but a
+folder, or a folder holding a `.git` of any kind (a board keeps its history in `history.jsonl`, never
+in git: remove the `.git`), reading and writing nothing and exiting 2.
 
 ## Format
 
@@ -96,11 +98,11 @@ folder. The folder is 0700 and the file 0600.
 | Command | What it does |
 | --- | --- |
 | `board show [--json]` | the board, column by column, with locks, `done/total` subtasks, waits, links and notes; `--json` gives `{ project, exists, title?, columns: [{ name, cards: [{ title, lock?, subtasks: [{ text, done }], waits?, links, notes }] }], file }`, always the four columns in order; the desk's state shows the same without `file` (`boards`, docs/protocol.md) |
-| `board add "<title>" [--column C] [--waits "<why>"] [--subtask "<text>"]...` | a card at the end of its column (default Todo), after a blank line when the column's last two cards are parted by one; refused when its title (any case) names another card, or a subtask is given twice |
+| `board add "<title>" [--column C] [--waits "<why>"] [--subtask "<text>"]...` | a card at the end of its column (default Todo), after a blank line when the column's last two cards are parted by one; refused when its title (any case) names another card, or a subtask is given twice, and in Waiting without `--waits` (as `move`); added to Doing by a session, locked for it (Locks) |
 | `board add "<subtask>" --to "<card>"` | an open subtask after the card's last least-indented subtask and the lines nested under it, in that subtask's indentation (a card without subtasks: at its end, in its lines' indentation); refused when the card has that subtask (any case) |
-| `board move "<card>" <column> [--waits "<why>"]` | the card, with all its lines, to the end of the column (parted as `add` does); `--waits` sets its waits line (also without moving it); leaving Waiting without `--waits` drops the waits line, and reaching Done releases its lock |
+| `board move "<card>" <column> [--waits "<why>"]` | the card, with all its lines, to the end of the column (parted as `add` does); `--waits` sets its waits line (also without moving it), which a card reaching Waiting must have, given or already on the card; leaving Waiting without `--waits` drops the waits line, and reaching Done releases its lock; moved to Doing by a session, locked for it (Locks) |
 | `board tick "<card>" "<subtask>" [--undo]` | ticks the subtask (`--undo`: opens it again) |
-| `board lock "<card>" [--release] [--force] [--session ID]` | locks the card for the calling session (as other commands find it: `--session`, `AGENT_DESK_SESSION`, or the registered session whose process runs the command), or `--release`s it; a card another session holds is refused unless `--force` |
+| `board lock "<card>" [--release] [--force] [--session ID]` | locks the card for the calling session, or `--release`s it; a card a running other session holds is refused unless `--force` (Locks) |
 
 A card is named by its exact title in any case, else by the one title the name begins; a subtask the
 same way within its card. No match, or several, is an error listing the candidates (up to 30). A
@@ -108,59 +110,69 @@ command that would change nothing (a tick already done, a move to the card's own
 writes nothing. Card titles, subtasks and waits texts are one line of at most 300 characters, without
 control characters.
 
+## Locks
+
+The calling session is `--session`, else `AGENT_DESK_SESSION`, else the registered session whose
+process runs the command. When a command finds one:
+
+- a card it adds to Doing or moves to Doing is locked for it;
+- a card held by a session that has ended (recorded ended, or its process gone; a session the store
+  does not know counts as ended) is changed as if free, and `lock` or a move to Doing takes its lock
+  without `--force`, the output naming whose it was: `lock "Pay button" for session s1 (was s0, which
+  has ended)`;
+- `move`, `tick`, `add --to` and `lock` on a card a running other session holds are refused, exit 2,
+  writing nothing: `"Pay button" is locked by session s2, which is still running; …`. `lock --force`
+  takes it over.
+
+A session the command names (`--session`, `AGENT_DESK_SESSION`) must be a valid id in the store, or
+the command is refused, exit 2, writing nothing. A command no session runs (the developer's own, in a
+terminal), or run by several registered sessions with `--project` given (without it, refused: the
+caller names the board), takes no lock and is refused for none; its history line says `{"cli": true}`. The pure operations
+(`src/board/board.ts`) get the session and the sessions still running from the CLI (`BoardWriter`),
+and keep these rules without reading anything themselves.
+
 ## Writing
 
-A write reads the board, changes it, reads the result back as a board, writes it (a temp file renamed
-over it) and commits it, all under the board's lock (`<root>/.<project>.board.md.lock`, `withLock` in
-`src/store/fsx.ts`; in the root so a refused write leaves no project folder), so concurrent writers
-lose nothing and a reader always finds a whole board. A writer that died mid-write leaves at most its
-lock, taken over once its process is gone, and a temp file `.board.md.<pid>.<hex>.tmp`, never read or
-committed and removed by the next write once its pid is gone and it is over a minute old. A writer
-killed between its write and its commit leaves the change uncommitted; the next write's commit takes
-it in.
+A write runs under the board's lock (`<root>/.<project>.board.md.lock`, `withLock` in
+`src/store/fsx.ts`; in the root, so a refused write leaves no project folder) and runs no process.
+Beside `board.md` it keeps:
 
-Only the folder's own `.git` folder, marked as a board repository, is ever used. The desk marks each
-board repository it makes (`agentDesk.board = <project>` in its `.git/config`, set before `init` writes
-`HEAD`, so an init cut short leaves no unmarked repository), and before reading or writing `board.md` it
-refuses a folder that is not a board's, reading and writing nothing and exiting 2:
-
-| Folder | Refused because |
+| File | What |
 | --- | --- |
-| a symbolic link | a board's folder is a plain folder; the message says to remove the link, and the next write makes the folder |
-| `.git` a symbolic link, a gitfile (`gitdir: <path>`), or a folder with a `commondir` file | git would use another repository (its objects, refs and config even with `--git-dir` given) |
-| a repository (a `.git` with `HEAD` and `objects` and `refs` folders) without the mark of this project | another project's checkout, or another board's repository |
-| no repository, and files besides `board.md` and its writers' temp files | a project's folder outside git (`main.py` beside it) |
-| a `.git` that is not yet a repository holding more than a `config` with the mark alone (refused by a write only) | a config or attributes file the desk did not write (a filter, say), or an init cut short (git 2.34 writes `HEAD` before `objects`), could not be told from someone else's; the message says to remove that `.git` if the folder is a board whose first commit was cut short, and the next write makes it again. `board show` runs no git in such a folder, and may come while another writer's first commit is midway (its `config.lock`, `refs`, `HEAD`), so it reads `board.md` without looking in that `.git` |
+| `history.jsonl` | one line per write, `{"at", "by", "what", "after"}`: `by` is `{"session": "<id>"}`, `{"desk": true}`, `{"cli": true}` or `{"outside": true}`; `what` as the command prints it after `board(<project>): ` (`move "Pay button" to Done, released from session s1`); `after` the sha256 of `board.md`'s text once written. At 1 MiB it is renamed to `history.jsonl.1`, replacing the one before (`appendRotating`, shared with the error log). An audit: the writer reads back only its last whole line's `after` |
+| `board.last` | the exact text the writer last wrote |
+| `outside/<time>-<rand>.md` | a text a change made outside the writer replaced (0700 folder); the latest 50 are kept |
 
-Every other refusal says to move the folder out of the boards root or point `AGENT_DESK_BOARDS` at the
-boards root. A folder holding only `board.md`, writers' temp files and a `.git` that is empty or holds
-only the mark (an init cut short) is the board's: the write makes and marks its repository.
+Each is opened without following a symbolic link (`O_NOFOLLOW`) and refused unless a plain file
+(`outside` unless a plain folder), as `board.md` is: `history.jsonl is a symbolic link; the desk writes
+it as a plain file, so nothing was written: move it away, and the next write starts it again`.
 
-The commit is `board(<project>): <what>`, for example `board(shop): move "Pay button" to Doing` (a move
-also names the waits line it dropped and the lock it released), of `board.md` alone (added with `-f`, so no ignore rule keeps it out), by `agent-desk
-<agent-desk@localhost.invalid>` on branch `main`. Git reads no global or system config or attributes
-(`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM`, `GIT_ATTR_NOSYSTEM`), nor config passed down by a
-parent git (`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`), so the developer's excludes, filters, hooks
-and identity change nothing; the identity is set through the environment, as an inherited `GIT_AUTHOR_*`
-or `GIT_COMMITTER_*` would override it otherwise. Whatever the board repository's own `.git/config`
-says, the commit runs with signing, every hook (`core.hooksPath=/dev/null`, and `init` copies no
-template), fsmonitor, gc, line-ending conversion (`core.autocrlf`, `core.safecrlf`) and the attributes
-file (`core.attributesFile`: no `text`/`eol` rewrite, no diff driver) off: in a local history nobody
-pulls, a signing prompt or a slow hook would hold every writer of the board. The file is committed byte
-for byte unless the board's folder itself holds a `.gitattributes` or a `.git/info/attributes` that says
-otherwise (git has no setting to ignore those; the desk writes neither). Git runs from an argument list,
-pinned to the folder's repository (`--git-dir <folder>/.git --work-tree <folder>`) and without the
-variables that point it at another one or at other objects (those `git rev-parse --local-env-vars`
-lists, `GIT_DIR` and the like, set when run from a git hook, and `GIT_NAMESPACE`), date its commit
-(`GIT_AUTHOR_DATE`, `GIT_COMMITTER_DATE`) or read attributes from a tree (`GIT_ATTR_SOURCE`), so a
-commit never lands in a repository holding `~/boards`. When the commit fails (git missing, a damaged
-repository, an `index.lock` a killed git left), the command says so on stderr and in the error log
-(`agent-desk errors`) and still exits 0: the file is the board, and the next write commits it too. Once
-the folder has a repository, a command tells it from one that is not a board's by git: when git cannot read
-the mark (git missing, an unreadable `.git/config`, a damaged `HEAD`), the command reads and writes nothing
-and exits 1; with git installed, removing that `.git` starts the board's history afresh. The desk's
-state, which runs no process, takes the repository as the board's only when its `.git/config` begins
-with the mark as the desk writes it before `init` (`[agentDesk]`, then `board = <project>`), and shows any
-other as unreadable.
-Each git call is stopped after 2.5 s, so a first write's five (config, init, add, diff, commit) end
-within the board lock's 15 s, after which another writer would take the lock over.
+1. Read `board.md`, `board.last` and the last whole line of `history.jsonl`.
+2. When the sha256 of `board.md` (of nothing, when it was removed) is neither `board.last`'s nor that
+   line's `after`, the board changed outside the writer: an edit or removal by hand, or a writer that
+   died between its rename and its history line. When `board.last`'s sha256 equals that `after` (it
+   holds the last write's text, not a write older), it is copied to `outside/`. Then a line `{"by":
+   {"outside": true}}` says `board.md was changed outside the board writer; the text it replaced is in
+   outside/<name>` (or `was removed`; or `the text it replaced was not kept, as board.last was not the
+   last write's`), its `after` the text found. A board the writer never wrote (made by hand first)
+   has nothing to compare with, and only a write that changes the board records this.
+3. Apply the command and read the result back as a board; one that changes nothing writes nothing.
+4. Write the new text to a temp file, then stat `board.md` again (device, inode, size, mtime, ctime):
+   when it changed since step 1 (a save by hand meanwhile), start again from step 1, so that save is
+   kept and recorded; after five in a row the command gives up, exit 1, its change not made.
+5. Rename the temp file over `board.md`, append the history line, write `board.last` (temp file and
+   rename).
+
+So concurrent writers lose nothing, the history's lines are in the order the writers held the lock,
+and a reader always finds a whole board. A crash at any step leaves a whole `board.md` and at most one
+outside line at the next write: before the rename nothing changed; between the rename and the history
+line the next write records the new text as an outside change, keeping the text before it; between the
+history line and `board.last` the next write finds `board.md` equal to the last `after`. A line a
+crash cut short is truncated before the next one is appended, so every line parses; a last line longer
+than the 64 KiB the writer reads, which no write makes, is refused instead, exit 2, nothing written. A
+failure after the rename exits 1 saying what was written: when the history line failed, that the next
+write records the change as an outside one; when only `board.last` failed, that until the next write a
+hand edit's replaced text is not kept in `outside/`.
+A dead writer's lock is taken over once its process is gone; its temp files (`.board.md.<pid>.<hex>.tmp`,
+the same for `board.last` and in `outside/`) are never read, and are removed, once their pid is gone and
+they are over a minute old, by the next write (in `outside/`, by the next that keeps a text there).

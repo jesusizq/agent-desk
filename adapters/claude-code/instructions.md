@@ -24,19 +24,17 @@ only for what hooks cannot know, one call each:
   open review elsewhere: `agent-desk review <id> --close --reason "<what was decided>"`.
 - The project's board (`agent-desk board`, see `--help`) holds its tasks, shared with its other
   sessions; the desk shows the developer how each one stands from it. You keep your own cards on it,
-  your sub-agents never do. A card locked by another session is not yours: leave it, unless that
-  session has ended and you carry on its work (`agent-desk board lock "<card>" --force`).
+  your sub-agents never do.
   - Starting a task the developer would name (a feature, a fix, a review; not each step): run
-    `agent-desk board show`; take its card if there is one (`agent-desk board lock "<card>"` first, then
-    `agent-desk board move "<card>" Doing`), else `agent-desk board add "<title>" --column Doing
-    --subtask "<step>"...` and then `agent-desk board lock "<card>"`.
+    `agent-desk board show`; move its card if there is one (`agent-desk board move "<card>" Doing`),
+    else `agent-desk board add "<title>" --column Doing --subtask "<step>"...`.
   - As you go: `agent-desk board tick "<card>" "<subtask>"` when a step is done,
     `agent-desk board add "<step>" --to "<card>"` for one you find.
   - Waiting on something that outlasts this turn and is not your own work (a decision the developer
     put off, an open review, an outside dependency): `agent-desk board move "<card>" Waiting --waits "<what>"`,
     and back to Doing when it goes on. A question you end your turn with needs no move.
-  - Finished: `agent-desk board move "<card>" Done` (it releases the lock); what is left for later goes
-    to Todo with `agent-desk board add "<title>"`.
+  - Finished: `agent-desk board move "<card>" Done`; what is left for later goes to Todo with
+    `agent-desk board add "<title>"`.
 - `agent-desk agent "<its description>"` only for what a sub-agent's launch cannot say: `--after "<other
   agent>"` when it waits for another, `--state blocked --activity "<why>"` when it is stuck.
 - A server the desk cannot see (in a container, or started with `nohup … &`):
