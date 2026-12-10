@@ -11,6 +11,7 @@ import { Store } from "../src/store/store.ts";
 import { Browser, findChrome, type Page } from "./browser.ts";
 import { serve, tempHome } from "./helpers.ts";
 import { toConversation } from "./page-harness.ts";
+import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 
 /** The demo's now and the page's, frozen: every time the page shows is the same on every run. */
 const NOW = "2026-11-10T10:30:00.000Z";
@@ -36,7 +37,7 @@ function skipped(): string | false {
 type Renderer = { chrome: string; fonts: string[] };
 type Device = "desktop" | "phone";
 type Theme = "light" | "dark";
-type Screen = { name: string; device: Device; theme: Theme; quiet?: boolean; marked?: boolean; sent?: boolean; activity?: boolean; servers?: boolean; show?: (page: Page) => Promise<void> };
+type Screen = { name: string; device: Device; theme: Theme; quiet?: boolean; marked?: boolean; sent?: boolean; activity?: boolean; servers?: boolean; boards?: boolean; show?: (page: Page) => Promise<void> };
 
 const STILL = "document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity)";
 const arrived = (id: string) => `document.getElementById('${id}').open && !document.getElementById('${id}').getAnimations().length`;
@@ -110,6 +111,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
   let busy: Store;
   let urls: { busy: string; quiet: string; marked: string; sent: string; activity: string; servers: string };
   let closers: (() => Promise<void>)[] = [];
+  let boards = "";
+  const noBoards = process.env.AGENT_DESK_BOARDS;
   /** Compares two PNGs in Chrome itself, which decodes and encodes them without a PNG library. */
   let lab: Page;
   let renderer: Renderer;
@@ -164,6 +167,11 @@ describe("what the page looks like", { skip: skipped() }, () => {
     const servers = [await serve(busy), await serve(quiet), await serve(marked), await serve(sent), await serve(activity), await serve(withServers)];
     closers = servers.map((s) => s.close);
     urls = { busy: servers[0]?.base ?? "", quiet: servers[1]?.base ?? "", marked: servers[2]?.base ?? "", sent: servers[3]?.base ?? "", activity: servers[4]?.base ?? "", servers: servers[5]?.base ?? "" };
+    // The Projects mock's boards, changed three minutes before the frozen now.
+    boards = path.join(tempHome(), "boards");
+    writeBoards(boards, { "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD, infra: INFRA_BOARD });
+    const changed = new Date(Date.parse(NOW) - 3 * 60_000);
+    for (const project of ["web-shop", "invoices-api", "docs-site", "infra"]) fs.utimesSync(path.join(boards, project, "board.md"), changed, changed);
     browser = await Browser.launch(chrome ?? "");
     lab = await browser.newPage(64, 64);
     renderer = await measureRenderer();
@@ -280,6 +288,10 @@ describe("what the page looks like", { skip: skipped() }, () => {
 
   const screens: Screen[] = [
     ...desktop("desk"),
+    ...desktop("projects-all", { boards: true, show: (page) => showProjects(page, false, []) }),
+    ...desktop("projects-two", { boards: true, show: (page) => showProjects(page, false, ["invoices-api", "web-shop"]) }),
+    { name: "phone-projects-all", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, true, []) },
+    { name: "phone-projects-two", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, true, ["invoices-api", "web-shop"]) },
     ...desktop("desk-quiet", { quiet: true }),
     ...desktop("session-agents", {
       show: async (page) => {
@@ -552,6 +564,15 @@ describe("what the page looks like", { skip: skipped() }, () => {
   }
   let heard = 0;
 
+  /** The Projects tab at rest, with `chosen` projects chosen in the filter (none: all of them). */
+  async function showProjects(page: Page, phone: boolean, chosen: string[]): Promise<void> {
+    if (phone) await page.tap(".tabbar button", "Projects");
+    else await page.click("#views button", "Projects");
+    await page.waitFor("document.querySelectorAll('.pv-col').length === 4");
+    for (const name of chosen) await page.eval(`document.querySelector('#projects button[data-key="${name}"]').click()`);
+    await page.waitFor(`document.querySelectorAll('#projects button[aria-pressed="true"]').length === ${Math.max(chosen.length, 1)} && document.querySelectorAll('.pv-ph').length === ${chosen.length} && ${STILL}`);
+  }
+
   /** A phone's Sessions tab, at rest. */
   async function showSessions(page: Page): Promise<void> {
     await page.tap(".tabbar button", "Sessions");
@@ -572,6 +593,12 @@ describe("what the page looks like", { skip: skipped() }, () => {
   for (const screen of screens) {
     it(screen.name, async (t) => {
       if (mismatch) return t.skip(mismatch);
+      // Only these screens read boards: the Status tab of every other one shows a desk without them.
+      if (screen.boards) process.env.AGENT_DESK_BOARDS = boards;
+      t.after(() => {
+        if (noBoards === undefined) delete process.env.AGENT_DESK_BOARDS;
+        else process.env.AGENT_DESK_BOARDS = noBoards;
+      });
       const page = await open(screen.device, screen.theme, screen.quiet, screen.marked, screen.sent, screen.activity, screen.servers);
       await screen.show?.(page);
       const actual = await capture(page, screen.device);
