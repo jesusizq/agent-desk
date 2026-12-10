@@ -113,6 +113,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "i=$(cat); case $i in *'\"agent_id\":\"'?*) case $i in *agent-desk*board*) printf '%s\\n' \"$i\" | exec agent-desk-claude guard;; esac;; esac",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "SubagentStart": [

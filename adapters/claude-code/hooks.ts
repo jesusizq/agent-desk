@@ -5,6 +5,7 @@ import { latestCompactSuggestion, shellSuggestionIn } from "./compact.ts";
 import { bool, compact, fields, type Fields, InputError, list, nonEmpty, optional, text } from "../../src/core/check.ts";
 import { ID_PATTERN, id, newId, slug } from "../../src/core/ids.ts";
 import { type Agent, CHECK_REASON_MAX, type CheckReopened, type CompactionTrigger, compactInstructionsLine, FAILURES_KEPT, HANDOFF_MAX, type Review, type SessionProcess, unreadSend } from "../../src/core/model.ts";
+import { simpleCommands, UnreadableCommandLine } from "../../src/core/shell-words.ts";
 import { fitText, statusLines } from "../../src/core/status.ts";
 import { outerTerminal } from "../../src/core/tmux.ts";
 import { checkedOutBranch, locateProject } from "../../src/project/locate.ts";
@@ -2241,6 +2242,40 @@ export function deliverWhileWorking(input: Common, store: Store): HookOutput {
   // additionalContext is not shown in the terminal; a synchronous hook's systemMessage is, and Claude does not read it.
   const systemMessage = [...entries.map(shownInTerminal), ...notices.map(noticeLine)].join("\n");
   return withFailures({ code: 0, stdout: JSON.stringify({ systemMessage, hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } }) }, problems);
+}
+
+/** The board commands that change the board (docs/board.md). */
+const BOARD_WRITES = new Set(["add", "move", "tick", "lock"]);
+
+/** Whether a shell command line runs a board command that changes the board, as one of its simple commands: not a mention in a grep's pattern or a quoted text. */
+const writesBoard = (command: string): boolean => simpleCommands(command).some((c) => c.program === "agent-desk" && c.argv[1] === "board" && BOARD_WRITES.has(c.argv[2] ?? ""));
+
+/** Why a sub-agent's board write is denied, and what it does instead. */
+const SUB_AGENT_KEEPS_OFF = "a sub-agent does not change the board; the session that launched you keeps it. Say in your result what should change on it (a card done, a subtask ticked), and that session will write it. agent-desk board show still reads it.";
+
+/**
+ * Runs before a Bash call that may change a board (hooks.json tests for a sub-agent's input naming
+ * `agent-desk` and `board` first): denies it to a sub-agent, as the session that launched it keeps the
+ * board (its writes carry the session's id and lock rules), and so a command it cannot read, as it may be one
+ * (an error here would let the call run); lets everything else through untouched.
+ */
+export function guardBoardWrite(input: Common): HookOutput {
+  if (!bySubAgent(input) || input.raw.tool_name !== "Bash") return { code: 0 };
+  const command = fields(input.raw.tool_input ?? {}, "hook input.tool_input").command;
+  if (typeof command !== "string") return { code: 0 };
+  let writes: boolean;
+  try {
+    writes = writesBoard(command);
+  } catch (error) {
+    if (!(error instanceof UnreadableCommandLine)) throw error;
+    return denied(`agent-desk: this command could not be read to tell whether it changes the board (${error.message}), so it is denied. Run its commands as separate, simpler Bash calls. Note that ${SUB_AGENT_KEEPS_OFF}`);
+  }
+  return writes ? denied(`agent-desk: ${SUB_AGENT_KEEPS_OFF}`) : { code: 0 };
+}
+
+/** A PreToolUse hook's output denying the call, with the reason Claude reads. */
+function denied(permissionDecisionReason: string): HookOutput {
+  return { code: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason } }) };
 }
 
 /** A prompt's hook output with the desk's notices of the session's moved cards, as context it reads with the prompt. */

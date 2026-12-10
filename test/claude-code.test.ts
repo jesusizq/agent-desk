@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { inspect } from "node:util";
-import { checkExcerpt, deliverWhileWorking, shownInTerminal, ENVELOPES_REVISED, fromAnother, handleHook, type HookContext, plainSummary, waitForDialog, readablePrompt, readHookInput, splitLastParagraph, splitQuestion, stopRounds, turnCheck, turnTexts, waitForAnswer, waitForPermission } from "../adapters/claude-code/hooks.ts";
+import { checkExcerpt, deliverWhileWorking, guardBoardWrite, shownInTerminal, ENVELOPES_REVISED, fromAnother, handleHook, type HookContext, plainSummary, waitForDialog, readablePrompt, readHookInput, splitLastParagraph, splitQuestion, stopRounds, turnCheck, turnTexts, waitForAnswer, waitForPermission } from "../adapters/claude-code/hooks.ts";
 import { metricsFromStatusLine, sessionNameFromStatusLine } from "../adapters/claude-code/statusline.ts";
 import { slug } from "../src/core/ids.ts";
 import { reviewStatus } from "../src/core/model.ts";
@@ -490,6 +490,62 @@ describe("Claude Code hooks", () => {
     assert.equal(runs(call("Write", { file_path: "/work/shop/notes.md", content: "" })), undefined, "any other write is sampled");
     fs.writeFileSync(path.join(home, ".failing"), "");
     assert.ok(runs(call("Read", { file_path: "a.ts" })), "while a streak of failures is open, every call counts");
+  });
+
+  it("denies a sub-agent's board write before it runs, behind a shell prefilter, and lets the session's through", () => {
+    const home = tempHome();
+    const bin = tempHome();
+    const got = path.join(home, "got");
+    fs.writeFileSync(path.join(bin, "agent-desk-claude"), `#!/bin/sh\ncat >> "${got}"\n`, { mode: 0o755 });
+    const hooks = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "..", "adapters", "claude-code", "hooks", "hooks.json"), "utf8")) as { hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] } };
+    const prefilter = hooks.hooks.PreToolUse.find((h) => h.matcher === "Bash")?.hooks[0]?.command ?? "";
+    const passes = (input: object) => {
+      fs.rmSync(got, { force: true });
+      const out = spawnSync("sh", ["-c", prefilter], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, input: JSON.stringify(input) });
+      assert.equal(out.status, 0, String(out.stderr));
+      return fs.existsSync(got);
+    };
+    // Hook inputs as Claude Code writes them (compact JSON); a sub-agent's carries its agent_id.
+    const call = (command: string, agent?: string) => ({ session_id: "cc-1", transcript_path: "/t/cc-1.jsonl", cwd: "/work/shop", permission_mode: "auto", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command, description: "x" }, tool_use_id: "toolu_1", ...(agent ? { agent_id: agent, agent_type: "general-purpose" } : {}) });
+    assert.equal(passes(call('agent-desk board move "Pay" Done', "a1")), true, "a sub-agent's board command reaches the adapter");
+    assert.equal(passes(call('agent-desk board move "Pay" Done')), false, "the session's own never starts it");
+    assert.equal(passes(call("npm test", "a1")), false, "nor any other command of a sub-agent");
+    // A guard that fails reaches Claude Code with its exit status, never hidden by the prefilter.
+    fs.writeFileSync(path.join(bin, "agent-desk-claude"), "#!/bin/sh\ncat >/dev/null\nexit 3\n", { mode: 0o755 });
+    const failed = spawnSync("sh", ["-c", prefilter], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, input: JSON.stringify(call("agent-desk board tick pay wire", "a1")) });
+    assert.equal(failed.status, 3);
+
+    const deny = (command: string, agent?: string) => {
+      const out = guardBoardWrite(event("PreToolUse", call(command, agent)));
+      return out.stdout === undefined ? undefined : (JSON.parse(out.stdout) as { hookSpecificOutput: { hookEventName: string; permissionDecision: string; permissionDecisionReason: string } }).hookSpecificOutput;
+    };
+    for (const command of ['agent-desk board move "Pay" Done', "agent-desk board tick pay wire", 'cd /work/shop && agent-desk board add "x" --to pay', "/home/u/.local/bin/agent-desk board lock pay --release", "agent-desk board add New --column Doing", "AGENT_DESK_SESSION=cc-1 agent-desk board move pay Done", "echo hi; agent-desk board tick pay wire", "(agent-desk board move pay Done)", "ls\nagent-desk board add x", "true || agent-desk board lock pay", "for x in 1; do agent-desk board tick pay $x; done", "if true; then agent-desk board move pay Done; fi", "env agent-desk board move pay Done", "env -u HOME A=b agent-desk board move pay Done", "sudo -u dev agent-desk board move pay Done", 'bash -c "agent-desk board move pay Done"', "sh -ec 'cd /work/shop && agent-desk board tick pay wire'", '"agent-desk" board move pay Done', 'echo "$(agent-desk board lock pay)"', "nohup agent-desk board add x &", "exec agent-desk board add x", "command agent-desk board add x", "ls | xargs -I{} agent-desk board tick {} wire"]) {
+      const out = deny(command, "a1");
+      assert.equal(out?.permissionDecision, "deny", command);
+      assert.match(out?.permissionDecisionReason ?? "", /a sub-agent does not change the board; the session that launched you keeps it/);
+    }
+    for (const command of ["agent-desk board show", "agent-desk board show --json", "grep 'board move' docs/board.md", "agent-desk status", 'grep -rn "agent-desk board add" docs/', "rg 'agent-desk board move' .", 'echo "run agent-desk board tick to tick it"', 'git commit -m "wip; agent-desk board move pay Done"', "echo 'agent-desk board move pay Done' > notes.txt", "cat <<EOF\nagent-desk board move pay Done\nEOF", "ls # then agent-desk board move pay Done", "command -v agent-desk", "agent-desk board show | grep 'board move'"]) assert.equal(deny(command, "a1"), undefined, command);
+    assert.equal(deny('agent-desk board move "Pay" Done'), undefined, "the session itself writes the board");
+    // Wired as the prefilter runs it.
+    const guard = (command: string) => {
+      const started = performance.now();
+      const out = spawnSync(process.execPath, [MAIN, "guard"], { env: { ...process.env, AGENT_DESK_HOME: tempHome() }, input: JSON.stringify(call(command, "a1")) });
+      assert.equal(out.status, 0, String(out.stderr));
+      assert.ok(performance.now() - started < 10_000, `answered fast: ${command.slice(0, 40)}`);
+      return String(out.stdout) === "" ? undefined : (JSON.parse(String(out.stdout)) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } }).hookSpecificOutput;
+    };
+    assert.equal(guard("agent-desk board tick pay wire")?.permissionDecision, "deny");
+    // A substitution's end is found as the shell finds it, so what runs after it is read: past a here-document, $'…', a comment.
+    for (const command of ["git commit -m \"$(cat <<'EOF'\nDo not touch what we don't own\nEOF\n)\" && agent-desk board tick pay wire", "echo $(echo $'\\')'; agent-desk board add x; echo y)", "echo $(true # )'\nagent-desk board add x\necho \"'\")", "git commit -m \"$(cat <<-EOF\n\tDon't ) stop\n\tEOF\n)\" && agent-desk board add x", 'echo "$(case a in a) agent-desk board add x;; esac)"', 'echo "$(echo ${x:-)} ; agent-desk board add x)"']) assert.equal(guard(command)?.permissionDecision, "deny", command);
+    // An unquoted here-document's body runs its substitutions: markdown backticks in a commit message run the command.
+    assert.equal(guard("git commit -m \"$(cat <<EOF\nRun `agent-desk board tick pay wire` when done\nEOF\n)\"")?.permissionDecision, "deny");
+    for (const command of ["git commit -m \"$(cat <<'EOF'\nRun `agent-desk board tick pay wire` when it's done\nEOF\n)\"", "git commit -m \"$(cat <<'EOF'\nRun agent-desk board tick pay wire when it's done\nEOF\n)\"", "cat <<-EOF\n\tagent-desk board add x ) it's\n\tEOF", 'echo "$(echo hi # agent-desk board add x\n)"']) assert.equal(guard(command), undefined, `a mention: ${command}`);
+    // A command it cannot read may write the board: denied, not let through by a failing hook (exit 1 does not block).
+    for (const command of [`${"$(".repeat(33)}a${")".repeat(33)}; agent-desk board move pay Done`, `${"env ".repeat(20000)}agent-desk board add x`, "$(".repeat(20000), `${"env ".repeat(200000)}agent-desk board`, "x=$(cat <<EOF\nhi\nEOF)\nagent-desk board add x\nEOF\n)"]) {
+      const out = guard(command);
+      assert.equal(out?.permissionDecision, "deny", command.slice(0, 40));
+      assert.match(out?.permissionDecisionReason ?? "", /^agent-desk: this command could not be read to tell whether it changes the board \(shell command line .+\), so it is denied\. Run its commands as separate, simpler Bash calls\./);
+    }
   });
 
   it("keeps what the developer writes while the session works, until the turn that took it in ends", () => {

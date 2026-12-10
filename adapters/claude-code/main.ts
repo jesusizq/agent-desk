@@ -7,7 +7,7 @@ import { tmuxLocation } from "../../src/core/tmux.ts";
 import { type ErrorLog, keepCrashes, reasonOf, sayOnStderr } from "../../src/store/error-log.ts";
 import { storeHome } from "../../src/store/paths.ts";
 import { Store } from "../../src/store/store.ts";
-import { deliverWhileWorking, handleHook, type HookOutput, readHookInput, recordHandoff, transcriptOf, waitForAnswer, waitForDialog, waitForPermission } from "./hooks.ts";
+import { deliverWhileWorking, guardBoardWrite, handleHook, type HookOutput, readHookInput, recordHandoff, transcriptOf, waitForAnswer, waitForDialog, waitForPermission } from "./hooks.ts";
 import { freshCommand, metricsFromStatusLine, sessionNameFromStatusLine, settingsFile } from "./statusline.ts";
 
 const WAIT_POLL_MS = 500;
@@ -75,6 +75,10 @@ async function main(argv: string[], store: Store, doing: Doing): Promise<void> {
     finish(deliverWhileWorking(read(), store), store.errors);
   }
 
+  if (command === "guard") {
+    finish(guardBoardWrite(read()), store.errors);
+  }
+
   if (command === "wait") {
     const hook = read();
     const stop = new AbortController();
@@ -115,7 +119,7 @@ async function main(argv: string[], store: Store, doing: Doing): Promise<void> {
     return;
   }
 
-  process.stderr.write("usage: agent-desk-claude hook | wait | deliver | statusline [-- <status-line command>]  (input on stdin)\n");
+  process.stderr.write("usage: agent-desk-claude hook | wait | deliver | guard | statusline [-- <status-line command>]  (input on stdin)\n");
   process.exit(2);
 }
 
