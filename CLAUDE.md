@@ -6,8 +6,12 @@ desk solves), read when a change needs its reasons.
 
 ## Hard constraints
 
-- Provider-independent: no provider name or SDK in the core (protocol, store, server, UI). Provider
-  specifics live only in `adapters/<provider>/`.
+- Provider-independent by design: every feature and plan is designed against the adapter contract,
+  never against one tool's behaviour, and states how another provider would plug in. A provider
+  enters only through its connector in `adapters/<provider>/`; the core (protocol, store, server, UI)
+  names no provider, imports no adapter or SDK, and depends on no tool-specific event or format.
+  Adding a provider means writing one adapter; a capability a tool lacks degrades through a typed
+  capability flag, never a branch on the provider.
 - Local only: AGENTS.md (Principles) and `.claude/rules/security.md` (with the path-scoped
   `security-*.md` beside it).
 - Data outside every repository: `~/.cache/agent-desk/` (override with `AGENT_DESK_HOME`). The desk
