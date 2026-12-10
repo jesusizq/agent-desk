@@ -13,7 +13,7 @@ desk solves), read when a change needs its reasons.
 - Data outside every repository: `~/.cache/agent-desk/` (override with `AGENT_DESK_HOME`). The desk
   never writes into the projects it follows.
 - Project boards: `~/boards/<project>/board.md` (override `AGENT_DESK_BOARDS`), outside every
-  repository, each with its own local git repository that is never pushed.
+  repository, with their history beside them in the same folder.
 - Few dependencies: prefer the platform's standard library; every dependency needs a reason in the
   commit that adds it.
 
