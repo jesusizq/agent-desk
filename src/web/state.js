@@ -66,6 +66,13 @@ export function setData(next) {
   for (const s of [...next.sessions].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) if (!firstSeen.has(s.project.name)) firstSeen.set(s.project.name, s.startedAt);
   projectColors = distinctColors([...firstSeen.keys()]);
 }
+/** How many boards the page drew as a write answered them (a move, an undo): a read of the state begun before is older. */
+export let boardWrites = 0;
+/** A project's readable board as a write answered it, in place of the one fetched. @param {string} project @param {import("../core/protocol.ts").BoardView} board */
+export function putBoard(project, board) {
+  data.boards = data.boards.map((b) => (b.project === project && "columns" in b && b.exists ? { ...board, project, exists: true, updatedAt: new Date().toISOString() } : b));
+  boardWrites++;
+}
 /** A project's colour on the desk, different from every other project's while the palette lasts. @param {string} name */
 export const projectColor = (name) => projectColors.get(name) ?? color(name);
 

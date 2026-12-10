@@ -342,6 +342,28 @@ export class Page {
     return last;
   }
 
+  /**
+   * A mouse drag: pressed at `from`, a first step that lifts what it holds, then moved in a few steps to
+   * where `to` says once lifted (the page may make room as it lifts), and released there, unless `hold`.
+   * `lifted`, a page expression true once the page took the drag up. Returns where it ended.
+   */
+  async drag(from: [number, number], to: () => Promise<[number, number]>, { lifted, hold = false }: { lifted: string; hold?: boolean }): Promise<[number, number]> {
+    const [x, y] = from;
+    const move = (px: number, py: number) => this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: px, y: py, button: "left", buttons: 1 });
+    await this.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+    await move(x + 8, y + 8);
+    await this.waitFor(lifted);
+    const end = await to();
+    for (let i = 1; i <= 4; i++) await move(x + ((end[0] - x) * i) / 4, y + ((end[1] - y) * i) / 4);
+    if (!hold) await this.release(end);
+    return end;
+  }
+
+  /** Releases the mouse's button at a point, as the end of a drag. */
+  async release([x, y]: [number, number]): Promise<void> {
+    await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+  }
+
   /** The centre, in the viewport's pixels, of the element a page expression gives. */
   async centre(element: string): Promise<[number, number]> {
     return this.eval<[number, number]>(`(() => { const r = (${element}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);

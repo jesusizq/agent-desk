@@ -410,7 +410,7 @@ export const PROJECTS_KEY = "agent-desk:projects";
 export const DEVICE_KEYS = /** @type {const} */ ([DRAFTS_KEY, REVIEWS_KEY, PROJECTS_KEY]);
 
 /** The page's windows (index.html): a backdrop click, going back to Needs you and the arrival bubble treat them alike. */
-export const WINDOWS = /** @type {const} */ (["result", "session", "zoom", "review", "review-send", "strip-alerts", "replies-edit", "msg-focus"]);
+export const WINDOWS = /** @type {const} */ (["result", "session", "zoom", "review", "review-send", "strip-alerts", "replies-edit", "msg-focus", "board-move", "board-waits"]);
 
 /**
  * The head of an open window, under which a bubble comes in from the top. A sheet gives none:

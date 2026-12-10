@@ -11,6 +11,8 @@ import { board, skeleton } from "./desk.js";
 import { renderDisplay, renderHeader, renderStrip } from "./header.js";
 import { focusHistorySearch, historyView } from "./history.js";
 import { projectsView } from "./projects-tab.js";
+import { renderMoveBar } from "./moves.js";
+import { watchDrags } from "./drag.js";
 import { fitNewBoxes, followKeyboard, markCuts, ONE_COLUMN, showNeedsYou, showWhatWaits, watchCuts } from "./layout.js";
 import { noticeArrivals, remindWaiting } from "./notice.js";
 import { renewPush, watchPush } from "./push.js";
@@ -95,11 +97,13 @@ function render(how) {
   renderArrival();
   renderSentMenu();
   renderStatusOver();
+  renderMoveBar();
 }
 Object.assign(page, { render, renderView, renderPanel, noticeArrivals, renewPush });
 
 // ---------- Wiring ----------
 watchCuts();
+watchDrags();
 onWindowChange(renderStatusOver);
 // A page error is shown, never left in the console only.
 // Browsers inject scripts of their own (Firefox and Brave for iOS: reader mode), and WebKit reports

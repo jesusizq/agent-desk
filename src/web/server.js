@@ -7,7 +7,7 @@ import { stamp } from "./format.js";
 import { SEND_ID } from "./input-rules.js";
 import { logRequestError, passOver } from "./errors.js";
 import { placeOf, report, saidLine, saidNow, sayAt } from "./pieces.js";
-import { data, ID, ON_THIS_MACHINE, page, S, secret, setData, ui } from "./state.js";
+import { boardWrites, data, ID, ON_THIS_MACHINE, page, S, secret, setData, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").DeskState} DeskState */
 /** @typedef {import("../core/protocol.ts").DeskHistory} DeskHistory */
@@ -218,20 +218,33 @@ async function replyOf(res) {
  * behind the PIN. @param {unknown} error
  */
 const worthLogging = (error) => !(error instanceof OfflineError) && !(error instanceof DeskError && (error.status === 409 || error.status === 421 || error.locked));
-/** A request to the desk and what it answers; a refusal or failure of the desk is kept in its error log when it is worth it. @param {string} route @param {RequestInit} [init] */
-async function ask(route, init) {
+/**
+ * A request to the desk and what it answers; a refusal or failure of the desk is kept in its error log when
+ * it is worth it, and not when its status is one the caller `shows` in place.
+ * @param {string} route @param {RequestInit} [init] @param {number[]} [shows]
+ */
+async function ask(route, init, shows = []) {
   try {
     return await replyOf(await write(route, init));
   } catch (error) {
-    if (!worthLogging(error)) passOver(error);
+    if (!worthLogging(error) || (error instanceof DeskError && shows.includes(error.status))) passOver(error);
     else if (error instanceof DeskError) logRequestError(`${init?.method ?? "GET"} ${route}: the desk answered ${error.status}: ${error.message}`, error);
     throw error;
   }
 }
 /** A write to the desk, returning what it answers. @param {string} route @param {unknown} [body] @param {"POST" | "PUT"} [method] @param {AbortSignal} [signal] */
 export async function postJson(route, body = {}, method = "POST", signal = undefined) {
-  return ask(route, { method, headers: { "Content-Type": "application/json", [SECRET_HEADER]: secret }, body: JSON.stringify(body), signal });
+  return ask(route, jsonInit(body, method, signal));
 }
+/**
+ * A write to the desk whose refusals of the statuses it `shows` the page settles in place (a busy board's
+ * Try again), so they are not logged, as a 409 is not. @param {string} route @param {unknown} body @param {number[]} shows
+ */
+export async function postShown(route, body, shows) {
+  return ask(route, jsonInit(body), shows);
+}
+/** @param {unknown} body @param {"POST" | "PUT"} [method] @param {AbortSignal} [signal] @returns {RequestInit} */
+const jsonInit = (body, method = "POST", signal = undefined) => ({ method, headers: { "Content-Type": "application/json", [SECRET_HEADER]: secret }, body: JSON.stringify(body), signal });
 /** A form posted to the desk (a recording and its prompt), returning what it answers. @param {string} route @param {FormData} form @param {AbortSignal} signal */
 export async function postForm(route, form, signal) {
   return ask(route, { method: "POST", headers: { [SECRET_HEADER]: secret }, body: form, signal });
@@ -322,6 +335,9 @@ async function load() {
   let savedAt = null;
   /** @type {DeskState | null} */
   let next = null;
+  /** @type {string | null} */
+  let tag = null;
+  const writes = boardWrites;
   requestsWaiting++;
   askedAt = Date.now();
   try {
@@ -340,7 +356,7 @@ async function load() {
         if (past.res.ok) history = /** @type {DeskHistory} */ (past.body);
       }
       next = withHistory(live, history);
-      if (!savedAt) etag = res.headers.get("ETag") ?? "";
+      if (!savedAt) tag = res.headers.get("ETag") ?? "";
     }
   } catch (error) {
     // A desk that answers with a failure worth logging is logged once until it changes.
@@ -352,6 +368,9 @@ async function load() {
   } finally {
     requestsWaiting--;
   }
+  // Read before a board a write answered was drawn, it is older than it: the fetch the write queued brings the newer one.
+  if (writes !== boardWrites) return;
+  if (tag !== null) etag = tag;
   loadFailure = "";
   ui.savedAt = savedAt;
   ui.updatedAt = savedAt ?? new Date().toISOString();

@@ -24,6 +24,7 @@ const resuming = (m) => (m.coldResume?.costUsd !== undefined ? `≈ ${usd(m.cold
 const CLEAR = "All clear";
 const DICTATE_HOW = "tap, speak, then tap ✓; the text goes in the box, not sent";
 /** @typedef {import("../core/protocol.ts").CompactionTrigger} CompactionTrigger */
+/** @typedef {import("../core/protocol.ts").ColumnName} ColumnName */
 /** @type {Record<CompactionTrigger, string>} */
 const compactionHow = { manual: "manual", auto: "automatic" };
 /** @param {boolean} resultsToo @param {number} [reviews] reviews open, at the developer's pace */
@@ -583,6 +584,96 @@ export const TEXT = {
     unfold: (name) => `Unfold ${name} in every column`,
     /** @param {number} n a folded project's questions, reviews and Waiting cards */
     waitingOnYou: (n) => `${n} waiting on you`,
+    /** After the name of a session working on the project while it holds none of its cards. */
+    noCard: " is working without a card",
+    openSession: "Open session ›",
+  },
+  /**
+   * Moving a board's cards on the desk: what each destination asks of the session holding the card, the
+   * bar after a move (what moved, who is told, Undo) and what stopped one. The words follow what the desk
+   * tells the session (src/board/notice.ts, MEANING): To do stops and releases, Waiting pauses, Done
+   * finishes and releases, In progress goes on.
+   */
+  moves: {
+    /** @param {string} title */
+    more: (title) => `Move "${title}" to…`,
+    moveTo: "Move to",
+    here: "Here now",
+    up: "Up",
+    down: "Down",
+    cancel: "Cancel",
+    dropHere: "Drop here",
+    latestDone: "Dropped here, it becomes the latest done",
+    /** Who holds a card the desk does not know by name. */
+    holder: "the session holding it",
+    /** What a move to each column asks of `who`, the session holding the card. @type {Record<ColumnName, (who: string) => string>} */
+    held: {
+      Waiting: (who) => `${who} pauses it; you say what it waits for`,
+      Doing: (who) => `${who} goes on with it`,
+      Todo: (who) => `${who} stops and releases it`,
+      Done: (who) => `Finished: ${who} stops and releases it`,
+    },
+    /** A card no session holds, moved to each column. @type {Record<ColumnName, string>} */
+    free: { Waiting: "You say what it waits for", Doing: "No session holds it now", Todo: "Back to the list", Done: "Finished" },
+    /** What `who` is told of the move to each column. @type {Record<ColumnName, (who: string) => string>} */
+    told: {
+      Waiting: (who) => `${who} is told to pause it.`,
+      Doing: (who) => `${who} is told to go on.`,
+      Todo: (who) => `${who} is told to stop and release it.`,
+      Done: (who) => `${who} is told it is finished and released.`,
+    },
+    /** A card the desk gave back to `who`, the session its earlier moves released it from. @type {Record<"Doing" | "Waiting", (who: string) => string>} */
+    back: { Doing: (who) => `Back with ${who}, told to go on.`, Waiting: (who) => `Back with ${who}, told to pause it.` },
+    later: "It reads it after your answer.",
+    nobody: "No session holds it: nobody is told.",
+    reordered: "Reordered: nobody is told.",
+    /** @param {string} title @param {string} column */
+    moved: (title, column) => `Moved "${title}" to ${column}.`,
+    /** @param {string} who */
+    unsaid: (who) => `It stands, but ${who} was not told: tell it in its terminal.`,
+    undo: "Undo",
+    /** @param {number} n seconds left to undo */
+    left: (n) => `${n} s`,
+    /** @param {number} n */
+    leftLong: (n) => `${plural(n, "second", "seconds")} left to undo`,
+    dismiss: "Dismiss",
+    /** @param {string} title @param {string} column */
+    undone: (title, column) => `"${title}" is back in ${column}.`,
+    nobodyWasTold: "Nobody was told.",
+    /** @param {string} who */
+    hearsIfRead: (who) => `${who} hears of it only if it already read the move.`,
+    /** @param {string} project @param {string} title */
+    changed: (project, title) => `${project}'s board changed while you moved "${title}".`,
+    shownNow: "Shown as it is now; nothing was moved.",
+    /** @param {string} project */
+    busy: (project) => `${project}'s board is busy: a session is writing it.`,
+    /** @param {string} title */
+    notMoved: (title) => `"${title}" was not moved.`,
+    /** @param {string} title */
+    notMovedBack: (title) => `"${title}" was not moved back.`,
+    tryAgain: "Try again",
+    /** @param {string} project */
+    undoRefused: (project) => `Can't undo: ${project}'s board changed since that move.`,
+    /** @param {string} title */
+    byHand: (title) => `Move "${title}" back by hand.`,
+    /** @param {string} project @param {string} title */
+    twoCards: (project, title) => `Two cards in ${project} are called "${title}".`,
+    rename: "Rename one in the board file to move it.",
+    /** @param {string} title */
+    failed: (title) => `Couldn't move "${title}".`,
+    /** @param {string} title */
+    failedBack: (title) => `Couldn't undo the move of "${title}".`,
+    waits: {
+      move: "Move",
+      /** @param {string} column */
+      to: (column) => `to ${column}`,
+      ask: "What does it wait for?",
+      placeholder: "e.g. the client's test keys",
+      confirm: "Move to Waiting",
+      /** @param {string} who */
+      pause: (who) => `${who} is told to pause it until then.`,
+      free: "No session holds it now.",
+    },
   },
   /** The session panel's Status tab: what needs the developer, how each task of its project stands, its last message. */
   work: {

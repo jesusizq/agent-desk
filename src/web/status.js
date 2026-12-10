@@ -20,6 +20,7 @@ import { asksOf, checksAgain, compactingNow, data, itemsOf, page, S, sessionName
 /** @typedef {import("../core/protocol.ts").ConversationEntry} ConversationEntry */
 /** @typedef {import("../core/protocol.ts").Question} Question */
 /** @typedef {import("../core/protocol.ts").Worktree} Worktree */
+/** @typedef {import("../core/protocol.ts").ColumnName} ColumnName */
 /** @typedef {import("./board-status.js").Status} Status */
 /** @typedef {import("./board-status.js").Row} Row */
 /** @typedef {import("./board-status.js").TaskRow} TaskRow */
@@ -219,8 +220,10 @@ function groupView(s, g, list, panel) {
 const group = (g, head, body, more = null, open = false) =>
   h("div", { class: `st-task st-${g.name.toLowerCase()}${open ? " open" : ""}`, "data-key": `grp-${g.name}` }, h("div", { class: "st-gh" }, head), body, more);
 
-/** @param {"doing" | "wait" | "you" | "todo" | "done"} kind */
+/** @param {"doing" | "wait" | "you" | "todo" | "done" | "none"} kind "none": a session at work holding no card */
 export const mark = (kind) => h("i", { class: `st-m ${kind}`, "aria-hidden": "true" });
+/** The mark of each board column's head. @type {Record<ColumnName, "you" | "doing" | "todo" | "done">} */
+export const HEAD_MARK = { Waiting: "you", Doing: "doing", Todo: "todo", Done: "done" };
 
 /** @param {TaskRow} t */
 export const count = (t) => (t.count ? h("span", { class: "st-prog num", title: TEXT.work.subtasks(t.count.done, t.count.total) }, `${t.count.done}/${t.count.total}`) : null);
