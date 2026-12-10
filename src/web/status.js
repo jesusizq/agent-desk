@@ -19,6 +19,7 @@ import { asksOf, checksAgain, compactingNow, data, itemsOf, page, S, sessionName
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").ConversationEntry} ConversationEntry */
 /** @typedef {import("../core/protocol.ts").Question} Question */
+/** @typedef {import("../core/protocol.ts").Worktree} Worktree */
 /** @typedef {import("./board-status.js").Status} Status */
 /** @typedef {import("./board-status.js").Row} Row */
 /** @typedef {import("./board-status.js").TaskRow} TaskRow */
@@ -28,15 +29,28 @@ import { asksOf, checksAgain, compactingNow, data, itemsOf, page, S, sessionName
 /** @typedef {import("./dom.js").Child} Child */
 /** What the tab asks of the panel that holds it. @typedef {{ toConversation: () => void, openSession: (sid: string) => void }} Panel */
 
+/** What a board's rows ask of the desk about the session holding a card, by its id: the same for a session's tab and the Projects tab. */
+export const deskSessions = {
+  /** @param {string} id */
+  known: (id) => S(id) !== undefined,
+  /** @param {string} id */
+  asking: (id) => asksOf(id).length > 0,
+  /** Its turn or its agents at work. @param {string} id */
+  atWork: (id) => {
+    const s = S(id);
+    return s !== undefined && (turnAtWork(s) || agentsAtWork(id));
+  },
+};
+
 /** How the session's work stands, from its project's board and what the desk knows of it. @param {Session} s @returns {Status} */
 export function sessionStatus(s) {
   return statusOf({
     board: data.boards.find((b) => b.project === s.project.name),
     sessionId: s.id,
-    known: (id) => S(id) !== undefined,
-    asking: (id) => asksOf(id).length > 0,
+    known: deskSessions.known,
+    asking: deskSessions.asking,
     reviews: data.reviews.filter((r) => r.sessionId === s.id && inToReview(r)),
-    running: turnAtWork(s) || agentsAtWork(s.id),
+    running: deskSessions.atWork(s.id),
   });
 }
 
@@ -206,10 +220,10 @@ const group = (g, head, body, more = null, open = false) =>
   h("div", { class: `st-task st-${g.name.toLowerCase()}${open ? " open" : ""}`, "data-key": `grp-${g.name}` }, h("div", { class: "st-gh" }, head), body, more);
 
 /** @param {"doing" | "wait" | "you" | "todo" | "done"} kind */
-const mark = (kind) => h("i", { class: `st-m ${kind}`, "aria-hidden": "true" });
+export const mark = (kind) => h("i", { class: `st-m ${kind}`, "aria-hidden": "true" });
 
 /** @param {TaskRow} t */
-const count = (t) => (t.count ? h("span", { class: "st-prog num", title: TEXT.work.subtasks(t.count.done, t.count.total) }, `${t.count.done}/${t.count.total}`) : null);
+export const count = (t) => (t.count ? h("span", { class: "st-prog num", title: TEXT.work.subtasks(t.count.done, t.count.total) }, `${t.count.done}/${t.count.total}`) : null);
 
 /** @param {Session} s @param {Group} g @param {Row} r @param {number} i its place in the group @param {ConversationEntry[] | undefined} list @param {Panel} panel */
 function rowView(s, g, r, i, list, panel) {
@@ -247,13 +261,13 @@ function rowView(s, g, r, i, list, panel) {
   );
 }
 
-/** A card's tags: who holds it, its links (plain text: the desk opens no paths), and its session's open question. @param {TaskRow} r @param {Group} g @param {Panel} panel */
-function tagsOf(r, g, panel) {
+/** A card's tags: who holds it, its links (plain text: the desk opens no paths), and its session's open question. @param {TaskRow} r @param {Pick<Group, "name">} g @param {Pick<Panel, "openSession">} panel */
+export function tagsOf(r, g, panel) {
   const tags = [r.lock ? lockTag(r.lock, panel) : null, r.links.map((l) => h("span", { class: "st-tag link" }, l)), g.name === "Doing" && r.asks ? h("span", { class: "st-tag you" }, TEXT.work.asksTag) : null].flat().filter(Boolean);
   return tags.length ? h("div", { class: "st-t-tags" }, tags) : null;
 }
 
-/** This session, another one (its title, opening it), or one the desk does not know. @param {Lock} lock @param {Panel} panel */
+/** This session, another one (its title, opening it), or one the desk does not know. @param {Lock} lock @param {Pick<Panel, "openSession">} panel */
 function lockTag(lock, panel) {
   if (lock.kind === "own") return h("span", { class: "st-tag own" }, TEXT.work.thisSession);
   const other = lock.kind === "other" ? S(lock.sessionId) : undefined;
@@ -273,15 +287,21 @@ function pushTags(s) {
   const at = s.project.worktree ?? s.project.dir;
   const w = projectOf(s)?.worktrees.find((x) => x.path === at);
   if (!w?.branch) return null;
+  const state = pushState(w);
+  return state ? [h("span", { class: "st-tag" }, w.branch), state] : null;
+}
+
+/** What of a checkout is not pushed, as its last scan read it: none once all of it is. @param {Worktree} w */
+export function pushState(w) {
   const state = w.noUpstream ? TEXT.work.noUpstream : w.unpushed ? TEXT.work.notPushed(w.unpushed) : null;
-  return state ? [h("span", { class: "st-tag" }, w.branch), h("span", { class: "st-tag warn" }, state)] : null;
+  return state ? h("span", { class: "st-tag warn" }, state) : null;
 }
 
 /**
  * What the session does now: its own turn, as the conversation's foot says it, then its agents not
  * finished, one row each, with what they do and for how long. @param {Session} s @param {ConversationEntry[] | undefined} list
  */
-function runView(s, list) {
+export function runView(s, list) {
   const agents = agentsLeft(s.id);
   return h("div", { class: "st-run" }, turnNow(s, list ?? []), agents.length ? agentRows(agents) : null);
 }

@@ -497,6 +497,40 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     assert.ok(ends > 0 && left >= ends, `not before the end (left at ${left}, the unlock ended at ${ends})`);
     assert.equal(await page.eval<string | null>("localStorage.getItem('agent-desk:drafts')"), null, "its drafts went with the unlock");
     assert.equal(await page.eval<string | null>("localStorage.getItem('agent-desk:reviews')"), null, "and the review changes kept on the device");
+    assert.equal(await page.eval<string | null>("localStorage.getItem('agent-desk:projects')"), null, "and the projects chosen on it");
+  });
+
+  it("drops on the PIN page all a device kept of the desk, also when its unlock ended while the desk was closed", async () => {
+    const remote = { host: "laptop.tail1234.ts.net:8443", user: "dev@example.com" };
+    const served = await serve(store, remote);
+    // As Tailscale Serve reaches the desk for the developer's own device.
+    const proxy = http.createServer((req, res) => {
+      const out = http.request({ host: "127.0.0.1", port: served.port, path: req.url, method: req.method, headers: { ...req.headers, host: remote.host, "tailscale-user-login": remote.user } }, (up) => {
+        res.writeHead(up.statusCode ?? 502, up.headers);
+        up.pipe(res);
+      });
+      out.on("error", (error) => res.writeHead(502).end(error.message));
+      req.pipe(out);
+    });
+    await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
+    const keys = JSON.stringify(["agent-desk:drafts", "agent-desk:reviews", "agent-desk:projects"]);
+    try {
+      const page = await browser.newPage(390, 800);
+      pages.push(page);
+      await page.goto(`http://127.0.0.1:${(proxy.address() as import("node:net").AddressInfo).port}/`);
+      await page.waitFor("document.querySelector('#unlock input[type=password]')");
+      await page.eval(`${keys}.forEach((k) => localStorage.setItem(k, "kept"))`);
+      await page.goto(await page.eval<string>("location.href"));
+      await page.waitFor("document.querySelector('#unlock input[type=password]')");
+      assert.deepEqual(await page.eval<(string | null)[]>(`${keys}.map((k) => localStorage.getItem(k))`), [null, null, null]);
+      await page.close();
+      pages.splice(pages.indexOf(page), 1);
+      assert.deepEqual(page.errors, []);
+    } finally {
+      proxy.closeAllConnections();
+      await new Promise((r) => proxy.close(r));
+      await served.close();
+    }
   });
 
   it("drops a saved draft whose question closed or whose session is gone", async () => {

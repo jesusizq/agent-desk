@@ -7,7 +7,7 @@ import { askBody } from "./answer.js";
 import { headline } from "./format.js";
 import { COARSE, fitNewBoxes, ONE_COLUMN, questionInSight, showNeedsYou } from "./layout.js";
 import { badge, kindOf, where } from "./pieces.js";
-import { answeredNow, inProject, itemByKey, S, ui } from "./state.js";
+import { answeredNow, goToQuestion, itemByKey, S, ui } from "./state.js";
 
 /** @typedef {import("./state.js").Item} Item */
 
@@ -170,8 +170,7 @@ function goToArrival(item) {
   ui.arrivals = [];
   leaveArrival(false);
   const lead = item.open[0] ?? item.questions[0];
-  if (lead && !inProject(lead.sessionId)) ui.project = null;
-  ui.sel = item.key;
+  if (lead) goToQuestion(lead.sessionId, item.key);
   showNeedsYou();
   const card = document.querySelector(".next:not([data-leaving])");
   if (!ONE_COLUMN.matches) card?.scrollIntoView({ block: "nearest" });

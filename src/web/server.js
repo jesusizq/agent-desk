@@ -1,6 +1,6 @@
 // @ts-check
 // Talking to the desk server: the state fetched, writes with the secret, and the drafts kept on this device.
-import { DRAFTS_KEY, h, icon, patch, REVIEWS_KEY, topDialog, windowHead } from "./dom.js";
+import { DEVICE_KEYS, DRAFTS_KEY, h, icon, patch, topDialog, windowHead } from "./dom.js";
 import { LOCKED_HEADER, SAVED_AT_HEADER, SECRET_HEADER, UNLOCK_ENDS_HEADER } from "./headers.js";
 import { TEXT } from "./text.js";
 import { stamp } from "./format.js";
@@ -75,8 +75,7 @@ const needsPin = (res) => res.status === 401 && res.headers.has(LOCKED_HEADER);
 /** Nothing written on a device behind the PIN outlives its unlock: drafts, unsent messages and review changes go with the saved desk. */
 function endUnlock() {
   unlockEnded = true;
-  localStorage.removeItem(DRAFTS_KEY);
-  localStorage.removeItem(REVIEWS_KEY);
+  for (const key of DEVICE_KEYS) localStorage.removeItem(key);
   location.reload();
 }
 

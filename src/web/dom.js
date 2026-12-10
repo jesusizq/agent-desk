@@ -253,6 +253,7 @@ const ICONS = {
   auto: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18z" fill="currentColor"/>',
   board: '<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   chev: '<path d="m9 6 6 6-6 6"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
@@ -403,6 +404,10 @@ export const boxesOf = (key) => /** @type {HTMLTextAreaElement[]} */ ([...docume
 export const DRAFTS_KEY = "agent-desk:drafts";
 /** Where the page keeps, per review, the changes not saved to the desk yet and where it was scrolled; dropped with the drafts. */
 export const REVIEWS_KEY = "agent-desk:reviews";
+/** Where the page keeps the projects chosen in its filter on this device; dropped with the drafts. */
+export const PROJECTS_KEY = "agent-desk:projects";
+/** What a device behind the PIN keeps of the desk in its storage, all dropped when its unlock ends (endUnlock, the PIN page). */
+export const DEVICE_KEYS = /** @type {const} */ ([DRAFTS_KEY, REVIEWS_KEY, PROJECTS_KEY]);
 
 /** The page's windows (index.html): a backdrop click, going back to Needs you and the arrival bubble treat them alike. */
 export const WINDOWS = /** @type {const} */ (["result", "session", "zoom", "review", "review-send", "strip-alerts", "replies-edit", "msg-focus"]);

@@ -21,7 +21,7 @@ import { openResult } from "./result.js";
 import { imageUrl, post, renderStatusOver, run, statusLine, statusShows } from "./server.js";
 import { coldResume } from "./suggest.js";
 import { boardLine, pickOnStatus, quietNote, repliesIn, sessionStatus, statusTab, statusTabShows, turnNow } from "./status.js";
-import { asksOf, data, isLive, isNew, itemsOf, label, metricsOf, midTurn, onConversation, S, sessionName, ui, unread } from "./state.js";
+import { asksOf, data, goToQuestion, isLive, isNew, itemsOf, label, metricsOf, midTurn, onConversation, S, sessionName, ui, unread } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Result} Result */
@@ -435,7 +435,7 @@ export function chat(s) {
                         ]
                       : null,
                     h("span", { class: "spacer" }),
-                    h("button", { class: "linkish", onclick: () => answerOnDesk(asking.key) }, TEXT.conversation.openQuestion),
+                    h("button", { class: "linkish", onclick: () => answerOnDesk(s.id, asking.key) }, TEXT.conversation.openQuestion),
                   ],
               h(
                 "button",
@@ -528,9 +528,9 @@ function markUnread(s) {
   run(post(`/api/sessions/${encodeURIComponent(s.id)}/unread`));
 }
 
-/** Closes the session panel and shows the item large on the desk. @param {string} key */
-function answerOnDesk(key) {
-  ui.sel = key;
+/** Closes the session panel and shows the item large on the desk. @param {string} sid @param {string} key */
+function answerOnDesk(sid, key) {
+  goToQuestion(sid, key);
   showNeedsYou();
 }
 

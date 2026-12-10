@@ -5,7 +5,7 @@ import { TEXT } from "./text.js";
 import { ago, hm } from "./format.js";
 import { dot } from "./pieces.js";
 import { openProject } from "./projects.js";
-import { S, agentOf, compactingNow, data, waitingOn } from "./state.js";
+import { S, agentOf, asksOf, compactingNow, data, waitingOn } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Agent} Agent */
@@ -32,6 +32,16 @@ export function sessionDot(s) {
   const mark = dot("working");
   mark.title = TEXT.sessionWorking;
   return h("span", { class: "live" }, mark);
+}
+/** How a session stands at a glance: it asks, it works (its turn, a compaction or an agent of its), or neither. @param {Session} s @returns {"needs" | "working" | "still"} */
+export function sessionStand(s) {
+  if (asksOf(s.id).length > 0) return "needs";
+  return compactingNow(s) || s.state === "working" || sessionAgents(s.id).some((a) => a.state === "working") ? "working" : "still";
+}
+/** The dot of how a session stands (sessionStand), as its card on the desk shows it. @param {Session} s */
+export function standDot(s) {
+  const st = sessionStand(s);
+  return st === "needs" ? dot("needs") : st === "working" ? sessionDot(s) : dot("done");
 }
 /** The agents a blocked agent still waits for, by their goals, or null when it waits for none. @param {Agent} a */
 function waitsLine(a) {

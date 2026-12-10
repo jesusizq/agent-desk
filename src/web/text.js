@@ -33,10 +33,13 @@ const clearRest = (resultsToo, reviews = 0) =>
 export const TEXT = {
   appName: "Agent Desk",
   locale: "en-GB",
-  views: { desk: "Desk", history: "History" },
+  views: { desk: "Desk", projects: "Projects", history: "History" },
   viewsLabel: "View",
   projectsLabel: "Project",
   allProjects: "All",
+  /** @param {number} n what waits for the developer in projects the filter does not show */
+  waitingElsewhere: (n) => `+${n} in other projects`,
+  nothingWaitsHere: "Nothing waits on you in the projects shown.",
   /** @param {number} n */
   needsPill: (n) => (n ? `${n} need${n === 1 ? "s" : ""} you` : "Nothing pending"),
   search: "Search history",
@@ -49,7 +52,7 @@ export const TEXT = {
     sizes: (size) => `${size[0]?.toUpperCase()}${size.slice(1)} text`,
   },
   cols: COLS,
-  tabbar: { inbox: COLS.needs, sessions: COLS.sessions, review: COLS.review, history: "History" },
+  tabbar: { inbox: COLS.needs, sessions: COLS.sessions, review: COLS.review, projects: "Projects", history: "History" },
   /** @param {number} n */
   nOptions: (n) => plural(n, "option", "options"),
 
@@ -558,6 +561,29 @@ export const TEXT = {
   noSavedDesk: (m) => `This browser cannot keep the desk to show while the computer is off (${m}); the desk works as usual.`,
   /** @param {"status" | "conversation"} tab */
   backTo: (tab) => `← ${tab === "status" ? "Status" : "Conversation"}`,
+  /** The Projects tab: one kanban of every project's board, cards grouped by project in each column. */
+  projects: {
+    none: "No project yet: a session or a board under the boards root makes one.",
+    latestDone: "Done · latest",
+    offBoard: "Not on the board",
+    noBoard: "no board yet",
+    unreadable: "its board can't be read:",
+    /** @param {string} t how long ago its file changed */
+    updated: (t) => `board updated ${t === NOW ? "just now" : `${t} ago`}`,
+    /** @param {string} text */
+    waits: (text) => `waits: ${text}`,
+    /** @param {string} session @param {string} t */
+    asks: (session, t) => `${session} asks · ${t === NOW ? "just now" : t}`,
+    answer: "Answer ›",
+    noSession: "No session open",
+    stands: { needs: "Needs you", working: "Working", still: "Waiting for you", ended: "Ended" },
+    /** @param {string} name */
+    fold: (name) => `Fold ${name} in every column`,
+    /** @param {string} name */
+    unfold: (name) => `Unfold ${name} in every column`,
+    /** @param {number} n a folded project's questions, reviews and Waiting cards */
+    waitingOnYou: (n) => `${n} waiting on you`,
+  },
   /** The session panel's Status tab: what needs the developer, how each task of its project stands, its last message. */
   work: {
     tab: "Status",

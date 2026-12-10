@@ -600,7 +600,10 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
       const page = await open();
       await page.click("#projects button", "shop-ui");
       await page.waitFor("[...document.querySelectorAll('#strip .resume-chip')].map((c) => c.textContent).join() === 'shop: 1 handoff to resume'");
+      // The filter takes several projects: shop-ui left, invoices-api alone chosen.
+      await page.click("#projects button", "shop-ui");
       await page.click("#projects button", "invoices-api");
+      await page.waitFor("[...document.querySelectorAll('#projects button[aria-pressed=\"true\"]')].map((b) => b.dataset.key).join() === 'invoices-api'");
       await page.waitFor("document.querySelectorAll('#strip .resume-chip').length === 0");
       await page.click("#projects button", "All");
     } finally {

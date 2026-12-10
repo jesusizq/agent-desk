@@ -262,6 +262,37 @@ the page follows the store, as the boards root is not watched. An entry stays th
 was read is the same (the same reason it is unreadable, or the same text and mtime), so an unchanged
 board leaves the state's version as it was.
 
+The Projects tab (`src/web/projects-tab.js`, columns from `projectStatusOf`) draws every project's
+board in one kanban, Waiting on you, In progress, To do, Done, each column's cards grouped under their
+project's tag and name, the projects in the same order in every column: the one waiting on the
+developer longest first (its oldest open question or review round), then those with only Waiting cards
+(which carry no time), then those with work In progress, then by name. Waiting on you holds the project's open
+questions and open reviews besides its Waiting cards. With nothing chosen in the filter, what a card
+waits for is cut to one line, Done shows only each project's latest card (the end of its list: `board
+move` appends, and cards carry no date), no agents are drawn, and a line above names the projects with
+no board yet or a board that cannot be read, and why. With projects chosen, only those show, each under
+a header with when its board changed, its main checkout's branch, folder and what is not pushed (from
+its last scan; without one, none of them), and its sessions on the desk and how each stands; waits show
+whole, Done whole with the latest first, and the agents of each session at work under the first card
+it holds In progress. A project folds in every column at once, Waiting on you included, to one line per
+column naming what it holds of the project; its Waiting on you line alone says how many of the project's
+things wait on the developer (its open questions, each counted as the pill counts it, open reviews and
+Waiting cards; none, no count). Projects start folded on a phone
+(the columns one under another) and unfolded on a computer. Each board card carries `data-project`, `data-column` and `data-title`.
+
+The project filter in the header is one choice for every tab (Desk, Projects, History): a set of
+project names, empty for all of them, kept on the device in `localStorage` (`agent-desk:projects`,
+dropped with the drafts when a device's unlock ends). It lists the same projects everywhere: every one
+with a board, read or not, and every one with a session on the desk, a result not seen yet or an open
+review; it hides below two, and a project no longer listed leaves the choice. The filter never hides
+that something waits on the developer: the Needs you pill, the window's title and the app's badge count
+what Needs you holds in every project, a new question or review round of a project not chosen calls and
+is brought up again as any other, and Needs you, listing and counting the projects chosen, says in its
+head how many wait in the others (in its body, in place of the all-clear, when it lists nothing), which
+leads to the first of them. Going to a question from a project not chosen (that line,
+the pill when nothing waits in the projects chosen, the arrival bubble, a notification, a session's
+panel) adds its project to the choice.
+
 ## Machine health
 
 `DeskState.machine` holds this machine's readings past their limits, empty while it is healthy

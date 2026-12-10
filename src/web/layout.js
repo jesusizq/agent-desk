@@ -3,7 +3,7 @@
 // that hide more, the keyboard over the page.
 import { dialog, topDialog, WINDOWS } from "./dom.js";
 import { LIVE_ROW } from "./answer-parts.js";
-import { inProject, page, ui } from "./state.js";
+import { addProject, goToQuestion, inbox, inProject, itemKey, openItems, page, S, ui, waitingElsewhere } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Question} Question */
 
@@ -44,6 +44,27 @@ export function showNeedsYou() {
   for (const id of WINDOWS) dialog(id).close();
   page.render();
   revealNext("start");
+}
+
+/** The first, in Needs you's order, of what waits in a project the filter does not show: its project joins the chosen ones. */
+export function showWaitingElsewhere() {
+  const { questions, reviews, failures } = waitingElsewhere();
+  const [q, r, f] = [questions[0], reviews[0], failures[0]];
+  if (q) goToQuestion(q.sessionId, itemKey(q));
+  else if (r) addProject(r.project.name);
+  else if (f) addProject(S(f.sessionId)?.project.name);
+  showNeedsYou();
+}
+
+/**
+ * What waits on the developer, from the pill or a notification tapped: Needs you on its first item, or, with
+ * nothing of it in the projects shown, the first of it elsewhere, its project chosen.
+ */
+export function showWhatWaits() {
+  const { elsewhere, count } = inbox();
+  if (elsewhere && count === elsewhere) return showWaitingElsewhere();
+  ui.sel = openItems()[0]?.key ?? null;
+  showNeedsYou();
 }
 
 /** What followKeyboard last measured: the height a keyboard covers (iOS), and a keyboard up for a finger's box (Android resizes instead). */

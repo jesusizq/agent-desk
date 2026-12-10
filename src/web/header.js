@@ -4,13 +4,13 @@ import { byId, dialog, h, icon, patch } from "./dom.js";
 import { reducedMotion } from "./motion.js";
 import { TEXT } from "./text.js";
 import { clockAt, gb } from "./format.js";
-import { markCut, ONE_COLUMN } from "./layout.js";
+import { markCut, ONE_COLUMN, showWhatWaits } from "./layout.js";
 import { dialogHead, projectMark } from "./pieces.js";
 import { mergedOf, openProject, openResumes, pendingNotes, projectsInView, resumesInView, sum, worthWarning } from "./projects.js";
 import { markResultsSeen } from "./result.js";
 import { run, statusLine } from "./server.js";
 import { openSession } from "./session.js";
-import { CONTEXT_WARN, data, inbox, inProject, isLive, isNew, label, metricsOf, onDesk, openItems, openReviews, page, toReview, ui } from "./state.js";
+import { chooseProjects, CONTEXT_WARN, data, inbox, inProject, isLive, isNew, label, metricsOf, openReviews, page, projectNames, toReview, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Result} Result */
@@ -21,21 +21,31 @@ export function renderHeader() {
   views.setAttribute("aria-label", TEXT.viewsLabel);
   patch(
     views,
-    ...(/** @type {const} */ ([["desk", "board"], ["history", "clock"]])).map(([v, ic]) =>
+    ...(/** @type {const} */ ([["desk", "board"], ["projects", "folder"], ["history", "clock"]])).map(([v, ic]) =>
       h("button", { "aria-pressed": String(ui.view === v), "aria-label": TEXT.views[v], title: TEXT.views[v], onclick: () => ((ui.view = v), page.render()) }, icon(ic), h("span", { class: "lbl" }, TEXT.views[v])),
     ),
   );
-  // A project is offered while one of its sessions runs or still has something for the developer.
-  const current = (/** @type {Session} */ s) => onDesk(s) || data.results.some((r) => r.sessionId === s.id && isNew(r));
-  const names = [...new Set(data.sessions.filter(current).map((s) => s.project.name))].sort();
-  if (ui.project !== null && !names.includes(ui.project)) ui.project = null;
+  const names = projectNames();
+  // A project no longer offered leaves the choice, as does every one once the filter hides; before the first data, nothing is known.
+  if (ui.loaded) {
+    const kept = names.length < 2 ? [] : [...ui.projects].filter((n) => names.includes(n));
+    if (kept.length !== ui.projects.size) chooseProjects(kept);
+  }
   const projects = byId("projects");
   projects.setAttribute("aria-label", TEXT.projectsLabel);
   projects.hidden = names.length < 2;
+  /** Each project toggles on its own; All clears the choice. @param {string | null} name */
+  const choose = (name) => {
+    const chosen = new Set(ui.projects);
+    if (name === null) chosen.clear();
+    else if (!chosen.delete(name)) chosen.add(name);
+    chooseProjects(chosen);
+    page.render({ instant: true });
+  };
   patch(
     projects,
     ...[null, ...names].map((name) =>
-      h("button", { "data-key": name ?? "", "aria-pressed": String(ui.project === name), title: name, onclick: () => ((ui.project = name), page.render({ instant: true })) }, name ? projectMark(name) : TEXT.allProjects),
+      h("button", { "data-key": name ?? "", "aria-pressed": String(name === null ? ui.projects.size === 0 : ui.projects.has(name)), title: name, onclick: () => choose(name) }, name ? projectMark(name) : TEXT.allProjects),
     ),
   );
   const pill = byId("needs-pill");
@@ -46,12 +56,7 @@ export function renderHeader() {
   if (!ui.loaded) patch(pill, h("span", { class: "skel" }));
   else patch(pill, n ? h("span", { class: "beacon on-accent", "aria-hidden": "true" }) : null, TEXT.needsPill(n));
   // Shown beside the columns only: in one column the Inbox tab counts.
-  pill.onclick = () => {
-    ui.view = "desk";
-    ui.tab = "inbox";
-    ui.sel = openItems()[0]?.key ?? null;
-    page.render();
-  };
+  pill.onclick = showWhatWaits;
   const q = /** @type {HTMLInputElement} */ (byId("q"));
   q.placeholder = TEXT.search;
   q.setAttribute("aria-label", TEXT.search);
@@ -73,7 +78,7 @@ let projectsTried = "";
 function fitProjects() {
   const header = /** @type {HTMLElement} */ (document.querySelector("header.top"));
   const projects = byId("projects");
-  const tried = [PORTRAIT.matches, projects.hidden, innerWidth, document.documentElement.style.fontSize, projects.textContent, ui.project].join("|");
+  const tried = [PORTRAIT.matches, projects.hidden, innerWidth, document.documentElement.style.fontSize, projects.textContent, [...ui.projects].join(",")].join("|");
   if (tried === projectsTried) return;
   projectsTried = tried;
   header.classList.remove("projects-up");
@@ -95,14 +100,15 @@ function appBadge(n) {
 /** On a phone, the parts of the desk and the history sit in a bar at the bottom, under the thumb. @param {number} needs */
 function renderTabbar(needs) {
   const review = toReview().length + openReviews().length;
-  /** @type {[typeof ui.tab | "history", import("./dom.js").IconName, number, string][]} */
+  /** @type {[typeof ui.tab | "projects" | "history", import("./dom.js").IconName, number, string][]} */
   const tabs = [
     ["inbox", "inbox", needs, "accent"],
     ["sessions", "terminal", 0, ""],
     ["review", "image", review, "review"],
+    ["projects", "folder", 0, ""],
     ["history", "clock", 0, ""],
   ];
-  const current = ui.view === "history" ? "history" : ui.tab;
+  const current = ui.view === "desk" ? ui.tab : ui.view;
   patch(
     byId("tabbar"),
     tabs.map(([key, ic, count, tone]) =>
@@ -114,7 +120,7 @@ function renderTabbar(needs) {
           onclick: () => {
             if (key === current) return window.scrollTo({ top: 0, behavior: reducedMotion() ? "auto" : "smooth" });
             ui.tabScroll.set(current, window.scrollY);
-            if (key === "history") ui.view = "history";
+            if (key === "history" || key === "projects") ui.view = key;
             else ((ui.view = "desk"), (ui.tab = key));
             page.render();
             window.scrollTo(0, ui.tabScroll.get(key) ?? 0);

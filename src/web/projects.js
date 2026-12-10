@@ -4,7 +4,7 @@ import { dialog, h, icon } from "./dom.js";
 import { TEXT } from "./text.js";
 import { ago, clockAt, gb } from "./format.js";
 import { copy, dialogHead, projectMark } from "./pieces.js";
-import { data, ui } from "./state.js";
+import { data, inSelected, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").ProjectScan} ProjectScan */
@@ -17,7 +17,7 @@ const WARN_BYTES = 5e9;
 export const sum = (ws) => ws.reduce((n, w) => n + (w.bytes ?? 0), 0);
 /** @param {ProjectScan} p */
 export const mergedOf = (p) => p.worktrees.filter((w) => !w.main && w.merged);
-export const projectsInView = () => data.projects.filter((p) => ui.project === null || p.name === ui.project);
+export const projectsInView = () => data.projects.filter((p) => inSelected(p.name));
 /** @param {Session} s */
 export const projectOf = (s) => data.projects.find((p) => p.dir === s.project.dir);
 /** The branch its main checkout is on, which the others are compared against. @param {ProjectScan | undefined} p */
@@ -68,8 +68,8 @@ export const pendingNotes = (p) => p.notes.filter((n) => Date.parse(n.expiresAt)
  * its name and those its sessions' adapters file their notes under (a subfolder's, its repository's).
  */
 export function resumesInView() {
-  const filed = new Set(data.sessions.flatMap((s) => (s.project.name === ui.project && s.resumesId ? [s.resumesId] : [])));
-  return data.resumes.filter((p) => (ui.project === null || p.name === ui.project || filed.has(p.id)) && pendingNotes(p).length > 0);
+  const filed = new Set(data.sessions.flatMap((s) => (ui.projects.has(s.project.name) && s.resumesId ? [s.resumesId] : [])));
+  return data.resumes.filter((p) => (inSelected(p.name) || filed.has(p.id)) && pendingNotes(p).length > 0);
 }
 
 /**

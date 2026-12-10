@@ -3,43 +3,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { BOARDS_ROOT_MARK } from "../src/board/file.ts";
 import type { Worktree } from "../src/core/protocol.ts";
 import { tempHome } from "./helpers.ts";
+import { SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 import { arrived, fetchNow, open, openPhone, ownDesk, setupPage, SKIP, store } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
-
-/** The web shop's board: this session's card, another known session's, one of a session the desk does not know, and the rest. */
-const SHOP_BOARD = `# web-shop
-
-## Doing
-- Order summary beside the cart [lock] demo-checkout
-  - [x] Summary column on desktop
-  - [x] Pay button variants in Storybook
-  - [ ] Checkout e2e suite green
-  Keeps the pay button in view at 1280 × 720.
-  [[src/checkout/OrderSummary.tsx]]
-- Stripe webhooks [lock] demo-pagos
-  - [ ] Idempotent retries
-- Cart rebase on the new summary [lock] 0a1b2c3d
-
-## Waiting
-- Try the new checkout on staging
-  waits: you decide whether it ships this week
-
-## Todo
-- Coupon field
-  - [ ] Field
-  - [x] Validation
-- Saved cards
-- <img src=x onerror="window.pwned=1"> & <b>bold</b>
-  [[<script>alert(1)</script>.md]]
-
-## Done
-- Remove the old cart drawer (4f2a9c1)
-  Merged after 3 review rounds.
-- Price formatting per locale
-`;
 
 const SESSION = "#session";
 const status = `${SESSION} .session-body[data-part="status"]`;
@@ -75,9 +43,7 @@ describe("page: a session's Status tab", SKIP, () => {
   before(() => {
     saved = process.env.AGENT_DESK_BOARDS;
     root = path.join(tempHome(), "boards");
-    fs.mkdirSync(path.join(root, "web-shop"), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(path.join(root, "web-shop", "board.md"), SHOP_BOARD, { mode: 0o600 });
-    fs.writeFileSync(path.join(root, BOARDS_ROOT_MARK), "agent-desk boards\n", { mode: 0o600 }); // a root the desk made: it reads the boards in it
+    writeBoards(root, { "web-shop": SHOP_BOARD });
     process.env.AGENT_DESK_BOARDS = root;
     // The web shop's main checkout, which the checkout session works in, with three commits not pushed.
     const scan = store.listProjectScans().find((p) => p.name === "web-shop");

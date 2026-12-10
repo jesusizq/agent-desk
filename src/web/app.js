@@ -10,7 +10,8 @@ import { renderArrival } from "./arrivals.js";
 import { board, skeleton } from "./desk.js";
 import { renderDisplay, renderHeader, renderStrip } from "./header.js";
 import { focusHistorySearch, historyView } from "./history.js";
-import { fitNewBoxes, followKeyboard, markCuts, ONE_COLUMN, showNeedsYou, watchCuts } from "./layout.js";
+import { projectsView } from "./projects-tab.js";
+import { fitNewBoxes, followKeyboard, markCuts, ONE_COLUMN, showNeedsYou, showWhatWaits, watchCuts } from "./layout.js";
 import { noticeArrivals, remindWaiting } from "./notice.js";
 import { renewPush, watchPush } from "./push.js";
 import { headerMenu, inform, report, sessionLink } from "./pieces.js";
@@ -26,7 +27,7 @@ import { renderSentMenu } from "./sent.js";
 import { openSession, renderPanel } from "./session.js";
 import { EDGE_PX, sessionSwipe } from "./swipe.js";
 import { keepSavedDesk } from "./saved.js";
-import { data, inFlight, itemKey, openItems, page, S, ui } from "./state.js";
+import { data, inFlight, itemKey, openItems, page, restoreProjects, S, ui } from "./state.js";
 
 const TICK_MS = 30_000;
 
@@ -47,7 +48,7 @@ function renderView({ instant = false } = {}) {
   const pageScroll = window.scrollY;
   // The scrolls come back as part of the redraw: the motion then starts from them, and may move them on.
   const draw = () => {
-    patch(view, !ui.loaded ? skeleton() : ui.view === "history" ? historyView() : board());
+    patch(view, !ui.loaded ? skeleton() : ui.view === "history" ? historyView() : ui.view === "projects" ? projectsView() : board());
     fitNewBoxes(view);
     for (const el of view.querySelectorAll("[data-scroll]")) {
       const top = el instanceof HTMLElement && el.dataset.scroll ? scrolls.get(el.dataset.scroll) : undefined;
@@ -276,9 +277,13 @@ if ("serviceWorker" in navigator) {
     // A failure of the worker, which has no way of its own to the desk's error log.
     if (typeof e.data?.error === "string") return logError(e.data.error);
     if (e.data?.show !== "needs") return;
-    ui.sel = null;
-    showNeedsYou();
+    showWhatWaits();
   });
+}
+try {
+  restoreProjects();
+} catch (error) {
+  report(TEXT.pageError(/** @type {Error} */ (error).message), error);
 }
 renderDisplay();
 render();

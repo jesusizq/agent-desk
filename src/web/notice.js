@@ -10,14 +10,14 @@ import { openResult } from "./result.js";
 import { openReview } from "./review.js";
 import { roundKey } from "./review-rules.js";
 import { openSession } from "./session.js";
-import { data, itemKey, itemOf, label, needsYou, page, reviewSource, S, ui } from "./state.js";
+import { data, goToQuestion, itemKey, itemOf, label, needsYou, page, reviewSource, S, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Question} Question */
 
 /** What a notification of a question opens: its item, large on the desk. @param {Question} q */
 const showOnDesk = (q) => () => {
   ui.view = "desk";
-  ui.sel = itemKey(q);
+  goToQuestion(q.sessionId, itemKey(q));
   page.render();
 };
 

@@ -2,11 +2,11 @@
 // The desk: the inbox, the sessions and what to review, side by side, or one per tab on a phone.
 import { h, icon } from "./dom.js";
 import { TEXT } from "./text.js";
-import { agentAge, agentAtWork, agentDot, agentGist, agentQuiet, failedInARow, failedUnseen, failing, inTrouble, sessionAgents, sessionDot, sessionQuiet, spoken, stuckNote, troubleText } from "./agents.js";
+import { agentAge, agentAtWork, agentDot, agentGist, agentQuiet, failedInARow, failedUnseen, failing, inTrouble, sessionAgents, sessionQuiet, spoken, standDot, stuckNote, troubleText } from "./agents.js";
 import { answersNow, askBody, decisionOf, dismissItem } from "./answer.js";
 import { forgetButton } from "./control.js";
 import { ago, firstLine, headline, heat, hm, stamp } from "./format.js";
-import { markCuts, ONE_COLUMN, revealNext } from "./layout.js";
+import { markCuts, ONE_COLUMN, revealNext, showWaitingElsewhere } from "./layout.js";
 import { badge, bar, beacon, dot, emptyState, goLink, kindOf, planGauge, projectMark, suggestionChip, tagIcon, where } from "./pieces.js";
 import { cardServices, forgetGoneFolds } from "./services.js";
 import { latestRoundAt } from "./review-rules.js";
@@ -160,7 +160,7 @@ function resolvedItem() {
  * quiet desk, one line that says so.
  * @param {ReturnType<typeof inbox>} box @param {Item | undefined} resolved @param {boolean} quiet
  */
-function inboxColumn({ items, reviews, failures, count }, resolved, quiet) {
+function inboxColumn({ items, reviews, failures, elsewhere, count }, resolved, quiet) {
   if (quiet) {
     ui.sel = null;
     return column("needs", null, allClearLine(), { list: true, headless: true });
@@ -168,13 +168,15 @@ function inboxColumn({ items, reviews, failures, count }, resolved, quiet) {
   const selected = items.find((it) => it.key === ui.sel) ?? resolved ?? items[0];
   ui.sel = selected?.key ?? null;
   const rows = [...items.filter((it) => it !== selected).map(questionRow), ...reviews.map(reviewRow), ...failures.map(failureRow)];
+  // The filter never hides that something waits: how much, in projects it does not show, and the way to the first of it.
+  const more = elsewhere ? h("button", { class: "linkish elsewhere", onclick: showWaitingElsewhere }, TEXT.waitingElsewhere(elsewhere)) : null;
+  const listed = count - elsewhere;
+  const shown = listed || resolved;
   const reviewEmpty = !data.results.some((r) => inProject(r.sessionId) && isNew(r));
-  // Earlier results are offered once, by To review.
-  const clear = emptyState("allclear", TEXT.allClear(reviewEmpty, openReviews().length), { mark: dot("done") });
-  return column("needs", count || null, count || resolved ? [selected ? nextCard(selected) : null, rows] : clear, {
-    aside: items.length > 1 ? h("span", { class: "keys-only faint" }, TEXT.keysHint) : null,
-    list: true,
-  });
+  // Earlier results are offered once, by To review. With only other projects waiting, the way to them takes its place.
+  const empty = more ? emptyState("elsewhere", TEXT.nothingWaitsHere, { mark: dot("needs"), action: more }) : emptyState("allclear", TEXT.allClear(reviewEmpty, openReviews().length), { mark: dot("done") });
+  const aside = [shown ? more : null, items.length > 1 ? h("span", { class: "keys-only faint" }, TEXT.keysHint) : null].filter(Boolean);
+  return column("needs", listed || null, shown ? [selected ? nextCard(selected) : null, rows] : empty, { aside: aside.length ? aside : null, list: true });
 }
 
 /** Nothing needs the developer: one line that says so. */
@@ -207,7 +209,7 @@ function resultTile(r) {
       first ? h("img", { src: imageUrl(first.id), alt: "" }) : h("span", { class: "ph" }, dot("done"), r.summary ? h("span", {}, firstLine(r.summary)) : null),
       h("span", { class: "rt" }, r.title),
       // Where it comes from, as on every other card, unless one project is already picked.
-      h("span", { class: "rm" }, ui.project === null && s ? projectMark(s.project.name) : null, h("span", { class: "num" }, stamp(r.at))),
+      h("span", { class: "rm" }, ui.projects.size !== 1 && s ? projectMark(s.project.name) : null, h("span", { class: "num" }, stamp(r.at))),
     ),
     dismissButton(r),
   );
@@ -314,9 +316,9 @@ function sessionCard(s, rich) {
     h(
       "div",
       { class: "s-l1" },
-      asking ? dot("needs") : compacting || s.state === "working" || working ? sessionDot(s) : dot("done"),
-      // The project names the session only while every project is shown; its colour stays.
-      h("span", { class: "sname", title: label(s) }, ui.project === null ? [projectMark(s.project.name, "pname sproj"), h("span", { class: "sep" }, "›")] : tagIcon(projectColor(s.project.name)), h("b", {}, sessionName(s))),
+      standDot(s),
+      // The project names the session only while more than one project is shown; its colour stays.
+      h("span", { class: "sname", title: label(s) }, ui.projects.size !== 1 ? [projectMark(s.project.name, "pname sproj"), h("span", { class: "sep" }, "›")] : tagIcon(projectColor(s.project.name)), h("b", {}, sessionName(s))),
       h("span", { class: "s-meta num" }, [ctx !== undefined ? `${Math.round(ctx)}%` : "", ago(since)].filter(Boolean).join(" · ")),
     ),
     shown,
