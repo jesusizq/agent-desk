@@ -622,6 +622,15 @@ export type Board = { title?: string; columns: Column[] };
 export type BoardView = { project: string; exists: boolean } & Board;
 
 /**
+ * What the desk tells the session that held a card the developer moved on the desk (src/board/notice.ts):
+ * the column the card was in before the first move not yet told (`from`), where it is now (`to`) and, in
+ * Waiting, what it waits for; `at`, the latest move. `yours`: in Doing or Waiting, the card is locked by
+ * the session; in Todo or Done, the desk released it from the session and no other has held it since (the
+ * desk's next move to Doing or Waiting locks it for the session again). Never an inbox entry: it wakes no session.
+ */
+export type BoardNotice = { sessionId: string; project: string; card: string; from: ColumnName; to: ColumnName; yours: boolean; waits?: string; at: string };
+
+/**
  * A project's board (docs/board.md) as `agent-desk board show --json` gives it, without its file:
  * `updatedAt`, the file's mtime; or `unreadable`, why it could not be read (also in `problems`).
  */

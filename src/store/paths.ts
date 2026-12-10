@@ -38,6 +38,10 @@ export class StorePaths {
   get inboxDir() { return path.join(this.home, "inbox"); }
   /** Present while some inbox holds an entry: a cheap test for hooks that run on every tool call. */
   get inboxMarker() { return path.join(this.home, ".inbox-pending"); }
+  /** What the desk tells a session about its cards (src/board/notice.ts), one folder per session. */
+  get noticesDir() { return path.join(this.home, "notices"); }
+  sessionNotices(sessionId: string) { return this.inside(this.noticesDir, id(sessionId, "session id")); }
+  notice(sessionId: string, key: string) { return this.inside(this.sessionNotices(sessionId), `${id(key, "notice key")}.json`); }
   get projectsDir() { return path.join(this.home, "projects"); }
   get handoffsDir() { return path.join(this.home, "handoffs"); }
   get resumesDir() { return path.join(this.home, "resumes"); }

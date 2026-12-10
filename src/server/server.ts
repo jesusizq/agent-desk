@@ -672,6 +672,8 @@ export function tidyStore(store: Store, now = Date.now()): void {
     }
     for (const problem of problems) store.errors.report("server", what, problem);
   };
+  // A session that ended without its end hook (its process gone), or a move told as it ended, leaves notices nobody takes.
+  pass("dropping the board notices of ended sessions", () => store.dropEndedNotices());
   const daysAgo = (days: number) => new Date(now - days * 86_400_000);
   // A session archived and then deleted from the archive ended before this.
   const deletedBefore = daysAgo(ARCHIVE_AFTER_DAYS + ARCHIVE_KEEP_DAYS);
