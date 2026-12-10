@@ -11,9 +11,11 @@ import { isCode } from "../store/fsx.ts";
 /** This install of the desk: a process running one of its scripts is the desk's own helper. */
 const DESK_ROOT = path.resolve(import.meta.dirname, "..", "..");
 const DESK_PARTS = ["src", "adapters", "bin"].map((p) => `${path.join(DESK_ROOT, p)}${path.sep}`);
-const DESK_COMMANDS = new Set(["agent-desk", "agent-desk-claude"]);
-/** `agent-desk-claude hook` as a command of a shell script: at its start, after a separator or `exec`, maybe with a path. */
-const DESK_IN_SCRIPT = /(?:^|[;&|(\n]|\$\(|\b(?:then|do|else)\b)\s*(?:exec\s+)?(?:\S*\/)?agent-desk(?:-claude)?(?=\s|$|[;&|)])/;
+/** The desk's commands: its CLI `agent-desk` and each adapter's `agent-desk-<adapter>`, whichever adapters are installed. */
+const DESK_COMMAND = String.raw`agent-desk(?:-[a-z\d]+)*`;
+const DESK_PROGRAM = new RegExp(`^${DESK_COMMAND}$`);
+/** `agent-desk-<adapter> hook` as a command of a shell script: at its start, after a separator or `exec`, maybe with a path. */
+const DESK_IN_SCRIPT = new RegExp(String.raw`(?:^|[;&|(\n]|\$\(|\b(?:then|do|else)\b)\s*(?:exec\s+)?(?:\S*\/)?${DESK_COMMAND}(?=\s|$|[;&|)])`);
 
 /**
  * Whether a command line is one of the desk's own helpers: its CLI, its adapter (hooks, the waiter,
@@ -22,7 +24,7 @@ const DESK_IN_SCRIPT = /(?:^|[;&|(\n]|\$\(|\b(?:then|do|else)\b)\s*(?:exec\s+)?(
 export function deskHelper(args: readonly string[]): boolean {
   const [program, ...rest] = args;
   if (program === undefined) return false;
-  if (DESK_COMMANDS.has(path.basename(program))) return true;
+  if (DESK_PROGRAM.test(path.basename(program))) return true;
   if (args.some((a) => path.isAbsolute(a) && DESK_PARTS.some((part) => path.resolve(a).startsWith(part)))) return true;
   const script = SHELLS.has(path.basename(program)) ? rest[rest.indexOf("-c") + 1] : undefined;
   return rest.includes("-c") && script !== undefined && DESK_IN_SCRIPT.test(script);

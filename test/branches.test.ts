@@ -256,6 +256,8 @@ describe("git state of a project's checkouts", () => {
       ["/usr/bin/node", "--experimental-strip-types", path.join(desk, "bin", "..", "src", "cli", "main.ts"), "scan", "/p"],
       ["/home/u/.local/bin/agent-desk", "status"],
       ["node", path.join(desk, "adapters", "claude-code", "main.ts"), "wait"],
+      ["/usr/local/bin/agent-desk-other", "hook"],
+      ["sh", "-c", "exec agent-desk-other-tool deliver"],
     ];
     const work = [
       ["bash", "-c", "cd agent-desk && npm test"],
@@ -263,10 +265,23 @@ describe("git state of a project's checkouts", () => {
       ["node", "/home/u/other/src/cli/main.ts"],
       ["node", path.join(desk, "test", "page.test.ts")],
       ["vexp-core", "mcp"],
+      ["agent-desktop"],
+      ["sh", "-c", "agent-desk-"],
       [],
     ];
     for (const args of helpers) assert.equal(deskHelper(args), true, args.join(" "));
     for (const args of work) assert.equal(deskHelper(args), false, args.join(" "));
+  });
+
+  it("tells every command the package installs as the desk's own, run alone or from a hook's shell", () => {
+    const pkg: unknown = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "..", "package.json"), "utf8"));
+    assert.ok(typeof pkg === "object" && pkg !== null && "bin" in pkg && typeof pkg.bin === "object" && pkg.bin !== null, "package.json has a bin map");
+    const commands = Object.keys(pkg.bin);
+    assert.ok(commands.length > 1, `the CLI and an adapter, not ${commands.join(", ")}`);
+    for (const command of commands) {
+      assert.equal(deskHelper([`/usr/bin/${command}`, "x"]), true, command);
+      assert.equal(deskHelper(["sh", "-c", `${command} x; true`]), true, `sh -c ${command}`);
+    }
   });
 
   it("tells a process running the load gate, by the script's name, from one that only names it", () => {
