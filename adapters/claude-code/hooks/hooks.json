@@ -61,7 +61,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "h=\"${AGENT_DESK_HOME:-$HOME/.cache/agent-desk}\"; if [ -e \"$h/.inbox-pending\" ]; then exec agent-desk-claude deliver; fi",
+            "command": "h=\"${AGENT_DESK_HOME:-$HOME/.cache/agent-desk}\"; i=$(cat); s=${i#*'\"session_id\":\"'}; s=${s%%'\"'*}; case $s in ''|*[!A-Za-z0-9_-]*) s=;; esac; [ -n \"$s\" ] && set -- \"$h/notices/$s\"/*.json; if [ -e \"$h/.inbox-pending\" ] || [ -e \"${1:-}\" ]; then printf '%s\\n' \"$i\" | exec agent-desk-claude deliver; fi",
             "timeout": 10
           }
         ]

@@ -12,6 +12,7 @@ import { sessionStatus } from "../../src/project/refresh.ts";
 import { failureText, reasonOf } from "../../src/store/error-log.ts";
 import { isCode, withLock } from "../../src/store/fsx.ts";
 import type { InboxEntry } from "../../src/core/protocol.ts";
+import { noticeLine, noticeText } from "../../src/board/notice.ts";
 import { type AgentFields, plainWaiting, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
 import { publishOpenedPages } from "./pages.ts";
 import { inHandoffs, refreshResumes, resumesIdOf, sweepStaleResumes } from "./resumes.ts";
@@ -112,7 +113,7 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
         store.updateSession(sid, ({ checkReopened: _reopened, ...s }) => ({ ...s, state: "working", activityAt: new Date().toISOString() }));
         if (sent) store.addMessage(compact({ sessionId: sid, from: sent.from, sender: senderOf(store, sid, sent), text: sent.text }));
         settleAgents(input, ctx, problems);
-        return { code: 0 };
+        return withNotices(input, store, problems);
       }
       // Without a title from Claude Code, the first thing asked of the session names it. A prompt
       // that arrives while the session works is kept, to show later whether that turn took it in.
@@ -143,7 +144,8 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
       store.closeOpen(sid, { answer: prompt, probable: true, problems });
       syncPermissionMarker(store, problems);
       settleAgents(input, ctx, problems);
-      return { code: 0 };
+      // The desk's notices of moved cards come with the next prompt: the session takes input then, never woken for them.
+      return withNotices(input, store, problems);
     }
 
     case "PermissionRequest": {
@@ -210,6 +212,7 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
 
     case "SessionEnd":
       store.withdrawInbox(sid, undefined, problems);
+      store.dropNotices(sid);
       const asking = store.openQuestions(sid, problems).length > 0;
       store.closeOpen(sid, { status: "dismissed", problems });
       syncPermissionMarker(store, problems);
@@ -237,6 +240,7 @@ function retireContinued(input: Common, ctx: HookContext, problems: string[]): v
     const continuedAs = continuedElsewhere(path.join(path.dirname(transcript), `${s.id}.jsonl`), input.sessionId);
     if (continuedAs === undefined) continue;
     store.withdrawInbox(s.id, undefined, problems);
+    store.dropNotices(s.id);
     store.closeOpen(s.id, { status: "dismissed", problems });
     for (const agent of store.listAgents(s.id)) {
       if (agent.state === "working") store.updateAgent(s.id, agent.name, { state: "done", activity: "The session continued elsewhere" });
@@ -2218,22 +2222,47 @@ export async function waitForPermission(sessionId: string, questionId: string, s
 }
 
 /**
- * Runs after each tool call while some inbox holds a message (hooks.json tests the store's marker
- * first): hands the session's messages from the desk to Claude at this step, as context it reads
- * before going on. A sub-agent's tool call leaves them for the session itself.
+ * Runs after each tool call while some inbox holds a message or the session has a notice (hooks.json
+ * tests the store's marker and the session's notices folder first): hands the session's messages from
+ * the desk and its notices to Claude at this step, as context it reads before going on. A sub-agent's
+ * tool call leaves them for the session itself.
  */
 export function deliverWhileWorking(input: Common, store: Store): HookOutput {
   if (bySubAgent(input)) return { code: 0 };
   const problems: string[] = [];
   const entries = store.takeInbox(input.sessionId, forTheTurn(store), problems);
-  if (entries.length === 0) return withFailures({ code: 0 }, problems);
-  const additionalContext = entries
+  const notices = noticesFor(input, store, problems);
+  if (entries.length === 0 && notices.length === 0) return withFailures({ code: 0 }, problems);
+  const additionalContext = [
     // An answer names the question it answers, as at the turn's end: a bare "No" would read as about the work at hand.
-    .map((e) => (e.message ? `Message from agent-desk: the developer wrote this to you on the desk page while you worked. Act on it as if they had typed it in the terminal now. Verbatim:\n${e.answer}${attachedText(imageFiles(store, e.images))}` : deliveryText(e, imageFiles(store, e.images))))
-    .join("\n\n");
+    ...entries.map((e) => (e.message ? `Message from agent-desk: the developer wrote this to you on the desk page while you worked. Act on it as if they had typed it in the terminal now. Verbatim:\n${e.answer}${attachedText(imageFiles(store, e.images))}` : deliveryText(e, imageFiles(store, e.images)))),
+    ...notices.map(noticeText),
+  ].join("\n\n");
   // additionalContext is not shown in the terminal; a synchronous hook's systemMessage is, and Claude does not read it.
-  const systemMessage = entries.map(shownInTerminal).join("\n");
+  const systemMessage = [...entries.map(shownInTerminal), ...notices.map(noticeLine)].join("\n");
   return withFailures({ code: 0, stdout: JSON.stringify({ systemMessage, hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } }) }, problems);
+}
+
+/** A prompt's hook output with the desk's notices of the session's moved cards, as context it reads with the prompt. */
+function withNotices(input: Common, store: Store, problems: string[]): HookOutput {
+  if (bySubAgent(input)) return { code: 0 };
+  const notices = noticesFor(input, store, problems);
+  if (notices.length === 0) return { code: 0 };
+  const systemMessage = notices.map(noticeLine).join("\n");
+  return { code: 0, stdout: JSON.stringify({ systemMessage, hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: notices.map(noticeText).join("\n\n") } }) };
+}
+
+/**
+ * The session's notices, taken; a failure to take them is said in `problems`, never raised, so what the hook
+ * took or recorded before (the developer's messages, a prompt) is not lost with it.
+ */
+function noticesFor(input: Common, store: Store, problems: string[]) {
+  try {
+    return store.takeNotices(input.sessionId, undefined, problems);
+  } catch (error) {
+    problems.push(`the desk's notices for session ${input.sessionId} could not be taken, so they wait for the next step: ${reasonOf(error)}`);
+    return [];
+  }
 }
 
 /** The line the terminal shows the developer for what the desk handed the session: their text verbatim. */
