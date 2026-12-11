@@ -10,18 +10,22 @@
 
 /**
  * Who works a card: this session, another one still running (by id), or none: its lock names a session that
- * ended, or one the desk does not know, which the lock rules count as ended (docs/board.md › Locks).
- * @typedef {{ kind: "own" } | { kind: "other", sessionId: string } | { kind: "ended" }} Lock
+ * ended, or one the desk does not know, which the lock rules count as ended (docs/board.md › Locks); its id
+ * kept, the way to what that session did when the desk still has it.
+ * @typedef {{ kind: "own" } | { kind: "other", sessionId: string } | { kind: "ended", sessionId: string }} Lock
  */
 /** What a task's line under its title says: its first note, what it waits for, or that its session waits on a question (`own`: this one). @typedef {{ kind: "note" | "waits", text: string } | { kind: "asks", own: boolean }} Detail */
 /**
  * A card as its group shows it: its subtasks ticked of all (`count`), listed only In progress; `agents`, the
- * running agents of the session that holds it go under it (only In progress); `asks`, that session waits on a question.
- * @typedef {{ kind: "task", card: Card, lock: Lock | null, count: { done: number, total: number } | null, detail: Detail | null, subtasks: Subtask[] | null, links: string[], agents: boolean, asks: boolean }} TaskRow
+ * running agents of the session that holds it go under it; `asks`, that session waits on a question;
+ * `carries`, the session holding it is shown in it (its first card, In progress first); `rose`, the column
+ * it stays in on the board while it shows in Waiting on you, its session needing the developer.
+ * @typedef {{ kind: "task", card: Card, lock: Lock | null, count: { done: number, total: number } | null, detail: Detail | null, subtasks: Subtask[] | null, links: string[], agents: boolean, asks: boolean, carries: boolean, rose: ColumnName | null }} TaskRow
  */
 /** A review the session opened, waiting on the developer. @typedef {{ kind: "review", id: string, title: string, progress?: ReviewProgress }} ReviewRow */
 /** The session's running agents when it holds no card In progress. @typedef {{ kind: "running" }} RunningRow */
-/** @typedef {TaskRow | ReviewRow | RunningRow} Row */
+/** A session of the project that holds none of its cards: a dotted card of its own. @typedef {{ kind: "loose", sessionId: string }} LooseRow */
+/** @typedef {TaskRow | ReviewRow | RunningRow | LooseRow} Row */
 /** One group, named by its board column: Waiting is Waiting on you, Doing is In progress, then To do and Done. @typedef {{ name: ColumnName, rows: Row[] }} Group */
 /**
  * Where the groups come from: the board (and when it last changed), no board yet, or a board that could
@@ -34,25 +38,21 @@ export const COLUMN_ORDER = /** @type {const} */ (["Waiting", "Doing", "Todo", "
 
 /**
  * What both views make of a board's cards: each column's cards, and a card as its row. `own`: the
- * session whose cards say This session (none in Projects); `atWork(id)`: that session's agents go under
- * the first card it holds In progress.
- * @param {{ board: DeskBoard | undefined, own: string | null, live: (id: string) => boolean, asking: (id: string) => boolean, atWork: (id: string) => boolean }} of
+ * session whose cards say This session (none in Projects); `carriers`: the columns, in order, whose first
+ * card a session holds carries it; `atWork(id)`: that session's agents go under that card.
+ * @param {{ board: DeskBoard | undefined, own: string | null, carriers: readonly ColumnName[], live: (id: string) => boolean, asking: (id: string) => boolean, atWork: (id: string) => boolean }} of
  */
-function cardRows({ board, own, live, asking, atWork }) {
+function cardRows({ board, own, carriers, live, asking, atWork }) {
   const columns = board !== undefined && "columns" in board ? board.columns : [];
   /** @param {ColumnName} name */
   const cards = (name) => columns.find((c) => c.name === name)?.cards ?? [];
-  /** @type {Set<Card>} */
-  const working = new Set();
-  /** @type {Set<string>} */
-  const holders = new Set();
-  for (const card of cards("Doing")) {
-    if (card.lock === undefined || holders.has(card.lock)) continue;
-    holders.add(card.lock);
-    if (atWork(card.lock)) working.add(card);
-  }
+  /** The card that carries each session holding one. @type {Map<string, Card>} */
+  const carrier = new Map();
+  for (const card of carriers.flatMap(cards)) if (card.lock !== undefined && !carrier.has(card.lock)) carrier.set(card.lock, card);
+  /** @param {Card} card */
+  const carries = (card) => card.lock !== undefined && carrier.get(card.lock) === card;
   /** @param {Card} card @returns {Lock | null} */
-  const lockOf = (card) => (card.lock === undefined ? null : card.lock === own ? { kind: "own" } : live(card.lock) ? { kind: "other", sessionId: card.lock } : { kind: "ended" });
+  const lockOf = (card) => (card.lock === undefined ? null : card.lock === own ? { kind: "own" } : live(card.lock) ? { kind: "other", sessionId: card.lock } : { kind: "ended", sessionId: card.lock });
   /** @param {Card} card @param {{ detail?: Detail | null, list?: boolean }} [how] @returns {TaskRow} */
   const task = (card, { detail = note(card), list = false } = {}) => ({
     kind: "task",
@@ -62,13 +62,15 @@ function cardRows({ board, own, live, asking, atWork }) {
     detail,
     subtasks: list && card.subtasks.length ? card.subtasks : null,
     links: list ? card.links : [],
-    agents: working.has(card),
+    agents: carries(card) && card.lock !== undefined && atWork(card.lock),
     asks: card.lock !== undefined && asking(card.lock),
+    carries: carries(card),
+    rose: null,
   });
   /** @param {Card} card */
   const waitRow = (card) => task(card, { detail: card.waits !== undefined ? { kind: "waits", text: card.waits } : note(card) });
   const source = board === undefined ? { kind: /** @type {const} */ ("none") } : "unreadable" in board ? { kind: /** @type {const} */ ("unreadable"), reason: board.unreadable } : board.exists ? { kind: /** @type {const} */ ("board"), updatedAt: board.updatedAt } : { kind: /** @type {const} */ ("none") };
-  return { cards, task, waitRow, source };
+  return { cards, task, waitRow, source, carrier };
 }
 
 /** @param {Partial<Record<ColumnName, Row[]>>} rows @returns {Group[]} */
@@ -83,7 +85,7 @@ const inOrder = (rows) => COLUMN_ORDER.map((name) => ({ name, rows: rows[name] ?
  * @returns {Status}
  */
 export function statusOf({ board, sessionId, live, asking, reviews, running }) {
-  const { cards, task, waitRow, source } = cardRows({ board, own: sessionId, live, asking, atWork: (id) => running && id === sessionId });
+  const { cards, task, waitRow, source } = cardRows({ board, own: sessionId, carriers: ["Doing"], live, asking, atWork: (id) => running && id === sessionId });
   const own = [...cards("Doing"), ...cards("Waiting"), ...cards("Todo"), ...cards("Done")].filter((c) => c.lock === sessionId);
   /** @type {Row[]} */
   const doing = cards("Doing").map((card) => task(card, { list: true }));
@@ -104,25 +106,53 @@ export function statusOf({ board, sessionId, live, asking, reviews, running }) {
 }
 
 /**
- * A project's columns in Projects (COLUMN_ORDER), no session's own: Waiting holds its Waiting cards and
- * its open reviews (its questions the page adds), In progress the agents of each session at work under
- * the first card it holds. `whole`: Done complete, latest first, and the agents; else only Done's latest
- * (its list's end: `board move` appends) and no agents.
- * @param {{ board: DeskBoard | undefined, live: (id: string) => boolean, asking: (id: string) => boolean, atWork: (id: string) => boolean, reviews: { id: string, title: string, progress?: ReviewProgress }[], whole: boolean }} of
+ * A project's columns in Projects (COLUMN_ORDER), no session's own. Each session is shown in the first card
+ * it holds (In progress first), its agents under it; while it needs the developer (`needs`: text that sorts
+ * first the session that needs them most, null while it does not) that card shows in Waiting on you instead, `rose` naming the column
+ * it stays in on the board, which the page never changes. Of the sessions the page shows (`shown`), each
+ * holding none of the cards gets a dotted card of its own: in Waiting on you while it needs the developer,
+ * else In progress while it runs, else Done (In progress would claim it works). Waiting on you holds those
+ * first, the one that needs the developer most first, then the board's Waiting cards. `whole`: Done complete, latest first; else
+ * only Done's latest (its list's end: `board move` appends).
+ * @param {{ board: DeskBoard | undefined, live: (id: string) => boolean, asking: (id: string) => boolean, atWork: (id: string) => boolean, needs: (id: string) => string | null, shown: readonly string[], whole: boolean }} of
  * @returns {Omit<Status, "task">}
  */
-export function projectStatusOf({ board, live, asking, atWork, reviews, whole }) {
-  const { cards, task, waitRow, source } = cardRows({ board, own: null, live, asking, atWork: (id) => whole && atWork(id) });
-  return {
-    source,
-    groups: inOrder({
-      Waiting: [...cards("Waiting").map(waitRow), ...reviews.map(reviewRow)],
-      Doing: cards("Doing").map((card) => task(card)),
-      Todo: cards("Todo").map((card) => task(card)),
-      Done: inDrawnOrder(cards("Done"), drawnAs("Done", whole)).map((card) => task(card)),
-    }),
+export function projectStatusOf({ board, live, asking, atWork, needs, shown, whole }) {
+  const { cards, task, waitRow, source, carrier } = cardRows({ board, own: null, carriers: ["Doing", "Waiting", "Todo", "Done"], live, asking, atWork });
+  /** @type {{ row: Row, rank: string }[]} */
+  const rising = [];
+  /** @param {ColumnName} name @param {TaskRow} row @returns {TaskRow[]} */
+  const stays = (name, row) => {
+    const rank = row.carries && row.card.lock !== undefined ? needs(row.card.lock) : null;
+    if (rank === null) return [row];
+    rising.push({ row: { ...row, rose: name }, rank });
+    return [];
   };
+  const waiting = cards("Waiting").flatMap((card) => stays("Waiting", waitRow(card)));
+  const doing = cards("Doing").flatMap((card) => stays("Doing", task(card)));
+  const todo = cards("Todo").flatMap((card) => stays("Todo", task(card)));
+  // Any Done card may rise, the latest drawn or not; those that stay are drawn as Done draws.
+  const left = new Set(cards("Done").flatMap((card) => stays("Done", task(card))).map((r) => r.card));
+  const done = inDrawnOrder(cards("Done"), drawnAs("Done", whole)).filter((card) => left.has(card)).map((card) => task(card));
+  /** @type {LooseRow[]} */
+  const idle = [];
+  /** @type {LooseRow[]} */
+  const over = [];
+  for (const sessionId of shown) {
+    if (carrier.has(sessionId)) continue;
+    const rank = needs(sessionId);
+    if (rank !== null) rising.push({ row: { kind: "loose", sessionId }, rank });
+    else (live(sessionId) ? idle : over).push({ kind: "loose", sessionId });
+  }
+  const risen = rising.sort((a, b) => a.rank.localeCompare(b.rank)).map((x) => x.row);
+  return { source, groups: inOrder({ Waiting: [...risen, ...waiting], Doing: [...doing, ...idle], Todo: todo, Done: [...done, ...over] }) };
 }
+
+/** The session a row shows: a dotted card's, or the one its card carries. @param {Row} r */
+export const holderOf = (r) => (r.kind === "loose" ? r.sessionId : r.kind === "task" && r.carries ? r.card.lock : undefined);
+
+/** Whether a row of Waiting on you needs the developer now, above the board's Waiting cards: a card risen there, or a dotted one. @param {Row} r */
+export const needsNow = (r) => r.kind === "loose" || (r.kind === "task" && r.rose !== null);
 
 // Where a card the developer moves on the desk lands: the page draws Done latest first, or only its
 // latest, while a move names its place by the card that follows it in the file.

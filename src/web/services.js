@@ -4,11 +4,14 @@
 import { h } from "./dom.js";
 import { ago } from "./format.js";
 import { LOCAL_ORIGIN } from "./input-rules.js";
-import { localLink } from "./pieces.js";
+import { bar, localLink, suggestionChip } from "./pieces.js";
+import { baseBranchOf } from "./projects.js";
 import { data, page } from "./state.js";
 import { TEXT } from "./text.js";
 
 /** @typedef {import("../core/protocol.ts").Service} Service */
+/** @typedef {import("../core/protocol.ts").Session} Session */
+/** @typedef {import("../core/protocol.ts").Metrics} Metrics */
 
 const FOLDED = 2;
 /**
@@ -79,4 +82,24 @@ function servicesLine(id, chips, more) {
     chips,
     more,
   );
+}
+
+/**
+ * What a session runs on, in one wrapping line: its context (with the command it calls for), its live
+ * previews, and its branch when it is not the project's own. Each part only when its provider reports
+ * it; the plan windows are in the column's head, the model in the session panel.
+ * @param {Session} s @param {Metrics | undefined} m
+ */
+export function workLine(s, m) {
+  const ctx = m?.contextPercent;
+  const services = data.services.filter((v) => v.sessionId === s.id);
+  const branch = m?.branch !== undefined && m.branch !== baseBranchOf(s) ? m.branch : undefined;
+  const chip = suggestionChip(s, m);
+  const parts = [
+    ctx !== undefined || chip ? h("span", { class: "s-gauge" }, ctx !== undefined ? bar(ctx) : null, chip ?? TEXT.context(ctx ?? 0)) : null,
+    // A preview opens in its own tab, not the session.
+    cardServices(s.id, services),
+    branch ? h("span", { class: "s-where", title: branch }, branch) : null,
+  ].filter(Boolean);
+  return parts.length ? h("div", { class: "s-work" }, parts) : null;
 }

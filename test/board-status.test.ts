@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { boardView, parseBoard } from "../src/board/board.ts";
 import type { DeskBoard } from "../src/core/protocol.ts";
 import { UNDO_MS as SERVER_UNDO_MS } from "../src/server/board-moves.ts";
-import { beforeAt, COLUMN_ORDER, drawnAs, projectStatusOf, staysPut, statusOf, stepped, UNDO_MS, without } from "../src/web/board-status.js";
+import { beforeAt, COLUMN_ORDER, drawnAs, needsNow, projectStatusOf, staysPut, statusOf, stepped, UNDO_MS, without } from "../src/web/board-status.js";
 
 /** A board as the desk's state gives it, read from `text` by the board's own parser. */
 const board = (text: string): DeskBoard => ({ ...boardView("shop", true, parseBoard(text).board), exists: true, updatedAt: "2026-12-04T10:00:00.000Z" });
@@ -39,7 +39,7 @@ const SHOP = `# shop
 
 type Of = Parameters<typeof statusOf>[0];
 const of = (more: Partial<Of> = {}): Of => ({ board: board(SHOP), sessionId: "s1", live: (id) => id === "s1" || id === "s2", asking: () => false, reviews: [], running: false, ...more });
-const titles = (st: ReturnType<typeof statusOf>) => st.groups.map((g) => [g.name, g.rows.map((r) => (r.kind === "task" ? r.card.title : r.kind === "review" ? `review ${r.title}` : "running"))]);
+const titles = (st: ReturnType<typeof statusOf>) => st.groups.map((g) => [g.name, g.rows.map((r) => (r.kind === "task" ? r.card.title : r.kind === "review" ? `review ${r.title}` : r.kind === "loose" ? `loose ${r.sessionId}` : "running"))]);
 /** The rows of a group, by its board column. */
 const rows = (st: Pick<ReturnType<typeof statusOf>, "groups">, group: string) => st.groups.find((g) => g.name === group)?.rows ?? [];
 const row = (st: Pick<ReturnType<typeof statusOf>, "groups">, group: string, title: string) => {
@@ -95,14 +95,14 @@ describe("the Status tab's groups from a project board", () => {
     assert.equal(row(st, "Todo", "Saved cards").count, null);
   });
 
-  it("tells this session's cards from another running session's and one whose session ended or the desk does not know", () => {
+  it("tells this session's cards from another running session's and one whose session ended or the desk does not know, keeping its id", () => {
     const st = statusOf(of());
     assert.deepEqual(row(st, "Doing", "Pay button").lock, { kind: "own" });
     assert.deepEqual(row(st, "Doing", "Webhooks").lock, { kind: "other", sessionId: "s2" });
-    assert.deepEqual(row(st, "Doing", "Rebase").lock, { kind: "ended" });
+    assert.deepEqual(row(st, "Doing", "Rebase").lock, { kind: "ended", sessionId: "gone" }, "the way to what it did, when the desk has it");
     assert.equal(row(st, "Waiting", "Logo").lock, null);
     // s2 known to the desk but no longer running: its lock is left by an ended session, as the lock rules count it.
-    assert.deepEqual(row(statusOf(of({ live: (id) => id === "s1" })), "Doing", "Webhooks").lock, { kind: "ended" });
+    assert.deepEqual(row(statusOf(of({ live: (id) => id === "s1" })), "Doing", "Webhooks").lock, { kind: "ended", sessionId: "s2" });
   });
 
   it("puts the running agents under the card the session holds In progress, else on a row of their own first In progress", () => {
@@ -149,13 +149,16 @@ describe("the Status tab's groups from a project board", () => {
 });
 
 describe("a project's columns in the Projects view", () => {
-  const SHOP_DONE = SHOP.replace("- Old drawer removed", "- Older fix\n- Old drawer removed");
+  const SHOP_DONE = SHOP.replace("- Old drawer removed", "- Older fix [lock] s3\n- Old drawer removed");
   type POf = Parameters<typeof projectStatusOf>[0];
-  const pof = (more: Partial<POf> = {}): POf => ({ board: board(SHOP_DONE), live: (id) => id === "s1" || id === "s2", asking: () => false, atWork: () => true, reviews: [], whole: false, ...more });
+  const pof = (more: Partial<POf> = {}): POf => ({ board: board(SHOP_DONE), live: (id) => id === "s1" || id === "s2", asking: () => false, atWork: () => true, needs: () => null, shown: [], whole: false, ...more });
+  const ptitles = (st: ReturnType<typeof projectStatusOf>) => titles({ ...st, task: null });
+  /** Since when each session waits on the developer, by id: the rest wait on nothing. */
+  const waits = (since: Record<string, string>) => (id: string) => since[id] ?? null;
 
   it("are the board's columns in the desk's order, Done cut to its latest with nothing selected and whole, latest first, with a selection", () => {
     assert.deepEqual(COLUMN_ORDER, ["Waiting", "Doing", "Todo", "Done"]);
-    assert.deepEqual(titles({ ...projectStatusOf(pof()), task: null }), [
+    assert.deepEqual(ptitles(projectStatusOf(pof())), [
       ["Waiting", ["Ship it this week", "Logo"]],
       ["Doing", ["Pay button", "Webhooks", "Rebase"]],
       ["Todo", ["Coupons", "Saved cards"]],
@@ -164,25 +167,50 @@ describe("a project's columns in the Projects view", () => {
     assert.deepEqual(rows(projectStatusOf(pof({ whole: true })), "Done").map((r) => r.kind === "task" && r.card.title), ["Old drawer removed", "Older fix"]);
   });
 
-  it("names no session's own card, keeps who holds each, and copies no card under Waiting for a question: the page shows the question", () => {
+  it("names no session's own card and keeps who holds each; a session nothing waits on leaves its card in its column", () => {
     const st = projectStatusOf(pof({ asking: (id) => id === "s1" }));
     assert.deepEqual(row(st, "Doing", "Pay button").lock, { kind: "other", sessionId: "s1" });
-    assert.deepEqual(row(st, "Doing", "Rebase").lock, { kind: "ended" });
-    assert.equal(row(st, "Doing", "Pay button").asks, true);
+    assert.deepEqual(row(st, "Doing", "Rebase").lock, { kind: "ended", sessionId: "gone" });
     assert.deepEqual(rows(st, "Waiting").map((r) => r.kind === "task" && r.card.title), ["Ship it this week", "Logo"]);
     assert.equal(row(st, "Doing", "Pay button").subtasks, null, "counted, not listed");
+    assert.equal(row(st, "Doing", "Pay button").rose, null);
   });
 
-  it("puts each session's agents under the first card it holds In progress, only with the project selected and the session at work", () => {
-    const twice = board(SHOP_DONE.replace("- Rebase [lock] gone", "- Rebase [lock] s1"));
-    const st = projectStatusOf(pof({ board: twice, whole: true, atWork: (id) => id === "s1" }));
-    assert.deepEqual(rows(st, "Doing").map((r) => r.kind === "task" && [r.card.title, r.agents]), [["Pay button", true], ["Webhooks", false], ["Rebase", false]]);
-    assert.ok(rows(projectStatusOf(pof({ board: twice, atWork: () => true })), "Doing").every((r) => r.kind === "task" && !r.agents), "with nothing selected, no agents");
+  it("shows each session in the first card it holds, In progress first, its agents under it with every project in view, while it works", () => {
+    const twice = board(SHOP_DONE.replace("- Rebase [lock] gone", "- Rebase [lock] s1").replace("- Logo", "- Logo [lock] s4"));
+    const st = projectStatusOf(pof({ board: twice, atWork: (id) => id === "s1" || id === "s4" }));
+    assert.deepEqual(rows(st, "Doing").map((r) => r.kind === "task" && [r.card.title, r.carries, r.agents]), [["Pay button", true, true], ["Webhooks", true, false], ["Rebase", false, false]]);
+    assert.deepEqual([row(st, "Waiting", "Logo").carries, row(st, "Waiting", "Logo").agents], [true, true], "a session holding only a Waiting card is shown in it");
+    assert.equal(row(projectStatusOf(pof({ board: twice, whole: true })), "Doing", "Pay button").agents, true, "the same with projects chosen");
   });
 
-  it("puts the project's open reviews under Waiting, after its cards", () => {
-    const st = projectStatusOf(pof({ reviews: [{ id: "r1", title: "Copy" }] }));
-    assert.deepEqual(rows(st, "Waiting").at(-1), { kind: "review", id: "r1", title: "Copy" });
+  it("raises to Waiting on you the card of a session that needs the developer, naming the column it stays in, and leaves it there once nothing waits", () => {
+    const st = projectStatusOf(pof({ needs: waits({ s1: "2026-12-04T10:05:00.000Z" }) }));
+    assert.deepEqual(ptitles(st)[0], ["Waiting", ["Pay button", "Ship it this week", "Logo"]], "first, above the board's Waiting cards");
+    assert.equal(row(st, "Waiting", "Pay button").rose, "Doing");
+    assert.deepEqual(ptitles(st)[1], ["Doing", ["Webhooks", "Rebase"]], "In progress no longer draws it");
+    assert.deepEqual(rows(st, "Waiting").map(needsNow), [true, false, false]);
+    assert.deepEqual(ptitles(projectStatusOf(pof())), ptitles(projectStatusOf(pof({ needs: waits({ nobody: "2026-12-04T10:05:00.000Z" }) }))), "back where the board has it");
+  });
+
+  it("raises only the card that carries the session, from any column, Done's that is not drawn too, the oldest wait first", () => {
+    const held = board(SHOP_DONE.replace("- Rebase [lock] gone", "- Rebase [lock] s1").replace("- Logo", "- Logo [lock] s4"));
+    const st = projectStatusOf(pof({ board: held, needs: waits({ s1: "2026-12-04T10:05:00.000Z", s4: "2026-12-04T10:01:00.000Z", s3: "2026-12-04T10:03:00.000Z" }) }));
+    assert.deepEqual(rows(st, "Waiting").filter(needsNow).map((r) => r.kind === "task" && [r.card.title, r.rose]), [["Logo", "Waiting"], ["Older fix", "Done"], ["Pay button", "Doing"]]);
+    assert.deepEqual(ptitles(st)[1], ["Doing", ["Webhooks", "Rebase"]], "its other card stays, as a card it holds");
+    assert.deepEqual(ptitles(st)[3], ["Done", ["Old drawer removed"]]);
+  });
+
+  it("gives a session the board shows that holds none of its cards a dotted card: in Waiting on you while it needs the developer, else In progress while it runs, else Done", () => {
+    const st = projectStatusOf(pof({ shown: ["s1", "s7", "s8", "s9"], live: (id) => id !== "s9", needs: waits({ s7: "2026-12-04T10:02:00.000Z" }) }));
+    assert.deepEqual(rows(st, "Waiting")[0], { kind: "loose", sessionId: "s7" });
+    assert.equal(needsNow({ kind: "loose", sessionId: "s7" }), true);
+    assert.deepEqual(rows(st, "Doing").at(-1), { kind: "loose", sessionId: "s8" }, "after the board's cards");
+    assert.deepEqual(rows(st, "Done").at(-1), { kind: "loose", sessionId: "s9" }, "ended, with nothing that waits: In progress would claim it works");
+    assert.ok(!rows(st, "Doing").some((r) => r.kind === "loose" && r.sessionId === "s9"));
+    assert.ok(!rows(st, "Doing").some((r) => r.kind === "loose" && r.sessionId === "s1"), "a session holding a card is shown in it");
+    const none = projectStatusOf(pof({ board: undefined, shown: ["s1"], needs: waits({ s1: "2026-12-04T10:02:00.000Z" }) }));
+    assert.deepEqual(rows(none, "Waiting"), [{ kind: "loose", sessionId: "s1" }], "with no board, every session holds none");
   });
 });
 

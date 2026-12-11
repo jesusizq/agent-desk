@@ -267,6 +267,23 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     for (const id of ["told", "fresh"]) store.upsertSession({ id, provider: "Test", project, state: "ended" });
   });
 
+  it("tells of an agent's failure its session took off the desk, ended with nothing asked", async () => {
+    const page = await noticing();
+    await page.eval("localStorage.setItem('agent-desk:failures', 'on')");
+    const project = { name: "web-shop", dir: "/home/demo/Projects/web-shop" };
+    store.upsertSession({ id: "left", provider: "Test", project, title: "left after a failure", state: "working", turnEndedAt: new Date(Date.now() - 60_000).toISOString() });
+    await page.waitFor(cardOf("left after a failure"));
+    // Ended first, then its agent's failure recorded: the session is off the desk before the page hears of it.
+    store.updateSession("left", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
+    store.upsertAgent("left", "deploy", { goal: "Deploy agent", state: "failed", activity: "Host unreachable" });
+    try {
+      await page.waitFor("raised.some((t) => t.includes('Deploy agent'))");
+    } finally {
+      await page.eval("localStorage.removeItem('agent-desk:failures')");
+      store.markSessionRead("left");
+    }
+  });
+
   it("draws each state in a shape of its own, solid only where it needs the developer, 14px on a card and 16px in a row", async () => {
     const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
     store.upsertSession({ id: "marks", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "every state", state: "working" });

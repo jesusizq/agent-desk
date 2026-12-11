@@ -5,7 +5,7 @@ import { TEXT } from "./text.js";
 import { ago, hm } from "./format.js";
 import { dot } from "./pieces.js";
 import { openProject } from "./projects.js";
-import { S, agentOf, asksOf, compactingNow, data, waitingOn } from "./state.js";
+import { agentOf, asksOf, compactingNow, data, failedUnseen, waitingOn } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Agent} Agent */
@@ -37,6 +37,11 @@ export function sessionDot(s) {
 export function sessionStand(s) {
   if (asksOf(s.id).length > 0) return "needs";
   return compactingNow(s) || s.state === "working" || sessionAgents(s.id).some((a) => a.state === "working") ? "working" : "still";
+}
+/** How a session stands (sessionStand) in a word: Needs you, Working, Waiting for you; Ended once it ended. @param {Session} s */
+export function standWord(s) {
+  const st = sessionStand(s);
+  return st === "still" && s.state === "ended" ? TEXT.projects.stands.ended : TEXT.projects.stands[st];
 }
 /** The dot of how a session stands (sessionStand), as its card on the desk shows it. @param {Session} s */
 export function standDot(s) {
@@ -99,16 +104,6 @@ export function stuckNote(a) {
   if (!quiet && !fails) return null;
   return { text: [quiet ? TEXT.quietFor(quiet) : "", fails ? TEXT.failingCalls(failedInARow(a)) : ""].filter(Boolean).join(" · "), tip: fails ? failingTip(a) : undefined };
 }
-/**
- * It failed, and its session has not ended a turn since: once one has, the session has seen the
- * failure and told the developer, and the agent is one more failed row in its list. Blocked, idle
- * and stuck agents get no such end: they are still open, and may need a look after any turn.
- * @param {Agent} a
- */
-export const failedUnseen = (a) => {
-  const turnEnded = S(a.sessionId)?.turnEndedAt;
-  return a.state === "failed" && (turnEnded === undefined || Date.parse(a.endedAt ?? a.updatedAt) > Date.parse(turnEnded));
-};
 /** It needs a look: failed since its session's last turn, blocked, idle, or at work and maybe stuck. @param {Agent} a */
 export const inTrouble = (a) => failedUnseen(a) || a.state === "blocked" || a.state === "idle" || stuckNote(a) !== null;
 /**

@@ -3,14 +3,13 @@
 import { byId } from "./dom.js";
 import { bump } from "./motion.js";
 import { TEXT } from "./text.js";
-import { failedUnseen } from "./agents.js";
 import { alertOn, chime, notify } from "./alerts.js";
 import { panelShowsAsks, questionInSight } from "./layout.js";
 import { openResult } from "./result.js";
 import { openReview } from "./review.js";
 import { roundKey } from "./review-rules.js";
 import { openSession } from "./session.js";
-import { data, goToQuestion, itemKey, itemOf, label, needsYou, page, reviewSource, S, ui } from "./state.js";
+import { data, failedUnseen, goToQuestion, itemKey, itemOf, label, needsYou, page, reviewSource, S, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Question} Question */
 

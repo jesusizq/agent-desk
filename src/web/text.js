@@ -573,20 +573,41 @@ export const TEXT = {
     updated: (t) => `board updated ${t === NOW ? "just now" : `${t} ago`}`,
     /** @param {string} text */
     waits: (text) => `waits: ${text}`,
-    /** @param {string} session @param {string} t */
-    asks: (session, t) => `${session} asks · ${t === NOW ? "just now" : t}`,
-    answer: "Answer ›",
     noSession: "No session open",
     stands: { needs: "Needs you", working: "Working", still: "Waiting for you", ended: "Ended" },
     /** @param {string} name */
     fold: (name) => `Fold ${name} in every column`,
     /** @param {string} name */
     unfold: (name) => `Unfold ${name} in every column`,
-    /** @param {number} n a folded project's questions, reviews and Waiting cards */
+    /** @param {number} n a folded project's cards that need the developer now, a dotted one included */
     waitingOnYou: (n) => `${n} waiting on you`,
+    /** After the name of a session of the project that asks the developer while it holds none of its cards. */
+    asksNoCard: " is waiting on you without a card",
     /** After the name of a session working on the project while it holds none of its cards. */
     noCard: " is working without a card",
+    /** After the name of a session of the project that holds none of its cards and is not at work. */
+    holdsNoCard: " holds no card",
     openSession: "Open session ›",
+    /** The cards of Waiting on you that wait on something else, under those that need the developer now. */
+    parked: "Waiting",
+    /** A card's board column, said where it is shown elsewhere: Waiting is the board's own, not Waiting on you. */
+    columns: { Doing: "In progress", Waiting: "Waiting", Todo: "To do", Done: "Done" },
+  },
+  /** A board card's detail, beside the board (full screen on a phone). */
+  detail: {
+    /** @param {string} title */
+    label: (title) => `Card «${title}»`,
+    close: "Close the card",
+    waitsAnswer: "Waits for your answer",
+    waitsFor: "Waits for",
+    /** @param {number} done @param {number} total */
+    subtasks: (done, total) => `Subtasks · ${done} of ${total}`,
+    noSubtasksHead: "Subtasks",
+    noSubtasks: "This card has no subtasks",
+    session: "Session",
+    noSession: "No session holds this card",
+    /** @param {number} n */
+    results: (n) => `Results · ${n}`,
   },
   /**
    * Moving a board's cards on the desk: what each destination asks of the session holding the card, the
@@ -695,6 +716,8 @@ export const TEXT = {
     thisSession: "This session",
     /** A card whose lock names a session no longer running: any session may take it. */
     sessionEnded: "Its session ended",
+    /** @param {string} title */
+    seeWhatItDid: (title) => `See what «${title}» did: its conversation`,
     /** @param {string} title */
     openSession: (title) => `Open the session «${title}»`,
     asksHere: "Waits for your answer above.",
@@ -840,7 +863,6 @@ export const TEXT = {
     sentSession: (t, read) => `Sent to the session ${t} · ${read ? `read ${read}` : "not read yet"} · you can go on and send again`,
     /** @param {string} t @param {string | null} read */
     sentOther: (t, read) => `Copied for another conversation ${t} · ${read ? `read ${read}` : "not read yet"}`,
-    line: "Review",
     back: "Desk",
     backTitle: "Back to the desk (Esc)",
     frameTitle: "The review page",

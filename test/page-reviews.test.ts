@@ -60,7 +60,7 @@ paint();
       assert.match(text, /Last change on your phone/);
       assert.match(text, /New/, "not opened yet");
       assert.equal(await page.eval<string>(`${tile("Hero copy")}.querySelector('.rv-meter i').style.width`), "40%");
-      assert.match(await page.eval<string>(`${cardOf("Hero copy session")}.querySelector('.rv-sline').textContent`), /Review · hero copy\s*2 of 5/);
+      assert.match(await page.eval<string>(`${cardOf("Hero copy session")}.querySelector('.rv-sline').textContent`), /^Reviewhero copy · Round 2 · New · 2 of 5Open ›$/, "its round, how far along, and the way in");
       // Its round not opened yet, Needs you lists it too, until it is opened.
       const row = `document.querySelector('.col-needs [data-key="row-rv-${first.id}"]')`;
       assert.equal(await page.eval<boolean>(`${row}?.textContent.includes('Hero copy') === true`), true);

@@ -369,7 +369,7 @@ dialog.zoom { width: 100vw; height: 100vh; max-width: none; max-height: none; bo
 .pv-ses b { font-weight: 650; min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* its title holds the whole name */
 .pv-ses small { font-size: 0.75rem; color: var(--muted); }
 .pv-ses:hover b { text-decoration: underline; text-underline-offset: 2px; }
-.pv-board { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.45fr) minmax(0, .8fr) minmax(0, .8fr); gap: 10px; align-items: start; }
+.pv-board { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1.25fr) minmax(0, .8fr) minmax(0, .8fr); gap: 10px; align-items: start; }
 .pv-col { background: color-mix(in srgb, var(--text) 3.5%, transparent); border-radius: 12px; padding: 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; }
 .pv-ch { margin: 0; display: flex; align-items: center; gap: 7px; font: 650 0.6875rem/1.3 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); padding: 2px 4px 0; }
 .pv-g { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
@@ -405,6 +405,70 @@ dialog.zoom { width: 100vw; height: 100vh; max-width: none; max-height: none; bo
 .pv-card.nocard { background: transparent; border: 1px dashed var(--border-strong); }
 .pv-card.nocard .pv-t { font-weight: 500; font-size: 0.8125rem; color: var(--muted); }
 .pv-card.nocard .pv-t b { color: var(--text); font-weight: 600; }
+/* A card risen to Waiting on you: its session needs the developer, each thing a line inside it, the oldest question open. */
+.pv-card.risen { border-color: color-mix(in srgb, var(--accent) 30%, var(--surface)); background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
+.pv-card.nocard.risen, .pv-card.nocard.next { background: transparent; }
+.pv-t > .age { flex: none; margin-left: auto; font-weight: 500; font-size: 0.75rem; color: var(--muted); }
+.pv-t > .age.warm { color: var(--doing); } .pv-t > .age.hot { color: var(--danger); }
+.pv-need { position: relative; margin: 5px 0 0 23px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); font-size: 0.7812rem; line-height: 1.4; overflow-wrap: anywhere; }
+.pv-need .badge { margin-right: 2px; }
+.pv-need code { font-size: 0.7188rem; }
+.pv-opts { display: inline-block; font: 600 0.6875rem/1.5 var(--sans); padding: 0 6px; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.pv-need.failed { cursor: pointer; padding-right: 34px; }
+.pv-need.failed .rdismiss { top: 50%; right: 3px; translate: 0 -50%; width: 26px; height: 26px; }
+.pv-need.failed:hover .rdismiss { opacity: 1; }
+.pv-card .rv-sline { margin: 5px 0 0 23px; padding: 5px 8px; font-size: 0.7812rem; gap: 6px; }
+.rv-sl-go { flex: none; font-weight: 650; color: var(--accent); }
+.pv-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 5px 0 0 23px; font-size: 0.75rem; color: var(--muted); }
+.pv-foot .pv-who b { font-weight: 600; color: var(--text); }
+.pv-msg { margin: 5px 0 0 23px; font-size: 0.7812rem; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.pv-res { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 0 23px; }
+.pv-r { display: inline-grid; grid-template-columns: 44px minmax(0, auto) auto; align-items: center; gap: 6px; max-width: 100%; padding: 3px 6px 3px 3px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); font: 600 0.75rem var(--sans); text-align: left; }
+.pv-r img, .pv-r .ph { width: 44px; height: 30px; object-fit: cover; object-position: top; border-radius: 4px; border: 1px solid var(--border); background: #fff; }
+.pv-r .ph { display: grid; place-items: center; background: var(--surface-2); }
+.pv-r-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-r:hover { border-color: var(--border-strong); }
+/* The card open to answer: the large card of Needs you, its own head first. */
+.pv-card.next { padding: 12px 14px; gap: 10px; border-radius: 10px; }
+.pv-card.next > .pv-head { padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.pv-card.next > .pv-head > .pv-foot, .pv-card.next > :is(.pv-need, .rv-sline, .pv-res, .pv-s) { margin-left: 0; }
+.pv-card.next > .meta { font-size: 0.8125rem; }
+.pv-sub { margin: 4px 0 0; font: 650 0.6875rem/1.3 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); padding: 0 4px; }
+.pv-board .pv-card[data-title]:not(.next) { cursor: pointer; }
+
+/* A card's detail: beside the board on a computer (over its right columns), the whole screen on a phone. */
+.pv-page { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.pv-detail { position: absolute; top: 12px; right: 16px; max-height: calc(100% - 24px); z-index: 4; width: clamp(380px, 34vw, 500px); overflow: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 14px; padding: 14px 16px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); }
+.pvd-top { position: absolute; top: 10px; right: 10px; }
+.pvd-back { display: none; }
+.pvd-head { display: grid; gap: 5px; padding-right: 36px; }
+.pvd-t { display: flex; gap: 8px; align-items: flex-start; }
+.pvd-t h2 { margin: 0; font: 650 1.0625rem/1.35 var(--sans); overflow-wrap: anywhere; }
+.pvd-t h2 .st-prog { margin-left: 5px; font-size: 0.9375rem; }
+.pvd-t .st-m { margin-top: 3px; }
+.pvd-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-left: 24px; font-size: 0.7812rem; color: var(--muted); }
+.pvd-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-left: 24px; font-size: 0.8125rem; color: var(--muted); }
+.pv-detail > * { flex: none; min-width: 0; }
+.pvd-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.pvd-part > p { margin: 0; }
+/* The card whose detail is open, marked on the board beside it. */
+.pv-board .pv-card.is-open { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.pvd-h { margin: 0; font: 650 0.6875rem/1.3 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.pvd-box { padding: 8px 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); font-size: 0.875rem; overflow-wrap: anywhere; }
+.pvd-ask { box-shadow: none; padding: 12px 14px; gap: 10px; background: color-mix(in srgb, var(--accent) 3%, var(--surface)); }
+.pvd-lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.pvd-lines > :is(.pv-need, .rv-sline) { margin: 0; }
+.pvd-sub-l { font-size: 0.875rem; gap: 5px; }
+.pvd-ses { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 0.8125rem; }
+.pvd-who { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.pvd-who .dot { width: 11px; height: 11px; }
+.pvd-name { font-weight: 650; color: var(--text); text-decoration: none; }
+.pvd-go { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-weight: 650; text-decoration: none; }
+.pvd-ses > .s-work { flex-basis: 100%; padding-top: 6px; }
+.pv-detail .pv-agents { margin: 0; }
+.pv-detail .st-last { margin: 0; }
+.pv-detail .rtiles { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
 .st-m.none { background: none; border: 1.5px solid var(--border-strong); width: 14px; height: 14px; }
 .mv-more { display: none; flex: none; width: 30px; height: 24px; margin: -2px -5px 0 0; padding: 0; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--muted); font: 800 0.8125rem/1 var(--sans); letter-spacing: .5px; }
 @media (max-width: 700px), (max-height: 500px), (pointer: coarse) { .mv-more { display: inline-grid; place-items: center; } }
@@ -1456,6 +1520,12 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   .mv-bt { flex: 1 1 100%; }
   .mv-close { margin-left: auto; }
   body:has(#move-bar .mv-bar) .pv { padding-bottom: 130px; }
+  .pv-detail { position: fixed; inset: var(--viewport-top, 0px) 0 var(--keyboard, 0px); max-height: none; width: auto; z-index: 8; border: 0; border-radius: 0; box-shadow: none;
+    padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+  .pvd-top { position: static; display: flex; align-items: center; margin: -2px 0 -4px; }
+  .pvd-back { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; font-weight: 650; text-decoration: none; }
+  .pvd-close { display: none; }
+  .pvd-head { padding-right: 0; }
 
   /* History */
   .wrap { padding: 14px max(12px, env(safe-area-inset-right)) max(40px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
@@ -1589,6 +1659,9 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   .seg button { justify-content: center; min-width: 44px; }
   .search, .hsearch .search { height: 44px; }
   .search input { align-self: stretch; }
+  /* A failure line's cross stays in the padding kept for it; a finger gets 44 px around it (its padding box, 24, + 20). */
+  .pv-need.failed .rdismiss { min-height: 26px; min-width: 26px; }
+  .pv-need.failed .rdismiss::after { content: ""; position: absolute; inset: -10px; }
   .linkish { padding-block: 13px; margin-block: -13px; }
   /* Below 16px, iOS zooms the page into a field on focus, whatever text size is chosen. */
   input, textarea, select, .search input, .answer textarea { font-size: max(1rem, 16px); }

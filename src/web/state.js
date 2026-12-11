@@ -29,6 +29,7 @@ export const page = {
   /** @type {() => void} */ renderPanel: unwired("renderPanel"),
   /** @type {() => void} */ noticeArrivals: unwired("noticeArrivals"),
   /** @type {() => void} */ renewPush: unwired("renewPush"),
+  /** @type {(sid: string) => void} */ closeCardOf: unwired("closeCardOf"),
 };
 
 export const CONTEXT_WARN = 80;
@@ -88,7 +89,7 @@ export const ui = {
   /** @type {Map<string, number>} images of each draft still on their way to the store */ uploading: new Map(),
   /** @type {Set<string>} attached images the desk answered it does not have: deleted, their session ended a day before */ deletedImages: new Set(),
   /** @type {Set<string> | null} questions and review rounds (roundKey) already told of */ known: null,
-  /** @type {Map<string, string>} the message each session was last marked read for; a failure is not retried in a loop */ readFor: new Map(),
+  /** @type {Map<string, number>} what each session was last marked read up to (readUpTo); a failed mark is not retried in a loop */ readFor: new Map(),
   /** what the session panel showed when it was last drawn */ panelDrawn: "",
   /** when the developer last scrolled or touched the session panel */ panelTouchedAt: 0,
   /** @type {number | undefined} a redraw of the panel put off while it is scrolled */ panelLater: undefined,
@@ -101,7 +102,7 @@ export const ui = {
   /** @type {string | null} a question that arrived in the open session panel, to draw coming in */ panelArrival: null,
   /** a part of the bubble's question answered with the keys: the part still open takes the focus */ arrivalFocus: false,
   /** @type {Map<string, number>} questions answered from the desk, shown answered on their card until then */ resolved: new Map(),
-  /** @type {string | null} a question answered with the keys: the box that replaces it takes the focus */ focusAfter: null,
+  /** @type {{ id: string, inDetail: boolean } | null} a question answered with the keys, and whether in a card's detail: the box that replaces it there takes the focus */ focusAfter: null,
   /** @type {{ key: string, until: number } | null} the session control waiting for its confirming click */ armed: null,
   /** @type {{ key: string, state: "sending" | "sent" | "failed" } | null} the session control just confirmed, until its outcome has shown */ fired: null,
   /** @type {{ key: string, at: number } | null} the shell command whose confirmation is open, and since when it is on screen (performance.now() in the frame after the one that drew it; Infinity until then) */ confirmShell: null,
@@ -122,6 +123,7 @@ export const ui = {
   /** @type {Set<string>} questions whose box for an answer of the developer's own words is unfolded in the Status tab */ writing: new Set(),
   /** @type {Set<string>} sessions whose Done tasks are unfolded on a phone, where they fold to one line */ doneOpen: new Set(),
   /** @type {Map<string, boolean>} projects the developer folded (true) or unfolded in the Projects tab; the rest fold on a phone only */ folds: new Map(),
+  /** @type {{ project: string, title: string } | { project: string, sessionId: string } | null} the board card (or a session's dotted one) whose detail is open beside the board (card-detail.js) */ card: null,
   /** @type {string | null} the item the session panel shows, when its session asks several things */ panelAsk: null,
   /** @type {Set<string>} items the session panel shows folded to one line, by item key: still open, answered later */ askFolded: new Set(),
   /** which part of the desk a phone shows; History is the history view */ tab: /** @type {"inbox" | "sessions" | "review"} */ ("inbox"),
@@ -144,11 +146,69 @@ export const agentOf = (sid, name) => data.agents.find((a) => a.sessionId === si
 export const metricsOf = (sid) => data.metrics.find((m) => m.sessionId === sid);
 /** @param {Agent} a */
 export const waitingOn = (a) => (a.state === "blocked" ? a.after.filter((n) => agentOf(a.sessionId, n)?.state !== "done") : []);
+/** When an agent ended: failed, the time it failed. @param {Agent} a */
+const failedAt = (a) => a.endedAt ?? a.updatedAt;
+/**
+ * The failed agents of session `s` a failed result of it stands for: each result, in time order, for the latest
+ * failure before it since the last turn ended that no earlier result stood for, so one result tells of one failure.
+ * @param {Session} s @returns {Set<Agent>}
+ */
+function toldByResults(s) {
+  const since = s.turnEndedAt === undefined ? -Infinity : Date.parse(s.turnEndedAt);
+  const failures = data.agents.filter((a) => a.sessionId === s.id && a.state === "failed" && Date.parse(failedAt(a)) > since).map((a) => ({ at: Date.parse(failedAt(a)), a }));
+  const results = data.results.filter((r) => r.sessionId === s.id && r.status === "failed").map((r) => ({ at: Date.parse(r.at), a: undefined }));
+  // At the same time, the failure comes first: the result tells of it.
+  const events = [...failures, ...results].sort((x, y) => x.at - y.at || (x.a ? -1 : 0) - (y.a ? -1 : 0));
+  /** @type {Agent[]} failures so far that no result stood for yet */
+  const before = [];
+  /** @type {Set<Agent>} */
+  const told = new Set();
+  for (const { a } of events) {
+    if (a) before.push(a);
+    else {
+      const latest = before.pop();
+      if (latest) told.add(latest);
+    }
+  }
+  return told;
+}
+/**
+ * It failed and its session has told the developer nothing of it since: no turn ended, and no failed result it
+ * posted stands for it (toldByResults). Once it has, the session has seen the failure and told of it (in its reply,
+ * or as that result, which the desk then shows instead), and the agent is one more failed row in its list. A
+ * session off the desk (ended, gone, forgotten) tells no more: its failure holds until the developer sees it, the
+ * session read after it (opened, or forgotten), never by the session leaving. Blocked, idle and stuck agents get
+ * no such end: they are still open, and may need a look after any turn.
+ * @param {Agent} a
+ */
+export const failedUnseen = (a) => {
+  const s = S(a.sessionId);
+  if (a.state !== "failed" || s === undefined) return false;
+  const at = Date.parse(failedAt(a));
+  if (s.turnEndedAt !== undefined && at <= Date.parse(s.turnEndedAt)) return false;
+  if (toldByResults(s).has(a)) return false;
+  return onDesk(s) || s.readAt === undefined || Date.parse(s.readAt) <= at;
+};
+/**
+ * Up to when reading a session reads what it holds (ms): its last message not read yet, and the failures it took
+ * off the desk (failedUnseen); null when reading it ends nothing. The one key every view reading it marks it by.
+ * @param {Session} s
+ */
+export function readUpTo(s) {
+  const failed = onDesk(s) ? [] : data.agents.filter((a) => a.sessionId === s.id && failedUnseen(a)).map(failedAt);
+  const times = [...(s.lastMessage && unread(s) ? [s.lastMessage.at] : []), ...failed].map(Date.parse);
+  return times.length ? Math.max(...times) : null;
+}
 
 /** @param {Session} s */
 export const sessionName = (s) => s.title ?? `${TEXT.unnamed} ${s.id.slice(0, 6)}`;
 /** "project › session", the one way a session is named on the page. @param {Session | undefined} s */
 export const label = (s) => (s ? `${s.project.name} › ${sessionName(s)}` : "?");
+/** A session's name by its id; the id itself when the desk does not have it. @param {string} sid */
+export const nameOf = (sid) => {
+  const s = S(sid);
+  return s ? sessionName(s) : sid;
+};
 
 /** Whether project `name` is shown: chosen in the filter, or the filter shows all. @param {string | undefined} name */
 export const inSelected = (name) => ui.projects.size === 0 || (name !== undefined && ui.projects.has(name));
@@ -189,10 +249,10 @@ export function restoreProjects() {
 }
 /**
  * The projects the filter offers, the same in every tab: every one with a board (read or not), and every
- * one with a session on the desk, a result not seen yet or an open review; by name.
+ * one with a session on the desk or holding something (holdsAny), or an open review; by name.
  */
 export function projectNames() {
-  const current = (/** @type {Session} */ s) => onDesk(s) || data.results.some((r) => r.sessionId === s.id && isNew(r));
+  const current = (/** @type {Session} */ s) => onDesk(s) || holdsAny(s);
   const boards = data.boards.filter((b) => "unreadable" in b || b.exists).map((b) => b.project);
   const reviews = data.reviews.filter(inToReview).map((r) => r.project.name);
   return [...new Set([...data.sessions.filter(current).map((s) => s.project.name), ...boards, ...reviews])].sort();
@@ -263,6 +323,70 @@ export const inFlight = () => ui.sending.size > 0 || [...ui.uploading.values()].
 
 /** Answered from the desk a moment ago, or its answer on its way: where it shows, it says so before it goes. @param {Question} q */
 export const answeredNow = (q) => ui.sending.has(`answer-${q.id}`) || (ui.resolved.get(q.id) ?? 0) > Date.now();
+
+/** The item whose last question was just answered from the desk, while its card still says so. */
+export function resolvedItem() {
+  const q = data.questions.find((x) => itemKey(x) === ui.sel && x.status !== "open" && answeredNow(x));
+  return q ? itemOf(q) : undefined;
+}
+/**
+ * The item shown open, answerable in one step: the one selected, else the one just answered while it says
+ * so, else the oldest; selected from then on. @param {Item[]} items open, oldest first
+ */
+export function selectedItem(items) {
+  const selected = items.find((it) => it.key === ui.sel) ?? resolvedItem() ?? items[0];
+  ui.sel = selected?.key ?? null;
+  return selected;
+}
+
+/**
+ * What a session has for the developer, shown in the card it holds: its questions still open, as items, its
+ * open reviews, its failures not looked at yet (results, and agents failed it has not told of: failedUnseen) and its
+ * other results not seen yet. @param {string} sid
+ */
+export function heldFor(sid) {
+  const fresh = data.results.filter((r) => r.sessionId === sid && isNew(r));
+  return {
+    items: itemsOf(asksOf(sid)),
+    reviews: data.reviews.filter((r) => r.sessionId === sid && inToReview(r)),
+    failures: fresh.filter((r) => r.status === "failed"),
+    failedAgents: data.agents.filter((a) => a.sessionId === sid && failedUnseen(a)),
+    results: fresh.filter((r) => r.status !== "failed"),
+  };
+}
+/**
+ * What a session waits on the developer for, by kind in the order that needs them most (AGENTS.md, Decisions
+ * first): the oldest of its questions open (or answered from the desk a moment ago, while that shows), of its
+ * review rounds not opened yet (opened, they wait at their pace) and of its failures not looked at; undefined, none.
+ * @param {string} sid @param {ReturnType<typeof heldFor>} held
+ */
+function waitsBy(sid, { reviews, failures, failedAgents }) {
+  const oldest = (/** @type {string[]} */ times) => times.sort()[0];
+  return [
+    oldest(data.questions.filter((q) => q.sessionId === sid && (q.status === "open" || answeredNow(q))).map((q) => q.askedAt)),
+    oldest(reviews.filter(needsYou).map(latestRoundAt)),
+    oldest([...failures.map((r) => r.at), ...failedAgents.map(failedAt)]),
+  ];
+}
+/** Since when a session waits on the developer: the oldest of what it waits for (waitsBy); null while it waits on nothing. @param {string} sid @param {ReturnType<typeof heldFor>} [held] */
+export const waitsSince = (sid, held = heldFor(sid)) => waitsBy(sid, held).flatMap((t) => t ?? []).sort()[0] ?? null;
+/**
+ * Where a session stands among those that wait on the developer, as text that sorts first the one that needs
+ * them most: a question before a review round, a round before a failure, each the oldest first (waitsBy). The
+ * board orders its projects and their cards in Waiting on you by it; null while it waits on nothing.
+ * @param {string} sid @param {ReturnType<typeof heldFor>} [held]
+ */
+export function needRank(sid, held = heldFor(sid)) {
+  const by = waitsBy(sid, held);
+  const kind = by.findIndex((t) => t !== undefined);
+  return kind === -1 ? null : `${kind} ${by[kind]}`;
+}
+
+/** It holds something for the developer, off the desk too: it waits on them (waitsSince) or has results not seen yet. @param {Session} s */
+export const holdsAny = (s) => {
+  const held = heldFor(s.id);
+  return waitsSince(s.id, held) !== null || held.results.length > 0;
+};
 
 /** @param {string} key */
 export function itemByKey(key) {

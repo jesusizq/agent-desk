@@ -4,9 +4,9 @@ import { boxesOf, h, icon, md, mdBlocks, onKept } from "./dom.js";
 import { TEXT } from "./text.js";
 import { conversationView, deliver, landed, leftTheBox, loadConversation, markSending } from "./conversation.js";
 import { correctionOf, dropCorrection } from "./sent.js";
-import { headline } from "./format.js";
+import { ago, headline, heat, hm } from "./format.js";
 import { COARSE, composing, enterAction, fitBox } from "./layout.js";
-import { composerOf, dot, sayUnderBox } from "./pieces.js";
+import { composerOf, dot, goLink, kindOf, sayUnderBox } from "./pieces.js";
 import { imageUrl, post, routeOf, run, saveDrafts, uploadImage } from "./server.js";
 import { editRepliesButton, repliesRow, shownReplies } from "./replies.js";
 import { micButton, recordingRow } from "./dictate.js";
@@ -138,7 +138,9 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
     // An answered card leaves, and the keyboard with it; a message's box stays, as in a chat app.
     const answer = key.startsWith("answer-");
     const keepsBox = alone && !answer;
-    const from = (e.currentTarget instanceof Element ? e.currentTarget : box).closest("#arrival, #session")?.id ?? "desk";
+    const sentFrom = e.currentTarget instanceof Element ? e.currentTarget : box;
+    const from = sentFrom.closest("#arrival, #session")?.id ?? "desk";
+    const inDetail = sentFrom.closest(".pv-detail") !== null;
     const delivered = () => {
       if (!keepsBox) {
         dropCorrection(key);
@@ -150,7 +152,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
       landed(key, sid);
       if (!answer || !focusNext) return;
       if (from === "arrival") ui.arrivalFocus = true;
-      else if (!document.querySelector("dialog[open]")) ui.focusAfter = key.slice("answer-".length);
+      else if (!document.querySelector("dialog[open]")) ui.focusAfter = { id: key.slice("answer-".length), inDetail };
     };
     if (answer) box.blur();
     if (from === "session") {
@@ -474,6 +476,35 @@ function earlierConversation(q) {
 export function askedIn(q) {
   const asked = q.text.replace(/^…/, "").split(/(?<=[?？][)\]"'»”’*_]*)\s+/).map((part) => part.trim());
   return (/** @type {ConversationEntry} */ m) => m.from === "session" && asked.every((part) => m.text.includes(part));
+}
+
+/** How long something has waited on the developer, warmer as it ages. @param {string} since @param {string} [title] */
+export const waitAge = (since, title) => h("span", { class: `age${heat(since)}`, title }, ago(since));
+/** How long a question has waited (waitAge), the time it was asked in its title. @param {Question} q */
+export const askAge = (q) => waitAge(q.askedAt, TEXT.askedAt(hm(q.askedAt)));
+/** What a question is, named as its badge names it. @param {Question} q */
+export const askKind = (q) => h("span", { class: `qkind k-${kindOf(q)}` }, TEXT.kinds[kindOf(q)]);
+
+/**
+ * An item open and answerable in one step, as the oldest wait is shown: `head`, then what it asks and the
+ * way to answer it, then the way to its terminal and Dismiss, then `foot`. Answered from the desk a moment
+ * ago, it says so before it goes. It names its item (`data-item`), wherever it is drawn. @param {Item} item @param {Child} head
+ * @param {{ attrs?: import("./dom.js").Attrs, cls?: string, foot?: Child }} [more] `cls`: classes after `next`, each with its space
+ */
+export function openAsk(item, head, { attrs = {}, cls = "", foot = null } = {}) {
+  const lead = item.open[0] ?? item.questions[0];
+  if (!lead) return null;
+  const named = { ...attrs, "data-item": item.key };
+  if (!item.open.length) return h("article", { ...named, class: `next resolved${cls}` }, head, askBody(item), foot);
+  const canAnswer = answersNow(lead) !== null;
+  return h(
+    "article",
+    { ...named, class: `next${heat(lead.askedAt)}${cls}` },
+    head,
+    askBody(item),
+    h("div", { class: "actions" }, goLink(S(lead.sessionId), "linkish go-link", icon("go"), TEXT.goTo, canAnswer ? null : h("kbd", {}, "⏎")), h("span", { class: "spacer" }), dismissItem(item)),
+    foot,
+  );
 }
 
 /** Takes what an item asks off Needs you without answering it: it goes to the history. @param {Item} item */

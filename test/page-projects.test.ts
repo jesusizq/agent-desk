@@ -5,6 +5,7 @@ import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, it } from "node:test";
 import { Store } from "../src/store/store.ts";
+import type { Review } from "../src/core/protocol.ts";
 import { tempHome } from "./helpers.ts";
 import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 import { base, browser, DRAWN, open, openPhone, pages, setupPage, SKIP, store } from "./page-harness.ts";
@@ -15,6 +16,8 @@ const KEY = "agent-desk:projects";
 const texts = (selector: string) => `[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.textContent.trim())`;
 /** The projects named in a column, in their order. */
 const projectsIn = (column: string) => `[...document.querySelectorAll('.pv-${column} .pv-g')].map((g) => g.dataset.key.slice(2))`;
+/** The cards of a part of Waiting on you ("n-": what needs the developer now; "g-": the board's Waiting cards), by title or, a dotted one, by key. */
+const cardsIn = (part: string) => `[...document.querySelectorAll('.pv-waiting .pv-g[data-key^="${part}"] > .pv-card')].map((c) => c.dataset.title ?? c.dataset.key)`;
 /** The projects chosen in the filter, as its chips say. */
 const chosen = `[...document.querySelectorAll('#projects button[aria-pressed="true"]')].map((b) => b.dataset.key)`;
 
@@ -85,24 +88,40 @@ describe("page: the Projects tab", SKIP, () => {
 
   it("draws one kanban of every project with nothing chosen: Waiting on you first, cards grouped by project, each task in brief", async () => {
     const page = await openProjects();
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 7", "In progress · 5", "To do · 8", "Done · latest"]);
-    // The same order in every column: who asks first, then who has work In progress, then by name.
-    for (const column of ["waiting", "doing", "todo", "done"]) assert.deepEqual(await page.eval<string[]>(projectsIn(column)), ["invoices-api", "web-shop", "docs-site"], column);
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-g[data-key='g-invoices-api'] .pv-t")), ["Should VAT be rounded per line or on the invoice total?", "Credit notes rounding"], "the project's question first, then its waiting card");
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-g[data-key='g-web-shop'] .pv-card.q .pv-t")), ["The e2e run failed: the disk is full. Shall I delete the 4 agent worktrees already merged (14 GB)?", "Landing hero headlines", "Checkout copy proposals"], "its question and its open reviews");
+    assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 5", "In progress · 3", "To do · 8", "Done · latest"], "board cards counted, a dotted card not");
+    // The same order in every column: who needs the developer most first, then who has cards in Waiting on you, then by name.
+    assert.deepEqual(await page.eval<string[]>(projectsIn("doing")), ["web-shop", "docs-site"], "invoices-api's only card In progress shows in Waiting on you");
+    // invoices-api first: its VAT question is the oldest open, and a question leads web-shop's older failure.
+    for (const column of ["todo", "done"]) assert.deepEqual(await page.eval<string[]>(projectsIn(column)), ["invoices-api", "web-shop", "docs-site"], column);
+    // Waiting on you: the cards whose sessions need the developer, a question before a review round, then under a line of their own the board's Waiting cards.
+    assert.deepEqual(await page.eval<string[]>(cardsIn("n-")), ["Per-line VAT rounding", "Order summary beside the cart", "nc-demo-landing"]);
+    assert.equal(await page.eval<string>("document.querySelector('.pv-waiting .pv-card').dataset.title"), await page.eval<string>("document.querySelector('.next').dataset.title"), "the oldest open question leads Waiting on you");
+    assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-sub")), ["Waiting · 3"]);
+    assert.deepEqual(await page.eval<string[]>(cardsIn("g-")), ["Credit notes rounding", "Try the new checkout on staging", "New logo in the header"]);
     assert.equal(await page.eval<number>("document.querySelectorAll('.pv-waiting .pv-s.cut').length"), 3, "what each waits for, cut to one line");
     assert.deepEqual(await page.eval<string[]>(texts(".pv-done .pv-card")), ["Migration 0041: each line stores its VAT rate", "Price formatting per locale", "Move to the new static site builder"], "of Done, only each project's latest: its list's end");
-    assert.equal(await page.eval<number>("document.querySelectorAll('.pv-agents, .pv-ph').length"), 0, "no agents, no headers");
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Order summary beside the cart'] .st-tag")), ["checkout redesign", "Waits for your answer"]);
+    assert.equal(await page.eval<number>("document.querySelectorAll('.pv-ph').length"), 0, "no headers");
+    // A session at work is shown in the card it holds, with how it stands and its agents, with every project in view.
+    assert.deepEqual(await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Stripe webhooks'] .st-tag")), ["payment webhooks", "Working"]);
+    assert.ok((await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Stripe webhooks'] .pv-agents .agoal"))).includes("Partial refunds"));
     // A lock whose session is not running (one the desk does not know counts as ended) says so, in Waiting too: any session may take the card.
     assert.deepEqual(await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Search over the guides'] .st-tag")), ["Its session ended"]);
     assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-card[data-title='Credit notes rounding'] .st-tag")), ["Its session ended"]);
     assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-card[data-title='Try the new checkout on staging'] .st-tag")), [], "an unlocked Waiting card names no one");
-    // Each card carries what a later move needs: its project, its column and its exact title.
+    // Each card carries what a later move needs: its project, its board column and its exact title.
     assert.deepEqual(await page.eval(`(() => { const c = document.querySelector('.pv-todo .pv-card[data-project="web-shop"]'); return [c.dataset.project, c.dataset.column, c.dataset.title]; })()`), ["web-shop", "Todo", "Coupon field"]);
+    assert.equal(await page.eval<string>(`document.querySelector('.pv-waiting .pv-card[data-title="Order summary beside the cart"]').dataset.column`), "Doing", "a card risen keeps its board column");
     // Board text is text: the markup in a card's title is shown, never run, and no link leaves the desk.
     assert.ok((await page.eval<string[]>(texts(".pv-todo .pv-card"))).includes('<img src=x onerror="window.pwned=1"> & <b>bold</b>'));
-    assert.deepEqual(await page.eval("[document.querySelectorAll('.pv img, .pv b.bold, .pv a').length, window.pwned ?? null]"), [0, null]);
+    assert.deepEqual(await page.eval("[document.querySelectorAll('.pv-card[data-title*=onerror] :is(img, b, a)').length, window.pwned ?? null]"), [0, null]);
+    // Its detail too: the title and its file link shown as text.
+    await page.eval("document.querySelector('.pv-card[data-title*=onerror] .pv-t > span').click()");
+    await page.waitFor("document.querySelector('.pv-detail h2')");
+    assert.equal(await page.eval<string>("document.querySelector('.pv-detail h2').textContent"), '<img src=x onerror="window.pwned=1"> & <b>bold</b>');
+    assert.equal(await page.eval<string>("document.querySelector('.pv-detail .pvd-note .st-tag.link').textContent"), "<script>alert(1)</script>.md");
+    assert.deepEqual(await page.eval("[document.querySelectorAll('.pv-detail :is(img, b, script)').length, window.pwned ?? null]"), [0, null]);
+    await page.press("Escape");
+    await page.waitFor("!document.querySelector('.pv-detail')");
     // Projects not on the board, in one line above: no board yet with its session, or why it cannot be read.
     const off = await page.eval<string[]>(texts(".pv-off-p"));
     assert.match(off[0] ?? "", /^data-pipeline\s*no board yet\s*nightly import retries\s*Working$/);
@@ -146,80 +165,91 @@ describe("page: the Projects tab", SKIP, () => {
     assert.equal(await page.eval<boolean>("!document.querySelector('.pv-ph[data-key=\"ph-invoices-api\"] .pv-ph-2')"), true, "no scan of it: no branch nor folder, never a guessed one");
     assert.deepEqual(await page.eval<string[]>(texts(".pv-ph[data-key='ph-invoices-api'] .pv-ses")), ["VAT roundingNeeds you"]);
     assert.equal(await page.eval<boolean>("!document.querySelector('.pv-off')"), true, "the headers say what the line above said");
-    // The agents of each session at work under the first card it holds In progress; none under a card of a session the desk does not know.
+    // The agents of each session at work under the card it holds; none under a card of a session the desk does not know.
     const agentsOf = (title: string) => `[...document.querySelectorAll('.pv-doing .pv-card[data-title="${title}"] .pv-agents .agoal')].map((e) => e.textContent)`;
-    assert.deepEqual(await page.eval<string[]>(agentsOf("Per-line VAT rounding")), ["Migration 0042"]);
-    assert.ok((await page.eval<string[]>(agentsOf("Order summary beside the cart"))).includes("Accessibility audit"));
     assert.ok((await page.eval<string[]>(agentsOf("Stripe webhooks"))).includes("Partial refunds"));
     assert.deepEqual(await page.eval<string[]>(agentsOf("Cart rebase on the new summary")), []);
     assert.equal(await page.eval<number>("document.querySelectorAll('.pv-waiting .pv-s.cut').length"), 0, "what each waits for, whole");
     assert.deepEqual(await page.eval<string[]>(texts(".pv-done .pv-g[data-key='g-web-shop'] .pv-card")), ["Price formatting per locale", "Remove the old cart drawer (4f2a9c1)"], "Done complete, latest first");
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 6", "In progress · 4", "To do · 5", "Done · 4"]);
+    assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 4", "In progress · 2", "To do · 5", "Done · 4"]);
   });
 
   it("folds a project in every column at once, what waits on the developer too, its Waiting on you line counting it, and unfolds it from a line", async () => {
-    // invoices-api waits on the developer with a question, a review and a Waiting card; docs-site, without its Waiting card, with nothing.
+    // invoices-api waits on the developer with a question and a review on its card, and a Waiting card; docs-site, without its Waiting card, with nothing.
     const docs = path.join(root, "docs-site", "board.md");
     fs.writeFileSync(docs, DOCS_BOARD.replace("## Waiting\n- New logo in the header\n  waits: the designer's SVG files\n\n", ""));
     const review = store.publishReview({ sessionId: "demo-iva", title: "Rounding examples", html: "<!doctype html><html><head><title>r</title></head><body><p>a</p></body></html>" });
     try {
       const page = await openProjects();
-      await page.waitFor("!document.querySelector('.pv-waiting .pv-g[data-key=\"g-docs-site\"]') && document.querySelector('.pv-card[data-key=\"rv-" + review.id + "\"]')");
+      await page.waitFor("!document.querySelector('.pv-waiting .pv-g[data-key=\"g-docs-site\"]') && document.querySelector('.pv-card[data-title=\"Per-line VAT rounding\"] .rv-sline')?.textContent.includes('Rounding examples')");
       assert.equal(await page.eval<number>("document.querySelectorAll('.pv-g.folded').length"), 0, "unfolded on a computer");
-      await page.click(".pv-doing .pv-g[data-key='g-invoices-api'] .pv-gl");
+      await page.click(".pv-waiting .pv-g[data-key='n-invoices-api'] .pv-gl");
       await page.waitFor("document.querySelectorAll('.pv-g.folded').length === 4");
-      assert.ok(await page.eval<boolean>("[...document.querySelectorAll('.pv-g.folded')].every((g) => g.dataset.key === 'g-invoices-api')"), "in every column, that project only");
-      assert.deepEqual(await page.eval<string[]>(texts(".pv-g[data-key='g-invoices-api'] .pv-fold-t")), ["Should VAT be rounded per line or on the invoice total? · Rounding examples · Credit notes rounding", "Per-line VAT rounding", "One invoice series per year · PDF footer with the VAT breakdown", "Migration 0041: each line stores its VAT rate"], "one line in each: what it holds of the project");
-      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-g[data-key=\"g-invoices-api\"] .pv-card').length"), 0, "its question, review and Waiting card fold with the rest");
-      assert.deepEqual(await page.eval<string[]>(texts(".pv-g[data-key='g-invoices-api'] .pv-wait-n")), ["33 waiting on you"], "once, what waits on the developer counted");
-      assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-g[data-key='g-invoices-api'] .pv-wait-n [aria-hidden]")), ["3"], "on its Waiting on you line, as a number named for a screen reader");
+      assert.ok(await page.eval<boolean>("[...document.querySelectorAll('.pv-g.folded')].every((g) => g.dataset.key.slice(2) === 'invoices-api')"), "in every column, that project only");
+      assert.deepEqual(await page.eval<string[]>(texts(".pv-g[data-key$='-invoices-api'] .pv-fold-t")), ["Per-line VAT rounding", "Credit notes rounding", "One invoice series per year · PDF footer with the VAT breakdown", "Migration 0041: each line stores its VAT rate"], "one line in each: what it holds of the project");
+      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-g[data-key$=\"-invoices-api\"] .pv-card').length"), 0, "its question, review and Waiting card fold with the rest");
+      assert.deepEqual(await page.eval<string[]>(texts(".pv-g[data-key$='-invoices-api'] .pv-wait-n")), ["11 waiting on you"], "once, the cards that need the developer counted");
+      assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-g[data-key='n-invoices-api'] .pv-wait-n [aria-hidden]")), ["1"], "on its line in Waiting on you, as a number named for a screen reader");
       await page.click(".pv-doing .pv-g[data-key='g-docs-site'] .pv-gl");
       await page.waitFor("document.querySelectorAll('.pv-g[data-key=\"g-docs-site\"].folded').length === 3");
       assert.equal(await page.eval<number>("document.querySelectorAll('.pv-g[data-key=\"g-docs-site\"] .pv-wait-n').length"), 0, "nothing waiting, nothing counted");
       await page.click(".pv-done .pv-g[data-key='g-invoices-api'] .pv-fold");
-      await page.waitFor("document.querySelectorAll('.pv-g[data-key=\"g-invoices-api\"].folded').length === 0");
-      assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-g[data-key='g-invoices-api'] .pv-t")), ["Should VAT be rounded per line or on the invoice total?", "Rounding examples", "Credit notes rounding"], "unfolded, all of it again");
+      await page.waitFor("document.querySelectorAll('.pv-g[data-key$=\"-invoices-api\"].folded').length === 0");
+      assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.pv-waiting .pv-g[data-key$=\"-invoices-api\"] > .pv-card')].map((c) => c.dataset.title)"), ["Per-line VAT rounding", "Credit notes rounding"], "unfolded, all of it again");
     } finally {
       store.closeReview(review.id);
       fs.writeFileSync(docs, DOCS_BOARD);
     }
   });
 
-  it("folds every project on a phone, its columns one under another, each Waiting on you line counting what waits on the developer", async () => {
-    // Two questions asked together: one item, two answers awaited, counted as the pill counts them.
+  it("folds every project on a phone, its columns one under another, each line in Waiting on you counting the cards that need the developer", async () => {
+    // Two questions asked together by a session of a project with no board: a dotted card of its own.
     const group = (index: number) => ({ id: "pipe-together", index, size: 2 });
     const asked = [0, 1].map((i) => store.ask({ sessionId: "demo-pipe", kind: "question", group: group(i), text: `Together ${i}?`, options: ["Yes", "No"] }));
     try {
       const page = await openProjects(true);
-      await page.waitFor("document.querySelector('.pv-waiting .pv-g[data-key=\"g-data-pipeline\"]')");
+      await page.waitFor("document.querySelector('.pv-waiting .pv-g[data-key=\"n-data-pipeline\"]')");
       const groups = await page.eval<number>("document.querySelectorAll('.pv-g').length");
       assert.equal(await page.eval<number>("document.querySelectorAll('.pv-g.folded').length"), groups, "folded by default on a phone");
       assert.equal(await page.eval<number>("document.querySelectorAll('.pv-card').length"), 0, "no card shown, what waits on the developer neither");
-      assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-g .pv-wait-n [aria-hidden]")), ["2", "4", "2", "1"], "invoices-api, web-shop, data-pipeline (by question) and docs-site count theirs");
-      assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-ch")), ["Waiting on you · 9"], "its head counts the same way: 2 + 4 + 2 + 1");
-      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-doing .pv-wait-n, .pv-todo .pv-wait-n, .pv-done .pv-wait-n').length"), 0, "on the Waiting on you lines only, once per project");
+      assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-g .pv-wait-n [aria-hidden]")), ["1", "2", "1"], "invoices-api (the oldest question's project), web-shop (its card and a dotted one) and data-pipeline count theirs; docs-site's Waiting card waits on something else");
+      assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-ch")), ["Waiting on you · 5"]);
+      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-doing .pv-wait-n, .pv-todo .pv-wait-n, .pv-done .pv-wait-n').length"), 0, "in Waiting on you only, once per project");
       const lefts = await page.eval<number[]>("[...document.querySelectorAll('.pv-col')].map((c) => Math.round(c.getBoundingClientRect().left))");
       assert.equal(new Set(lefts).size, 1, "the columns stacked");
       await page.eval("document.querySelector(\".pv-todo .pv-g[data-key='g-web-shop'] .pv-fold\").scrollIntoView({ block: 'center' })");
       await page.tap(".pv-todo .pv-g[data-key='g-web-shop'] .pv-fold");
-      await page.waitFor("document.querySelectorAll('.pv-g[data-key=\"g-web-shop\"].folded').length === 0");
+      await page.waitFor("document.querySelectorAll('.pv-g[data-key$=\"-web-shop\"].folded').length === 0");
       assert.ok((await page.eval<string[]>(texts(".pv-todo .pv-g[data-key='g-web-shop'] .pv-card"))).includes("Saved cards"), "unfolded everywhere by one tap");
-      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-waiting .pv-g[data-key=\"g-web-shop\"] .pv-card.q').length"), 3, "its question and reviews with it");
-      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-g[data-key=\"g-invoices-api\"].folded').length"), 4, "the others stay folded");
+      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-waiting .pv-g[data-key=\"n-web-shop\"] > .pv-card').length"), 2, "its cards that need the developer with it");
+      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-g[data-key$=\"-invoices-api\"].folded').length"), 4, "the others stay folded");
     } finally {
       for (const q of asked) store.dismiss(q.id);
     }
   });
 
-  it("ranks first the project that has waited on the developer longest, by a review round as by a question", async () => {
-    const earlier = new Store(store.paths.home, () => new Date(Date.now() - 24 * 60 * 60_000));
-    const review = earlier.publishReview({ sessionId: "demo-pipe", title: "Import retry policies", html: "<!doctype html><html><head><title>r</title></head><body><p>a</p></body></html>" });
+  it("ranks the projects by their open questions, the oldest first, before any review round not opened, however old; opened, it waits at their pace", async () => {
+    // Rounds call the developer from review-alerts.json's time on: two days back, the round of a day ago does.
+    const alerts = fs.readFileSync(store.paths.reviewAlerts, "utf8");
+    let review: Review | undefined;
     try {
+      fs.writeFileSync(store.paths.reviewAlerts, JSON.stringify({ since: new Date(Date.now() - 48 * 60 * 60_000).toISOString() }));
+      const earlier = new Store(store.paths.home, () => new Date(Date.now() - 24 * 60 * 60_000));
+      review = earlier.publishReview({ sessionId: "demo-pipe", title: "Import retry policies", html: "<!doctype html><html><head><title>r</title></head><body><p>a</p></body></html>" });
       const page = await openProjects();
-      await page.waitFor(`document.querySelector('.pv-card[data-key="rv-${review.id}"]')`);
-      for (const column of ["waiting", "doing", "todo", "done"]) assert.deepEqual(await page.eval<string[]>(projectsIn(column)), column === "waiting" ? ["data-pipeline", "invoices-api", "web-shop", "docs-site"] : ["invoices-api", "web-shop", "docs-site"], column);
+      const dotted = `document.querySelector('.pv-card[data-key="nc-demo-pipe"]')`;
+      await page.waitFor(`${dotted}?.querySelector('.rv-sline')`);
+      // A round of a day ago, older than every question, still ranks after them: a question is the next thing to do.
+      assert.deepEqual(await page.eval<string[]>(projectsIn("waiting")), ["invoices-api", "web-shop", "data-pipeline", "invoices-api", "web-shop", "docs-site"], "what needs the developer now, questions first, then the board's Waiting cards");
+      assert.deepEqual(await page.eval<string[]>(cardsIn("n-")), ["Per-line VAT rounding", "Order summary beside the cart", "nc-demo-landing", "nc-demo-pipe"], "a session's card by what it needs most: a question before a round");
+      for (const column of ["todo", "done"]) assert.deepEqual(await page.eval<string[]>(projectsIn(column)), ["invoices-api", "web-shop", "docs-site"], column);
+      // Opened, it waits at the developer's pace: the line stays in its card, nothing raised.
+      store.markReviewOpened(review.id);
+      await page.waitFor(`${dotted}?.closest('.pv-col').dataset.column === 'Doing'`);
+      assert.match(await page.eval<string>(`${dotted}.querySelector('.rv-sline').textContent`), /^ReviewImport retry policies/, "its line stays in its card");
     } finally {
-      store.closeReview(review.id);
+      if (review) store.closeReview(review.id);
+      fs.writeFileSync(store.paths.reviewAlerts, alerts);
     }
   });
 

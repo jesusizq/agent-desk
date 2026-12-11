@@ -3,7 +3,7 @@
 import { dialog, h, icon, inTextField, patch } from "./dom.js";
 import { arrive } from "./motion.js";
 import { TEXT } from "./text.js";
-import { agentRows, agentsAtWork, agentsLeft, agentsPart, failedUnseen } from "./agents.js";
+import { agentRows, agentsAtWork, agentsLeft, agentsPart } from "./agents.js";
 import { askBody, replyBox } from "./answer.js";
 import { shownReplies } from "./replies.js";
 import { shownMic } from "./dictate.js";
@@ -21,7 +21,7 @@ import { openResult } from "./result.js";
 import { imageUrl, post, renderStatusOver, run, statusLine, statusShows } from "./server.js";
 import { coldResume } from "./suggest.js";
 import { boardLine, pickOnStatus, quietNote, repliesIn, sessionStatus, statusTab, statusTabShows, turnNow } from "./status.js";
-import { asksOf, data, goToQuestion, isLive, isNew, itemsOf, label, metricsOf, midTurn, onConversation, S, sessionName, ui, unread } from "./state.js";
+import { asksOf, data, failedUnseen, goToQuestion, isLive, isNew, itemsOf, label, metricsOf, midTurn, onConversation, page, readUpTo, S, sessionName, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Result} Result */
@@ -189,6 +189,12 @@ function panelTabs(s, source) {
   );
 }
 
+/** Opens a session's panel on its conversation: what it did, an ended session's too. @param {string} sid */
+export function openConversation(sid) {
+  openSession(sid);
+  showTab(sid, "conversation");
+}
+
 /** Redraws the session panel now, if it still shows this session. @param {string} sid */
 function redrawPanel(sid) {
   if (ui.panelSession === sid && dialog("session").open) openSession(sid);
@@ -263,7 +269,7 @@ export function openSession(sid) {
       ? h("div", { class: "ppart" }, h("button", { class: "linkish back", onclick: () => ((ui.panelPart = null), openSession(sid)) }, TEXT.backTo(ui.panelTab)), panelPart(s, m, d))
       : conversation
         ? chat(s)
-        : [statusTab(s, status, ui.conversations.get(sid), { toConversation: () => showTab(sid, "conversation"), openSession }), footer(s, false)],
+        : [statusTab(s, status, ui.conversations.get(sid), { toConversation: () => showTab(sid, "conversation"), openSession, openConversation }), footer(s, false)],
   );
   patch(
     d,
@@ -324,15 +330,25 @@ export function openSession(sid) {
  */
 const heard = (s) => JSON.stringify([s.state, s.lastMessage?.at ?? "", s.messageCount ?? 0, data.undelivered.filter((u) => u.sessionId === s.id).map((u) => [u.messageId, u.editedAt])]);
 
+/**
+ * Marks a session read where a tab shown draws it (its panel, a card's detail), once up to readUpTo and only past
+ * the last mark: views drawn together post once, and a failed mark is not posted again at every draw.
+ * @param {Session} s
+ */
+export function markRead(s) {
+  const at = readUpTo(s);
+  const last = ui.readFor.get(s.id);
+  if (at === null || document.hidden || at === last) return;
+  ui.readFor.set(s.id, at);
+  run(post(`/api/sessions/${encodeURIComponent(s.id)}/read`));
+}
+
 /** Redraws the open session panel with the latest data, keeping the box being typed in. */
 export function renderPanel() {
   const d = dialog("session");
   const s = d.open && ui.panelSession ? S(ui.panelSession) : undefined;
   if (!s) return;
-  if (unread(s) && !document.hidden && s.lastMessage && ui.readFor.get(s.id) !== s.lastMessage.at) {
-    ui.readFor.set(s.id, s.lastMessage.at);
-    run(post(`/api/sessions/${encodeURIComponent(s.id)}/read`));
-  }
+  markRead(s);
   if (ui.panelHeard !== heard(s)) {
     ui.panelHeard = heard(s);
     const sid = s.id;
@@ -526,9 +542,10 @@ function workingNow(s, list) {
   );
 }
 
-/** Back to the list with the session new again: left open, the panel would mark it read at once. @param {Session} s */
+/** Back to the list with the session new again: left open, the panel or a card's detail showing it would mark it read at once. @param {Session} s */
 function markUnread(s) {
   dialog("session").close();
+  page.closeCardOf(s.id);
   ui.readFor.delete(s.id);
   run(post(`/api/sessions/${encodeURIComponent(s.id)}/unread`));
 }

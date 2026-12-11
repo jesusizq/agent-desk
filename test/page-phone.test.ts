@@ -4,7 +4,7 @@ import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { Store } from "../src/store/store.ts";
-import { arrived, base, browser, fetchNow, LOW_DISK, open, openDialogs, openPhone, openResultOf, ownPhone, pages, planWindows, setupPage, sickMachine, SKIP, STILL, store, toConversation, touch, touchPanel, underFinger, worktrees } from "./page-harness.ts";
+import { arrived, base, browser, fetchNow, LOW_DISK, open, openDialogs, openPhone, openResultOf, ownDesk, ownPhone, pages, planWindows, setupPage, sickMachine, SKIP, STILL, store, toConversation, touch, touchPanel, underFinger, worktrees } from "./page-harness.ts";
 import { serve, tempHome } from "./helpers.ts";
 import { type Page } from "./browser.ts";
 
@@ -712,16 +712,21 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
     await page.press("Escape");
   });
 
-  it("on a phone, shows a session's failed agents first among its chips, in view without scrolling", async () => {
-    const page = await touchPanel();
-    const [first, right, edge] = await page.eval<[string, number, number]>(`(() => {
-      const chip = document.querySelector('#session .pchips > .chip');
-      return [chip.textContent, chip.getBoundingClientRect().right, document.querySelector('#session .pchips').getBoundingClientRect().right];
-    })()`);
-    assert.match(first, /failed/);
-    assert.ok(right <= edge, `the failed agents chip ends inside the row: ${right} <= ${edge}`);
-    await page.press("Escape");
-  });
+  it("on a phone, shows a session's failed agents first among its chips, in view without scrolling", () =>
+    ownDesk(
+      async (page) => {
+        await touchPanel(page);
+        const [first, right, edge] = await page.eval<[string, number, number]>(`(() => {
+          const chip = document.querySelector('#session .pchips > .chip');
+          return [chip.textContent, chip.getBoundingClientRect().right, document.querySelector('#session .pchips').getBoundingClientRect().right];
+        })()`);
+        assert.match(first, /failed/);
+        assert.ok(right <= edge, `the failed agents chip ends inside the row: ${right} <= ${edge}`);
+      },
+      // An agent failed after the demo's failed result, which told of the e2e agent's: one the session has not told of yet.
+      (own) => own.upsertAgent("demo-checkout", "lint", { goal: "Lint the checkout", state: "failed", activity: "ESLint crashed" }),
+      { phone: true },
+    ));
 
   it("on a touch phone, opens a part of the session panel from its top, right under the way back", async () => {
     const page = await touchPanel();

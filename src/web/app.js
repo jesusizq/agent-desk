@@ -11,6 +11,7 @@ import { board, skeleton } from "./desk.js";
 import { renderDisplay, renderHeader, renderStrip } from "./header.js";
 import { focusHistorySearch, historyView } from "./history.js";
 import { projectsView } from "./projects-tab.js";
+import { closeCardOf } from "./card-detail.js";
 import { renderMoveBar } from "./moves.js";
 import { watchDrags } from "./drag.js";
 import { fitNewBoxes, followKeyboard, markCuts, ONE_COLUMN, showNeedsYou, showWhatWaits, watchCuts } from "./layout.js";
@@ -72,18 +73,20 @@ function renderView({ instant = false } = {}) {
 /**
  * Answered with the keys, the question that takes the answered one's place (in its card, or the next
  * card) is ready to type in, once drawn (the answered card stays a moment first), unless the developer
- * went elsewhere.
+ * went elsewhere. Answered in a card's detail, the next is one of that session's there, never another's.
  * @param {Element} view
  */
 function focusNextCard(view) {
-  if (ui.focusAfter === null) return;
-  const card = view.querySelector(".next:not([data-leaving])");
-  const answered = data.questions.find((q) => q.id === ui.focusAfter);
+  const after = ui.focusAfter;
+  if (after === null) return;
+  const cards = [...view.querySelectorAll(".next:not([data-leaving])")].filter((c) => c instanceof HTMLElement && (c.closest(".pv-detail") !== null) === after.inDetail);
+  const answered = data.questions.find((q) => q.id === after.id);
   // Still the answered one: its box, or its item answered in full. Questions asked together share one card.
-  const same = card instanceof HTMLElement && answered !== undefined && card.dataset.flip === `q-${itemKey(answered)}`;
-  if (same && (card.classList.contains("resolved") || card.querySelector(`textarea[data-key="answer-${CSS.escape(answered.id)}"]`))) return;
+  const still = answered && cards.find((c) => c instanceof HTMLElement && c.dataset.item === itemKey(answered));
+  if (still && (still.classList.contains("resolved") || still.querySelector(`textarea[data-key="answer-${CSS.escape(after.id)}"]`))) return;
   ui.focusAfter = null;
-  const box = card?.querySelector("textarea:not([readonly])");
+  // The answered item's part still open first, then the next item's.
+  const box = [still, ...cards].map((c) => c?.querySelector("textarea:not([readonly])")).find((b) => b);
   if (box instanceof HTMLElement && document.activeElement === document.body && !document.querySelector("dialog[open]")) box.focus({ preventScroll: true });
 }
 
@@ -99,7 +102,7 @@ function render(how) {
   renderStatusOver();
   renderMoveBar();
 }
-Object.assign(page, { render, renderView, renderPanel, noticeArrivals, renewPush });
+Object.assign(page, { render, renderView, renderPanel, noticeArrivals, renewPush, closeCardOf });
 
 // ---------- Wiring ----------
 watchCuts();
@@ -147,15 +150,17 @@ document.addEventListener("keydown", (e) => {
     else byId("q").focus();
     return;
   }
-  if (typing || ui.view !== "desk") return;
-  const list = openItems();
-  const i = list.findIndex((it) => it.key === ui.sel);
+  if (typing || ui.view === "history") return;
   if (/^[1-9]$/.test(e.key)) {
-    // 1–9 pick an option of the large card's first open question, never send it: its box takes the focus, and Enter sends.
+    // 1–9 pick an option of the large card's first open question (on the board, the card open in Waiting on you), never send it: its box takes the focus, and Enter sends.
     const box = document.querySelector(".next .answer:has(> .opts) > .compose > textarea");
     if (box && pickOption(box, Number(e.key))) e.preventDefault();
     return;
   }
+  // The board's keys are its cards' and the page's scroll.
+  if (ui.view !== "desk") return;
+  const list = openItems();
+  const i = list.findIndex((it) => it.key === ui.sel);
   const step = /** @type {Record<string, number>} */ ({ ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 })[e.key];
   if (step && list.length) {
     e.preventDefault();
@@ -298,8 +303,9 @@ await refresh();
 route(true);
 follow();
 followKeyboard();
-// A phone puts a hidden tab's timers to sleep: coming back, the desk is fetched at once, not at the next tick.
-document.addEventListener("visibilitychange", () => document.hidden || refresh());
+// A phone puts a hidden tab's timers to sleep: coming back, the desk is fetched at once, not at the next tick,
+// and drawn at once too, so what is seen only when shown (results in a card's detail) is seen now.
+document.addEventListener("visibilitychange", () => document.hidden || (render(), refresh()));
 // Saved on another device meanwhile: fetched again when the desk comes back to the front, not at each change.
 addEventListener("focus", loadReplies);
 addEventListener("focus", loadDictation);

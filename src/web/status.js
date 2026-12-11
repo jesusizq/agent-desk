@@ -28,7 +28,7 @@ import { asksOf, checksAgain, compactingNow, data, isLive, itemsOf, page, S, ses
 /** @typedef {import("./board-status.js").Group} Group */
 /** @typedef {import("./state.js").Item} Item */
 /** @typedef {import("./dom.js").Child} Child */
-/** What the tab asks of the panel that holds it. @typedef {{ toConversation: () => void, openSession: (sid: string) => void }} Panel */
+/** What the tab asks of the panel that holds it. @typedef {{ toConversation: () => void, openSession: (sid: string) => void, openConversation: (sid: string) => void }} Panel */
 
 /** What a board's rows ask of the desk about the session holding a card, by its id: the same for a session's tab and the Projects tab. */
 export const deskSessions = {
@@ -161,8 +161,8 @@ export function pickOnStatus(s, n) {
   return true;
 }
 
-/** The session's last message, the way to its conversation under it. @param {{ text: string, at: string }} last @param {number | null} replies @param {Panel} panel */
-function lastCard(last, replies, panel) {
+/** The session's last message, the way to its conversation under it. @param {{ text: string, at: string }} last @param {number | null} replies @param {Pick<Panel, "toConversation">} panel */
+export function lastCard(last, replies, panel) {
   return h(
     "section",
     { class: "st-last", "aria-label": TEXT.work.lastMessage(ago(last.at)) },
@@ -233,6 +233,7 @@ export const count = (t) => (t.count ? h("span", { class: "st-prog num", title: 
 
 /** @param {Session} s @param {Group} g @param {Row} r @param {number} i its place in the group @param {ConversationEntry[] | undefined} list @param {Panel} panel */
 function rowView(s, g, r, i, list, panel) {
+  if (r.kind === "loose") return null; // only Projects draws a session holding none of the cards
   if (r.kind === "running") return h("div", { class: "st-t", "data-key": "running" }, mark("doing"), h("div", { class: "st-t-b" }, h("div", { class: "st-t-n" }, TEXT.work.running), runView(s, list)));
   if (r.kind === "review") {
     return h(
@@ -267,16 +268,24 @@ function rowView(s, g, r, i, list, panel) {
   );
 }
 
-/** A card's tags: who holds it, its links (plain text: the desk opens no paths), and its session's open question. @param {TaskRow} r @param {Pick<Group, "name">} g @param {Pick<Panel, "openSession">} panel */
+/** A card's tags: who holds it, its links (plain text: the desk opens no paths), and its session's open question. @param {TaskRow} r @param {Pick<Group, "name">} g @param {Pick<Panel, "openSession" | "openConversation">} panel */
 export function tagsOf(r, g, panel) {
   const tags = [r.lock ? lockTag(r.lock, panel) : null, r.links.map((l) => h("span", { class: "st-tag link" }, l)), g.name === "Doing" && r.asks ? h("span", { class: "st-tag you" }, TEXT.work.asksTag) : null].flat().filter(Boolean);
   return tags.length ? h("div", { class: "st-t-tags" }, tags) : null;
 }
 
-/** This session, another one running (its title, opening it), or one that ended: the card is free to take. @param {Lock} lock @param {Pick<Panel, "openSession">} panel */
+/**
+ * This session, another one running (its title, opening it), or one that ended: the card is free to take,
+ * and the tag leads to what that session did, its conversation, while the desk still has it.
+ * @param {Lock} lock @param {Pick<Panel, "openSession" | "openConversation">} panel
+ */
 export function lockTag(lock, panel) {
   if (lock.kind === "own") return h("span", { class: "st-tag own" }, TEXT.work.thisSession);
-  if (lock.kind === "ended") return h("span", { class: "st-tag ended" }, TEXT.work.sessionEnded);
+  if (lock.kind === "ended") {
+    const ended = S(lock.sessionId);
+    if (!ended) return h("span", { class: "st-tag ended" }, TEXT.work.sessionEnded);
+    return h("button", { class: "st-tag ended", title: TEXT.work.seeWhatItDid(sessionName(ended)), onclick: () => panel.openConversation(ended.id) }, TEXT.work.sessionEnded);
+  }
   // "other" only while the desk knows that session running (deskSessions.live), so S finds it.
   const other = /** @type {Session} */ (S(lock.sessionId));
   const title = sessionName(other);

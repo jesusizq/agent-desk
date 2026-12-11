@@ -2,10 +2,10 @@
 // A result's window: its summary, its pictures side by side or compared with a slider.
 import { dialog, h, icon, md } from "./dom.js";
 import { TEXT } from "./text.js";
-import { stamp } from "./format.js";
-import { badge, dialogHead, dot, goLink, localLink, where } from "./pieces.js";
+import { firstLine, stamp } from "./format.js";
+import { badge, dialogHead, dot, goLink, localLink, projectMark, where } from "./pieces.js";
 import { imageUrl, postJson, refresh, run } from "./server.js";
-import { isNew, S } from "./state.js";
+import { isNew, label, S, ui } from "./state.js";
 import { zoom } from "./zoom.js";
 import { SEEN_IDS_MAX } from "./input-rules.js";
 
@@ -49,6 +49,34 @@ function markedOf(reply) {
     failed.push({ id: f.id, error: f.error });
   }
   return failed;
+}
+
+/** The × that marks a result seen without opening it, beside what opens it (style.css shows it on hover, always on touch). @param {Result} r */
+export function dismissResult(r) {
+  const label = TEXT.dismissResult;
+  return h("button", { class: "rdismiss icon-btn", "aria-label": label, title: label, onclick: (/** @type {Event} */ e) => (e.stopPropagation(), run(markResultsSeen([r]), undefined, e.currentTarget instanceof Element ? e.currentTarget.parentElement : null)) }, icon("x"));
+}
+
+/**
+ * A result as a tile: its first picture (or a plain mark and its summary's first line) and its title; with
+ * `dismiss`, × marks it seen without opening it. @param {Result} r @param {{ dismiss: boolean }} how
+ */
+export function resultTile(r, { dismiss }) {
+  const first = r.images[0];
+  const s = S(r.sessionId);
+  return h(
+    "div",
+    { class: "rtile-wrap", "data-key": `r-${r.id}` },
+    h(
+      "button",
+      { class: "rtile", onclick: () => openResult(r), title: `${r.title}\n${label(s)} · ${stamp(r.at)}` },
+      first ? h("img", { src: imageUrl(first.id), alt: "" }) : h("span", { class: "ph" }, dot("done"), r.summary ? h("span", {}, firstLine(r.summary)) : null),
+      h("span", { class: "rt" }, r.title),
+      // Where it comes from, as on every other card, unless one project is already picked.
+      h("span", { class: "rm" }, ui.projects.size !== 1 && s ? projectMark(s.project.name) : null, h("span", { class: "num" }, stamp(r.at))),
+    ),
+    dismiss ? dismissResult(r) : null,
+  );
 }
 
 /** @param {Result} r @param {{ markSeen?: boolean }} [opts] */

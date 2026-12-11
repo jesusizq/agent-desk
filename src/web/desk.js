@@ -2,20 +2,19 @@
 // The desk: the inbox, the sessions and what to review, side by side, or one per tab on a phone.
 import { h, icon } from "./dom.js";
 import { TEXT } from "./text.js";
-import { agentAge, agentAtWork, agentDot, agentGist, agentQuiet, failedInARow, failedUnseen, failing, inTrouble, sessionAgents, sessionQuiet, spoken, standDot, stuckNote, troubleText } from "./agents.js";
-import { answersNow, askBody, decisionOf, dismissItem } from "./answer.js";
+import { agentAge, agentAtWork, agentDot, agentGist, agentQuiet, failedInARow, failing, inTrouble, sessionAgents, sessionQuiet, spoken, standDot, stuckNote, troubleText } from "./agents.js";
+import { askAge, askKind, decisionOf, openAsk } from "./answer.js";
 import { forgetButton } from "./control.js";
 import { ago, firstLine, headline, heat, hm, stamp } from "./format.js";
 import { markCuts, ONE_COLUMN, revealNext, showWaitingElsewhere } from "./layout.js";
 import { badge, bar, beacon, dot, emptyState, goLink, kindOf, planGauge, projectMark, suggestionChip, tagIcon, where } from "./pieces.js";
-import { cardServices, forgetGoneFolds } from "./services.js";
+import { forgetGoneFolds, workLine } from "./services.js";
 import { latestRoundAt } from "./review-rules.js";
-import { markResultsSeen, openResult } from "./result.js";
+import { dismissResult, markResultsSeen, openResult, resultTile } from "./result.js";
 import { openReview, reviewCardLine, reviewTile } from "./review.js";
-import { imageUrl, post, run } from "./server.js";
-import { baseBranchOf } from "./projects.js";
+import { run } from "./server.js";
 import { openSession } from "./session.js";
-import { answeredNow, asksOf, compactingNow, data, endedUnseen, inbox, inProject, isLive, isNew, itemKey, itemOf, label, metricsOf, onDesk, openReviews, page, projectColor, reviewSource, S, sessionName, toReview, ui, unread } from "./state.js";
+import { asksOf, compactingNow, data, endedUnseen, failedUnseen, inbox, inProject, isLive, isNew, label, metricsOf, onDesk, openReviews, page, projectColor, resolvedItem, reviewSource, S, selectedItem, sessionName, toReview, ui, unread } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Question} Question */
@@ -49,25 +48,8 @@ function column(key, count, body, { foot, quiet, aside, list, headless } = {}) {
 function nextCard(item) {
   const lead = item.open[0] ?? item.questions[0];
   if (!lead) return null;
-  const s = S(lead.sessionId);
-  const canAnswer = answersNow(lead) !== null;
-  const meta = h("div", { class: "meta" }, h("span", { class: `qkind k-${kindOf(lead)}` }, TEXT.kinds[kindOf(lead)]), where(s), h("span", { class: `age${heat(lead.askedAt)}`, title: TEXT.askedAt(hm(lead.askedAt)) }, ago(lead.askedAt)));
   // An item shares its row's `data-flip`: picked or next in line, the row grows into this card.
-  const card = { "aria-label": TEXT.next, "data-key": `next-${item.key}`, "data-flip": `q-${item.key}` };
-  if (!item.open.length) return h("article", { ...card, class: "next resolved" }, meta, askBody(item));
-  return h(
-    "article",
-    { ...card, class: `next${heat(lead.askedAt)}` },
-    meta,
-    askBody(item),
-    h(
-      "div",
-      { class: "actions" },
-      goLink(s, "linkish go-link", icon("go"), TEXT.goTo, canAnswer ? null : h("kbd", {}, "⏎")),
-      h("span", { class: "spacer" }),
-      dismissItem(item),
-    ),
-  );
+  return openAsk(item, h("div", { class: "meta" }, askKind(lead), where(S(lead.sessionId)), askAge(lead)), { attrs: { "aria-label": TEXT.next, "data-key": `next-${item.key}`, "data-flip": `q-${item.key}` } });
 }
 
 /**
@@ -145,14 +127,8 @@ function failureRow(r) {
     meta: [label(S(r.sessionId)), r.summary ? firstLine(r.summary) : ""].filter(Boolean).join(" · "),
     when: h("span", { class: "age quiet", title: stamp(r.at) }, ago(r.at)),
     open: () => openResult(r),
-    end: dismissButton(r),
+    end: dismissResult(r),
   });
-}
-
-/** The item whose last question was just answered from the desk, while its card still says so. */
-function resolvedItem() {
-  const q = data.questions.find((x) => itemKey(x) === ui.sel && x.status !== "open" && answeredNow(x));
-  return q ? itemOf(q) : undefined;
 }
 
 /**
@@ -165,8 +141,7 @@ function inboxColumn({ items, reviews, failures, elsewhere, count }, resolved, q
     ui.sel = null;
     return column("needs", null, allClearLine(), { list: true, headless: true });
   }
-  const selected = items.find((it) => it.key === ui.sel) ?? resolved ?? items[0];
-  ui.sel = selected?.key ?? null;
+  const selected = selectedItem(items);
   const rows = [...items.filter((it) => it !== selected).map(questionRow), ...reviews.map(reviewRow), ...failures.map(failureRow)];
   // The filter never hides that something waits: how much, in projects it does not show, and the way to the first of it.
   const more = elsewhere ? h("button", { class: "linkish elsewhere", onclick: showWaitingElsewhere }, TEXT.waitingElsewhere(elsewhere)) : null;
@@ -196,31 +171,6 @@ function showEarlierResults() {
   page.render();
 }
 
-/** A result not seen yet as a tile: its first picture and its title; × marks it seen without opening it. @param {Result} r */
-function resultTile(r) {
-  const first = r.images[0];
-  const s = S(r.sessionId);
-  return h(
-    "div",
-    { class: "rtile-wrap", "data-key": `r-${r.id}` },
-    h(
-      "button",
-      { class: "rtile", onclick: () => openResult(r), title: `${r.title}\n${label(s)} · ${stamp(r.at)}` },
-      first ? h("img", { src: imageUrl(first.id), alt: "" }) : h("span", { class: "ph" }, dot("done"), r.summary ? h("span", {}, firstLine(r.summary)) : null),
-      h("span", { class: "rt" }, r.title),
-      // Where it comes from, as on every other card, unless one project is already picked.
-      h("span", { class: "rm" }, ui.projects.size !== 1 && s ? projectMark(s.project.name) : null, h("span", { class: "num" }, stamp(r.at))),
-    ),
-    dismissButton(r),
-  );
-}
-
-/** The × that marks a result seen without opening it, beside what opens it (style.css shows it on hover, always on touch). @param {Result} r */
-function dismissButton(r) {
-  const label = TEXT.dismissResult;
-  return h("button", { class: "rdismiss icon-btn", "aria-label": label, title: label, onclick: (/** @type {Event} */ e) => (e.stopPropagation(), run(markResultsSeen([r]), undefined, e.currentTarget instanceof Element ? e.currentTarget.closest(".rtile-wrap") : null)) }, icon("x"));
-}
-
 /**
  * The reviews sessions published, at the developer's pace, then finished work not looked at yet;
  * failures wait in the inbox instead, and what was seen is in History.
@@ -230,7 +180,7 @@ function reviewColumn() {
   const reviews = openReviews();
   const earlier = h("button", { class: "linkish", onclick: showEarlierResults }, TEXT.seeHistory);
   if (!list.length && !reviews.length) return column("review", null, emptyState("no-results", TEXT.emptyResults, { action: earlier }), { quiet: true });
-  const results = list.length ? h("div", { class: "rtiles", "data-list": true, "data-key": "results" }, list.map(resultTile)) : null;
+  const results = list.length ? h("div", { class: "rtiles", "data-list": true, "data-key": "results" }, list.map((r) => resultTile(r, { dismiss: true }))) : null;
   // On a phone the strip leaves what is new to this tab, which marks seen what it lists: not failures, not other projects.
   const aside = list.length && ONE_COLUMN.matches ? h("button", { class: "linkish", onclick: (/** @type {Event} */ e) => run(markResultsSeen(list), undefined, e.currentTarget instanceof Element ? e.currentTarget.closest(".col-head") : null) }, TEXT.markSeen) : null;
   if (!reviews.length) return column("review", list.length, results, { quiet: true, aside });
@@ -370,26 +320,6 @@ function agentLines(as) {
     }),
     rest ? h("div", { class: "s-more" }, rest) : null,
   );
-}
-
-/**
- * What a session runs on, in one wrapping line: its context (with the command it calls for), its live
- * previews, and its branch when it is not the project's own. Each part only when its provider reports
- * it; the plan windows are in the column's head, the model in the session panel.
- * @param {Session} s @param {Metrics | undefined} m
- */
-function workLine(s, m) {
-  const ctx = m?.contextPercent;
-  const services = data.services.filter((v) => v.sessionId === s.id);
-  const branch = m?.branch !== undefined && m.branch !== baseBranchOf(s) ? m.branch : undefined;
-  const chip = suggestionChip(s, m);
-  const parts = [
-    ctx !== undefined || chip ? h("span", { class: "s-gauge" }, ctx !== undefined ? bar(ctx) : null, chip ?? TEXT.context(ctx ?? 0)) : null,
-    // A preview opens in its own tab, not the session.
-    cardServices(s.id, services),
-    branch ? h("span", { class: "s-where", title: branch }, branch) : null,
-  ].filter(Boolean);
-  return parts.length ? h("div", { class: "s-work" }, parts) : null;
 }
 
 /**

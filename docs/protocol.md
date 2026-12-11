@@ -257,8 +257,8 @@ first one there too), and in place of the groups a line saying there is no board
 read; what of the checkout is not pushed goes on Done's head, or on How the work stands' head when no
 Done group shows; a card's lock is tagged This session, the running session holding it (its title,
 opening it) or "Its session ended" when its session is not running (ended, gone, or one the desk does not
-know: the lock rules count it ended, so any session may take the card), the last also on a Waiting card of
-the Projects tab; board text is drawn as text, and `[[path]]` links as plain text. The desk's state only reads boards: it writes nothing under the
+know: the lock rules count it ended, so any session may take the card), which opens that session's
+conversation while the desk still has the session, the last also on the Projects tab; board text is drawn as text, and `[[path]]` links as plain text. The desk's state only reads boards: it writes nothing under the
 boards root, makes no missing root or folder, and runs no process (`loadBoard`, `src/board/file.ts`).
 Every state reads each board again with all of `loadBoard`'s checks, so any change (an edit in place
 within one mtime tick, a permission, a `.git` put in its folder) shows at the next state: at the latest the 1.5 s check of How
@@ -348,21 +348,39 @@ session ends or is forgotten.
 
 The Projects tab (`src/web/projects-tab.js`, columns from `projectStatusOf`) draws every project's
 board in one kanban, Waiting on you, In progress, To do, Done, each column's cards grouped under their
-project's tag and name, the projects in the same order in every column: the one waiting on the
-developer longest first (its oldest open question or review round), then those with only Waiting cards
-(which carry no time), then those with work In progress, then by name. Waiting on you holds the project's open
-questions and open reviews besides its Waiting cards. With nothing chosen in the filter, what a card
-waits for is cut to one line, Done shows only each project's latest card (the end of its list: `board
-move` appends, and cards carry no date), no agents are drawn, and a line above names the projects with
-no board yet or a board that cannot be read, and why. With projects chosen, only those show, each under
-a header with when its board changed, its main checkout's branch, folder and what is not pushed (from
-its last scan; without one, none of them), and its sessions on the desk and how each stands; waits show
-whole, Done whole with the latest first, and the agents of each session at work under the first card
-it holds In progress. A project folds in every column at once, Waiting on you included, to one line per
-column naming what it holds of the project; its Waiting on you line alone says how many of the project's
-things wait on the developer (its open questions, each counted as the pill counts it, open reviews and
-Waiting cards; none, no count). Projects start folded on a phone
-(the columns one under another) and unfolded on a computer. Each board card carries `data-project`, `data-column` and `data-title`.
+project's tag and name, the projects in the same order in every column: the one that needs the
+developer most first (its card that needs them most, by `needRank`, `src/web/state.js`: an open question
+or permission prompt before a review round not opened, a round before a failure, each the oldest
+first), then those with cards in
+Waiting on you, then those with work In progress, then by name. Each session shows in the card it
+holds (its first by lock, In progress first, then Waiting, To do and Done; `src/web/cards.js`): how it
+stands, its last message while unread, its results not seen yet (each by its first picture or a plain
+mark, marked new) and its agents. While the session needs the developer (an open question or permission
+prompt, an open review, a failed result not seen yet: `waitsSince`, `src/web/state.js`) that card shows
+in Waiting on you instead, each of those a line inside it, with the session's name and the board column
+it stays in as a tag; board.md never changes, and the card goes back once nothing waits. Waiting on you
+holds those cards first, in the same order (`needRank`), so the oldest open question leads it, then under a "Waiting" line the board's Waiting cards,
+which wait on something else. The oldest open question of the projects shown (or the one selected on
+the desk) is open in its card, answerable there as Needs you answers it (options, its own words,
+dictation, "Earlier in this session", Dismiss; a digit key picks an option). A session of the project
+the board shows that holds none of its cards (needing the developer, with results not seen, or in
+`noCard`) gets a dotted card: in Waiting on you while it needs the developer, else In progress; the
+column heads count board cards only. A click on a card (or Space) opens its detail beside the board,
+full screen on a phone (`src/web/card-detail.js`): its column, its note and links, the question it is
+parked on open to answer, what it waits for, its reviews and failures, its subtasks, the session
+holding it (how it stands and runs, its agents and last message; one that ended leads to its
+conversation) and that session's results; opening it marks those results seen, a failure staying until
+dismissed; Escape closes it. Enter on a card opens «Move to…», as its ⋯ does. With nothing chosen in the
+filter, what a card waits for is cut to one line, Done shows only each project's latest card (the end of
+its list: `board move` appends, and cards carry no date), and a line above names the projects with no
+board yet or a board that cannot be read, and why. With projects chosen, only those show, each under a
+header with when its board changed, its main checkout's branch, folder and what is not pushed (from its
+last scan; without one, none of them), and its sessions on the desk and how each stands; waits show
+whole, and Done whole with the latest first. A project folds in every column at once, Waiting on you
+included, to one line per column (and per part of Waiting on you) naming what it holds of the project;
+its line of what needs the developer says how many cards (a dotted one included; none, no count).
+Projects start folded on a phone (the columns one under another) and unfolded on a computer. Each board
+card carries `data-project`, its board column as `data-column` and `data-title`.
 
 The project filter in the header is one choice for every tab (Desk, Projects, History): a set of
 project names, empty for all of them, kept on the device in `localStorage` (`agent-desk:projects`,
@@ -401,7 +419,11 @@ parsed goes to `problems`.
 
 "Needs you" holds open questions (asked by the model with `agent-desk ask`, permission prompts, the
 provider's own dialogs, and turns that end with a question), then review rounds not opened yet (see
-Reviews), then failures not looked at yet. A question asked with `agent-desk ask`
+Reviews), then failures not looked at yet. A failure is a failed result not seen, or an agent failed
+that its session has not told of yet (`failedUnseen`): no turn of it ended since, and no failed result
+of it stands for it. Each failed result posted since the last turn ended stands for at most one agent
+failure, the latest before it that no earlier result stood for, so one failure shows once, and two
+failures told of by one result still show one of them. A question asked with `agent-desk ask`
 during a turn is held (`writing`) until the turn ends and adds its message to it, or for 5 minutes at
 most, so it never shows half written; permission prompts and dialogs stop the session and show at
 once. A turn that ends with a question in plain text is titled with the sentences of its last

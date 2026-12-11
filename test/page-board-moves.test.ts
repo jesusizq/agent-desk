@@ -288,7 +288,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
     await page.waitFor(row);
     assert.equal(await page.eval(`${row}.textContent`), "cart test fixes is working without a cardOpen session ›");
     assert.equal(await page.eval(`${row}.dataset.title`), undefined, "not a card: it does not move");
-    assert.equal(await page.eval("document.querySelector('.pv-doing .pv-ch').textContent"), "In progress · 5", "not counted as a card");
+    assert.equal(await page.eval("document.querySelector('.pv-doing .pv-ch').textContent"), "In progress · 3", "not counted as a card: of five, the two whose sessions ask show in Waiting on you");
     await page.click(".pv-card.nocard .linkish", "Open session");
     await page.waitFor(arrived("session"));
   });

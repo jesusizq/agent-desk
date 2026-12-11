@@ -80,17 +80,16 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       assert.deepEqual(
         await page.eval<string[][]>(`[...${checkout}.querySelectorAll('.s-agent')].map((r) => [r.querySelector('b').textContent, r.querySelector('small').textContent])`),
         [
-          ["Checkout e2e suite", "No space left on device while writing traces"],
           ["Rebase the cart on the new summary", "waits for Order summary beside the cart"],
           ["Order summary beside the cart", "Editing src/checkout/OrderSummary.tsx"],
           ["Accessibility audit", "Running axe on 14 pages (9/14)"],
         ],
-        "each agent at work or in trouble with what it was said to do, or why it stopped, trouble first",
+        "each agent at work or in trouble with what it was said to do, or why it stopped, trouble first: the e2e failure its session told of with a failed result is no longer trouble",
       );
-      assert.deepEqual(await page.eval<string[]>(`[...${checkout}.querySelectorAll('.s-agent-at')].map((t) => t.textContent.replace(/\\d+/g, "N"))`), ["took N h N min", "N min", "N min", "N min"]);
-      assert.equal(await page.eval<string>(`${checkout}.querySelector('.s-agents > .s-more').textContent`), "1 done", "finished agents are counted, not listed");
+      assert.deepEqual(await page.eval<string[]>(`[...${checkout}.querySelectorAll('.s-agent-at')].map((t) => t.textContent.replace(/\\d+/g, "N"))`), ["N min", "N min", "N min"]);
+      assert.equal(await page.eval<string>(`${checkout}.querySelector('.s-agents > .s-more').textContent`), "1 done · 1 failed", "finished agents, and failures their session told of, are counted, not listed");
       assert.equal(await page.eval<number>(`${checkout}.querySelectorAll('.s-bad').length`), 0, "a failed or blocked agent says why on its own row, not twice");
-      assert.equal(await page.eval<boolean>(`${checkout}.querySelector('.s-agent').classList.contains('failed')`), true);
+      assert.equal(await page.eval<number>(`${checkout}.querySelectorAll('.s-agent.failed').length`), 0, "a failure its session told of is not listed again");
       assert.deepEqual(await agentMarks(page), { sizes: [14], left: true, centred: true }, "each agent's mark at the card's size, its goal under the session's name");
       const work = await page.eval<string>(`${checkout}.querySelector('.s-work').textContent`);
       assert.match(work, /Context 71%.*vite dev :5173.*storybook :6006.*feat\/checkout-mobile$/);
@@ -210,7 +209,7 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       await page.click(".tabbar button", "Sessions");
       await page.waitFor("document.querySelector('.col-sessions').getClientRects().length");
       assert.equal(await page.eval<number>("document.querySelectorAll('.scard.rich').length"), 3);
-      assert.equal(await page.eval<number>(`${checkout}.querySelectorAll('.s-agent').length`), 4);
+      assert.equal(await page.eval<number>(`${checkout}.querySelectorAll('.s-agent').length`), 3, "the e2e failure its session told of is counted, not listed");
       assert.deepEqual(await agentMarks(page), { sizes: [14], left: true, centred: true }, "on its own line, the goal keeps its mark centred on it");
       assert.equal(await page.eval<number>("document.documentElement.scrollWidth"), 390, "nothing overflows sideways");
       assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.scard .s-work')].some((w) => w.textContent.includes('limit'))"), false, "no card repeats the plan windows");

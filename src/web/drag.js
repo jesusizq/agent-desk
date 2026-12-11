@@ -33,7 +33,8 @@ export function watchDrags() {
 function pressed(e) {
   if (e.button !== 0 || e.pointerType === "touch" || ui.view !== "projects" || moving.held !== null) return;
   const target = e.target instanceof Element ? e.target : null;
-  const card = target?.closest(".pv-board .pv-card[data-title]");
+  // A card open to answer is read and typed in, not dragged: its ⋯ moves it.
+  const card = target?.closest(".pv-board .pv-card[data-title]:not(.next)");
   if (!(card instanceof HTMLElement) || target?.closest("button, a, input, textarea")) return;
   press = { id: e.pointerId, x: e.clientX, y: e.clientY, card };
 }
@@ -94,12 +95,29 @@ function overAt(x, y, project) {
 function dropped(e) {
   if (!press || e.pointerId !== press.id) return;
   const was = ghost ? moving.held : null;
+  // The click that ends a drag is the drag's, not the card's: it opens no detail. It comes in this task or
+  // never (a redraw took the pressed card away): left armed, the guard would eat the next click anywhere.
+  if (ghost) {
+    const eat = (/** @type {Event} */ c) => c.stopPropagation();
+    addEventListener("click", eat, { capture: true, once: true });
+    setTimeout(() => removeEventListener("click", eat, { capture: true }));
+  }
   letGo();
   const over = was?.over;
   if (!was || !over) return;
-  const before = beforeAt(without(titlesIn(was.project, over.column), was.title), over.at, drawnAs(over.column, ui.projects.size > 0));
+  const before = beforeAt(without(drawnTitles(was.project, over.column), was.title), over.at, drawnAs(over.column, ui.projects.size > 0));
   if (over.column === was.from && staysPut(titlesIn(was.project, was.from), was.title, before)) return;
   moveCard({ project: was.project, body: { card: was.title, from: was.from, to: over.column, ...(before === undefined ? {} : { before }) } });
+}
+
+/**
+ * A column's titles in the file's order, but the cards drawn elsewhere (risen to Waiting on you, where the
+ * line never goes): the place the line shows is among the cards drawn with it. @param {string} project @param {import("./board-status.js").ColumnName} column
+ */
+function drawnTitles(project, column) {
+  const home = (/** @type {Element} */ c) => c.closest(".pv-g")?.getAttribute("data-key") === `g-${project}` && c.closest(".pv-col")?.getAttribute("data-column") === column;
+  const away = new Set([...document.querySelectorAll(".pv-board .pv-card[data-title]")].filter((c) => c instanceof HTMLElement && c.dataset.project === project && c.dataset.column === column && !home(c)).map((c) => c.getAttribute("data-title")));
+  return titlesIn(project, column).filter((t) => !away.has(t));
 }
 
 /** Ends a drag, the card back in its place until a move says otherwise. */

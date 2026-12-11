@@ -424,6 +424,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
         await page.waitFor(STILL);
         await page.tap(".scard", "checkout redesign");
         await page.waitFor(arrived("session"));
+        // Its agents told of their failure: their chip no longer leads the row, which scrolls sideways.
+        await page.eval("[...document.querySelectorAll('#session .pchips button.chip')].find((c) => c.textContent.includes('agents')).scrollIntoView({ inline: 'nearest', block: 'nearest' })");
         await page.tap("#session .pchips button.chip", "agents");
         await page.waitFor("document.querySelectorAll('#session .branches-sec .brow').length === 4");
         await page.eval("document.querySelector('#session .branches-sec').scrollIntoView({ block: 'end' })");

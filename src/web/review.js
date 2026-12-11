@@ -7,7 +7,7 @@ import { logError } from "./errors.js";
 import { TEXT } from "./text.js";
 import { ago, dayLabel } from "./format.js";
 import { armedButton } from "./control.js";
-import { inform, localLink, projectMark, report, sayIn, sheetError, shortUrl } from "./pieces.js";
+import { badge, inform, localLink, projectMark, report, sayIn, sheetError, shortUrl } from "./pieces.js";
 import { DeskError, getJson, OfflineError, post, postJson, refresh, run, statusLine, unlockEnded } from "./server.js";
 import { data, ID, isLive, label, ON_THIS_MACHINE, page, projectColor, S, takesMessages, ui } from "./state.js";
 import { LOCAL_URL, LOCAL_URL_MAX } from "./input-rules.js";
@@ -801,8 +801,14 @@ export function reviewTile(r) {
   return tile;
 }
 
-/** A review's line on its session's card: one click opens it. @param {Review} r */
+/**
+ * A review's line on the card of its session: what it is, its round, how far along, and the way into it;
+ * one click opens it. @param {Review} r
+ */
 export function reviewCardLine(r) {
+  const t = TEXT.review;
+  const fresh = roundUnopened(r);
+  const what = [r.title, r.rounds.length > 1 ? t.round(r.rounds.length) : "", fresh ? t.new : "", countOf(r.progress)].filter(Boolean).join(" · ");
   const line = h(
     "div",
     {
@@ -813,9 +819,9 @@ export function reviewCardLine(r) {
       onclick: (e) => (e.stopPropagation(), openReview(r.id)),
       onkeydown: (e) => /** @type {KeyboardEvent} */ (e).key === "Enter" && (e.stopPropagation(), openReview(r.id)),
     },
-    icon("doc"),
-    h("span", { class: "rv-sl-t" }, h("b", {}, TEXT.review.line), " · ", r.title),
-    h("span", { class: "num" }, countOf(r.progress)),
+    badge("review"),
+    h("span", { class: "rv-sl-t" }, what),
+    h("span", { class: "rv-sl-go" }, fresh ? t.open : t.continue, " ›"),
   );
   line.style.setProperty("--g", projectColor(r.project.name));
   return line;

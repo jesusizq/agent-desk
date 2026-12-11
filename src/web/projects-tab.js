@@ -1,68 +1,84 @@
 // @ts-check
 // The Projects tab: one kanban of every project's board, its cards grouped by project in each column
-// (board-status.js); with projects chosen in the filter, a header for each and all of its detail. The
-// developer moves cards: dragged on a computer (drag.js), from «Move to…» on a phone or from the keyboard
+// (board-status.js). Each card carries the session that holds it (cards.js); while that session needs the
+// developer the card shows in Waiting on you, the oldest question there open to answer. A click opens the
+// card's detail (card-detail.js). With projects chosen in the filter, a header for each. The developer
+// moves cards: dragged on a computer (drag.js), from «Move to…» on a phone or from the keyboard
 // (move-menu.js), the desk's answers in moves.js.
 import { h } from "./dom.js";
 import { TEXT } from "./text.js";
-import { sessionStand, standDot } from "./agents.js";
-import { COLUMN_ORDER, drawnAs, projectStatusOf } from "./board-status.js";
-import { ago, headline } from "./format.js";
+import { standDot, standWord } from "./agents.js";
+import { askKind, openAsk, waitAge } from "./answer.js";
+import { COLUMN_ORDER, drawnAs, holderOf, needsNow, projectStatusOf } from "./board-status.js";
+import { cardDetail, openCard } from "./card-detail.js";
+import { NOTHING_HELD, needLines, newMessage, newResults, onControl, PANEL, sessionWords, standTag } from "./cards.js";
+import { ago } from "./format.js";
 import { ONE_COLUMN } from "./layout.js";
 import { emptyState, projectMark } from "./pieces.js";
-import { openReview } from "./review.js";
-import { inToReview, latestRoundAt } from "./review-rules.js";
+import { inToReview } from "./review-rules.js";
 import { moving } from "./moves.js";
 import { openMoves } from "./move-menu.js";
 import { openSession } from "./session.js";
-import { count, deskSessions, HEAD_MARK, lockTag, mark, pushState, runView, tagsOf } from "./status.js";
-import { data, inSelected, itemsOf, onDesk, page, projectNames, S, sessionName, ui } from "./state.js";
+import { count, deskSessions, HEAD_MARK, lockTag, mark, pushState, runView } from "./status.js";
+import { data, heldFor, holdsAny, inSelected, isLive, nameOf, needRank, onDesk, openItems, page, projectNames, S, selectedItem, sessionName, ui, waitsSince } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").DeskBoard} DeskBoard */
 /** @typedef {import("../core/protocol.ts").ColumnName} ColumnName */
 /** @typedef {import("../core/protocol.ts").Session} Session */
-/** @typedef {import("../core/protocol.ts").Review} Review */
 /** @typedef {import("./board-status.js").Row} Row */
 /** @typedef {import("./board-status.js").TaskRow} TaskRow */
-/** @typedef {import("./board-status.js").ReviewRow} ReviewRow */
+/** @typedef {import("./board-status.js").LooseRow} LooseRow */
 /** @typedef {import("./board-status.js").Group} Group */
 /** @typedef {import("./state.js").Item} Item */
+/** @typedef {import("./dom.js").Child} Child */
 
 /**
- * A project as the tab shows it: its board, its sessions on the desk, what it asks (oldest first), its
- * open reviews, its columns, and its sessions at work without a card on its board.
- * @typedef {{ name: string, board: DeskBoard | undefined, sessions: Session[], items: Item[], reviews: Review[], groups: Group[], idle: string[] }} Project
+ * A project as the tab shows it: its board, its sessions on the desk, and its columns.
+ * @typedef {{ name: string, board: DeskBoard | undefined, sessions: Session[], groups: Group[] }} Project
  */
 
 /** @param {string} name @param {boolean} whole @returns {Project} */
 function projectOf(name, whole) {
   const board = data.boards.find((b) => b.project === name);
-  const asked = data.questions.filter((q) => q.status === "open" && S(q.sessionId)?.project.name === name).sort((a, b) => a.askedAt.localeCompare(b.askedAt));
-  const reviews = data.reviews.filter((r) => inToReview(r) && r.project.name === name);
-  const { groups } = projectStatusOf({ board, ...deskSessions, reviews, whole });
-  const idle = board !== undefined && "columns" in board && board.exists ? data.noCard.filter((id) => S(id)?.project.name === name) : [];
-  return { name, board, sessions: data.sessions.filter((s) => s.project.name === name && onDesk(s)), items: itemsOf(asked), reviews, groups, idle };
+  const sessions = data.sessions.filter((s) => s.project.name === name);
+  const readable = board !== undefined && "columns" in board && board.exists;
+  // The sessions the board shows, by a card of their own if they hold none: needing the developer, with
+  // results not seen, at work without a card on a board they could take one from, or with its detail open.
+  const open = ui.card && "sessionId" in ui.card && ui.card.project === name ? [ui.card.sessionId] : [];
+  const shown = new Set([
+    ...data.reviews.filter((r) => inToReview(r) && r.project.name === name).map((r) => r.sessionId),
+    ...sessions.filter(holdsAny).map((s) => s.id),
+    ...(readable ? data.noCard.filter((id) => S(id)?.project.name === name) : []),
+    ...open,
+  ]);
+  const { groups } = projectStatusOf({ board, ...deskSessions, needs: needRank, shown: [...shown], whole });
+  return { name, board, sessions: sessions.filter(onDesk), groups };
 }
 
 /** @param {Project} p @param {ColumnName} name */
 const rowsIn = (p, name) => p.groups.find((g) => g.name === name)?.rows ?? [];
-/** Its questions still open, each counted as the pill counts it. @param {Project} p */
-const asksOf = (p) => p.items.reduce((n, it) => n + it.open.length, 0);
-/** How many things of the project wait on the developer: its questions (by question, as the pill counts them), open reviews and Waiting cards. @param {Project} p */
-const waitingOf = (p) => asksOf(p) + rowsIn(p, "Waiting").length;
-/** Since when the project waits on the developer: its oldest open question or review round; none without either. @param {Project} p */
-const waitingSince = (p) => [p.items[0]?.open[0]?.askedAt, ...p.reviews.map(latestRoundAt)].filter((t) => !!t).sort()[0];
+/** Its cards that need the developer now, above its Waiting cards. @param {Project} p */
+const needing = (p) => rowsIn(p, "Waiting").filter(needsNow);
+/** How much the project needs the developer: the rank (needRank) of its card that needs them most; none without one. @param {Project} p */
+const needOf = (p) =>
+  needing(p)
+    .map((r) => {
+      const sid = holderOf(r);
+      return sid === undefined ? null : needRank(sid);
+    })
+    .filter((t) => t !== null)
+    .sort()[0];
 
 /**
- * Projects in the same order in every column: who waits on the developer first (a question or review
- * round by its time, then Waiting cards, which have none), then who has work In progress, then by name.
- * @param {Project} a @param {Project} b
+ * Projects in the same order in every column: who needs the developer first (by its card that needs them
+ * most, the order of its cards in Waiting on you), then who has cards in Waiting on you, then who has work
+ * In progress, then by name. @param {Project} a @param {Project} b
  */
 function byNeed(a, b) {
-  const [x, y] = [waitingSince(a), waitingSince(b)];
+  const [x, y] = [needOf(a), needOf(b)];
   const since = x === y ? 0 : x === undefined ? 1 : y === undefined ? -1 : x < y ? -1 : 1;
   const some = (/** @type {number} */ n) => Number(n > 0);
-  return since || some(waitingOf(b)) - some(waitingOf(a)) || some(rowsIn(b, "Doing").length) - some(rowsIn(a, "Doing").length) || a.name.localeCompare(b.name);
+  return since || some(rowsIn(b, "Waiting").length) - some(rowsIn(a, "Waiting").length) || some(rowsIn(b, "Doing").length) - some(rowsIn(a, "Doing").length) || a.name.localeCompare(b.name);
 }
 
 /** Folded on a phone, unfolded on a computer, until the developer folds or unfolds it. @param {string} name */
@@ -74,9 +90,9 @@ function setFold(name, fold) {
 }
 
 /**
- * The tab: with nothing chosen in the filter, every project, each task in one line and only the latest
- * done, and a line above for projects not on the board; with projects chosen, only those, a header for
- * each and all of their detail.
+ * The tab: with nothing chosen in the filter, every project, each task in brief and only the latest done,
+ * and a line above for projects not on the board; with projects chosen, only those, a header for each and
+ * all of their detail. Beside it, the detail of the card opened.
  */
 export function projectsView() {
   const whole = ui.projects.size > 0;
@@ -84,14 +100,21 @@ export function projectsView() {
     .filter(inSelected)
     .map((name) => projectOf(name, whole))
     .sort(byNeed);
+  // The item shown open: as Needs you on the desk picks it, and selected for the keys.
+  const lead = selectedItem(openItems());
   return h(
     "div",
-    { class: "page", "data-scroll": "projects" },
+    { class: "pv-page", "data-key": "pv-page" },
     h(
       "div",
-      { class: `pv${whole ? " whole" : ""}`, "data-key": "projects" },
-      shown.length === 0 ? emptyState("no-projects", TEXT.projects.none) : [whole ? h("div", { class: "pv-heads", "data-key": "heads" }, shown.map(header)) : offBoard(shown), h("div", { class: "pv-board", "data-key": "board" }, COLUMN_ORDER.map((name) => column(name, shown, whole)))],
+      { class: "page", "data-scroll": "projects" },
+      h(
+        "div",
+        { class: `pv${whole ? " whole" : ""}`, "data-key": "projects" },
+        shown.length === 0 ? emptyState("no-projects", TEXT.projects.none) : [whole ? h("div", { class: "pv-heads", "data-key": "heads" }, shown.map(header)) : offBoard(shown), h("div", { class: "pv-board", "data-key": "board" }, COLUMN_ORDER.map((name) => column(name, shown, whole, lead)))],
+      ),
     ),
+    cardDetail(shown, lead),
   );
 }
 
@@ -115,13 +138,12 @@ function boardWhen(board) {
 
 /** A session of the project, how it stands, and the way to it. @param {Session} s */
 function sessionChip(s) {
-  const st = sessionStand(s);
   return h(
     "button",
     { class: "pv-ses", "data-key": `ses-${s.id}`, title: TEXT.work.openSession(sessionName(s)), onclick: () => openSession(s.id) },
     standDot(s),
     h("b", {}, sessionName(s)),
-    h("small", {}, st === "still" && s.state === "ended" ? TEXT.projects.stands.ended : TEXT.projects.stands[st]),
+    h("small", {}, standWord(s)),
   );
 }
 
@@ -141,61 +163,73 @@ function header(p) {
   );
 }
 
-/** One column: its head, then each project's cards under its name, in the projects' order. @param {ColumnName} name @param {Project[]} projects @param {boolean} whole */
-function column(name, projects, whole) {
-  const n = projects.reduce((sum, p) => sum + rowsIn(p, name).length + (name === "Waiting" ? asksOf(p) : 0), 0);
+/**
+ * One column: its head, then each project's cards under its name, in the projects' order. Waiting on you
+ * holds first the cards that need the developer now, then, under a line of their own, the board's Waiting
+ * cards, which wait on something else.
+ * @param {ColumnName} name @param {Project[]} projects @param {boolean} whole @param {Item | undefined} lead
+ */
+function column(name, projects, whole, lead) {
+  // Board cards are counted; a dotted card is a session, not one of them.
+  const cards = (/** @type {Row[]} */ rows) => rows.filter((r) => r.kind === "task").length;
+  const n = projects.reduce((sum, p) => sum + cards(rowsIn(p, name)), 0);
   const label = TEXT.work.groups[name];
+  const now = name === "Waiting" ? projects.reduce((sum, p) => sum + needing(p).length, 0) : 0;
+  const parked = name === "Waiting" ? projects.reduce((sum, p) => sum + rowsIn(p, name).filter((r) => !needsNow(r)).length, 0) : 0;
   return h(
     "section",
     { class: `pv-col pv-${name.toLowerCase()}`, "data-key": `col-${name}`, "data-column": name, "aria-label": label },
     h("h2", { class: "pv-ch" }, mark(HEAD_MARK[name]), name === "Done" && !whole ? TEXT.projects.latestDone : TEXT.work.counted(label, n)),
-    projects.map((p) => group(p, name, whole)),
+    name === "Waiting"
+      ? [
+          projects.map((p) => group(p, name, whole, lead, "now")),
+          now && (parked || moving.held?.dragging) ? h("h3", { class: "pv-sub", "data-key": "parked" }, TEXT.work.counted(TEXT.projects.parked, parked)) : null,
+          projects.map((p) => group(p, name, whole, lead, "parked")),
+        ]
+      : projects.map((p) => group(p, name, whole, lead, "all")),
   );
 }
 
 /**
- * A project's cards in one column, under its dot and name, which folds it in every column. Folded, one
- * line names it and what the column holds of it; Waiting on you's says how many of its things wait on the developer.
- * While one of its cards is dragged, it is outlined in every column with a line where the card would land,
- * and the other projects are dimmed: a card never changes project.
- * @param {Project} p @param {ColumnName} name @param {boolean} whole
+ * A project's cards in one column (or one part of Waiting on you), under its dot and name, which folds it in
+ * every column. Folded, one line names it and what it holds there; the line of the cards that need the
+ * developer says how many. While one of its cards is dragged, the part of each column that holds the board's
+ * own cards is outlined, with a line where the card would land, and the other projects are dimmed: a card
+ * never changes project.
+ * @param {Project} p @param {ColumnName} name @param {boolean} whole @param {Item | undefined} lead @param {"now" | "parked" | "all"} part
  */
-function group(p, name, whole) {
-  const rows = rowsIn(p, name);
-  const asks = name === "Waiting" ? p.items : [];
-  const idle = name === "Doing" ? p.idle : [];
-  const drag = moving.held?.dragging && moving.held.project === p.name ? moving.held : null;
+function group(p, name, whole, lead, part) {
+  const all = rowsIn(p, name);
+  const rows = part === "now" ? all.filter(needsNow) : part === "parked" ? all.filter((r) => !needsNow(r)) : all;
+  const drag = part !== "now" && moving.held?.dragging && moving.held.project === p.name ? moving.held : null;
   const dim = moving.held?.dragging && moving.held.project !== p.name ? " mv-dim" : "";
-  if (!asks.length && !rows.length && !idle.length && !drag) return null;
-  const tasks = /** @type {TaskRow[]} */ (rows.filter((r) => r.kind === "task"));
-  const reviews = /** @type {ReviewRow[]} */ (rows.filter((r) => r.kind === "review"));
+  if (!rows.length && !drag) return null;
+  const key = `${part === "now" ? "n" : "g"}-${p.name}`;
   if (folded(p.name) && !drag) {
-    const titles = [...asks.map((it) => headline((it.open[0] ?? it.questions[0])?.text ?? "")), ...reviews.map((r) => r.title), ...tasks.map((t) => t.card.title), ...idle.map((id) => idleName(id) + TEXT.projects.noCard)];
+    const titles = rows.map((r) => (r.kind === "task" ? r.card.title : r.kind === "loose" ? nameOf(r.sessionId) + looseWords(r.sessionId) : ""));
     return h(
       "div",
-      { class: `pv-g folded${dim}`, "data-key": `g-${p.name}` },
-      h("button", { class: "pv-fold", title: TEXT.projects.unfold(p.name), "aria-expanded": "false", onclick: () => setFold(p.name, false) }, projectMark(p.name), h("span", { class: "pv-fold-t" }, titles.join(" · ")), name === "Waiting" ? waitingCount(waitingOf(p)) : null),
+      { class: `pv-g folded${dim}`, "data-key": key },
+      h("button", { class: "pv-fold", title: TEXT.projects.unfold(p.name), "aria-expanded": "false", onclick: () => setFold(p.name, false) }, projectMark(p.name), h("span", { class: "pv-fold-t" }, titles.join(" · ")), part === "now" ? waitingCount(rows.length) : null),
     );
   }
-  const cards = tasks.map((t, i) => taskCard(p.name, name, t, cardKey(tasks, i), whole));
+  const tasks = /** @type {TaskRow[]} */ (rows.filter((r) => r.kind === "task"));
+  const cards = rows.map((r) => (r.kind === "task" ? taskCard(p.name, name, r, cardKey(tasks, tasks.indexOf(r)), lead) : r.kind === "loose" ? looseCard(p.name, r, name, lead) : null)).filter((c) => c !== null);
   if (drag) {
-    const left = cards.filter((c) => !c.classList.contains("mv-lifted"));
+    const left = cards.filter((c) => c.matches("[data-title]:not(.mv-lifted)"));
     const line = h("div", { class: "mv-ins", "data-key": "mv-ins", "aria-hidden": "true" });
     const at = drag.over?.column !== name ? null : drawnAs(name, whole) === "latest" ? left.length : drag.over.at;
     const next = at === null ? undefined : left[at];
-    if (at !== null) cards.splice(next ? cards.indexOf(next) : cards.length, 0, line);
+    if (at !== null) cards.splice(next ? cards.indexOf(next) : cards.filter((c) => c.matches("[data-title]")).length, 0, line);
   }
   const slot = drag ? ` mv-slot${drag.over?.column === name ? " mv-over" : ""}` : "";
   return h(
     "div",
-    { class: `pv-g${slot}${dim}`, "data-key": `g-${p.name}` },
+    { class: `pv-g${slot}${dim}`, "data-key": key },
     h("button", { class: "pv-gl", title: TEXT.projects.fold(p.name), "aria-expanded": "true", onclick: () => setFold(p.name, true) }, projectMark(p.name)),
-    asks.map(askCard),
-    reviews.map(reviewCard),
     drag && !tasks.length ? h("div", { class: "mv-empty", "data-key": "mv-empty" }, TEXT.moves.dropHere) : null,
     cards,
     drag && name === "Done" && !whole ? h("p", { class: "mv-note", "data-key": "mv-note" }, TEXT.moves.latestDone) : null,
-    idle.map(idleCard),
   );
 }
 
@@ -205,90 +239,124 @@ function cardKey(tasks, i) {
   return `card-${tasks.slice(0, i).filter((t) => t.card.title === title).length}-${title}`;
 }
 
-/** On a folded project's Waiting on you line, how many of its things wait on the developer: small, there only when some do. @param {number} n */
+/** On a folded project's line of what needs the developer, how many cards: small, there only when some do. @param {number} n */
 function waitingCount(n) {
   if (!n) return null;
   return h("span", { class: "pv-wait-n", title: TEXT.projects.waitingOnYou(n) }, h("span", { "aria-hidden": "true" }, String(n)), h("span", { class: "sr-only" }, TEXT.projects.waitingOnYou(n)));
 }
-/** A question waiting on the developer, the way to answer it in its session. @param {Item} item */
-function askCard(item) {
-  const lead = item.open[0] ?? item.questions[0];
-  if (!lead) return null;
-  const s = S(lead.sessionId);
-  return h(
-    "div",
-    { class: "pv-card q", "data-key": `ask-${item.key}` },
-    h("div", { class: "pv-t" }, mark("you"), h("span", {}, lead.kind === "permission" ? h("code", {}, lead.text) : headline(lead.text))),
-    h("div", { class: "pv-s" }, TEXT.projects.asks(s ? sessionName(s) : lead.sessionId, ago(lead.askedAt)), " · ", h("button", { class: "linkish", onclick: () => openSession(lead.sessionId) }, TEXT.projects.answer)),
-  );
-}
-/** A review the project's sessions opened, waiting on the developer. @param {ReviewRow} r */
-function reviewCard(r) {
-  return h(
-    "div",
-    { class: "pv-card q", "data-key": `rv-${r.id}` },
-    h("div", { class: "pv-t" }, mark("you"), h("span", {}, r.title)),
-    h("div", { class: "pv-s" }, r.progress ? [TEXT.work.reviewed(r.progress.done, r.progress.total), " · "] : null, h("button", { class: "linkish", onclick: () => openReview(r.id) }, TEXT.work.openReview)),
-  );
-}
 
 /**
- * A board card: its title and subtasks done, what it waits for, who holds it (outside Doing, only that its
- * session ended) and, with its project
- * chosen, the agents of the session at work that holds it. It carries its project, column and exact
- * title, which say which card it is, and moves: dragged, from its ⋯ (a phone) or from Enter or the
- * context-menu key. @param {string} project @param {ColumnName} name @param {TaskRow} r @param {string} key @param {boolean} whole
+ * What opens a card's detail (or a dotted card's): a click, but on a control of its own, or Space; `keys`, its
+ * other keys. @param {string} project @param {TaskRow | LooseRow} r @param {(e: KeyboardEvent) => void} [keys]
  */
-function taskCard(project, name, r, key, whole) {
-  const slim = name === "Todo" || name === "Done";
+const opensDetail = (project, r, keys) => ({
+  tabindex: "0",
+  "aria-haspopup": "dialog",
+  onclick: (/** @type {Event} */ e) => onControl(e) || openCard(project, r),
+  onkeydown: (/** @type {Event} */ e) => {
+    if (!(e instanceof KeyboardEvent) || e.target !== e.currentTarget) return;
+    if (e.key === " ") return void (e.preventDefault(), openCard(project, r));
+    keys?.(e);
+  },
+});
+/** Whether a card's detail is open: a board card's, by its title, or a dotted card's, by its session. @param {string} project @param {TaskRow | LooseRow} r */
+const detailOpen = (project, r) => ui.card?.project === project && (r.kind === "task" ? "title" in ui.card && ui.card.title === r.card.title : "sessionId" in ui.card && ui.card.sessionId === r.sessionId);
+
+/** The session's item shown open, when it is `lead`. @param {Item | undefined} lead @param {string | undefined} sid */
+const ownLead = (lead, sid) => (lead !== undefined && sid !== undefined && lead.questions[0]?.sessionId === sid ? lead : undefined);
+
+/**
+ * A board card: its title and subtasks done, and what the session holding it brings (cards.js). In Waiting
+ * on you, while that session needs the developer: what it asks, its reviews and failures a line each (the
+ * item shown open whole, to answer there), its results not seen, who it is and the column the card stays
+ * in. Elsewhere: what it waits for, who holds it (outside In progress, only a session that ended, which
+ * leads to what it did), and on the card that carries a session at work its stand, its new message, its
+ * results not seen and its agents. It carries its project, its board column and exact title, which say
+ * which card it is; a click (or Space) opens its detail, and it moves: dragged, from its ⋯ (a phone) or
+ * from Enter or the context-menu key.
+ * @param {string} project @param {ColumnName} drawnIn @param {TaskRow} r @param {string} key @param {Item | undefined} lead
+ */
+function taskCard(project, drawnIn, r, key, lead) {
+  const column = r.rose ?? drawnIn;
+  const slim = r.rose === null && (column === "Todo" || column === "Done");
   const title = r.card.title;
-  const holder = r.agents && r.card.lock !== undefined ? S(r.card.lock) : undefined;
-  const waits = name === "Waiting" && r.detail?.kind === "waits" ? TEXT.projects.waits(r.detail.text) : name === "Waiting" && r.detail?.kind === "note" ? r.detail.text : null;
-  const lifted = moving.held?.project === project && moving.held.from === name && moving.held.title === title ? " mv-lifted" : "";
+  const holder = r.carries ? r.card.lock : undefined;
+  const s = holder === undefined ? undefined : S(holder);
+  const held = holder === undefined ? NOTHING_HELD : heldFor(holder);
+  const since = r.rose !== null && holder !== undefined ? waitsSince(holder) : null;
+  const lifted = moving.held?.project === project && moving.held.from === column && moving.held.title === title ? " mv-lifted" : "";
   const glow = moving.landed?.project === project && moving.landed.title === title && moving.landed.until > Date.now() ? " mv-flash" : "";
+  const marks = `${lifted}${glow}${detailOpen(project, r) ? " is-open" : ""}`;
+  const attrs = {
+    "data-key": key,
+    "data-project": project,
+    "data-column": column,
+    "data-title": title,
+    "aria-keyshortcuts": "Enter Space",
+    ...opensDetail(project, r, (e) => {
+      if (!(e.key === "Enter" || e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) return;
+      e.preventDefault();
+      openMoves(project, column, title, /** @type {Element} */ (e.currentTarget), true);
+    }),
+  };
+  const top = h(
+    "div",
+    { class: "pv-t" },
+    slim ? null : mark(r.rose !== null ? "you" : column === "Doing" ? "doing" : "wait"),
+    h("span", {}, title, count(r)),
+    since ? waitAge(since) : null,
+    // A click with no presses counted (detail 0) came from Enter or Space on the ⋯: the keyboard's.
+    h("button", { class: "mv-more", title: TEXT.moves.more(title), "aria-label": TEXT.moves.more(title), "aria-haspopup": "dialog", onclick: (/** @type {Event} */ e) => (e.stopPropagation(), openMoves(project, column, title, /** @type {Element} */ (e.currentTarget).closest(".pv-card"), e instanceof MouseEvent && e.detail === 0)) }),
+  );
+  if (r.rose !== null && holder !== undefined) {
+    const foot = h("div", { class: "pv-foot" }, sessionWords(holder), r.lock?.kind === "ended" ? lockTag(r.lock, PANEL) : null, h("span", { class: "st-tag col" }, TEXT.projects.columns[column]));
+    const open = ownLead(lead, holder);
+    const asked = open?.open[0] ?? open?.questions[0];
+    const rest = [needLines(held, open), newResults(held.results)];
+    if (open && asked) return openAsk(open, [h("div", { class: "pv-head" }, top, foot), h("div", { class: "meta" }, askKind(asked))], { attrs, cls: ` pv-card pv-open${marks}`, foot: rest });
+    return h("div", { ...attrs, class: `pv-card risen${marks}` }, top, rest, foot);
+  }
+  const waits = column === "Waiting" && r.detail?.kind === "waits" ? TEXT.projects.waits(r.detail.text) : column === "Waiting" && r.detail?.kind === "note" ? r.detail.text : null;
+  const whole = ui.projects.size > 0;
+  // Who holds it: In progress, or on the card that carries it, a session running and how it stands; anywhere, one that ended.
+  const who = r.lock === null ? [] : r.lock.kind === "ended" ? [lockTag(r.lock, PANEL)] : r.lock.kind === "other" && (column === "Doing" || r.carries) ? [lockTag(r.lock, PANEL), r.carries && s ? standTag(s) : null] : [];
   return h(
     "div",
-    {
-      class: `pv-card${slim ? " slim" : ""}${lifted}${glow}`,
-      "data-key": key,
-      "data-project": project,
-      "data-column": name,
-      "data-title": title,
-      tabindex: "0",
-      "aria-haspopup": "dialog",
-      "aria-keyshortcuts": "Enter",
-      onkeydown: (/** @type {Event} */ e) => {
-        if (!(e instanceof KeyboardEvent) || e.target !== e.currentTarget || !(e.key === "Enter" || e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) return;
-        e.preventDefault();
-        openMoves(project, name, title, /** @type {Element} */ (e.currentTarget), true);
-      },
-    },
-    h(
-      "div",
-      { class: "pv-t" },
-      slim ? null : mark(name === "Doing" ? "doing" : "wait"),
-      h("span", {}, title, count(r)),
-      // A click with no presses counted (detail 0) came from Enter or Space on the ⋯: the keyboard's.
-      h("button", { class: "mv-more", title: TEXT.moves.more(title), "aria-label": TEXT.moves.more(title), "aria-haspopup": "dialog", onclick: (/** @type {Event} */ e) => openMoves(project, name, title, /** @type {Element} */ (e.currentTarget).closest(".pv-card"), e instanceof MouseEvent && e.detail === 0) }),
-    ),
+    { ...attrs, class: `pv-card${slim ? " slim" : ""}${marks}` },
+    top,
     waits ? h("div", { class: `pv-s${whole ? "" : " cut"}`, title: whole ? null : waits }, waits) : null,
-    // Outside Doing only a lock left by an ended session is said: the card waits for whoever takes it.
-    name === "Doing" ? tagsOf(r, { name }, { openSession }) : r.lock?.kind === "ended" ? h("div", { class: "st-t-tags" }, lockTag(r.lock, { openSession })) : null,
-    holder ? h("div", { class: "pv-agents" }, runView(holder, undefined)) : null,
+    who.length ? h("div", { class: "st-t-tags" }, who) : null,
+    // Not risen, it may still carry a review the developer opened, which waits at their pace.
+    r.carries ? needLines(held) : null,
+    s && r.carries ? [newMessage(s), newResults(held.results)] : null,
+    s && r.agents ? h("div", { class: "pv-agents" }, runView(s, undefined)) : null,
   );
 }
 
-/** @param {string} id */
-const idleName = (id) => {
+/** What a session holding no card does: it asks the developer, it is at work, or nothing. @param {string} id */
+const looseWords = (id) => {
   const s = S(id);
-  return s ? sessionName(s) : id;
+  if (deskSessions.asking(id)) return TEXT.projects.asksNoCard;
+  return s && isLive(s) && deskSessions.atWork(id) ? TEXT.projects.noCard : TEXT.projects.holdsNoCard;
 };
-/** A session at work on the project that holds none of its cards: dotted and colourless, the way to it. @param {string} id */
-function idleCard(id) {
-  return h(
-    "div",
-    { class: "pv-card nocard", "data-key": `nc-${id}` },
-    h("div", { class: "pv-t" }, mark("none"), h("span", {}, h("b", {}, idleName(id)), TEXT.projects.noCard)),
-    h("div", { class: "pv-s" }, h("button", { class: "linkish", onclick: () => openSession(id) }, TEXT.projects.openSession)),
-  );
+
+/**
+ * A session of the project that holds none of its cards: dotted and colourless, the way to it. In Waiting
+ * on you, what it needs from the developer, as a card carries it; elsewhere, a review it opened and its
+ * results not seen. A click (or Space) opens its detail, as a card's.
+ * @param {string} project @param {LooseRow} r @param {ColumnName} drawnIn @param {Item | undefined} lead
+ */
+function looseCard(project, r, drawnIn, lead) {
+  const id = r.sessionId;
+  const s = S(id);
+  const held = heldFor(id);
+  const since = drawnIn === "Waiting" ? waitsSince(id) : null;
+  const top = h("div", { class: "pv-t" }, mark("none"), h("span", {}, h("b", {}, nameOf(id)), looseWords(id)), since ? waitAge(since) : null);
+  const go = s ? h("div", { class: "pv-s" }, h("button", { class: "linkish", onclick: () => openSession(id) }, TEXT.projects.openSession)) : null;
+  const attrs = { "data-key": `nc-${id}`, "aria-keyshortcuts": "Space", ...opensDetail(project, r) };
+  const cls = `pv-card nocard${detailOpen(project, r) ? " is-open" : ""}`;
+  const open = drawnIn === "Waiting" ? ownLead(lead, id) : undefined;
+  const asked = open?.open[0] ?? open?.questions[0];
+  if (open && asked) return openAsk(open, [h("div", { class: "pv-head" }, top), h("div", { class: "meta" }, askKind(asked))], { attrs, cls: ` ${cls} pv-open`, foot: [needLines(held, open), newResults(held.results), go] });
+  return h("div", { ...attrs, class: cls }, top, needLines(held), s ? newMessage(s) : null, newResults(held.results), go);
 }

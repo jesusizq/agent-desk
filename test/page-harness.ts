@@ -238,9 +238,9 @@ export async function toConversation(page: Page): Promise<void> {
   await page.eval("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
 }
 
-/** A phone held by a finger, the checkout session's panel open on its latest message. */
-export async function touchPanel(): Promise<Page> {
-  const page = await open(390, 640);
+/** A phone held by a finger, the checkout session's panel open on its latest message: on `page`, else on a new one of the shared desk. */
+export async function touchPanel(page?: Page): Promise<Page> {
+  page ??= await open(390, 640);
   await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
   await page.click(".tabbar button", "Sessions");
