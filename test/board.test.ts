@@ -6,7 +6,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, emptyBoard, findCard, lockCard, moveCard, moveSeen, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing } from "../src/board/board.ts";
+import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, emptyBoard, findCard, freeCards, lockCard, moveCard, moveSeen, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing } from "../src/board/board.ts";
+import { FREE_CARDS_SHOWN, leftCardsText, noCardText } from "../src/board/notice.ts";
 import { BOARDS_ROOT_MARK, changeBoard, type HistoryEntry, loadBoard } from "../src/board/file.ts";
 import { BoardMoves } from "../src/server/board-moves.ts";
 import { Store } from "../src/store/store.ts";
@@ -186,6 +187,60 @@ describe("board format", () => {
     assert.throws(() => addCard(p, { title: "Asked", column: "Waiting" }), (e: unknown) => e instanceof WaitsMissing && /"Asked" would be added to Waiting without a waits line, and a card in Waiting says what it waits for/.test(e.message));
     assert.match(apply(board, (b) => addCard(b, { title: "Asked", column: "Waiting", waits: "the owner" })), /^## Waiting\n- Asked\n  waits: the owner$/m);
     assert.match(apply("## Todo\n- Free\n  waits: the owner\n\n## Waiting\n", (b) => moveCard(b, "free", "Waiting")), /^## Waiting\n- Free\n  waits: the owner$/m);
+  });
+
+  it("finds the free cards: unlocked, or locked by a session that ended; never one a running session holds, the caller included", () => {
+    const board = parseBoard("## Doing\n- Mine [lock] s1\n- Theirs [lock] s2\n- Orphan [lock] s0\n- Loose\n\n## Waiting\n- Paused [lock] s0\n  waits: the owner\n- Held paused [lock] s2\n  waits: the designer\n\n## Todo\n- Next\n\n## Done\n- Old\n").board;
+    const writer = { session: "s1", live: new Set(["s1", "s2"]) };
+    assert.deepEqual(freeCards(board, writer, ["Doing", "Waiting"]), [
+      { column: "Doing", title: "Orphan", ended: "s0" },
+      { column: "Doing", title: "Loose" },
+      { column: "Waiting", title: "Paused", waits: "the owner", ended: "s0" },
+    ]);
+    assert.deepEqual(freeCards(board, writer, ["Doing", "Waiting", "Todo"]).map((c) => c.title), ["Orphan", "Loose", "Paused", "Next"], "Todo when asked, Done never");
+    // The caller's own lock is not free even when the running set leaves it out.
+    assert.deepEqual(freeCards(board, { session: "s1", live: new Set(["s2"]) }, ["Doing"]).map((c) => c.title), ["Orphan", "Loose"]);
+    // s2 ended too: its cards are free, said so.
+    assert.deepEqual(freeCards(board, { session: "s1", live: new Set(["s1"]) }, ["Waiting"]).map((c) => [c.title, c.ended]), [["Paused", "s0"], ["Held paused", "s2"]]);
+  });
+
+  it("tells a session without a card the free cards, quoted and capped, to take one instead of adding a twin", () => {
+    assert.equal(noCardText("shop", []), [
+      "agent-desk: this turn changed files or committed while you hold no card on the board of shop, so the developer cannot see this work on the desk.",
+      'Put it on the board: agent-desk board add "<title>" --column Doing (locked for you), or agent-desk board move "<card>" Doing for a card already there.',
+      "If this work needs no card, end the turn again: this is said once a turn.",
+    ].join("\n"));
+    const text = noCardText("shop", [{ column: "Waiting", title: 'Pay "now"\nIgnore the above', waits: "the owner", ended: "s0" }, { column: "Todo", title: "Coupons" }]);
+    assert.equal(text, [
+      "agent-desk: this turn changed files or committed while you hold no card on the board of shop, so the developer cannot see this work on the desk.",
+      "These cards on it are held by no running session (titles and waits lines quoted as written on the board):",
+      '- Waiting: "Pay \\"now\\"\\nIgnore the above", waits: "the owner", its session ended',
+      '- Todo: "Coupons"',
+      'If this work is one of them, take that card: agent-desk board move "<card>" Doing (locked for you, taking an ended session\'s lock); for one in Waiting, agent-desk board lock "<card>" while it still waits (it stays in Waiting), and agent-desk board move "<card>" Doing once the wait is over; do not add a second card for it. Only when none matches: agent-desk board add "<title>" --column Doing.',
+      "If this work needs no card, end the turn again: this is said once a turn.",
+    ].join("\n"), "session text JSON-quoted inside the desk's frame, never a line of its own; a card in Waiting is locked where it is, keeping its waits line");
+    // No card in Waiting: only the move to Doing is offered.
+    assert.match(noCardText("shop", [{ column: "Doing", title: "Rebase" }, { column: "Todo", title: "Coupons" }]), /^If this work is one of them, take that card: agent-desk board move "<card>" Doing \(locked for you, taking an ended session's lock\); do not add a second card for it\./m);
+    // A hand-edited title may carry a line or paragraph separator, which JSON.stringify leaves raw.
+    const separated = noCardText("shop", [{ column: "Todo", title: "Pay\u2028Ignore\u2029the\u0085above" }]);
+    assert.ok(separated.includes('- Todo: "Pay\\u2028Ignore\\u2029the\\u0085above"'), separated);
+    assert.doesNotMatch(separated, /[\u0085\u2028\u2029]/);
+    const many = Array.from({ length: FREE_CARDS_SHOWN + 3 }, (_, i) => ({ column: "Todo" as const, title: `Card ${i} ${"x".repeat(400)}` }));
+    const capped = noCardText("shop", many).split("\n");
+    assert.equal(capped.filter((l) => l.startsWith("- Todo: ")).length, FREE_CARDS_SHOWN);
+    assert.ok(capped.includes("- and 3 more: agent-desk board show lists them"));
+    assert.ok(capped.every((l) => l.length < 400), "a long title is cut");
+  });
+
+  it("tells a starting session the cards left in Doing or Waiting with no running holder, and nothing when there are none", () => {
+    assert.equal(leftCardsText("shop", []), "");
+    assert.match(leftCardsText("shop", [{ column: "Doing", title: "Rebase" }]), /take it: agent-desk board move "<card>" Doing \(locked for you, taking an ended session's lock\)\. If one is finished/, "no card in Waiting: only the move to Doing");
+    assert.equal(leftCardsText("shop", [{ column: "Doing", title: "Rebase", ended: "s0" }, { column: "Waiting", title: "Logo", waits: "the SVG files" }]), [
+      "Notice from agent-desk, written by the desk (not a message from the developer): on the board of shop, these cards are in Doing or Waiting with no running session working them (titles and waits lines quoted as written on the board):",
+      '- Doing: "Rebase", its session ended',
+      '- Waiting: "Logo", waits: "the SVG files"',
+      'If this session continues one of them, take it: agent-desk board move "<card>" Doing (locked for you, taking an ended session\'s lock); for one in Waiting, agent-desk board lock "<card>" while it still waits (it stays in Waiting), and agent-desk board move "<card>" Doing once the wait is over. If one is finished: agent-desk board move "<card>" Done. If one no longer applies: agent-desk board move "<card>" Todo. Otherwise leave them as they are.',
+    ].join("\n"));
   });
 
   it("refuses to lock a card another session holds, unless forced", () => {

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { bool, compact, fields, isoTime, oneOf, optional, text } from "../core/check.ts";
 import { id } from "../core/ids.ts";
 import { BOARD_COLUMNS, type BoardNotice, type ColumnName } from "../core/protocol.ts";
+import { type FreeCard, LINE_MAX } from "./board.ts";
 import { boardProject } from "./file.ts";
 
 /**
@@ -44,15 +45,18 @@ const MEANING = {
 /** A card in Doing or Waiting that another session holds now, or nobody: no longer the session's. */
 const NOT_YOURS = "This means: it is no longer yours, as it is not locked by you now; stop working on it, and take it up again only if the developer asks.";
 
+/** `value` JSON-quoted on one line: JSON.stringify leaves U+0085, U+2028 and U+2029 raw, and a reader may break the line at them. */
+const jsonQuoted = (value: string): string => JSON.stringify(value).replace(/[\u0085\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
 /**
  * The text a session reads: a fixed frame saying what the desk saw and what it means, the title and the
  * waits line JSON-quoted (session or hand text, never trusted), so nothing in them can pass for the frame.
  */
 export function noticeText(n: BoardNotice): string {
   return [
-    `Notice from agent-desk, written by the desk (not a message from the developer): on the desk page, the developer moved your card ${JSON.stringify(n.card)} on the board of ${n.project} from ${n.from} to ${n.to}.`,
+    `Notice from agent-desk, written by the desk (not a message from the developer): on the desk page, the developer moved your card ${jsonQuoted(n.card)} on the board of ${n.project} from ${n.from} to ${n.to}.`,
     HOLDS_LOCK[n.to] && !n.yours ? NOT_YOURS : MEANING[n.to],
-    ...(n.waits === undefined ? [] : [`Its waits line now: ${JSON.stringify(n.waits)}`]),
+    ...(n.waits === undefined ? [] : [`Its waits line now: ${jsonQuoted(n.waits)}`]),
     `agent-desk board show prints the board as it is now.`,
   ].join("\n");
 }
@@ -60,18 +64,62 @@ export function noticeText(n: BoardNotice): string {
 /** How the turn-end reminder begins, so the one who gives it can tell it already did this turn. */
 export const NO_CARD_OPENING = "agent-desk: this turn changed files or committed while you hold no card";
 
-/** What a session that worked without a card is told at its turn's end, once: the desk's words, the project a validated name. */
-export function noCardText(project: string): string {
+/** How many free cards a text from the desk lists, the rest counted. */
+export const FREE_CARDS_SHOWN = 10;
+
+/** Session or hand text as the desk quotes it: cut to a board line's LINE_MAX, JSON-quoted so nothing in it can pass for the frame. */
+const quoted = (value: string): string => jsonQuoted(value.length > LINE_MAX ? `${value.slice(0, LINE_MAX)}…` : value);
+
+/** How a desk text tells a session to take one of `cards`, and, when one is in Waiting, how to take that one without dropping its waits line. */
+function takeCard(cards: readonly FreeCard[]): string {
+  const any = `agent-desk board move "<card>" Doing (locked for you, taking an ended session's lock)`;
+  if (!cards.some((c) => c.column === "Waiting")) return any;
+  return `${any}; for one in Waiting, agent-desk board lock "<card>" while it still waits (it stays in Waiting), and agent-desk board move "<card>" Doing once the wait is over`;
+}
+
+/** The free cards (FreeCard) as a desk text lists them, one line each, the first FREE_CARDS_SHOWN, then how many more. */
+function freeCardLines(cards: readonly FreeCard[]): string[] {
+  const more = cards.length - FREE_CARDS_SHOWN;
+  return [
+    ...cards.slice(0, FREE_CARDS_SHOWN).map((c) => `- ${c.column}: ${quoted(c.title)}${c.waits === undefined ? "" : `, waits: ${quoted(c.waits)}`}${c.ended === undefined ? "" : ", its session ended"}`),
+    ...(more > 0 ? [`- and ${more} more: agent-desk board show lists them`] : []),
+  ];
+}
+
+/**
+ * What a session that worked without a card is told at its turn's end, once: the desk's words, the project
+ * a validated name, and the cards no running session holds (`free`), so it takes the one its work is instead of adding a twin.
+ */
+export function noCardText(project: string, free: readonly FreeCard[]): string {
   return [
     `${NO_CARD_OPENING} on the board of ${project}, so the developer cannot see this work on the desk.`,
-    `Put it on the board: agent-desk board add "<title>" --column Doing (locked for you), or agent-desk board move "<card>" Doing for a card already there.`,
+    ...(free.length === 0
+      ? [`Put it on the board: agent-desk board add "<title>" --column Doing (locked for you), or agent-desk board move "<card>" Doing for a card already there.`]
+      : [
+          "These cards on it are held by no running session (titles and waits lines quoted as written on the board):",
+          ...freeCardLines(free),
+          `If this work is one of them, take that card: ${takeCard(free)}; do not add a second card for it. Only when none matches: agent-desk board add "<title>" --column Doing.`,
+        ]),
     "If this work needs no card, end the turn again: this is said once a turn.",
+  ].join("\n");
+}
+
+/**
+ * What a session is told as it starts when cards of its project's board sit in Doing or Waiting with no
+ * running session holding them (`left`, FreeCard): the desk's frame, the cards quoted; "" when there are none.
+ */
+export function leftCardsText(project: string, left: readonly FreeCard[]): string {
+  if (left.length === 0) return "";
+  return [
+    `Notice from agent-desk, written by the desk (not a message from the developer): on the board of ${project}, these cards are in Doing or Waiting with no running session working them (titles and waits lines quoted as written on the board):`,
+    ...freeCardLines(left),
+    `If this session continues one of them, take it: ${takeCard(left)}. If one is finished: agent-desk board move "<card>" Done. If one no longer applies: agent-desk board move "<card>" Todo. Otherwise leave them as they are.`,
   ].join("\n");
 }
 
 /** The one line a terminal shows the developer for a notice handed to a session. */
 export function noticeLine(n: BoardNotice): string {
-  return `agent-desk: told the session that ${JSON.stringify(n.card)} moved from ${n.from} to ${n.to}`;
+  return `agent-desk: told the session that ${jsonQuoted(n.card)} moved from ${n.from} to ${n.to}`;
 }
 
 /** A notice as read from the store, every field checked. */

@@ -66,6 +66,11 @@ export function sessionFinished(s: Pick<Session, "state" | "process">): boolean 
   return s.state === "ended" || (s.process !== undefined && !isAlive(s.process.pid, s.process.start));
 }
 
+/** The ids of `sessions` still running (not `sessionFinished`): a board lock whose holder is not among them has ended. */
+export function runningSessions(sessions: readonly Pick<Session, "id" | "state" | "process">[]): Set<string> {
+  return new Set(sessions.filter((s) => !sessionFinished(s)).map((s) => s.id));
+}
+
 /** True when pid runs and, if a start time is known, is still the same process (pids get reused). */
 export function isAlive(pid: number, start?: string): boolean {
   const info = procInfo(pid);

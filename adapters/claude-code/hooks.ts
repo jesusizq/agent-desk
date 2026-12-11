@@ -8,13 +8,15 @@ import { type Agent, CHECK_REASON_MAX, type CheckReopened, type CompactionTrigge
 import { simpleCommands, UnreadableCommandLine } from "../../src/core/shell-words.ts";
 import { fitText, statusLines } from "../../src/core/status.ts";
 import { outerTerminal } from "../../src/core/tmux.ts";
+import { runningSessions } from "../../src/core/proc.ts";
 import { checkedOutBranch, locateProject } from "../../src/project/locate.ts";
 import { sessionStatus } from "../../src/project/refresh.ts";
 import { failureText, reasonOf } from "../../src/store/error-log.ts";
 import { isCode, withLock } from "../../src/store/fsx.ts";
-import type { InboxEntry } from "../../src/core/protocol.ts";
-import { NO_CARD_OPENING, noCardText, noticeLine, noticeText } from "../../src/board/notice.ts";
-import { boardsRoot, holdsCard, isBoardProject } from "../../src/board/file.ts";
+import type { ColumnName, InboxEntry } from "../../src/core/protocol.ts";
+import { leftCardsText, NO_CARD_OPENING, noCardText, noticeLine, noticeText } from "../../src/board/notice.ts";
+import { type Board, freeCards, heldBy } from "../../src/board/board.ts";
+import { boardsRoot, isBoardProject, projectBoard } from "../../src/board/file.ts";
 import { type AgentFields, plainWaiting, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
 import { publishOpenedPages } from "./pages.ts";
 import { inHandoffs, refreshResumes, resumesIdOf, sweepStaleResumes } from "./resumes.ts";
@@ -99,7 +101,7 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
       retireContinued(input, ctx, problems);
       recordResumes(input, ctx, problems);
       sweepResumes(input, ctx, problems);
-      return { code: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: [instructions(), unreadReviews(input, ctx, problems), handoffText(input, ctx)].filter(Boolean).join("\n\n") } }) };
+      return { code: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: [instructions(), unreadReviews(input, ctx, problems), handoffText(input, ctx), leftCards(input, ctx, problems)].filter(Boolean).join("\n\n") } }) };
     }
 
     case "UserPromptSubmit": {
@@ -409,9 +411,10 @@ function endTurn(input: Common, { message, continued, running, shells }: StopInp
 
 /**
  * A turn that changed files or committed (`changed`) while the session holds no card on its project's board
- * (holdsCard) is refused its end once, the reason telling it to put the work on the board (noCardText); its
- * record says so (`workedWithoutCardAt`) for the desk, until a turn ends with a card held. A board that
- * cannot be read reminds of nothing, said in `problems`.
+ * (heldBy) is refused its end once, the reason telling it to put the work on the board, listing the cards no
+ * running session holds so it takes its own instead of adding a twin (noCardText); its record says so
+ * (`workedWithoutCardAt`) for the desk, until a turn ends with a card held. A board that cannot be read
+ * reminds of nothing, said in `problems`.
  */
 function remindOfCard(input: Common, ctx: HookContext, changed: boolean, problems: string[]): HookOutput {
   const { store } = ctx;
@@ -420,14 +423,9 @@ function remindOfCard(input: Common, ctx: HookContext, changed: boolean, problem
   // Nothing to tell and nothing to clear: the board is not read.
   if (session === undefined || !isBoardProject(session.project.name) || (!changed && session.workedWithoutCardAt === undefined)) return { code: 0 };
   const project = session.project.name;
-  let holds: boolean;
-  try {
-    holds = holdsCard(boardsRoot(ctx.env), project, sid);
-  } catch (error) {
-    problems.push(`could not read the board of ${project} to tell whether this session holds a card, so it is not reminded of one: ${reasonOf(error)}`);
-    return { code: 0 };
-  }
-  if (holds) {
+  const read = readBoard(ctx, project, sid, "to tell whether this session holds a card, so it is not reminded of one", problems);
+  if (read === undefined) return { code: 0 };
+  if (heldBy(read.board, sid)) {
     if (session.workedWithoutCardAt !== undefined) store.updateSession(sid, ({ workedWithoutCardAt: _gone, ...s }) => s);
     return { code: 0 };
   }
@@ -435,7 +433,35 @@ function remindOfCard(input: Common, ctx: HookContext, changed: boolean, problem
   store.updateSession(sid, (s) => ({ ...s, workedWithoutCardAt: new Date().toISOString() }));
   // Once a turn: an end this reminder already refused shows in the turn's rounds of Stop hooks.
   if (stopRounds(transcriptOf(input)).some((r) => r.refusals.some((reason) => reason.startsWith(NO_CARD_OPENING)))) return { code: 0 };
-  return { code: 0, stdout: JSON.stringify({ decision: "block", reason: noCardText(project) }) };
+  return { code: 0, stdout: JSON.stringify({ decision: "block", reason: noCardText(project, read.free(["Doing", "Waiting", "Todo"])) }) };
+}
+
+/**
+ * What a starting session is told of its project's board: the cards in Doing or Waiting no running session
+ * holds, so one continuing that work takes its card (leftCardsText); "" when there are none, or no board
+ * can be named or read (said in `problems`).
+ */
+function leftCards(input: Common, ctx: HookContext, problems: string[]): string {
+  const project = ctx.store.getSession(input.sessionId)?.project.name;
+  if (project === undefined || !isBoardProject(project)) return "";
+  const read = readBoard(ctx, project, input.sessionId, "to tell this session the cards no running session holds", problems);
+  return read === undefined ? "" : leftCardsText(project, read.free(["Doing", "Waiting"]));
+}
+
+/**
+ * The board of `project` as session `sid` sees it, with the cards of `columns` no running session but `sid`
+ * holds (freeCards); undefined when it cannot be read, said in `problems` with what is not done for it
+ * (`unread`). An unreadable session file is said in `problems` too, and the readable ones still count.
+ */
+function readBoard(ctx: HookContext, project: string, sid: string, unread: string, problems: string[]) {
+  let board: Board;
+  try {
+    board = projectBoard(boardsRoot(ctx.env), project);
+  } catch (error) {
+    problems.push(`could not read the board of ${project} ${unread}: ${reasonOf(error)}`);
+    return undefined;
+  }
+  return { board, free: (columns: readonly ColumnName[]) => freeCards(board, { session: sid, live: runningSessions(ctx.store.listSessions(problems)) }, columns) };
 }
 
 /**
@@ -2323,6 +2349,7 @@ export function deliverWhileWorking(input: Common, store: Store): HookOutput {
   const systemMessage = [...entries.map(shownInTerminal), ...notices.map(noticeLine)].join("\n");
   return withFailures({ code: 0, stdout: JSON.stringify({ systemMessage, hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } }) }, problems);
 }
+
 
 /** The board commands that change the board (docs/board.md). */
 const BOARD_WRITES = new Set(["add", "move", "tick", "lock"]);

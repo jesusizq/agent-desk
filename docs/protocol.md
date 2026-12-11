@@ -319,9 +319,16 @@ its target column and `yours`, never by the title:
 | Doing or Waiting, not locked by the session | it is no longer the session's: stop, take it up again only if the developer asks |
 
 **A session without a card.** A turn that changed files or committed while its session holds no card on
-its project's board (`holdsCard`, `src/board/file.ts`; which calls changed files is its adapter's to
-tell) is told at its end, once a turn, in the desk's words (`noCardText`, `src/board/notice.ts`): to add
-a card to Doing or move one there, or to end the turn again when the work needs none. The session's
+its project's board (`heldBy`, `src/board/board.ts`; which calls changed files is its adapter's to
+tell) is told at its end, once a turn, in the desk's words (`noCardText`, `src/board/notice.ts`): the
+cards of Doing, Waiting and Todo no running session holds (`freeCards`: unlocked, or locked by a session
+that ended), at most 10 and then how many more, each with its column, its title and waits line
+JSON-quoted and "its session ended" when so, telling it to move the one its work is to Doing (taking an
+ended session's lock) rather than add a second card, and to add one only when none matches; with none
+free, to add a card to Doing or move one there; or to end the turn again when the work needs none. A
+session that starts while cards of Doing or Waiting have no running holder is told them the same way
+(`leftCardsText`): to take the one it continues, move a finished one to Done and one that no longer
+applies to Todo; nothing is said when there are none. The session's
 record keeps `workedWithoutCardAt` until a turn ends with a card held, and the state's `noCard` lists the
 running sessions that have it and whose board, read for that state, still shows no card locked by them
 (a board that cannot be read lists none), for the page to show.

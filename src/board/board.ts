@@ -299,6 +299,18 @@ export function addCard(parsed: ParsedBoard, card: { title: string; column: Colu
   return changed(insertCard(parsed, card.column, rows, what), what, { card: title, to: card.column });
 }
 
+/** A card no running session works: its column and title, its waits line, and the ended session whose lock it still carries (`ended`). */
+export type FreeCard = { column: ColumnName; title: string; waits?: string; ended?: string };
+
+/**
+ * The cards of `columns`, in the board's order, that no running session holds: unlocked, or locked by a
+ * session not in `writer.live` (ended, as the lock rules count it); never one `writer.session` holds.
+ */
+export function freeCards(board: Pick<Board, "columns">, writer: BoardWriter, columns: readonly ColumnName[]): FreeCard[] {
+  const free = (lock: string | undefined) => lock === undefined || (lock !== writer.session && !writer.live.has(lock));
+  return board.columns.filter((c) => columns.includes(c.name)).flatMap((c) => c.cards.filter((card) => free(card.lock)).map((card) => compact({ column: c.name, title: card.title, waits: card.waits, ended: card.lock })));
+}
+
 /**
  * Adds an open subtask to a card: after its last subtask of the least indentation and the lines nested
  * under that one, in its indentation; a card without subtasks gets it at its end, in its own indentation.

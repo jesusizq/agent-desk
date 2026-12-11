@@ -25,8 +25,10 @@ only for what hooks cannot know, one call each:
 - The project's board (`agent-desk board`, see `--help`) holds its tasks, shared with its other
   sessions; the desk shows the developer how each one stands from it. You keep your own cards on it.
   - Starting a task the developer would name (a feature, a fix, a review; not each step): run
-    `agent-desk board show`; move its card if there is one (`agent-desk board move "<card>" Doing`),
-    else `agent-desk board add "<title>" --column Doing --subtask "<step>"...`.
+    `agent-desk board show`; move its card if there is one (`agent-desk board move "<card>" Doing`,
+    which also takes a card a session that ended left; one in Waiting that still waits:
+    `agent-desk board lock "<card>"`, which keeps it there), else
+    `agent-desk board add "<title>" --column Doing --subtask "<step>"...`.
   - As you go: `agent-desk board tick "<card>" "<subtask>"` when a step is done,
     `agent-desk board add "<step>" --to "<card>"` for one you find.
   - Waiting on something that outlasts this turn and is not your own work (a decision the developer

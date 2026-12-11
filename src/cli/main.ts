@@ -15,7 +15,7 @@ import { AGENT_STATES, type Review, type ReviewProgress, reviewReason, reviewSta
 import type { Session } from "../core/protocol.ts";
 import { optionsText } from "../core/options.ts";
 import { sessionListeners, urlPort } from "../core/ports.ts";
-import { ancestors, sessionFinished } from "../core/proc.ts";
+import { ancestors, runningSessions, sessionFinished } from "../core/proc.ts";
 import { locateProject } from "../project/locate.ts";
 import { keepCrashes, reasonOf, sayOnStderr } from "../store/error-log.ts";
 import { storeHome } from "../store/paths.ts";
@@ -486,7 +486,7 @@ function writeBoard(store: Store, flags: BoardFlags, operation: (parsed: ParsedB
   // Without --project the caller names the board, so several are refused, as callingSession does.
   const caller = flags.project === undefined ? onlyCaller(found) : found.length === 1 ? found[0] : undefined;
   const { project, file } = boardOf(store, flags.project, () => caller);
-  const writer = caller === undefined ? undefined : { session: caller, live: new Set(sessions.filter((s) => !sessionFinished(s)).map((s) => s.id)) };
+  const writer = caller === undefined ? undefined : { session: caller, live: runningSessions(sessions) };
   const { change } = onBoard(project, file, () =>
     changeBoard(boardsRoot(), project, (parsed) => {
       // Under the board's lock, as the desk writes a move and its notice: none can slip in between.

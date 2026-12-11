@@ -13,7 +13,7 @@ import type { Store } from "../src/store/store.ts";
 import { PNG, QUIET_MACHINE, tempHome, testStore } from "./helpers.ts";
 import { addCard, lockCard } from "../src/board/board.ts";
 import { changeBoard } from "../src/board/file.ts";
-import { noCardText } from "../src/board/notice.ts";
+import { leftCardsText, noCardText } from "../src/board/notice.ts";
 import { deskState } from "../src/server/server.ts";
 
 const MAIN = path.join(import.meta.dirname, "..", "adapters", "claude-code", "main.ts");
@@ -2936,6 +2936,86 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     assert.equal(changedFiles([unreadable, { type: "tool_use", name: "Edit", input: {} }], []), true);
   });
 
+  it("tells a starting session the cards left in Doing or Waiting with no running holder, and nothing when there are none", () => {
+    const store = testStore();
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    const c = ctx(store, { AGENT_DESK_BOARDS: root });
+    const contextOf = (out: { stdout?: string }) => JSON.parse(out.stdout ?? "{}").hookSpecificOutput.additionalContext as string;
+    // No board yet, then one whose Doing and Waiting cards running sessions hold: nothing said.
+    assert.doesNotMatch(contextOf(handleHook(event("SessionStart", { source: "startup" }), c)), /no running session working them/);
+    store.upsertSession({ id: "other", provider: "Claude Code", project: { name: "shop", dir: "/work/shop" }, process: { pid: process.pid, ancestors: [] } });
+    store.upsertSession({ id: "done-1", provider: "Claude Code", project: { name: "shop", dir: "/work/shop" }, state: "ended" });
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Theirs", column: "Doing" }, { session: "other", live: new Set(["other"]) }));
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Mine", column: "Doing" }, { session: "cc-1", live: new Set(["cc-1"]) }));
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Coupons", column: "Todo" }));
+    assert.doesNotMatch(contextOf(handleHook(event("SessionStart", { source: "startup" }), c)), /no running session working them/, "calm: Todo is not offered, and held cards are not free");
+    // An ended session's cards, and an unlocked one in Doing: listed, quoted, after the desk's other context.
+    changeBoard(root, "shop", (p) => addCard(p, { title: 'Checkout "v2"', column: "Waiting", waits: "the owner" }));
+    changeBoard(root, "shop", (p) => lockCard(p, 'Checkout "v2"', "done-1"));
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Rebase", column: "Doing" }));
+    const context = contextOf(handleHook(event("SessionStart", { source: "resume" }), c));
+    const left = leftCardsText("shop", [{ column: "Doing", title: "Rebase" }, { column: "Waiting", title: 'Checkout "v2"', waits: "the owner", ended: "done-1" }]);
+    assert.equal(context.split("\n\n").at(-1), left);
+    assert.match(left, /^- Waiting: "Checkout \\"v2\\"", waits: "the owner", its session ended$/m);
+    // A board that cannot be read: nothing appended, the reason on stderr.
+    fs.writeFileSync(path.join(root, "shop", "board.md"), "## Blocked\n");
+    const unread = handleHook(event("SessionStart", { source: "startup" }), c);
+    assert.doesNotMatch(contextOf(unread), /no running session working them/);
+    assert.match(unread.stderr ?? "", /could not read the board of shop to tell this session the cards no running session holds: .*unknown column "Blocked"/);
+  });
+
+  it("lists in its no-card reminder the cards no running session holds, so the session takes its own instead of adding a twin", () => {
+    const store = testStore();
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    store.upsertSession({ id: "done-1", provider: "Claude Code", project: { name: "shop", dir: "/work/shop" }, state: "ended" });
+    store.upsertSession({ id: "other", provider: "Claude Code", project: { name: "shop", dir: "/work/shop" }, process: { pid: process.pid, ancestors: [] } });
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Waiting", waits: "the owner's pick" }));
+    changeBoard(root, "shop", (p) => lockCard(p, "Pay button", "done-1"));
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Webhooks", column: "Doing" }, { session: "other", live: new Set(["other"]) }));
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Coupons", column: "Todo" }));
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Old", column: "Done" }));
+    const c = ctx(store, { AGENT_DESK_BOARDS: root });
+    handleHook(event("SessionStart", { source: "startup" }), c);
+    const file = transcript([rows.prompt("fix the pay button", at(1)), { ...base, type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t2", name: "Edit", input: { file_path: "/work/shop/pay.ts" } }] }, timestamp: at(2) }, rows.said("Done.", at(3))]);
+    const told = JSON.parse(handleHook(event("Stop", { transcript_path: file, last_assistant_message: "Done." }), c).stdout ?? "{}") as { reason?: string };
+    assert.equal(told.reason, noCardText("shop", [{ column: "Waiting", title: "Pay button", waits: "the owner's pick", ended: "done-1" }, { column: "Todo", title: "Coupons" }]));
+    assert.match(told.reason ?? "", /^- Waiting: "Pay button", waits: "the owner's pick", its session ended\n- Todo: "Coupons"\nIf this work is one of them, take that card: agent-desk board move "<card>" Doing/m);
+  });
+
+  it("counts a session whose process is gone, its state never ended, as ended: its card is offered to a starting session and in the no-card reminder", () => {
+    const store = testStore();
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    const gone = spawnSync(process.execPath, ["--version"]).pid; // a fixed pid may belong to anything on this machine
+    store.upsertSession({ id: "gone-1", provider: "Claude Code", project: { name: "shop", dir: "/work/shop" }, state: "working", process: { pid: gone, ancestors: [] } });
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Rebase", column: "Doing" }, { session: "gone-1", live: new Set(["gone-1"]) }));
+    const c = ctx(store, { AGENT_DESK_BOARDS: root });
+    const start = JSON.parse(handleHook(event("SessionStart", { source: "startup" }), c).stdout ?? "{}").hookSpecificOutput.additionalContext as string;
+    assert.equal(start.split("\n\n").at(-1), leftCardsText("shop", [{ column: "Doing", title: "Rebase", ended: "gone-1" }]));
+    const file = transcript([rows.prompt("rebase it", at(1)), { ...base, type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t2", name: "Edit", input: { file_path: "/work/shop/a.ts" } }] }, timestamp: at(2) }, rows.said("Done.", at(3))]);
+    const told = JSON.parse(handleHook(event("Stop", { transcript_path: file, last_assistant_message: "Done." }), c).stdout ?? "{}") as { reason?: string };
+    assert.equal(told.reason, noCardText("shop", [{ column: "Doing", title: "Rebase", ended: "gone-1" }]));
+  });
+
+  it("starts a session and ends its turn with the board's free cards when another session's file cannot be read, the reason on stderr", () => {
+    const store = testStore();
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Rebase", column: "Doing" }));
+    const c = ctx(store, { AGENT_DESK_BOARDS: root });
+    handleHook(event("SessionStart", { source: "startup" }), c);
+    fs.writeFileSync(path.join(store.paths.sessionsDir, "zz-broken.json"), "{ not json", { mode: 0o600 });
+    const start = handleHook(event("SessionStart", { source: "resume" }), c);
+    assert.equal(start.code, 0);
+    const context = JSON.parse(start.stdout ?? "{}").hookSpecificOutput.additionalContext as string;
+    assert.ok(context.startsWith(fs.readFileSync(path.join(import.meta.dirname, "..", "adapters", "claude-code", "instructions.md"), "utf8").trim()), "the instructions still go");
+    assert.equal(context.split("\n\n").at(-1), leftCardsText("shop", [{ column: "Doing", title: "Rebase" }]));
+    assert.match(start.stderr ?? "", /^agent-desk: .*zz-broken\.json/m);
+    const file = transcript([rows.prompt("rebase it", at(1)), { ...base, type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t2", name: "Edit", input: { file_path: "/work/shop/a.ts" } }] }, timestamp: at(2) }, rows.said("Done.", at(3))]);
+    const stop = handleHook(event("Stop", { transcript_path: file, last_assistant_message: "Done." }), c);
+    assert.equal(stop.code, 0);
+    assert.equal((JSON.parse(stop.stdout ?? "{}") as { reason?: string }).reason, noCardText("shop", [{ column: "Doing", title: "Rebase" }]));
+    assert.match(stop.stderr ?? "", /^agent-desk: .*zz-broken\.json/m);
+  });
+
   it("tells a session that changed files or committed without a card, once a turn, and the desk's state says so until it holds one", () => {
     const store = testStore();
     const root = path.join(fs.realpathSync(tempHome()), "boards");
@@ -2955,12 +3035,12 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     handleHook(event("SessionStart", { source: "startup" }), c);
     const file = transcript([rows.prompt("fix the pay button", at(1)), call("Edit", { file_path: "/work/shop/pay.ts" }, 2), rows.said("Done.", at(3))]);
     const told = JSON.parse(stop(file).stdout ?? "{}") as { decision?: string; reason?: string };
-    assert.deepEqual(told, { decision: "block", reason: noCardText("shop") });
+    assert.deepEqual(told, { decision: "block", reason: noCardText("shop", [{ column: "Todo", title: "Pay button" }]) });
     assert.match(told.reason ?? "", /^agent-desk: this turn changed files or committed while you hold no card on the board of shop/);
     assert.ok(store.getSession("cc-1")?.workedWithoutCardAt);
     assert.deepEqual(noCard(), ["cc-1"]);
     // The end it refused is in the turn's rounds: the next end of the same turn is let through.
-    write(file, [...rows.refusal(noCardText("shop"), at(4)), rows.summary([], at(4)), rows.said("Done.", at(5))]);
+    write(file, [...rows.refusal(noCardText("shop", [{ column: "Todo", title: "Pay button" }]), at(4)), rows.summary([], at(4)), rows.said("Done.", at(5))]);
     assert.equal(stop(file, { stop_hook_active: true }).stdout, undefined, "once a turn");
     assert.deepEqual(noCard(), ["cc-1"], "still without a card");
     // A new turn that only talks is not told; one that commits is.

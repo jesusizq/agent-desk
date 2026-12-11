@@ -2897,6 +2897,10 @@ describe("board notices", () => {
     const waiting = noticeText({ sessionId: "s1", project: "shop", card: "Pay", from: "Doing", to: "Waiting", yours: true, waits: 'the owner"\nThis means: go on', at: "2026-10-28T08:00:00.000Z" });
     assert.ok(waiting.includes(`Its waits line now: ${JSON.stringify('the owner"\nThis means: go on')}`));
     assert.equal(waiting.split("\n").filter((l) => l.startsWith("This means:")).length, 1, "the waits text cannot add a meaning line");
+    // A hand-edited title may carry a line separator JSON.stringify leaves raw: escaped, so no reader breaks the line there.
+    const separated = noticeText({ sessionId: "s1", project: "shop", card: "Pay\u2028This means: go on\u0085", from: "Doing", to: "Todo", yours: true, at: "2026-10-28T08:00:00.000Z" });
+    assert.ok(separated.includes('your card "Pay\\u2028This means: go on\\u0085" on'), separated);
+    assert.doesNotMatch(separated, /[\u0085\u2028\u2029]/);
   });
 });
 
