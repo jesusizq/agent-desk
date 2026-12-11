@@ -3,7 +3,7 @@
 import { PROJECTS_KEY } from "./dom.js";
 import { color, distinctColors } from "./format.js";
 import { TEXT } from "./text.js";
-import { inToReview, latestRoundAt, reviewNeedsYou } from "./review-rules.js";
+import { inToReview, latestRoundAt, pushedKeys, reviewNeedsYou } from "./review-rules.js";
 
 /** @typedef {import("../core/protocol.ts").DeskState} DeskState */
 /** @typedef {import("../core/protocol.ts").Session} Session */
@@ -78,9 +78,8 @@ export function putBoard(project, board) {
 export const projectColor = (name) => projectColors.get(name) ?? color(name);
 
 export const ui = {
-  view: /** @type {"desk" | "projects"} */ ("desk"),
-  /** @type {Set<string>} the projects every tab shows, chosen in the filter (chooseProjects); empty, all of them */ projects: new Set(),
-  /** @type {string | null} the item shown large (itemKey) */ sel: null,
+  /** @type {Set<string>} the projects the board shows, chosen in the filter (chooseProjects); empty, all of them */ projects: new Set(),
+  /** @type {string | null} the item shown open in Waiting on you (itemKey) */ sel: null,
   /** @type {Map<string, string>} */ drafts: new Map(),
   /** @type {Map<string, string[]>} ids of the images attached to each draft */ draftImages: new Map(),
   /** @type {Map<string, number>} images of each draft still on their way to the store */ uploading: new Map(),
@@ -119,12 +118,11 @@ export const ui = {
   /** @type {PanelTab} the session panel's tab: a session opens on its status */ panelTab: /** @type {PanelTab} */ ("status"),
   /** @type {Set<string>} questions whose box for an answer of the developer's own words is unfolded in the Status tab */ writing: new Set(),
   /** @type {Set<string>} sessions whose Done tasks are unfolded on a phone, where they fold to one line */ doneOpen: new Set(),
-  /** @type {Map<string, boolean>} projects the developer folded (true) or unfolded in the Projects tab; the rest fold on a phone only */ folds: new Map(),
+  /** @type {Map<string, boolean>} projects the developer folded (true) or unfolded on the board; the rest fold on a phone only */ folds: new Map(),
   /** @type {{ project: string, title: string } | { project: string, sessionId: string } | null} the board card (or a session's dotted one) whose detail is open beside the board (card-detail.js) */ card: null,
+  /** @type {string | undefined} the session the open detail showed when last drawn: its card's holder (card-detail.js) */ cardHolder: undefined,
   /** @type {string | null} the item the session panel shows, when its session asks several things */ panelAsk: null,
   /** @type {Set<string>} items the session panel shows folded to one line, by item key: still open, answered later */ askFolded: new Set(),
-  /** which part of the desk a phone shows */ tab: /** @type {"inbox" | "sessions" | "review"} */ ("inbox"),
-  /** @type {Map<string, number>} where each tab of the phone's tab bar was scrolled when left */ tabScroll: new Map(),
   /** @type {Set<string>} questions whose earlier conversation is unfolded */ unfolded: new Set(),
   /** @type {Map<string, ConversationEntry[]>} */ conversations: new Map(),
 };
@@ -211,7 +209,7 @@ export const nameOf = (sid) => {
 export const inSelected = (name) => ui.projects.size === 0 || (name !== undefined && ui.projects.has(name));
 /** @param {string} sid */
 export const inProject = (sid) => inSelected(S(sid)?.project.name);
-/** Chooses the projects every tab shows (none: all of them), kept on this device. @param {Iterable<string>} names */
+/** Chooses the projects the board shows (none: all of them), kept on this device. @param {Iterable<string>} names */
 export function chooseProjects(names) {
   ui.projects = new Set(names);
   if (ui.projects.size) localStorage.setItem(PROJECTS_KEY, JSON.stringify([...ui.projects]));
@@ -221,7 +219,7 @@ export function chooseProjects(names) {
 export function addProject(name) {
   chooseProjects(name === undefined ? [] : [...ui.projects, name]);
 }
-/** Selects a question in Needs you; from a project not chosen in the filter, its project joins the chosen ones. @param {string} sessionId @param {string} key its item's */
+/** Chooses the question shown open in Waiting on you; from a project not chosen in the filter, its project joins the chosen ones. @param {string} sessionId @param {string} key its item's */
 export function goToQuestion(sessionId, key) {
   if (!inProject(sessionId)) addProject(S(sessionId)?.project.name);
   ui.sel = key;
@@ -245,8 +243,8 @@ export function restoreProjects() {
   ui.projects = new Set(names);
 }
 /**
- * The projects the filter offers, the same in every tab: every one with a board (read or not), and every
- * one with a session on the desk or holding something (holdsAny), or an open review; by name.
+ * The projects the filter offers: every one with a board (read or not), and every one with a session
+ * on the desk or holding something (holdsAny), or an open review; by name.
  */
 export function projectNames() {
   const current = (/** @type {Session} */ s) => onDesk(s) || holdsAny(s);
@@ -273,7 +271,7 @@ export function itemsOf(open) {
   return open.filter((q) => !keys.has(itemKey(q)) && keys.add(itemKey(q))).map(itemOf);
 }
 export const openItems = () => itemsOf(openQuestions());
-/** The sessions the Needs you list asks for, in its order: each once, where its first item stands. */
+/** The sessions that ask, oldest question first: each once, where its first item stands. */
 export const askingSessions = () => [...new Set(openItems().flatMap((it) => it.questions.slice(0, 1).map((q) => q.sessionId)))];
 /** @param {Result} r */
 export const isNew = (r) => !r.seenAt && (!data.seen || r.at > data.seen.since);
@@ -290,8 +288,6 @@ export const turnAtWork = (s) => s.state === "working" || checksAgain(s) || !!co
 /** Ended with a question open and not looked at since: its question must not vanish unseen. @param {Session} s */
 export const endedUnseen = (s) => s.state === "ended" && s.endedAsking === true && unread(s);
 
-/** Reviews a session published and the developer has not closed, in the projects shown, as the desk orders them (newest round first). */
-export const openReviews = () => data.reviews.filter((r) => inToReview(r) && inSelected(r.project.name));
 /** Where a review comes from, as the page names it: its session, or its project once the session left the store. @param {Review} r */
 export const reviewSource = (r) => {
   const s = S(r.sessionId);
@@ -299,8 +295,6 @@ export const reviewSource = (r) => {
 };
 /** Its latest round calls the developer until opened, by the desk's cut-off (reviewNeedsYou). @param {Review} r */
 export const needsYou = (r) => reviewNeedsYou(r, data.reviewAlertsSince);
-/** Open reviews whose latest round the developer has not opened yet, oldest first: they wait in Needs you until opened. */
-export const unopenedReviews = () => openReviews().filter(needsYou).sort(byLatestRound);
 /** @param {Review} a @param {Review} b */
 const byLatestRound = (a, b) => latestRoundAt(a).localeCompare(latestRoundAt(b));
 /** At work, a session whose adapter delivers mid-turn gets a message from the desk at its next step. @param {Session} s */
@@ -308,8 +302,6 @@ export const midTurn = (s) => s.state === "working" && s.takesMessagesWhileWorki
 /** A message from the desk reaches the session now: it listens for one, or takes them while it works. @param {Session} s */
 export const takesMessages = (s) => data.listening.includes(s.id) || midTurn(s);
 
-/** Finished work to look at, in the projects shown; failures wait in the inbox instead. */
-export const toReview = () => data.results.filter((r) => inProject(r.sessionId) && isNew(r) && r.status !== "failed");
 /** What a session asks that is still open, in the order asked. @param {string} sid */
 export const asksOf = (sid) => data.questions.filter((q) => q.status === "open" && q.sessionId === sid);
 /** On the desk: it runs, or its process is gone while it still asks or ended unseen, so what it asked can be forgotten with it. @param {Session} s */
@@ -322,7 +314,7 @@ export const inFlight = () => ui.sending.size > 0 || [...ui.uploading.values()].
 export const answeredNow = (q) => ui.sending.has(`answer-${q.id}`) || (ui.resolved.get(q.id) ?? 0) > Date.now();
 
 /** The item whose last question was just answered from the desk, while its card still says so. */
-export function resolvedItem() {
+function resolvedItem() {
   const q = data.questions.find((x) => itemKey(x) === ui.sel && x.status !== "open" && answeredNow(x));
   return q ? itemOf(q) : undefined;
 }
@@ -392,26 +384,39 @@ export function itemByKey(key) {
 }
 
 /**
- * Everything that waits for the developer, in the order to deal with it: questions and permission
- * prompts oldest first, then review rounds not opened yet, then failures not looked at yet. A session
- * that finished with a report and asked nothing is not here: its card under Sessions marks the message as new.
- * Listed for the projects shown; `count` (the pill, the title, the badge) counts every project's, `elsewhere` the rest.
+ * What waits on the developer, oldest first: questions and permission prompts, review rounds not opened yet
+ * and failures not looked at yet (results, and agents failed unseen); in the projects the filter shows
+ * (`shown`), or in the others: the filter hides it, never that it waits. A question or failure whose session
+ * left the store is not counted: the board has no card to show it in. @param {boolean} shown
  */
-export function inbox() {
-  const questions = openQuestions();
-  const reviews = unopenedReviews();
-  const failures = newFailures().filter((r) => inProject(r.sessionId));
-  const elsewhere = waitingElsewhere();
-  const hidden = elsewhere.questions.length + elsewhere.reviews.length + elsewhere.failures.length;
-  // Counted by question, as a phone's push counts them: questions asked together wait for an answer each.
-  return { items: itemsOf(questions), reviews, failures, elsewhere: hidden, count: questions.length + reviews.length + failures.length + hidden };
+export function waiting(shown) {
+  const here = (/** @type {string | undefined} */ name) => name !== undefined && inSelected(name) === shown;
+  const project = (/** @type {string} */ sid) => S(sid)?.project.name;
+  return {
+    questions: data.questions.filter((q) => q.status === "open" && here(project(q.sessionId))),
+    reviews: data.reviews.filter((r) => needsYou(r) && here(r.project.name)).sort(byLatestRound),
+    failures: newFailures().filter((r) => here(project(r.sessionId))),
+    failedAgents: unseenFailedAgents().filter((a) => here(project(a.sessionId))),
+  };
+}
+/** @typedef {ReturnType<typeof waiting>} Waiting */
+/** How many things wait in `w`: questions asked together wait for an answer each. @param {Waiting} w */
+export const howMany = (w) => w.questions.length + w.reviews.length + w.failures.length + w.failedAgents.length;
+
+/**
+ * How much waits on the developer, what Waiting on you lists (the title counts it): `count` every project's,
+ * `elsewhere` that of projects the filter does not show. A session that finished with a report and asked
+ * nothing is not counted: its card marks the message as new.
+ */
+export function waitingOnYou() {
+  const elsewhere = howMany(waiting(false));
+  return { count: howMany(waiting(true)) + elsewhere, elsewhere };
 }
 
-/** What Needs you holds of projects the filter does not show, in its order: the filter hides it, never that it waits. */
-export function waitingElsewhere() {
-  const questions = data.questions.filter((q) => q.status === "open" && !inProject(q.sessionId));
-  const reviews = data.reviews.filter((r) => needsYou(r) && !inSelected(r.project.name)).sort(byLatestRound);
-  return { questions, reviews, failures: newFailures().filter((r) => !inProject(r.sessionId)) };
-}
+/** How much a phone's push counts (pushedKeys), the app's badge with it: on the desk's state, whose questions leave out those still being written. */
+export const pushedCount = () => pushedKeys(data.questions.filter((q) => q.status === "open"), data.sessions, data.reviews, data.reviewAlertsSince).length;
+
 /** Failed results not looked at yet, oldest first. */
 const newFailures = () => data.results.filter((r) => isNew(r) && r.status === "failed").sort((a, b) => a.at.localeCompare(b.at));
+/** Agents failed unseen (failedUnseen), oldest first. */
+const unseenFailedAgents = () => data.agents.filter(failedUnseen).sort((a, b) => Date.parse(failedAt(a)) - Date.parse(failedAt(b)));

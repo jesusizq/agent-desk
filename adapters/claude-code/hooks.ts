@@ -136,7 +136,7 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
       );
       store.addMessage({ sessionId: sid, from: "developer", text: readablePrompt(prompt), via: "terminal" });
       // Written to the session waiting on a review round it published: probably that round's answer,
-      // as with a question, so it leaves To review. A slash command is a command, not an answer.
+      // as with a question, so it leaves the desk. A slash command is a command, not an answer.
       if (!wasWorking && !prompt.trimStart().startsWith("/")) store.answerReviewsInTerminal(sid, problems);
       // An answer given on the page but not yet delivered is overtaken by what was typed; a message
       // sent from the page while the session works still reaches it, at its next step.
@@ -1361,7 +1361,7 @@ function worktreeBranch(agent: Agent, worktree: string | undefined): AgentFields
   return branch === undefined || branch === agent.branch ? {} : { branch, branchFromWorktree: true };
 }
 
-/** A page the call opened in the developer's browser goes to To review by itself (pages.ts). */
+/** A page the call opened in the developer's browser goes on the desk by itself (pages.ts). */
 function publishPages(input: Common, ctx: HookContext, problems: string[]): void {
   const command = fields(input.raw.tool_input ?? {}, "hook input.tool_input").command;
   if (command !== undefined) publishOpenedPages(ctx.store, input.sessionId, text(command, "hook input.tool_input.command", 1_000_000), input.cwd, ctx.env.HOME, problems);

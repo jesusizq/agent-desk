@@ -1,8 +1,10 @@
 // The page in a real headless Chrome, over the demo store: arrivals, forgetting and the question's card.
+import * as fs from "node:fs";
 import * as http from "node:http";
+import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { arrived, base, browser, cardOf, DRAWN, elsewhere, open, openPhone, openResultOf, pages, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, elsewhere, open, openPhone, openResultOf, ownPhone, pages, pickQuestion, sessionChipOf, setFolded, setupPage, SKIP, STILL, store, toConversation, withBoards } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 describe("page: arrivals, forgetting and the question's card", SKIP, () => {
@@ -21,7 +23,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
     }
     const bubble = "document.getElementById('arrival')";
     const bubbleUp = `${bubble}.matches(':popover-open') && !${bubble}.inert`;
-    /** The bubble's 8 s before it goes back into Needs you pass when the test says (`retreatNow()`, the count of retreats it ran), never during its steps on a loaded machine. */
+    /** The bubble's 8 s before it goes back into Waiting on you pass when the test says (`retreatNow()`, the count of retreats it ran), never during its steps on a loaded machine. */
     const heldRetreat =
       "const later = window.setTimeout, drop = window.clearTimeout, due = new Map(); let n = 0;" +
       "window.setTimeout = (f, ms, ...a) => (ms === 8000 ? (due.set(--n, () => f(...a)), n) : later(f, ms, ...a));" +
@@ -40,7 +42,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       const done = listening("arrive-panel", "asks in its panel");
       try {
         const page = await open();
-        await page.click(".scard", "asks in its panel");
+        await page.click(".pv-ses", "asks in its panel");
         await page.waitFor(arrived("session"));
         await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
@@ -60,11 +62,11 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       }
     });
 
-    it("in sight on the board, arrives on its row only", async () => {
+    it("in sight on the board, arrives in its session's card only", async () => {
       const page = await open();
       const asked = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Arriving in plain sight?" });
       try {
-        await page.waitFor("[...document.querySelectorAll('.qrow')].some((r) => r.textContent.includes('Arriving in plain sight?'))");
+        await page.waitFor("[...document.querySelectorAll('.pv-col[data-column=Waiting] .pv-need')].some((r) => r.textContent.includes('Arriving in plain sight?'))");
         await new Promise((r) => setTimeout(r, 400));
         assert.deepEqual(await page.eval(`[${bubble}.matches(':popover-open'), document.querySelectorAll('.said-note, .status-line[data-key^=said]').length]`), [false, 0]);
       } finally {
@@ -81,7 +83,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
         await page.waitFor(`${bubbleUp} && !${bubble}.getAnimations().length`); // come to rest
         assert.deepEqual(
           await page.eval(`[${bubble}.parentElement.id, ${bubble}.getAttribute('aria-label'), [...${bubble}.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent)]`),
-          ["result", "New question", ["Hide this notice: the question stays in Needs you", "Expand", "Go"]],
+          ["result", "New question", ["Hide this notice: the question stays on the board", "Expand", "Go"]],
           "inside the window on top, so it can be clicked; every button named",
         );
         assert.match(await page.eval<string>(`${bubble}.querySelector('[role=status]').textContent`), /^web-shop›.*asks out of sightWhich pay button ships\?$/, "it says where and what, read out politely");
@@ -107,37 +109,37 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       }
     });
 
-    it("Go selects it in Needs you, with the window over the desk closed; one bubble counts the others", async () => {
+    it("Go opens it in its card in Waiting on you, with the window over the board closed; one bubble counts the others", async () => {
       const page = await open();
-      await page.click("#views button", "Projects");
-      const first = store.ask({ sessionId: "demo-pagos", kind: "question", text: "First while in Projects?" });
-      await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('First while in Projects?')`);
-      const second = store.ask({ sessionId: "demo-iva", kind: "question", text: "Second while in Projects?" });
+      await openResultOf(page, "Three pay button variants");
+      const first = store.ask({ sessionId: "demo-pagos", kind: "question", text: "First while a window is open?" });
+      await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('First while a window is open?')`);
+      const second = store.ask({ sessionId: "demo-iva", kind: "question", text: "Second while a window is open?" });
       try {
-        await page.waitFor(`${bubble}.textContent.includes('Second while in Projects?')`);
+        await page.waitFor(`${bubble}.textContent.includes('Second while a window is open?')`);
         assert.match(await page.eval<string>(`${bubble}.querySelector('.arr-more').textContent`), /^\+1 more$/);
         assert.equal(await page.eval<number>("document.querySelectorAll('#arrival').length"), 1, "one bubble, never a wall");
         await page.click("#arrival .arr-go");
-        await page.waitFor(`!${bubble}.matches(':popover-open') && document.querySelector('.next:not([data-leaving])')?.textContent.includes('Second while in Projects?')`);
-        assert.equal(await page.eval<boolean>("document.querySelector('#views button[aria-pressed=true]').textContent.includes('Desk')"), true);
+        await page.waitFor(`!${bubble}.matches(':popover-open') && document.querySelector('.pv-col[data-column=Waiting] .next:not([data-leaving])')?.textContent.includes('Second while a window is open?')`);
+        assert.equal(await page.eval<boolean>("document.getElementById('result').open"), false, "the window over the board closed");
       } finally {
         store.dismiss(first.id);
         store.dismiss(second.id);
       }
     });
 
-    it("goes back into the needs pill by itself, never while expanded or under the pointer; Escape folds it, then hides it", async () => {
+    it("goes back into Waiting on you by itself, never while expanded or under the pointer; Escape folds it, then hides it", async () => {
       const page = await openWith(heldRetreat);
-      await page.click("#views button", "Projects");
+      await openResultOf(page, "Three pay button variants");
       await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 400 });
       const first = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Left alone, where does it go?" });
       try {
         await page.waitFor(bubbleUp);
-        await page.eval("window.bumped = 0; const a = Element.prototype.animate; Element.prototype.animate = function (f, o) { if (this.id === 'needs-pill' && o?.id === 'bump') bumped++; return a.call(this, f, o); }");
+        await page.eval("window.bumped = 0; const a = Element.prototype.animate; Element.prototype.animate = function (f, o) { if (this.matches('.pv-waiting > .pv-ch') && o?.id === 'bump') bumped++; return a.call(this, f, o); }");
         assert.equal(await page.eval<number>("retreatNow()"), 1, "left alone, it was due to go");
         await page.waitFor(`!${bubble}.matches(':popover-open')`, 3000);
-        assert.equal(await page.eval<number>("bumped"), 1, "the pill it went into says so");
-        assert.ok(store.openQuestions("demo-pagos").some((q) => q.id === first.id), "the question still waits in Needs you");
+        assert.equal(await page.eval<number>("bumped"), 1, "the head of Waiting on you it went into says so");
+        assert.ok(store.openQuestions("demo-pagos").some((q) => q.id === first.id), "the question still waits on the board");
 
         const second = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Expanded, does it stay?" });
         try {
@@ -154,7 +156,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
           assert.equal(await page.eval<boolean>("!document.querySelector('#arrival .arr-body') && document.activeElement.matches('#arrival .arr-expand')"), true, "Escape folds it");
           await page.press("Escape");
           await page.waitFor(`!${bubble}.matches(':popover-open')`);
-          assert.equal(await page.eval<string>("document.querySelector('#views button[aria-pressed=true]').textContent"), "Projects", "and then hides it, nothing else");
+          assert.equal(await page.eval<boolean>("document.getElementById('result').open"), true, "and then hides it, nothing else");
         } finally {
           store.dismiss(second.id);
         }
@@ -165,33 +167,81 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
 
     it("leaves when its question is answered elsewhere", async () => {
       const page = await open();
-      await page.click("#views button", "Projects");
+      await openResultOf(page, "Three pay button variants");
       const asked = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Answered in the terminal instead?" });
       await page.waitFor(bubbleUp);
       store.dismiss(asked.id);
       await page.waitFor(`!${bubble}.matches(':popover-open')`);
     });
 
-    it("on a phone, sits above the tab bar, inside the screen, while another tab is shown", async () => {
+    it("on a phone, sits at the screen's foot, inside it, while its project is filtered out", async () => {
       const page = await open(390, 844);
-      await page.click(".tabbar button", "Sessions");
-      const asked = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Seen from the Sessions tab?" });
+      await page.click("#projects button", "invoices-api");
+      const asked = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Seen with its project filtered out?" });
       try {
         await page.waitFor(`${bubbleUp} && !${bubble}.getAnimations().length`); // come to rest
-        const [left, right, bottom, bar] = await page.eval<[number, number, number, number]>(`(() => { const r = ${bubble}.getBoundingClientRect(); return [r.left, r.right, r.bottom, document.querySelector('.tabbar').getBoundingClientRect().top]; })()`);
-        assert.ok(left >= 8 && right <= 382 && bottom <= bar, `inside the screen, above the tab bar: ${left} ${right} ${bottom} ${bar}`);
-        await page.click(".tabbar button", "Needs you");
+        const [left, right, bottom] = await page.eval<[number, number, number]>(`(() => { const r = ${bubble}.getBoundingClientRect(); return [r.left, r.right, r.bottom]; })()`);
+        assert.ok(left >= 8 && right <= 382 && bottom <= 844 && bottom >= 820, `inside the screen, at its foot: ${left} ${right} ${bottom}`);
+        await page.click("#projects button", "All");
+        // Shown again, its project may be folded to a line, which does not draw the question: unfolded, it is in sight.
+        await setFolded(page, "web-shop", false);
         await page.waitFor(`!${bubble}.matches(':popover-open')`); // now in sight
       } finally {
         store.dismiss(asked.id);
+        // The pages share one profile: the project chosen must not reach the next test.
+        await page.eval("localStorage.removeItem('agent-desk:projects')");
       }
     });
+
+    it("on a phone, in a project folded to a line or under a card's detail, is out of sight: a bubble tells of it", () =>
+      ownPhone(async (page, own) => {
+        own.upsertSession({ id: "arrive-folded", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "asks while folded", state: "waiting" });
+        const stop = own.listen("arrive-folded");
+        try {
+          await setFolded(page, "web-shop", true);
+          const first = own.ask({ sessionId: "arrive-folded", kind: "question", text: "Asked into a folded project?" });
+          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked into a folded project?')`);
+          own.dismiss(first.id);
+          await page.waitFor(`!${bubble}.matches(':popover-open')`);
+          await setFolded(page, "web-shop", false);
+          // Below invoices-api, whose question is the oldest: a tap lands only on what is on screen.
+          await page.eval("document.querySelector('.pv-waiting .pv-g[data-key=\"n-web-shop\"]').scrollIntoView({ block: 'start' })");
+          await page.tap(".pv-waiting .pv-card .pv-t > span", "checkout redesign");
+          await page.waitFor("document.querySelector('.pv-detail')");
+          own.ask({ sessionId: "arrive-folded", kind: "question", text: "Asked under a card's detail?" });
+          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes("Asked under a card's detail?")`);
+        } finally {
+          stop();
+        }
+      }),
+    );
+
+    it("on a phone, under a card's detail whose session lets the card go as it asks, is out of sight: a bubble tells of it", () =>
+      withBoards({ "web-shop": "# web-shop\n\n## Doing\n- Receipt emails [lock] arrive-held\n" }, async () => {
+        const done = listening("arrive-held", "holds the receipt card");
+        try {
+          const page = await openPhone();
+          await page.eval(`[...document.querySelectorAll(".pv-doing .pv-fold")].find((b) => b.textContent.includes("Receipt emails")).scrollIntoView({ block: "center" })`);
+          await page.tap(".pv-doing .pv-fold", "Receipt emails");
+          await page.waitFor("document.querySelector('.pv-card[data-title=\"Receipt emails\"]')");
+          await page.eval("document.querySelector('.pv-card[data-title=\"Receipt emails\"]').scrollIntoView({ block: 'center' })");
+          await page.tap(".pv-card[data-title='Receipt emails'] .pv-t > span");
+          await page.waitFor("document.querySelector('.pv-detail')?.textContent.includes('holds the receipt card')");
+          // Read by the same fetch: the card let go, and the question its detail no longer shows.
+          fs.writeFileSync(path.join(process.env.AGENT_DESK_BOARDS ?? "", "web-shop", "board.md"), "# web-shop\n\n## Doing\n- Receipt emails\n");
+          store.ask({ sessionId: "arrive-held", kind: "question", text: "Asked as the card goes?" });
+          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked as the card goes?')`);
+        } finally {
+          done();
+        }
+      }),
+    );
   });
 
   it("a message that cannot be sent stays in the conversation with why and Retry, kept on the device, and Retry sends it once", async () => {
     store.upsertSession({ id: "unsent", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "a message that fails", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "a message that fails");
+    await page.click(".pv-ses", "a message that fails");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.click("#session .chat-footer textarea");
@@ -211,8 +261,8 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
     assert.equal(store.takeInbox("unsent").length, 0);
     // Never lost: a reload shows it again, not sent.
     await page.goto(base + "/");
-    await page.waitFor("document.querySelector('.scard')");
-    await page.click(".scard", "a message that fails");
+    await page.waitFor(DRAWN);
+    await page.click(".pv-ses", "a message that fails");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor(failed);
@@ -253,33 +303,38 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       store.upsertSession({ id: "to-forget", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "ended and forgotten", state: "ended", endedAt: at, endedAsking: true, lastMessage: { text: "Shall I go on?", at } });
       const result = store.addResult({ sessionId: "to-forget", title: "Left behind by the ended session", url: "http://localhost:5173/left" });
       const page = await open();
-      const card = cardOf("ended and forgotten");
-      await page.waitFor(card);
-      assert.equal(await page.eval<number>("[...document.querySelectorAll('.scard')].filter((c) => c.querySelector('[data-key=forget]')).length"), 1, "only the session that ended offers it");
-      await page.click(".scard [data-key=forget]");
-      assert.equal(await page.eval<string>(`${card}.querySelector('[data-key=forget]').getAttribute('aria-label')`), "Forget it?");
-      assert.equal(await page.eval<boolean>("document.getElementById('session').open"), false, "the click is the button's, not the card's");
+      const forget = "document.querySelector('#session .pchips [data-key=forget]')";
+      await page.click(".pv-ses", "payment webhooks");
+      await page.waitFor(arrived("session"));
+      assert.equal(await page.eval<boolean>(`!!${forget}`), false, "a running session does not offer it");
+      await page.press("Escape");
+      await page.waitFor("!document.getElementById('session').open");
+      const chip = sessionChipOf("ended and forgotten");
+      await page.click(".pv-ses", "ended and forgotten");
+      await page.waitFor(`${arrived("session")} && ${forget}`);
+      await page.click("#session .pchips [data-key=forget]");
+      assert.equal(await page.eval<string>(`${forget}.getAttribute('aria-label')`), "Forget it?");
       assert.equal(store.getSession("to-forget")?.endedAsking, true, "one click does nothing yet");
       // Its 3 s countdown runs as a transform, which page.click waits out: the second click comes at once, as a person's does.
-      await page.eval("document.querySelector('.scard [data-key=forget]').click()");
-      // Its card leaving the desk is what says it was forgotten: nothing else is said.
-      await page.waitFor(`!${card}`);
+      await page.eval(`${forget}.click()`);
+      // Its panel closing and its chip leaving the board is what says it was forgotten: nothing else is said.
+      await page.waitFor(`!document.getElementById('session').open && !${chip}`);
       assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0);
       assert.ok(store.listResults().find((r) => r.id === result.id)?.seenAt, "its result was marked seen");
-      assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.rtile')].some((t) => t.textContent.includes('Left behind'))"), false);
+      assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.pv-r')].some((t) => t.textContent.includes('Left behind'))"), false);
     });
 
     it("keeps a session whose process is gone on the desk while it asks, and forgets it from its panel", async () => {
       store.upsertSession({ id: "gone-asking", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "gone while asking", state: "waiting", process: { pid: 2 ** 31 - 3, ancestors: [] } });
       const q = store.ask({ sessionId: "gone-asking", kind: "question", text: "Asked before its process went away?" });
       const page = await open();
-      await page.click(".scard", "gone while asking");
+      await page.click(".pv-ses", "gone while asking");
       await page.waitFor(arrived("session"));
       assert.match(await page.eval<string>("document.querySelector('#session .pchips').textContent"), /its process is gone\s*Forget/);
       await page.click("#session .pchips [data-key=forget]");
       await page.eval("document.querySelector('#session .pchips [data-key=forget]').click()");
       await page.waitFor("!document.getElementById('session').open");
-      await page.waitFor("![...document.querySelectorAll('.scard, .qrow, .next')].some((c) => c.textContent.includes('gone while asking') || c.textContent.includes('Asked before its process'))");
+      await page.waitFor("![...document.querySelectorAll('.pv-ses, .pv-card')].some((c) => c.textContent.includes('gone while asking') || c.textContent.includes('Asked before its process'))");
       assert.equal(store.getQuestion(q.id)?.status, "dismissed");
       assert.equal(store.getSession("gone-asking")?.state, "ended");
     });
@@ -292,10 +347,10 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
     // The image never reaches the store: it stays on its way.
     await page.send("Page.addScriptToEvaluateOnNewDocument", { source: "const real = window.fetch; window.fetch = (url, init) => (String(url).includes('/api/images') ? new Promise(() => {}) : real(url, init));" });
     await page.goto(base + "/");
-    await page.waitFor("document.querySelector('.scard')");
+    await page.waitFor(DRAWN);
     const asks = "(() => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; })()";
     assert.equal(await page.eval<boolean>(asks), false, "nothing on its way: leaving is free");
-    await page.click(".scard", "leaving mid-upload");
+    await page.click(".pv-ses", "leaving mid-upload");
     // Pasted once the conversation is in, with no redraw of its own to come after the paste.
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
     await page.eval(`(() => {
@@ -319,20 +374,22 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       const titles = ["Focus by click", "Focus by key", "Focus by tap"];
       for (const title of titles) store.addResult({ sessionId: "demo-iva", title, url: "http://localhost:5173/focus" });
       const page = await open();
-      await page.click(".rtile", "Focus by click");
+      await page.click(".pv-r", "Focus by click");
       await page.waitFor(arrived("result"));
       assert.deepEqual(await focus(page), { active: "H3 Focus by click", ring: false }, "not Open live, and no ring");
       await page.press("Escape");
       await page.waitFor("!document.getElementById('result').open");
-      await page.eval("[...document.querySelectorAll('.rtile')].find((t) => t.textContent.includes('Focus by key')).focus()");
+      await page.eval("[...document.querySelectorAll('.pv-r')].find((t) => t.textContent.includes('Focus by key')).focus()");
       // A button acts on the Enter that types (its "char"), not on the bare key press.
       for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : undefined });
       await page.waitFor(arrived("result"));
       assert.deepEqual(await focus(page), { active: "H3 Focus by key", ring: true }, "the keyboard sees where it is");
       await page.press("Escape");
       const phone = await openPhone();
-      await phone.tap(".tabbar button", "To review");
-      await phone.tap(".rtile", "Focus by tap");
+      // A phone folds each project to a line: unfolded, its cards show their results.
+      await phone.tap(".pv-fold", "invoices-api");
+      await phone.eval("[...document.querySelectorAll('.pv-r')].find((t) => t.textContent.includes('Focus by tap')).scrollIntoView({ block: 'center' })");
+      await phone.tap(".pv-r", "Focus by tap");
       await phone.waitFor(arrived("result"));
       assert.deepEqual(await focus(phone), { active: "H3 Focus by tap", ring: false });
       assert.equal(await phone.eval<boolean>("!!document.querySelector('#result :focus-visible')"), false);
@@ -353,23 +410,23 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       const huge = store.ask({ sessionId: "reading", kind: "question", text: "Which way after a huge message?", context: Array.from({ length: 90 }, (_, i) => `Huge line ${i + 1}.`).join("\n"), options: ["Up", "Down"] });
       try {
         const page = await open();
-        await page.click(".qrow", "Which way after reading?");
-        await page.waitFor(`document.querySelector('.next')?.textContent.includes('Which way after reading?') && ${STILL}`);
+        await pickQuestion(page, "read then choose", "Which way after reading?");
         const order = (scope: string) =>
           page.eval<string[]>(`[...document.querySelectorAll('${scope} :is(.qtext, .qctx, .opts, textarea)')].map((el) => el.matches('.qtext') ? 'title' : el.matches('.qctx') ? 'context' : el.matches('.opts') ? 'options' : 'box')`);
         assert.deepEqual(await order(".next"), ["title", "context", "options", "box"]);
         assert.equal(await page.eval<boolean>("document.querySelector('.next .qctx').classList.contains('folded')"), false, "30 lines read whole");
         assert.ok(await page.eval<boolean>("(() => { const c = document.querySelector('.next .qctx'); return c.scrollHeight <= c.clientHeight + 1 && c.textContent.includes('Line 30 of'); })()"));
         // In its session's panel, the same order.
-        await page.click(".scard", "read then choose");
+        await page.click(".pv-ses", "read then choose");
         await page.waitFor(arrived("session"));
         await toConversation(page);
         assert.deepEqual(await order("#session .panel-question"), ["title", "context", "options", "box"]);
         await page.press("Escape");
         await page.waitFor("!document.getElementById('session').open");
         // Only a huge message folds, from its end: its start reads as written.
-        await page.click(".qrow", "Which way after a huge message?");
-        await page.waitFor(`document.querySelector('.next')?.textContent.includes('after a huge message') && ${STILL}`);
+        // The session's one question left, its panel offers it first.
+        store.dismiss(q.id);
+        await pickQuestion(page, "read then choose", "Which way after a huge message?");
         assert.equal(await page.eval<boolean>("document.querySelector('.next .qctx').classList.contains('folded')"), true);
         assert.match(await page.eval<string>("document.querySelector('.next .qctx').firstElementChild.textContent"), /^Huge line 1\./);
         assert.equal(await page.eval<number>("document.querySelector('.next .qctx').scrollTop"), 0);
@@ -388,7 +445,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       const q = store.ask({ sessionId: "said-above", kind: "waiting", text: "Which one do I do?", context: message, options: ["Both (recommended)", "Only the first"] });
       try {
         const page = await open();
-        await page.click(".scard", "said above");
+        await page.click(".pv-ses", "said above");
         await page.waitFor(arrived("session"));
         await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .panel-question') && [...document.querySelectorAll('#session .chat .msg')].some((el) => el.textContent.includes('Paragraph 12 of the measurements.'))`);
@@ -406,8 +463,8 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       const stops = [...new Set(store.openQuestions().map((x) => x.sessionId))].map((id) => store.listen(id));
       try {
         const page = await open();
-        await page.click(".qrow", "Answered with one click?");
-        await page.waitFor(`document.querySelector('.next')?.textContent.includes('Answered with one click?') && document.querySelector('.next .opts button:not([disabled])') && ${STILL}`);
+        await pickQuestion(page, "one click answers", "Answered with one click?");
+        await page.waitFor(`document.querySelector('.next .opts button:not([disabled])') && ${STILL}`);
         assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.next .opts button')].map((b) => b.getAttribute('aria-label'))"), ["Answer: Yes, at once", "Answer: No"]);
         await page.click(".next .opts button", "Yes, at once");
         await page.waitFor("document.querySelector('.next.resolved')?.textContent.includes('Yes, at once')");
@@ -424,8 +481,8 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       const stop = store.listen("digits");
       try {
         const page = await open();
-        await page.click(".qrow", "Picked with a digit?");
-        await page.waitFor(`document.querySelector('.next')?.textContent.includes('Picked with a digit?') && document.querySelector('.next textarea:not([readonly])') && ${STILL}`);
+        await pickQuestion(page, "digits pick", "Picked with a digit?");
+        await page.waitFor(`document.querySelector('.next textarea:not([readonly])') && ${STILL}`);
         await page.eval("document.activeElement.blur()");
         for (const type of ["rawKeyDown", "char", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "2", code: "Digit2", text: type === "char" ? "2" : undefined, windowsVirtualKeyCode: 50 });
         await page.waitFor("document.querySelector('.next textarea').value === 'Second' && document.activeElement === document.querySelector('.next textarea')");
@@ -446,9 +503,10 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       const stops = [...new Set(store.openQuestions().map((x) => x.sessionId))].map((id) => store.listen(id));
       try {
         const page = await openPhone();
-        await page.click(".qrow", "Answered with a tap?");
-        await page.waitFor(`document.querySelector('.next')?.textContent.includes('Answered with a tap?') && document.querySelector('.next .opts button:not([disabled])') && ${STILL}`);
-        await page.eval("document.querySelector('.next').scrollIntoView()");
+        await pickQuestion(page, "a tap answers", "Answered with a tap?");
+        await page.waitFor(`document.querySelector('.next .opts button:not([disabled])') && ${STILL}`);
+        // The panel gives the focus back to the chip that opened it: the tap starts with no focus, as the board's own would.
+        await page.eval("document.activeElement.blur(); document.querySelector('.next').scrollIntoView()");
         await page.tap(".next .opts button", "Tapped");
         await page.waitFor("document.querySelector('.next.resolved')?.textContent.includes('Tapped')");
         assert.deepEqual(store.takeInbox("tap-sends").map((e) => e.answer), ["Tapped"]);

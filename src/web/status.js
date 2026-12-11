@@ -30,7 +30,7 @@ import { asksOf, checksAgain, compactingNow, data, isLive, itemsOf, page, S, ses
 /** @typedef {import("./dom.js").Child} Child */
 /** What the tab asks of the panel that holds it. @typedef {{ toConversation: () => void, openSession: (sid: string) => void, openConversation: (sid: string) => void }} Panel */
 
-/** What a board's rows ask of the desk about the session holding a card, by its id: the same for a session's tab and the Projects tab. */
+/** What a board's rows ask of the desk about the session holding a card, by its id: the same for a session's tab and the board. */
 export const deskSessions = {
   /** A session the desk knows still running: a lock any other names has ended, as the lock rules count it. @param {string} id */
   live: (id) => {

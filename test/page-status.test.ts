@@ -2,11 +2,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import assert from "node:assert/strict";
-import { after, before, describe, it } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 import type { Worktree } from "../src/core/protocol.ts";
 import { tempHome } from "./helpers.ts";
 import { SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { arrived, fetchNow, open, openPhone, ownDesk, setupPage, SKIP, store } from "./page-harness.ts";
+import { arrived, fetchNow, open, openPhone, ownDesk, pages, setupPage, SKIP, store } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const SESSION = "#session";
@@ -28,15 +28,22 @@ async function key(page: Page, k: string, code: string, vk: number, modifiers = 
 /** What the open page's Status tab keeps of the boxes unfolded for other words, as an expression for page.eval. */
 const writing = `(async () => [...(await import("/state.js")).ui.writing])()`;
 
-async function openStatus(page: Page, title: string, phone = false): Promise<void> {
-  if (phone) {
-    await page.tap(".tabbar button", "Sessions");
-    await page.tap(".scard", title);
-  } else await page.click(".scard", title);
+/** A session opened from its chip in its project's header, the project chosen in the filter first. */
+async function openStatus(page: Page, title: string, { project = "web-shop", phone = false } = {}): Promise<void> {
+  const press = (selector: string, text = "") => (phone ? page.tap(selector, text) : page.click(selector, text));
+  const chip = `#projects button[data-key="${project}"]`;
+  if ((await page.eval<string>(`document.querySelector('${chip}').getAttribute('aria-pressed')`)) !== "true") await press(chip);
+  await press(`.pv-ph[data-key="ph-${project}"] .pv-ses`, title);
   await page.waitFor(`${arrived("session")} && document.querySelector('${status} .st-grid')`);
 }
 
 describe("page: a session's Status tab", SKIP, () => {
+  // The pages share one profile: the projects a test chose must not reach the next.
+  // Registered before setupPage's, which closes the test's pages, so it runs while one is still open.
+  afterEach(async () => {
+    const page = pages.at(-1);
+    if (page) await page.eval("localStorage.removeItem('agent-desk:projects')");
+  });
   setupPage();
   let root = "";
   let saved: string | undefined;
@@ -70,8 +77,7 @@ describe("page: a session's Status tab", SKIP, () => {
     await page.click(`${SESSION} .ptab`, "Conversation");
     await page.press("Escape");
     await page.waitFor(`!document.getElementById('session').open`);
-    await page.click(".scard", "checkout redesign");
-    await page.waitFor(`${arrived("session")} && document.querySelector('${status} .st-grid')`);
+    await openStatus(page, "checkout redesign");
   });
 
   it("groups the board's columns as Waiting on you, In progress, To do and Done, each task with how it stands", async () => {
@@ -246,7 +252,7 @@ describe("page: a session's Status tab", SKIP, () => {
     assert.equal(await page.eval<string>(`document.querySelector('${own} .st-run .msg-meta').textContent.trim()`).then((t) => t.split(" ")[0]), "Working", "its own turn first");
     await page.press("Escape");
     await page.waitFor(`!document.getElementById('session').open`);
-    await openStatus(page, "VAT rounding");
+    await openStatus(page, "VAT rounding", { project: "invoices-api" });
     assert.deepEqual(await page.eval<string[]>(heads), ["In progress"]);
     assert.equal(await page.eval<string>(`document.querySelector('${group("Doing")} .st-t .st-t-n').textContent`), "Running");
     await page.waitFor(`document.querySelector('${group("Doing")} .st-run .arow')`);
@@ -259,7 +265,7 @@ describe("page: a session's Status tab", SKIP, () => {
     fs.mkdirSync(path.join(root, "invoices-api", "board.md"), { recursive: true });
     try {
       await fetchNow(page);
-      await openStatus(page, "VAT rounding");
+      await openStatus(page, "VAT rounding", { project: "invoices-api" });
       await page.waitFor(`document.querySelector('${status} .st-note.bad')`);
       assert.equal(await page.eval<string>(`document.querySelector('${status} .st-note.bad').textContent`), "The project board could not be read: board.md is not a file; a board is a plain file");
       assert.equal(await page.eval<string>(`document.querySelector('${status} .st-note.bad').getAttribute('role')`), "status");
@@ -318,7 +324,7 @@ describe("page: a session's Status tab", SKIP, () => {
 
   it("folds Done to one line on a phone, which a tap unfolds", async () => {
     const page = await openPhone();
-    await openStatus(page, "checkout redesign", true);
+    await openStatus(page, "checkout redesign", { phone: true });
     const list = `getComputedStyle(document.querySelector('${group("Done")} .st-done-list')).display`;
     assert.equal(await page.eval<string>(list), "none");
     assert.equal(await page.eval<string>(`document.querySelector('${group("Done")} .st-done-sum').textContent`), "Remove the old cart drawer (4f2a9c1) · Price formatting per locale ›");

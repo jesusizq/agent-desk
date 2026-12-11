@@ -1,7 +1,7 @@
 // The page in a real headless Chrome: Enter sends in a reply box with a mouse and keyboard, and is a new line under a finger.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { arrived, open, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
+import { arrived, open, pickQuestion, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const BOX = "document.querySelector('#session .chat-footer textarea')";
@@ -17,8 +17,7 @@ describe("page: Enter in a reply box", SKIP, () => {
       await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
       await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
     }
-    if (phone) await page.click(".tabbar button", "Sessions");
-    await page.click(".scard", `enter on a ${id}`);
+    await page.click(".pv-ses", `enter on a ${id}`);
     await page.click("#session .chat-footer textarea");
     if (typed) await page.type(typed);
     return page;
@@ -100,8 +99,7 @@ describe("page: Enter in a reply box", SKIP, () => {
     const q = store.ask({ sessionId: "held-pick", kind: "question", text: "Which one held-pick?", options: ["1", "2"] });
     store.listen("held-pick", process.pid, { questions: [q.id] });
     const page = await open();
-    await page.click(".qrow", "Which one held-pick?");
-    await page.waitFor("document.querySelectorAll('.next').length === 1 && document.querySelector('.next').textContent.includes('held-pick') && !document.querySelector('.next').getAnimations({ subtree: true }).length");
+    await pickQuestion(page, "permit held-pick", "Which one held-pick?");
     await page.click(".next textarea");
     await page.type("1");
     assert.equal(await page.eval<string>("document.querySelector('.next textarea').value"), "1", "the digit picked the option");
@@ -139,8 +137,7 @@ describe("page: Enter in a reply box", SKIP, () => {
     const page = await open(390, 844);
     await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
     await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
-    await page.click(".qrow", "Which one held-pick-phone?");
-    await page.waitFor("document.querySelectorAll('.next').length === 1 && document.querySelector('.next').textContent.includes('held-pick-phone') && !document.querySelector('.next').getAnimations({ subtree: true }).length");
+    await pickQuestion(page, "permit held-pick-phone", "Which one held-pick-phone?");
     await page.click(".next textarea");
     await page.type("1");
     assert.equal(await page.eval<string>("document.querySelector('.next textarea').value"), "1", "the digit picked the option");
@@ -164,8 +161,7 @@ describe("page: Enter in a reply box", SKIP, () => {
       const q = store.ask({ sessionId: id, kind: "permission", text: `Bash: rm -rf ${id}`, options: ["Allow", "Deny"] });
       store.listen(id, process.pid, { questions: [q.id] });
       const page = await open();
-      await page.click(".qrow", `rm -rf ${id}`);
-      await page.waitFor(`document.querySelectorAll('.next').length === 1 && document.querySelector('.next').textContent.includes(${JSON.stringify(id)}) && !document.querySelector('.next').getAnimations({ subtree: true }).length`);
+      await pickQuestion(page, `permit ${id}`, `rm -rf ${id}`);
       await page.click(".next textarea");
       if (typed) await page.type(typed);
       return page;
@@ -199,10 +195,9 @@ describe("page: Enter in the edit box of a sent message", SKIP, () => {
     if (phone) {
       await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
       await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
-      await page.click(".tabbar button", "Sessions");
     }
     const bubble = "[...document.querySelectorAll('#session .msg.sent')].find((m) => m.textContent.includes('old text'))";
-    await page.click(".scard", `edit on ${id}`);
+    await page.click(".pv-ses", `edit on ${id}`);
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes' && ${bubble} && ${STILL}`);

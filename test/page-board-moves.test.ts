@@ -1,5 +1,5 @@
 // The page in a real headless Chrome, over the demo store and the Projects mock's boards: moving cards on
-// the Projects tab (a drag on a computer, «Move to…» from the keyboard or a phone's ⋯), the bar that says
+// the board (a drag on a computer, «Move to…» from the keyboard or a phone's ⋯), the bar that says
 // what moved with its Undo, the Waiting window, what stops a move, and a session at work without a card.
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -51,7 +51,7 @@ const RECORD = `window.moves = []; window.stubs = []; window.held = []; window.h
     return real(url, init);
   }; }`;
 
-describe("page: moving cards on the Projects tab", SKIP, () => {
+describe("page: moving cards on the board", SKIP, () => {
   afterEach(async () => {
     const page = pages.at(-1);
     if (page) await page.eval(`localStorage.removeItem('${KEY}')`);
@@ -79,16 +79,13 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   /** The cards of a column of the web shop's file, in order. */
   const inFile = (column: string) => (shopFile().split(`## ${column}\n`)[1] ?? "").split("\n## ")[0]!.split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2).replace(/ \[lock\].*/, ""));
 
-  async function openProjects(phone = false): Promise<Page> {
+  async function openBoard(phone = false): Promise<Page> {
     const page = await browser.newPage(phone ? 390 : 1400, phone ? 844 : 900);
     pages.push(page);
     if (phone) await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
     await page.send("Page.addScriptToEvaluateOnNewDocument", { source: RECORD });
     await page.goto(base + "/");
     await page.waitFor(DRAWN);
-    if (phone) await page.tap(".tabbar button", "Projects");
-    else await page.click("#views button", "Projects");
-    await page.waitFor("document.querySelector('.pv-board')");
     return page;
   }
 
@@ -107,7 +104,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   const focused = (page: Page) => page.eval<[string | undefined, string | undefined]>("[document.activeElement?.dataset.column, document.activeElement?.dataset.title]");
 
   it("drags a card to another column: its project outlined, the others dimmed, the board drawn as written, and the bar says who is told", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("todo", "web-shop"), -3), true);
     await page.waitFor("document.querySelector('.mv-ins')");
     assert.ok(await page.eval(`${card("web-shop", "Stripe webhooks")}.classList.contains('mv-lifted')`), "its old place dotted");
@@ -124,7 +121,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("reorders a card within its column, telling nobody, and a drop where it was sends nothing", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await drag(page, card("web-shop", "Saved cards"), inside(page, card("web-shop", "Saved cards"), 6));
     await page.waitFor("!document.querySelector('.mv-ghost')");
     assert.deepEqual(await moves(page), [], "dropped where it was");
@@ -136,7 +133,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("undoes the latest move within its 30 s, once", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("done", "web-shop"), -3));
     await page.waitFor(`${barText}.includes('Undo')`);
     assert.match(await page.eval<string>(barText), /payment webhooks is told it is finished and released\./);
@@ -153,7 +150,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("asks what a card moved into Waiting waits for: Cancel puts it back and sends nothing, Enter moves it with the reason", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("waiting", "web-shop"), -3));
     await page.waitFor(arrived("board-waits"));
     assert.equal(await page.eval("document.querySelector('#board-waits .mv-dlg-h').textContent"), 'Move web-shop "Stripe webhooks" to Waiting on you');
@@ -175,7 +172,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("moves a focused card from the keyboard: Enter opens «Move to…» by the card", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await page.eval(`${card("web-shop", "Saved cards")}.focus()`);
     await page.press("Enter");
     await page.waitFor(arrived("board-move"));
@@ -189,10 +186,10 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("on a phone, the card's ⋯ opens a sheet: each destination says what the session does, Up and Down in its own column", async () => {
-    const page = await openProjects(true);
+    const page = await openBoard(true);
     await page.tap(`.pv-doing .pv-fold`, "Stripe webhooks");
     await page.waitFor(card("web-shop", "Stripe webhooks"));
-    // In sight: a tap lands where the finger is, not under the tab bar.
+    // In sight: a tap lands where the finger is.
     await page.eval(`${card("web-shop", "Stripe webhooks")}.scrollIntoView({ block: "center" })`);
     await page.tap(`.pv-card[data-title="Stripe webhooks"] .mv-more`);
     await page.waitFor(arrived("board-move"));
@@ -217,7 +214,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("with All, a drop on Done goes to its end, the latest done, wherever it lands", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await drag(page, card("web-shop", "Saved cards"), inside(page, card("web-shop", "Price formatting per locale"), 3), true);
     await page.waitFor("document.querySelector('.pv-done .mv-ins')");
     assert.equal(await page.eval("document.querySelector('.pv-done .mv-note').textContent"), "Dropped here, it becomes the latest done");
@@ -230,7 +227,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("a board changed meanwhile is drawn as it is, nothing moved; an undo refused says to move it back by hand", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await stub(page, { status: 409, body: { error: "the board changed", redraw: true } });
     await drag(page, card("web-shop", "Saved cards"), inside(page, group("doing", "web-shop"), -3));
     await page.waitFor(`${barText}.includes('changed')`);
@@ -248,7 +245,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("a busy board puts the card back with Try again, which moves it only when clicked", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await stub(page, { status: 503, body: { error: "the board is being written by another command; try again" } });
     await drag(page, card("web-shop", "Saved cards"), inside(page, group("doing", "web-shop"), -3));
     await page.waitFor(`${barText}.includes('busy')`);
@@ -263,7 +260,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
 
   it("names two cards of one title, and keeps the Undo of a move written whose session was not told", async () => {
     fs.writeFileSync(path.join(root, "web-shop", "board.md"), SHOP_BOARD.replace("- Coupon field\n", "- Saved cards\n"));
-    const page = await openProjects();
+    const page = await openBoard();
     // As the desk refuses it: answered here, so the browser logs no failed request.
     await stub(page, { status: 400, body: { error: '2 cards are titled "Saved cards"; rename one in the file' } });
     await drag(page, card("web-shop", "Saved cards"), inside(page, group("doing", "web-shop"), -3));
@@ -283,7 +280,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("shows a session at work without a card as a dotted row in its project's In progress, the way to it", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     const row = `${group("doing", "web-shop")}.querySelector('.pv-card.nocard')`;
     await page.waitFor(row);
     assert.equal(await page.eval(`${row}.textContent`), "cart test fixes is working without a cardOpen session ›");
@@ -294,7 +291,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("draws the board the desk answered with the bar, before the state is fetched: the next drag starts where the card landed, and its Undo replaces the first", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await page.eval("window.holdState = true");
     await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("todo", "web-shop"), -3));
     await page.waitFor(`${barText}.includes('Moved')`);
@@ -314,7 +311,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("says a board changed only once the board fetched is drawn", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await page.eval("window.holdState = true");
     const asked = await page.eval<number>("window.stateAsked");
     await stub(page, { status: 409, body: { error: "the board changed", redraw: true } });
@@ -326,7 +323,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("drops a state read the desk answered before a move: the card does not jump back", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await page.eval("window.holdState = true; document.dispatchEvent(new Event('visibilitychange'))");
     await page.waitFor("window.stateAnswered === 1");
     await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("todo", "web-shop"), -3));
@@ -342,7 +339,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("a double click on Try again or Undo sends one request, and the bar says what it did", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await stub(page, { status: 503, body: { error: "the board is being written by another command; try again" } }, { hold: true });
     await drag(page, card("web-shop", "Saved cards"), inside(page, group("doing", "web-shop"), -3));
     await page.waitFor(`${barText}.includes('busy')`);
@@ -362,7 +359,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("keeps a keyboard user's focus in the bar when Try again leaves it", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await stub(page, { status: 503, body: { error: "the board is being written by another command; try again" } }, { hold: true });
     await drag(page, card("web-shop", "Saved cards"), inside(page, group("doing", "web-shop"), -3));
     await page.waitFor(`${barText}.includes('busy')`);
@@ -373,7 +370,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("counts the Undo's 30 s from when the move left, and takes it away when they are over", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await stub(page, { hold: true });
     await drag(page, card("web-shop", "Saved cards"), inside(page, group("doing", "web-shop"), -3));
     await page.waitFor("window.held.length === 1");
@@ -386,7 +383,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
   });
 
   it("from the keyboard, the card moved keeps the focus: down twice in its column, then to another", async () => {
-    const page = await openProjects();
+    const page = await openBoard();
     await page.eval(`${card("web-shop", "Coupon field")}.focus()`);
     // «Move to…» opens on its first destination: Waiting on you, In progress, then Up (when it can) and Down.
     const step = async (tabs: number, order: string[]) => {
@@ -420,7 +417,7 @@ describe("page: moving cards on the Projects tab", SKIP, () => {
     fs.writeFileSync(path.join(root, "docs-site", "board.md"), DOCS_BOARD.replace(/## Doing\n[^]*?\n\n/, "## Doing\n\n").replace("## Todo\n", "## Todo\n- Search over the guides\n"));
     store.upsertSession({ id: "demo-docs-nc", provider: "Test", project: { name: "docs-site", dir: "/home/demo/Projects/docs-site" }, title: "typo sweep", state: "working" });
     store.updateSession("demo-docs-nc", (s) => ({ ...s, workedWithoutCardAt: new Date().toISOString() }));
-    const page = await openProjects();
+    const page = await openBoard();
     await page.waitFor(`${group("doing", "docs-site")}?.querySelector('.pv-card.nocard')`);
     await page.eval(`${group("doing", "docs-site")}.querySelector('.pv-gl').click()`);
     await page.waitFor(`${group("doing", "docs-site")}?.classList.contains('folded')`);

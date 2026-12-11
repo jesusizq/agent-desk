@@ -5,13 +5,13 @@ import { arrive, bump, fadeIn, retreat } from "./motion.js";
 import { TEXT } from "./text.js";
 import { askBody } from "./answer.js";
 import { headline } from "./format.js";
-import { COARSE, fitNewBoxes, ONE_COLUMN, questionInSight, showNeedsYou } from "./layout.js";
+import { COARSE, fitNewBoxes, questionInSight, showQuestion, showWaiting } from "./layout.js";
 import { badge, kindOf, where } from "./pieces.js";
-import { answeredNow, goToQuestion, itemByKey, S, ui } from "./state.js";
+import { answeredNow, itemByKey, S, ui } from "./state.js";
 
 /** @typedef {import("./state.js").Item} Item */
 
-// Collapsed and left alone this long, the bubble goes back into Needs you.
+// Collapsed and left alone this long, the bubble goes back into Waiting on you.
 const ARRIVAL_MS = 8000;
 let arrivalTimer = 0;
 let arrivalHovered = false;
@@ -25,10 +25,9 @@ const answeredHere = (item) => item.questions.some(answeredNow);
 /** Expanded, under the pointer or holding the focus: the bubble stays as it is. */
 const arrivalHeld = () => ui.arrivalOpen || arrivalHovered || byId("arrival").matches(":focus-within");
 
-/** Where a retreating bubble goes: the needs pill, or on a phone the Needs you tab's count. */
+/** Where a retreating bubble goes: the head of the board's Waiting on you, where the question waits. */
 function needsTarget() {
-  const tab = document.querySelector("#tabbar > button:first-child");
-  const target = ONE_COLUMN.matches ? (tab?.querySelector(".tcount") ?? tab) : byId("needs-pill");
+  const target = document.querySelector(".pv-waiting > .pv-ch");
   return target && inSight(target) ? target : null;
 }
 
@@ -120,7 +119,7 @@ export function renderArrival() {
   if (changed) scheduleRetreat();
 }
 
-/** The bubble goes: into Needs you (`toNeeds`), where the question waits, or fading where it is. @param {boolean} toNeeds */
+/** The bubble goes: into Waiting on you (`toNeeds`), where the question waits, or fading where it is. @param {boolean} toNeeds */
 function leaveArrival(toNeeds) {
   const el = byId("arrival");
   arrivalShown = null;
@@ -142,7 +141,7 @@ function leaveArrival(toNeeds) {
   else gone();
 }
 
-/** Left alone and collapsed, the bubble goes back into Needs you after a while; never while it is held. */
+/** Left alone and collapsed, the bubble goes back into Waiting on you after a while; never while it is held. */
 function scheduleRetreat() {
   clearTimeout(arrivalTimer);
   if (!ui.arrivals.length || arrivalHeld() || document.hidden) return;
@@ -153,7 +152,7 @@ function scheduleRetreat() {
   }, ARRIVAL_MS);
 }
 
-/** × : the bubble goes; its questions stay open in Needs you. */
+/** × : the bubble goes; its questions stay open on the board. */
 function dismissArrival() {
   ui.arrivals = [];
   leaveArrival(false);
@@ -165,15 +164,14 @@ function toggleArrival() {
   scheduleRetreat();
 }
 
-/** Go: the question selected in Needs you, in view, with nothing over it. @param {Item} item */
+/** Go: the question open in Waiting on you, in view, with nothing over it. @param {Item} item */
 function goToArrival(item) {
   ui.arrivals = [];
   leaveArrival(false);
   const lead = item.open[0] ?? item.questions[0];
-  if (lead) goToQuestion(lead.sessionId, item.key);
-  showNeedsYou();
-  const card = document.querySelector(".next:not([data-leaving])");
-  if (!ONE_COLUMN.matches) card?.scrollIntoView({ block: "nearest" });
+  if (lead) showQuestion(lead.sessionId, item.key);
+  else showWaiting();
+  const card = document.querySelector(".pv-board .next:not([data-leaving])");
   // With a mouse or the keys, its box takes the typing; a finger's tap raises no keyboard.
   const box = card?.querySelector("textarea:not([readonly])");
   if (!COARSE.matches && box instanceof HTMLElement) box.focus({ preventScroll: true });

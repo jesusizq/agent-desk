@@ -7,16 +7,15 @@ import { TEXT } from "./text.js";
 import { renderAlerts } from "./alerts.js";
 import { pickOption } from "./answer.js";
 import { renderArrival } from "./arrivals.js";
-import { board, skeleton } from "./desk.js";
-import { renderDisplay, renderHeader, renderStrip } from "./header.js";
-import { projectsView } from "./projects-tab.js";
+import { renderDisplay, renderHeader, renderStatus } from "./header.js";
+import { projectsView, skeleton } from "./projects-tab.js";
 import { closeCardOf } from "./card-detail.js";
 import { renderMoveBar } from "./moves.js";
 import { watchDrags } from "./drag.js";
-import { fitNewBoxes, followKeyboard, markCuts, ONE_COLUMN, showNeedsYou, showWhatWaits, watchCuts } from "./layout.js";
+import { fitNewBoxes, followKeyboard, markCuts, ONE_COLUMN, showWhatWaits, watchCuts } from "./layout.js";
 import { noticeArrivals, remindWaiting } from "./notice.js";
 import { renewPush, watchPush } from "./push.js";
-import { headerMenu, inform, report, sessionLink } from "./pieces.js";
+import { headerMenu, inform, report } from "./pieces.js";
 import { describeError } from "./error-rules.js";
 import { logError } from "./errors.js";
 import { openResult } from "./result.js";
@@ -29,7 +28,7 @@ import { renderSentMenu } from "./sent.js";
 import { openSession, renderPanel } from "./session.js";
 import { EDGE_PX, sessionSwipe } from "./swipe.js";
 import { keepSavedDesk } from "./saved.js";
-import { data, inFlight, itemKey, openItems, page, restoreProjects, S, ui } from "./state.js";
+import { data, inFlight, itemKey, page, restoreProjects, S, ui } from "./state.js";
 
 const TICK_MS = 30_000;
 
@@ -40,17 +39,15 @@ const TICK_MS = 30_000;
  * @param {{ instant?: boolean }} [how]
  */
 function renderView({ instant = false } = {}) {
-  // style.css shows a phone's strip by both: on the desk's Inbox and To review tabs only.
-  Object.assign(document.body.dataset, { view: ui.view, tab: ui.tab });
   const view = byId("view");
-  const placeholder = view.querySelector(".board[aria-busy]") !== null;
+  const placeholder = view.querySelector(".pv-page[aria-busy]") !== null;
   /** @type {Map<string, number>} */
   const scrolls = new Map();
   for (const el of view.querySelectorAll("[data-scroll]")) if (el instanceof HTMLElement && el.dataset.scroll) scrolls.set(el.dataset.scroll, el.scrollTop);
   const pageScroll = window.scrollY;
   // The scrolls come back as part of the redraw: the motion then starts from them, and may move them on.
   const draw = () => {
-    patch(view, !ui.loaded ? skeleton() : ui.view === "projects" ? projectsView() : board());
+    patch(view, ui.loaded ? projectsView() : skeleton());
     fitNewBoxes(view);
     for (const el of view.querySelectorAll("[data-scroll]")) {
       const top = el instanceof HTMLElement && el.dataset.scroll ? scrolls.get(el.dataset.scroll) : undefined;
@@ -65,14 +62,14 @@ function renderView({ instant = false } = {}) {
   } else animateLists(view, draw);
   focusNextCard(view);
   // The first data takes the placeholders' place by fading in, not in one frame.
-  if (placeholder && ui.loaded) fadeIn(view.firstElementChild, byId("needs-pill"), byId("strip"));
+  if (placeholder && ui.loaded) fadeIn(view.firstElementChild);
   markCuts();
 }
 
 /**
  * Answered with the keys, the question that takes the answered one's place (in its card, or the next
- * card) is ready to type in, once drawn (the answered card stays a moment first), unless the developer
- * went elsewhere. Answered in a card's detail, the next is one of that session's there, never another's.
+ * card open in Waiting on you) is ready to type in, once drawn (the answered card stays a moment first),
+ * unless the developer went elsewhere. Answered in a card's detail, the next is one of that session's there, never another's.
  * @param {Element} view
  */
 function focusNextCard(view) {
@@ -92,7 +89,7 @@ function focusNextCard(view) {
 /** @param {{ instant?: boolean }} [how] */
 function render(how) {
   renderHeader();
-  renderStrip();
+  renderStatus();
   renderView(how);
   renderPanel();
   renderReview();
@@ -133,32 +130,14 @@ renderAlerts();
 headerMenu("theme", "display-menu", renderDisplay);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderDisplay);
 
+// 1–9 pick an option of the first open question of the card open in Waiting on you, or of the card's detail
+// open on a session that asks, never send it: its box takes the focus, and Enter sends. The board's other keys
+// are its cards' and the page's scroll.
 document.addEventListener("keydown", (e) => {
-  if (document.querySelector("dialog[open]")) return;
-  if (inTextField(document.activeElement)) return;
-  if (/^[1-9]$/.test(e.key)) {
-    // 1–9 pick an option of the large card's first open question (on the board, the card open in Waiting on you), never send it: its box takes the focus, and Enter sends.
-    const box = document.querySelector(".next .answer:has(> .opts) > .compose > textarea");
-    if (box && pickOption(box, Number(e.key))) e.preventDefault();
-    return;
-  }
-  // The board's keys are its cards' and the page's scroll.
-  if (ui.view !== "desk") return;
-  const list = openItems();
-  const i = list.findIndex((it) => it.key === ui.sel);
-  const step = /** @type {Record<string, number>} */ ({ ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 })[e.key];
-  if (step && list.length) {
-    e.preventDefault();
-    ui.sel = list[Math.max(0, Math.min(list.length - 1, i + step))]?.key ?? null;
-    renderView();
-  } else if (e.key === "Enter" && ui.sel && document.activeElement === document.body) {
-    const q = list.find((x) => x.key === ui.sel)?.open[0];
-    const { href } = sessionLink(q && S(q.sessionId));
-    if (href) {
-      e.preventDefault();
-      location.href = href;
-    }
-  }
+  if (document.querySelector("dialog[open]") || inTextField(document.activeElement) || !/^[1-9]$/.test(e.key)) return;
+  const scope = document.querySelector(".pv-detail .next") ? ".pv-detail" : ".pv-board";
+  const box = document.querySelector(`${scope} .next .answer:has(> .opts) > .compose > textarea`);
+  if (box && pickOption(box, Number(e.key))) e.preventDefault();
 });
 // The browser asks before leaving only while something is on its way: a closed tab would lose it.
 addEventListener("beforeunload", (e) => {
@@ -237,15 +216,13 @@ function edgeSwipe(d) {
   d.addEventListener("touchcancel", end);
 }
 /**
- * Links into the page: #needs, #s=<session id>, #r=<result id>, #rv=<review id>. `atLoad`: the
- * document just loaded, maybe reloaded or restored at an entry the page made (its state names the review).
+ * Links into the page: #needs (what waits on the developer), #s=<session id>, #r=<result id>, #rv=<review
+ * id>. `atLoad`: the document just loaded, maybe reloaded or restored at an entry the page made (its state
+ * names the review).
  */
 export function route(atLoad = false) {
   const [k, v] = location.hash.slice(1).split("=");
-  if (k === "needs") {
-    ui.sel = null;
-    showNeedsYou();
-  }
+  if (k === "needs") showWhatWaits();
   const s = k === "s" && v ? S(v) : undefined;
   if (s) openSession(s.id);
   const r = k === "r" && v ? data.results.find((x) => x.id === v) : undefined;

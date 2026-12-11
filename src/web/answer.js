@@ -264,7 +264,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
       : null,
   });
   box.value = leftTheBox(key) ? "" : (ui.drafts.get(key) ?? "");
-  // The desk's own digit keys pick in the large card's box as the box's keys do (app.js).
+  // The desk's own digit keys pick in the open card's box as the box's keys do (app.js).
   pickers.set(box, pickDigit);
   onKept(box, (live) => {
     box = live;
@@ -446,7 +446,7 @@ const CONTEXT_FOLD_LINES = 60;
 // Past this many characters a question reads as a paragraph, not a title: it steps down in size and weight.
 const LONG_QUESTION = 160;
 
-/** Earlier messages of the asking session, unfolded on demand under the large card. @param {Question} q */
+/** Earlier messages of the asking session, unfolded on demand under the open card. @param {Question} q */
 function earlierConversation(q) {
   const open = ui.unfolded.has(q.id);
   const toggle = h("button", {
@@ -507,7 +507,7 @@ export function openAsk(item, head, { attrs = {}, cls = "", foot = null } = {}) 
   );
 }
 
-/** Takes what an item asks off Needs you without answering it. @param {Item} item */
+/** Takes what an item asks off the board without answering it. @param {Item} item */
 export function dismissItem(item) {
   return h("button", { class: "linkish faint", title: TEXT.dismissTitle, onclick: (/** @type {Event} */ e) => run(Promise.all(item.open.map((q) => post(`/api/questions/${q.id}/dismiss`))), undefined, /** @type {Element} */ (e.currentTarget)) }, TEXT.dismiss);
 }

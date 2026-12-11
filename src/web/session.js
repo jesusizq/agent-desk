@@ -13,7 +13,7 @@ import { sentShows } from "./sent.js";
 import { ago, duration, firstLine, gb, stamp } from "./format.js";
 import { closeFind, find, findBar, openFind, paintFind } from "./find.js";
 import { fromEnd as distanceToEnd, followPanel, NEAR_END, toEndButton } from "./follow.js";
-import { fitNewBoxes, showNeedsYou } from "./layout.js";
+import { fitNewBoxes, showQuestion } from "./layout.js";
 import { badge, bar, dialogHead, dot, goLink, kindOf, planGauge, suggestionChip, where } from "./pieces.js";
 import { serviceChip } from "./services.js";
 import { mergedOf, openProject, projectOf } from "./projects.js";
@@ -21,7 +21,7 @@ import { openResult } from "./result.js";
 import { imageUrl, post, renderStatusOver, run, statusLine, statusShows } from "./server.js";
 import { coldResume } from "./suggest.js";
 import { boardLine, pickOnStatus, quietNote, repliesIn, sessionStatus, statusTab, statusTabShows, turnNow } from "./status.js";
-import { asksOf, data, failedUnseen, goToQuestion, isLive, isNew, itemsOf, label, metricsOf, midTurn, onConversation, page, readUpTo, S, sessionName, ui } from "./state.js";
+import { asksOf, data, failedUnseen, isLive, isNew, itemsOf, label, metricsOf, midTurn, onConversation, page, readUpTo, S, sessionName, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Result} Result */
@@ -456,7 +456,7 @@ export function chat(s) {
                         ]
                       : null,
                     h("span", { class: "spacer" }),
-                    h("button", { class: "linkish", onclick: () => answerOnDesk(s.id, asking.key) }, TEXT.conversation.openQuestion),
+                    h("button", { class: "linkish", onclick: () => showQuestion(s.id, asking.key) }, TEXT.conversation.openQuestion),
                   ],
               h(
                 "button",
@@ -492,7 +492,7 @@ function footer(s, asking, asked = null) {
   return h(
     "div",
     { class: "chat-footer", "data-status-line": "" },
-    // The window covers the strip that says it elsewhere.
+    // The window covers the status bar that says it elsewhere.
     statusLine("panel-status"),
     asking
       ? asked
@@ -542,7 +542,7 @@ function workingNow(s, list) {
   );
 }
 
-/** Back to the list with the session new again: left open, the panel or a card's detail showing it would mark it read at once. @param {Session} s */
+/** Back to the board with the session new again: left open, the panel or a card's detail showing it would mark it read at once. @param {Session} s */
 function markUnread(s) {
   dialog("session").close();
   page.closeCardOf(s.id);
@@ -550,11 +550,6 @@ function markUnread(s) {
   run(post(`/api/sessions/${encodeURIComponent(s.id)}/unread`));
 }
 
-/** Closes the session panel and shows the item large on the desk. @param {string} sid @param {string} key */
-function answerOnDesk(sid, key) {
-  goToQuestion(sid, key);
-  showNeedsYou();
-}
 
 /** Everything else, rarely needed: terminal keys, worktrees, details. @param {Session} s @param {Metrics | undefined} m */
 function morePart(s, m) {

@@ -17,7 +17,7 @@ const replyBox = "document.querySelector('#session .chat-footer textarea')";
 
 /** The session's panel open, `text`'s bubble drawn and at rest. */
 async function openPanel(page: Page, title: string, text: string): Promise<void> {
-  await page.click(".scard", title);
+  await page.click(".pv-ses", title);
   await page.waitFor(arrived("session"));
   await toConversation(page);
   await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes' && ${bubble(text)} && ${STILL}`);

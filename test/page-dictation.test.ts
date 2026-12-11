@@ -10,7 +10,7 @@ import { TICK_MS } from "../src/web/wave.js";
 import type { Page } from "./browser.ts";
 import { fakeWhisper, ON_CPU_START, ON_GPU_START } from "./fake-whisper.ts";
 import { tempHome } from "./helpers.ts";
-import { arrived, DRAWN, open, ownDesk, setupPage, SKIP, STILL, toConversation } from "./page-harness.ts";
+import { arrived, DRAWN, open, ownDesk, pickQuestion, setupPage, SKIP, STILL, toConversation } from "./page-harness.ts";
 
 const SID = "dictating";
 const atWork = (own: Store) => {
@@ -83,7 +83,7 @@ const FAKE_MIC = `(() => {
 })()`;
 
 async function openPanel(page: Page): Promise<void> {
-  await page.click(".scard", "dictation at work");
+  await page.click(".pv-ses", "dictation at work");
   await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes' && ${STILL}`);
 }
 /** Enter on the focused button, as a keyboard presses it: the key's text is what activates a button. */
@@ -211,7 +211,7 @@ describe("page: dictation", SKIP, () => {
         const file = asked?.file;
         assert.ok(typeof file === "object" && file.size > 16_000 * 2 && file.type === "audio/wav", `a WAV of over a second: ${JSON.stringify(file)}`);
         const prompt = String(asked?.prompt);
-        const spanish = "Vale, haz commit y push de la rama; luego un rebase del worktree, abre el pull request y revisa el diff en el dashboard de Needs you.";
+        const spanish = "Vale, haz commit y push de la rama; luego un rebase del worktree, abre el pull request y revisa el diff en el dashboard de Waiting on you.";
         assert.ok(prompt.startsWith(`${spanish} web-shop, dictation at work, Claude Code, Opus 5.5, `), `a sentence in the page's Spanish first, then this session's names: ${prompt}`);
         assert.match(prompt, /Revisa el checkout en el worktree Done: the pay button stays in view\. Shall I open the pull request against main\?$/, "the conversation last, without its code");
 
@@ -225,7 +225,7 @@ describe("page: dictation", SKIP, () => {
           return [p, d.tokensOf(p)];
         })()`);
         assert.ok(tokens <= 200 && tokens > 180, `within the engine's prompt, counted high: ${tokens} tokens`);
-        const english = "Okay, commit and push the branch, then rebase the worktree, open the pull request and check the diff in the Needs you dashboard.";
+        const english = "Okay, commit and push the branch, then rebase the worktree, open the pull request and check the diff in the Waiting on you dashboard.";
         assert.ok(long.startsWith(`${english} web-shop, dictation at work, `), `a sentence in the page's English first, then the names: ${long.slice(0, 200)}`);
         assert.match(long, /\. (palabra )+y el final del todo$/, "the latest words last");
       },
@@ -240,7 +240,6 @@ describe("page: dictation", SKIP, () => {
       async (page) => {
         await page.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
         await page.eval(FAKE_MIC);
-        await page.click(".tabbar button", "Sessions");
         await openPanel(page);
         await page.waitFor(mic);
         /** The row's parts from left to right, each after the one before, all in one line under the text and inside the composer. */
@@ -351,7 +350,7 @@ describe("page: dictation", SKIP, () => {
         await page.click(`#view .answer ${LIVE_ROW} button.mic`);
         await page.waitFor(inView(".dict-wave"));
         // The question's session, opened over the desk, shows the same box recording.
-        await page.click(".scard", "VAT rounding");
+        await page.click(".pv-ses", "VAT rounding");
         await page.waitFor(arrived("session"));
         await toConversation(page);
         await page.waitFor(`${arrived("session")} && ${STILL} && ${inPanel(".dict-x")}`);
@@ -361,7 +360,7 @@ describe("page: dictation", SKIP, () => {
           `(async () => { const s = await import("/state.js"); s.ui.panelDrawn = ""; ${inPanel(".dict-wave")}.remove(); s.page.render(); await Promise.resolve(); return [${fitOf(inView(".dict-wave"))}, ${fitOf(inPanel(".dict-wave"))}]; })()`,
         );
         assert.deepEqual(fits, [
-          { bars: 44, clipped: 0, roomForOneMore: false },
+          { bars: 10, clipped: 0, roomForOneMore: false },
           { bars: 48, clipped: 0, roomForOneMore: false },
         ]);
         await page.eval(`${inPanel(".dict-x")}.focus()`);
@@ -412,17 +411,17 @@ describe("page: dictation", SKIP, () => {
           await page.click(`.next .answer ${LIVE_ROW} .dict-x`);
           return { seen: [idle, recording, transcribing], wave, busy };
         };
-        /** The question asking `text` as the next one, its box with images or without. */
-        const show = async (text: string, images: boolean) => {
+        /** The question asking `text` of `session` as the next one, its box with images or without. */
+        const show = async (session: string, text: string, images: boolean) => {
           const next = `document.querySelector('.next')?.textContent.includes(${JSON.stringify(text)})`;
-          if (!(await page.eval<boolean>(next))) await page.click(".qrow", text);
+          if (!(await page.eval<boolean>(next))) await pickQuestion(page, session, text);
           await page.waitFor(`${next} && ${images ? "" : "!"}${part(".add-image")}`);
         };
         // A root font smaller than the browser's default shrinks the labels (rem) but not the buttons (px).
         for (const font of ["", "12px"]) {
           await page.eval(`document.documentElement.style.fontSize = ${JSON.stringify(font)}`);
-          for (const [text, images] of [[IMAGES, true], [DIALOG, false]] as const) {
-            await show(text, images);
+          for (const [session, text, images] of [["VAT rounding", IMAGES, true], ["search engine", DIALOG, false]] as const) {
+            await show(session, text, images);
             const { seen, wave, busy } = await phases();
             const [idle] = seen as { col: number, box: number }[];
             const at = `${images ? "with images" : "text only"}, root font ${font || "default"}: ${JSON.stringify({ seen, wave, busy })}`;

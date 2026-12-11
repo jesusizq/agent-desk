@@ -5,7 +5,7 @@ import { logError } from "./errors.js";
 import { LOCAL_ORIGIN } from "./input-rules.js";
 import { grow, reducedMotion } from "./motion.js";
 import { TEXT } from "./text.js";
-import { ago, clockAt, color, heat, providerMark } from "./format.js";
+import { ago, clockAt, color, providerMark } from "./format.js";
 import { CONTEXT_WARN, ID, isLive, label, ON_THIS_MACHINE, page, projectColor, sessionName } from "./state.js";
 import { suggestionOf } from "./suggest.js";
 
@@ -26,10 +26,8 @@ export const dot = (st) => h("span", { class: `dot st-${st}`, title: TEXT.state[
 export const kindOf = (q) => (q.checkFailing ? "check" : q.kind);
 /** @param {keyof typeof TEXT.kinds} kind */
 export const badge = (kind) => h("span", { class: `badge k-${kind}` }, TEXT.kinds[kind]);
-/** @param {string} iso */
-export const beacon = (iso) => h("span", { class: `beacon${heat(iso)}`, "aria-hidden": "true" });
 /** @param {string} c */
-export function tagIcon(c) {
+function tagIcon(c) {
   const i = icon("tag", "tag");
   i.style.setProperty("--g", c);
   return i;
@@ -239,7 +237,7 @@ const countText = (s) => (s.count > 1 ? ` ${TEXT.status.times(s.count)}` : "");
 export const saidNow = () => [said.failure, said.notice];
 /**
  * The status line's own part: the failure, then the notice, each with a count when it repeated and the way to
- * dismiss it, which leaves the focus on the window's title (or the strip) when it held it. @param {string} cls
+ * dismiss it, which leaves the focus on the window's title (or the status line's place) when it held it. @param {string} cls
  */
 export function saidLine(cls) {
   const t = TEXT.status;
@@ -263,11 +261,11 @@ export function saidLine(cls) {
 }
 /**
  * Where the focus goes when `el`, which holds it, leaves the page: the title of its window (else its first
- * button), or the strip. @param {Element} el
+ * button), or the status line's place under the header. @param {Element} el
  */
 export function placeOf(el) {
   const d = el.closest("dialog");
-  const to = d ? (d.querySelector("[autofocus]") ?? d.querySelector("button:not(:disabled)")) : byId("strip");
+  const to = d ? (d.querySelector("[autofocus]") ?? d.querySelector("button:not(:disabled)")) : byId("status");
   return to instanceof HTMLElement ? to : null;
 }
 
@@ -315,7 +313,7 @@ export function localLink(url, content, { cls, names = false } = {}) {
 export const shortUrl = (url) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
 
 /** The link that brings a session's terminal to the front, or why there is none. @param {Session | undefined} s */
-export function sessionLink(s) {
+function sessionLink(s) {
   if (!ON_THIS_MACHINE) return { href: null, why: TEXT.remoteNoLink };
   if (!s || !ID.test(s.id)) return { href: null, why: TEXT.noTerminal };
   if (!s.terminal) return { href: null, why: TEXT.noTerminal };
@@ -405,6 +403,8 @@ export function headerMenu(buttonId, menuId, fill) {
   };
   show(false);
   button.onclick = () => show(menu.hidden);
+  // A row that opens something elsewhere closes the menu as it does.
+  menu.addEventListener("click", (e) => e.target instanceof Element && e.target.closest("[data-closes-menu]") && show(false));
   document.addEventListener("click", (e) => {
     if (!menu.hidden && menu.parentElement && !e.composedPath().includes(menu.parentElement)) show(false);
   });

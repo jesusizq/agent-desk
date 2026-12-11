@@ -52,7 +52,7 @@ export function statusLines(input: StatusInput): string[] {
   }
   const reviews = input.reviews.filter((r) => path.resolve(r.project.dir) === path.resolve(dir) && inToReview(r));
   if (reviews.length) {
-    out.push("Reviews open in To review (titles written by sessions):");
+    out.push("Reviews open on the desk (titles written by sessions):");
     out.push(...capped(reviews.map((r) => `- ${JSON.stringify(oneLine(r.title, 60))} ${r.id}, round ${r.rounds.at(-1)?.n ?? 1}${r.progress ? `, ${r.progress.done} of ${r.progress.total} reviewed` : ""}, ${reviewStatus(r)}`), SHOWN.reviews, "reviews"));
   }
   return out;

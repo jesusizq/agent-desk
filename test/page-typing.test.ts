@@ -1,7 +1,7 @@
 // The page in a real headless Chrome, over the demo store: the answer box and what sessions wrote.
 import assert from "node:assert/strict";
-import { after, before, describe, it } from "node:test";
-import { arrived, base, browser, coveringKeyboard, DRAWN, elsewhere, fetchNow, open, openDialogs, pages, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
+import { describe, it } from "node:test";
+import { arrived, base, browser, coveringKeyboard, DRAWN, fetchNow, open, openDialogs, pages, pickQuestion, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 import { PNG } from "./helpers.ts";
 
@@ -30,8 +30,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     it("in a session's chat, and what is sent is what it holds", async () => {
       store.upsertSession({ id: "writing", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "writing on a phone", takesMessagesWhileWorking: true });
       const page = await open(390, 844);
-      await page.click(".tabbar button", "Sessions");
-      await page.click(".scard", "writing on a phone");
+      await page.click(".pv-ses", "writing on a phone");
       await page.waitFor(arrived("session"));
       await toConversation(page);
       await page.click("#session .chat-footer textarea");
@@ -53,16 +52,14 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       assert.equal(await page.eval<boolean>(`${box} === kept`), true, "the box empties, it is not replaced");
     });
 
-    it("on the inbox's large card, whose options answer at once", async () => {
+    it("on the card open in Waiting on you, whose options answer at once", async () => {
       store.upsertSession({ id: "answering", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "answering a question", state: "waiting" });
       const stop = store.listen("answering");
       const asked = store.ask({ sessionId: "answering", kind: "question", text: "Which colour for the button?", options: ["Green", "Blue"] });
       try {
         const page = await open();
-        await page.click(".qrow", "Which colour for the button?");
-        await page.waitFor("document.querySelector('.next')?.textContent.includes('Which colour for the button?')");
+        await pickQuestion(page, "answering a question", "Which colour for the button?");
         const box = "document.querySelector('.next textarea')";
-        await page.waitFor(STILL); // a card still moving in takes the click elsewhere
         await page.click(".next textarea");
         await page.waitFor(`document.activeElement === ${box}`);
         await page.type("my own answer");
@@ -87,7 +84,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     it("turns inert when what it answers stops taking messages, in place, saying where to answer", async () => {
       store.upsertSession({ id: "closing", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "closing under the box", takesMessagesWhileWorking: true });
       const page = await open();
-      await page.click(".scard", "closing under the box");
+      await page.click(".pv-ses", "closing under the box");
       await page.click("#session .chat-footer textarea");
       await page.type("half a thought");
       const box = "document.querySelector('#session .chat-footer textarea')";
@@ -114,20 +111,19 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       pages.push(page);
       await page.send("Page.addScriptToEvaluateOnNewDocument", { source: coveringKeyboard(844) });
       await page.goto(base + "/");
-      await page.waitFor("document.querySelector('.next')");
+      await page.waitFor(DRAWN);
       const inView = (box: string) => page.eval<boolean>(`(() => { const r = ${box}.getBoundingClientRect(); return r.top >= 0 && r.bottom <= visualViewport.height; })()`);
 
-      await page.click(".qrow", "Is the box still in view?");
-      await page.waitFor("document.querySelector('.next')?.textContent.includes('Is the box still in view?')");
-      await page.waitFor(STILL); // the card grows out of its row: measured once it has
+      // A phone folds each project to a line: unfolded, its sessions' cards show.
+      await page.click(".pv-fold", "web-shop");
+      await pickQuestion(page, "covered by the keyboard", "Is the box still in view?");
       const onCard = "document.querySelector('.next textarea')";
-      // Covers the box's last 20 px, whatever its place on the page.
-      await page.eval(`(() => { ${onCard}.focus(); window.scrollTo(0, 0); setKeyboard(innerHeight - ${onCard}.getBoundingClientRect().bottom + 20); })()`);
-      assert.equal(await inView(onCard), true, "on the inbox's card");
+      // Covers the box's last 20 px, wherever the board puts its card: below the first screen, it is brought into view first.
+      await page.eval(`(() => { ${onCard}.focus(); ${onCard}.scrollIntoView({ block: "center" }); setKeyboard(innerHeight - ${onCard}.getBoundingClientRect().bottom + 20); })()`);
+      assert.equal(await inView(onCard), true, "on the card open in Waiting on you");
       await page.eval(`(() => { setKeyboard(0); ${onCard}.blur(); })()`);
 
-      await page.click(".tabbar button", "Sessions");
-      await page.click(".scard", "chat under the keyboard");
+      await page.click(".pv-ses", "chat under the keyboard");
       const inChat = "document.querySelector('#session .chat-footer textarea')";
       await page.waitFor(inChat);
       await page.eval(`(() => { ${inChat}.focus(); setKeyboard(340); })()`);
@@ -152,11 +148,11 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       window.fetch = (url, init) => String(url) === "/api/state" ? new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason))) : window.realFetch(url, init);
     })()`);
     await fetchNow(page);
-    await page.waitFor("document.querySelector('#strip .offline')");
-    assert.ok(await page.eval<boolean>("document.querySelector('#strip .offline').getBoundingClientRect().right <= innerWidth"), "the whole text is in view, with no sideways scroll");
-    assert.ok(await page.eval<boolean>("document.querySelector('#strip .offline').getBoundingClientRect().height > 20"), "on several lines");
+    await page.waitFor("document.querySelector('#status .offline')");
+    assert.ok(await page.eval<boolean>("document.querySelector('#status .offline').getBoundingClientRect().right <= innerWidth"), "the whole text is in view, with no sideways scroll");
+    assert.ok(await page.eval<boolean>("document.querySelector('#status .offline').getBoundingClientRect().height > 20"), "on several lines");
     await page.eval("window.fetch = window.realFetch");
-    await page.waitFor("!document.querySelector('#strip .offline')");
+    await page.waitFor("!document.querySelector('#status .offline')");
   });
 
   it("gives a table's long columns room to read, scrolling sideways when they do not fit", async () => {
@@ -164,8 +160,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     store.upsertSession({ id: "tables", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "a wide table", state: "waiting" });
     store.addMessage({ sessionId: "tables", from: "session", text: `Summary:\n\n| # | What | Why | Next |\n|---|---|---|---|\n| 1 | ${long} | ${long} | ${long} |` });
     const page = await open(390, 844);
-    await page.click(".tabbar button", "Sessions");
-    await page.click(".scard", "a wide table");
+    await page.click(".pv-ses", "a wide table");
     await page.waitFor("document.querySelector('#session .md-table td')");
     await page.waitFor(arrived("session"));
     const widths = await page.eval<number[]>("[...document.querySelectorAll('#session .md-table td')].map((c) => c.getBoundingClientRect().width)");
@@ -184,7 +179,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     store.addMessage({ sessionId: "steps", from: "session", text: "Fixed and tested." });
     store.addMessage({ sessionId: "steps", from: "session", text: "Now running the e2e suite.", step: true });
     const page = await open();
-    await page.click(".scard", "steps folded");
+    await page.click(".pv-ses", "steps folded");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor("document.querySelector('#session .act-line')");
@@ -206,7 +201,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     store.addMessage({ sessionId: "peers", from: "agent", sender: "Review the zoom", text: "No critical findings." });
     store.addMessage({ sessionId: "peers", from: "session", text: "Rebased, and the review found nothing." });
     const page = await open();
-    await page.click(".scard", "told by peers");
+    await page.click(".pv-ses", "told by peers");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor("document.querySelector('#session .msg.from-peer')");
@@ -236,7 +231,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     store.addMessage({ sessionId: sid, from: "agent", sender: "Photos: rays", text: "Rays done." });
     store.addMessage({ sessionId: sid, from: "session", text: "And the rays beside them." });
     const page = await open();
-    await page.click(".scard", "activity line");
+    await page.click(".pv-ses", "activity line");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor("document.querySelectorAll('#session .act').length === 2");
@@ -268,7 +263,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     store.addMessage({ sessionId: "pasted", from: "developer", text: "$ git push\nfatal: 403", via: "terminal" });
     store.addMessage({ sessionId: "pasted", from: "session", text: "The push was\nrefused." });
     const page = await open();
-    await page.click(".scard", "pasted output");
+    await page.click(".pv-ses", "pasted output");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor("document.querySelector('#session .msg.from-developer')");
@@ -289,7 +284,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     await page.click("#display-menu button", "Dark");
     await page.waitFor("document.documentElement.dataset.theme === 'dark'");
     await page.goto(base + "/");
-    await page.waitFor(`document.querySelector('.scard') && ${rootSize} === "20px" && document.documentElement.dataset.theme === 'dark'`);
+    await page.waitFor(`${DRAWN} && ${rootSize} === "20px" && document.documentElement.dataset.theme === 'dark'`);
     await page.eval("localStorage.clear()");
   });
 
@@ -309,16 +304,24 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       await page.waitFor(DRAWN);
       return page;
     }
-    /** A session waiting on a question with options, its listener running until `stop`. */
+    /** A session waiting on a question with options, its listener running until the returned end, which ends the session: its chip leaves the board. */
     function asking(id: string, title: string) {
       store.upsertSession({ id, provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title, state: "waiting" });
       const stop = store.listen(id);
       const q = store.ask({ sessionId: id, kind: "question", text: `Which colour, ${title}?`, options: ["Green", "Blue"] });
-      return () => (store.dismiss(q.id), stop());
+      return () => {
+        store.dismiss(q.id);
+        stop();
+        store.updateSession(id, (s) => ({ ...s, state: "ended" }));
+      };
     }
+    /** The session's question open in its card in Waiting on you, its project unfolded first: a phone folds each to a line. */
+    const openCard = async (page: Page, title: string) => {
+      await page.click(".pv-fold", "web-shop");
+      await pickQuestion(page, title, `Which colour, ${title}?`);
+    };
     const openPanel = async (page: Page, title: string) => {
-      await page.click(".tabbar button", "Sessions");
-      await page.click(".scard", title);
+      await page.click(".pv-ses", title);
       await page.waitFor(arrived("session"));
       await toConversation(page);
       await page.waitFor(`document.querySelector('#session .chat-footer textarea') && ${STILL}`);
@@ -417,7 +420,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       const { rev } = store.saveReplies(["sigue", "haz commit y push"], store.savedReplies([]).rev);
       t.after(() => void store.saveReplies([], rev));
       const page = await open();
-      await page.click(".scard", "keys beside a wide box");
+      await page.click(".pv-ses", "keys beside a wide box");
       await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
       await page.eval(`(() => {
         const data = new DataTransfer();
@@ -474,28 +477,25 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       await page.press("Escape");
     });
 
-    it("slides the tab bar away only once a keyboard is up, with nothing moving under the finger", async () => {
+    it("marks a keyboard up only once one is, with nothing moving under the finger", async () => {
       const done = asking("kbd-room", "room for the keyboard");
       try {
         const page = await phone();
-        await page.click(".qrow", "room for the keyboard");
+        await openCard(page, "room for the keyboard");
         const box = "document.querySelector('.next textarea')";
-        await page.waitFor(`${box} && ${STILL}`);
         const where = `[Math.round(scrollY), Math.round(${box}.getBoundingClientRect().top), document.documentElement.scrollHeight]`;
         await page.eval("window.scrollTo(0, document.documentElement.scrollHeight)");
         const before = await page.eval<number[]>(where);
         await page.eval(`${box}.focus({ preventScroll: true })`);
         await page.eval("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
         assert.deepEqual(await page.eval<number[]>(where), before, "focus alone moves nothing: the keyboard may not even come");
-        const bar = "getComputedStyle(document.querySelector('.tabbar')).visibility";
-        assert.equal(await page.eval<string>(bar), "visible");
+        assert.equal(await page.eval<boolean>("document.documentElement.hasAttribute('data-keyboard')"), false);
         // As Android with interactive-widget=resizes-content: the whole viewport shrinks for the keyboard.
         await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 508, deviceScaleFactor: 1, mobile: true });
-        await page.waitFor(`document.documentElement.hasAttribute('data-keyboard') && ${bar} === "hidden"`);
-        assert.ok(await page.eval<boolean>("document.querySelector('.tabbar').getBoundingClientRect().top >= innerHeight"), "slid below the screen");
+        await page.waitFor("document.documentElement.hasAttribute('data-keyboard')");
         await page.eval(`${box}.blur()`);
         await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-        await page.waitFor(`!document.documentElement.hasAttribute('data-keyboard') && ${bar} === "visible"`);
+        await page.waitFor("!document.documentElement.hasAttribute('data-keyboard')");
       } finally {
         done();
       }
@@ -548,17 +548,17 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     });
 
     for (const mouse of [false, true]) {
-      it(`under a keyboard that covers the page, a box on the inbox's card growing line by line keeps its end and Send above the keyboard${mouse ? ", with a mouse" : ""}`, async () => {
+      it(`under a keyboard that covers the page, a box on the card open in Waiting on you growing line by line keeps its end and Send above the keyboard${mouse ? ", with a mouse" : ""}`, async () => {
         const id = mouse ? "growing-mouse" : "growing";
         const done = asking(id, "a growing answer");
         try {
           const page = await phone(390, 844, coveringKeyboard(844), mouse);
-          await page.click(".qrow", "a growing answer");
+          await openCard(page, "a growing answer");
           const box = "document.querySelector('.next textarea')";
-          await page.waitFor(`${box} && document.querySelector('.next').textContent.includes('a growing answer') && ${STILL}`);
-          // The keyboard leaves 20 px under the box: no scroll is needed until it grows. Measured whatever the pointer
-          // (with a mouse, no data-keyboard: a box focused there raises no keyboard of the phone's own).
-          await page.eval(`(() => { ${box}.focus(); setKeyboard(innerHeight - ${box}.getBoundingClientRect().bottom - 20); })()`);
+          // The keyboard leaves 20 px under the box, brought to the middle of the screen first (its card may open low):
+          // no scroll is needed until it grows. Measured whatever the pointer (with a mouse, no data-keyboard: a box
+          // focused there raises no keyboard of the phone's own).
+          await page.eval(`(() => { ${box}.focus(); ${box}.scrollIntoView({ block: "center" }); setKeyboard(innerHeight - ${box}.getBoundingClientRect().bottom - 20); })()`);
           await page.waitFor(`parseFloat(document.documentElement.style.getPropertyValue('--keyboard')) > 0 && ${mouse ? "!" : ""}document.documentElement.hasAttribute('data-keyboard')`);
           for (let i = 0; i < 4; i++) await page.type(`Line ${i} of a longer answer\n`);
           const room = await page.eval<number[]>(`(() => {
@@ -576,7 +576,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
 
   it("shows the panel question's focus ring whole and folds it to nothing; a coarse pointer gets a finger's round buttons on a wide window", async () => {
     const page = await open();
-    await page.click(".scard", "checkout redesign");
+    await page.click(".pv-ses", "checkout redesign");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     const compose = "document.querySelector('#session .pq-body .answer > .compose')";
@@ -615,9 +615,8 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     const asked = store.ask({ sessionId: "flipping", kind: "question", text: "Does the card hold still?", options: ["Yes", "No"] });
     try {
       const page = await open();
-      await page.click(".qrow", "Does the card hold still?");
+      await pickQuestion(page, "listening on and off", "Does the card hold still?");
       const card = "document.querySelector('.next')";
-      await page.waitFor(`${card}?.textContent.includes('Does the card hold still?') && ${STILL}`);
       const height = () => page.eval<number>(`${card}.getBoundingClientRect().height`);
       const off = await height();
       assert.equal(await page.eval<string>(`${card}.querySelector('textarea').placeholder`), "Answer in its terminal");
@@ -634,7 +633,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
 
   it("closes only the zoom with Escape, then the result", async () => {
     const page = await open();
-    await page.click(".rtile", "Three pay button variants");
+    await page.click(".pv-r", "Three pay button variants");
     await page.waitFor("document.getElementById('result').open");
     await page.click("#result .vimgs img");
     await page.waitFor("document.getElementById('zoom').open");
@@ -645,18 +644,18 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     await page.waitFor("!document.getElementById('result').open");
   });
 
-  it("keeps the inbox beside the sessions down to tablet widths, and shows tabs on a phone", async () => {
+  it("keeps the board's columns side by side down to tablet widths, and one under another on a phone", async () => {
     const page = await open();
-    const visible = () => page.eval<string[]>("[...document.querySelectorAll('.board > .col')].filter((c) => c.getClientRects().length).map((c) => c.className.match(/col-(\\w+)/)[1])");
-    const beside = () => page.eval<boolean>("document.querySelector('.col-needs').getBoundingClientRect().right <= document.querySelector('.col-sessions').getBoundingClientRect().left");
+    const box = (column: string) => `document.querySelector('.pv-col[data-column="${column}"]').getBoundingClientRect()`;
+    const beside = () => page.eval<boolean>(`${box("Waiting")}.right <= ${box("Doing")}.left`);
     for (const width of [1400, 1000, 760]) {
       await page.resize(width, 900);
-      assert.equal(await beside(), true, `two columns at ${width} px`);
+      assert.equal(await beside(), true, `Waiting on you beside In progress at ${width} px`);
       assert.equal(await page.eval<number>("document.documentElement.scrollWidth"), width, `nothing overflows sideways at ${width} px`);
     }
     await page.resize(390, 800);
-    assert.deepEqual(await visible(), ["needs"], "one part at a time on a phone");
-    assert.equal(await page.eval<boolean>("!!document.querySelector('.tabbar').getClientRects().length"), true);
+    assert.equal(await page.eval<boolean>(`${box("Waiting")}.bottom <= ${box("Doing")}.top`), true, "In progress under Waiting on you on a phone");
+    assert.equal(await page.eval<number>("document.documentElement.scrollWidth"), 390, "nothing overflows sideways on a phone");
   });
 
 });

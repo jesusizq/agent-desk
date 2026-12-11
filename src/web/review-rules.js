@@ -114,7 +114,7 @@ export function answeredInTerminal(review) {
 }
 
 /**
- * Shown in To review: not closed, and its latest round not answered in the terminal.
+ * Open, on its session's card: not closed, and its latest round not answered in the terminal.
  * @param {Pick<Review, "closedAt" | "answered" | "rounds" | "sends">} review @returns {boolean}
  */
 export const inToReview = (review) => !review.closedAt && !answeredInTerminal(review);
@@ -123,14 +123,14 @@ export const inToReview = (review) => !review.closedAt && !answeredInTerminal(re
 export const latestRoundAt = (review) => review.rounds.at(-1)?.at ?? "";
 
 /**
- * Not opened on the desk since its latest round was published: "New" in To review until then.
+ * Not opened on the desk since its latest round was published: "New" on its line until then.
  * @param {Pick<Review, "openedAt" | "rounds">} review @returns {boolean}
  */
 export const roundUnopened = (review) => !review.openedAt || review.openedAt < latestRoundAt(review);
 
 /**
- * Waits for the developer as a question does, in Needs you, on the page's alerts and the phone's push:
- * in To review with its latest round not opened yet, published at or after `since` (the store's
+ * Waits for the developer as a question does, in Waiting on you, on the page's alerts and the phone's push:
+ * open with its latest round not opened yet, published at or after `since` (the store's
  * reviewAlertsSince, so the rounds left unopened before reviews called stay quiet). Once opened it
  * waits at their pace.
  * @param {Pick<Review, "closedAt" | "answered" | "rounds" | "sends" | "openedAt">} review @param {string} since @returns {boolean}
@@ -139,3 +139,16 @@ export const reviewNeedsYou = (review, since) => inToReview(review) && roundUnop
 
 /** Its latest round, as the alerts tell it apart: each new round is told of again. @param {Pick<Review, "id" | "rounds">} review */
 export const roundKey = (review) => `review ${review.id} ${review.rounds.at(-1)?.n ?? 0}`;
+
+/**
+ * What a phone's push counts as waiting on the developer (src/server/server.ts), the app's badge as well: each
+ * open question (none still being written) of a session the store has (one without has no card to show it in, as
+ * Waiting on you counts it), and each review by its latest round while that calls them. Keys, which tell a new
+ * one from those already told of. @param {Pick<import("../core/protocol.ts").Question, "id" | "sessionId">[]} questions open
+ * @param {Pick<import("../core/protocol.ts").Session, "id">[]} sessions @param {Review[]} reviews
+ * @param {string} since the desk's cut-off (reviewNeedsYou) @returns {string[]}
+ */
+export const pushedKeys = (questions, sessions, reviews, since) => {
+  const known = new Set(sessions.map((s) => s.id));
+  return [...questions.filter((q) => known.has(q.sessionId)).map((q) => q.id), ...reviews.filter((r) => reviewNeedsYou(r, since)).map(roundKey)];
+};

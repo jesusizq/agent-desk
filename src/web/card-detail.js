@@ -12,6 +12,7 @@ import { NOTHING_HELD, otherNeeds, PANEL, standTag } from "./cards.js";
 import { ago } from "./format.js";
 import { goLink, projectMark } from "./pieces.js";
 import { markResultsSeen, resultTile } from "./result.js";
+import { reviewCardLine, reviewFacts } from "./review.js";
 import { run } from "./server.js";
 import { workLine } from "./services.js";
 import { markRead, openConversation, openSession } from "./session.js";
@@ -32,8 +33,6 @@ import { data, heldFor, isLive, metricsOf, nameOf, page, S, sessionName, ui, wai
 const seenAsked = new Map();
 // A mark that failed is asked again at a later draw, never at the one its own error message makes.
 const SEEN_RETRY_MS = 30_000;
-/** The session the detail open showed when last drawn (holderOf its card). @type {string | undefined} */
-let shownHolder;
 
 /**
  * Opens a card's detail (or a dotted card's, a session holding none): a click of the developer's, so the
@@ -71,13 +70,13 @@ export function closeCard() {
 
 /** Closes the detail if it shows session `sid`: left open, it would mark it read again at its next draw. @param {string} sid */
 export function closeCardOf(sid) {
-  if (ui.card && shownHolder === sid) closeCard();
+  if (ui.card && ui.cardHolder === sid) closeCard();
 }
 
 // Escape closes the detail, unless a window over it, a box being typed in, or what took it first (a drag
 // cancelled, a header menu closed: they prevent its default) takes it. On window, so it hears them first.
 window.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || e.defaultPrevented || !ui.card || ui.view !== "projects" || document.querySelector("dialog[open]") || inTextField(document.activeElement)) return;
+  if (e.key !== "Escape" || e.defaultPrevented || !ui.card || document.querySelector("dialog[open]") || inTextField(document.activeElement)) return;
   e.preventDefault();
   closeCard();
 });
@@ -108,7 +107,7 @@ function seeResults(results) {
  */
 export function cardDetail(projects, lead) {
   const at = ui.card;
-  if (!at || ui.view !== "projects") return null;
+  if (!at) return null;
   const p = projects.find((x) => x.name === at.project);
   const group = p?.groups.find((g) => g.rows.some((x) => isOpen(x, at)));
   const r = group?.rows.find((x) => isOpen(x, at));
@@ -119,7 +118,7 @@ export function cardDetail(projects, lead) {
   const card = r.kind === "task" ? r.card : null;
   const column = r.kind === "task" ? (r.rose ?? group.name) : group.name;
   const holder = holderOf(r);
-  shownHolder = holder;
+  ui.cardHolder = holder;
   const held = holder === undefined ? NOTHING_HELD : heldFor(holder);
   // Drawn in a tab shown, its results are seen: those there on opening and those arriving while it is open.
   if (!document.hidden) seeResults(held.results);
@@ -134,7 +133,8 @@ export function cardDetail(projects, lead) {
   /** @type {Lock | null} */
   const lock = r.kind === "task" ? r.lock : { kind: deskSessions.live(r.sessionId) ? "other" : "ended", sessionId: r.sessionId };
   const results = holder === undefined ? [] : data.results.filter((x) => x.sessionId === holder && x.status !== "failed");
-  const lines = otherNeeds(held);
+  // A review shows there where it stands too: whether what was sent reached its session.
+  const lines = otherNeeds(held, (rv) => [reviewCardLine(rv), reviewFacts(rv)]);
   const where = card ? TEXT.projects.columns[column] : "";
   const done = card ? card.subtasks.filter((t) => t.done).length : 0;
   return h(
@@ -162,7 +162,7 @@ export function cardDetail(projects, lead) {
   );
 }
 
-/** A question of the card's session, open to answer here: its kind and age, then as Needs you shows it. @param {Item} item */
+/** A question of the card's session, open to answer here: its kind and age, then as the board's card shows it. @param {Item} item */
 function askIn(item) {
   const q = item.open[0] ?? item.questions[0];
   if (!q) return null;

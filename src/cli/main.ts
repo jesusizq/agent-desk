@@ -74,7 +74,7 @@ Posting (from a session; the session is found from the calling process, or --ses
                     what the developer answered in a review, with its saved state (any session may read it);
                     the page's parts are cut at 16 KB, --out writes the whole as JSON
   agent-desk review <id> --close [--reason "<text>"]
-                    discard a review: it leaves To review, kept in the store with its answers and the reason
+                    discard a review: it leaves the desk, kept in the store with its answers and the reason
                     (one line); already closed, nothing changes. Reading a review never closes it
   agent-desk reviews         this project's reviews: open, sent and not read yet, read, closed
   agent-desk status [--json] where the session's work stands now: each agent's branch and checkout against the
@@ -166,7 +166,7 @@ const COMMANDS: Record<string, Command> = {
     );
     const images = (values.image ?? []).map(splitCaption);
     const checks = (values.check ?? []).map(parseCheck);
-    // To review holds what can be seen or tried; the rest is read in the session's message.
+    // A result holds what can be seen or tried; the rest is read in the session's message.
     if (images.length === 0 && values.url === undefined && !values.failed) {
       throw new InputError("nothing to see or try: pass --image or --url, or --failed if it failed. A document, plan, decision, summary or progress goes in your reply, not here.");
     }
@@ -297,7 +297,7 @@ const COMMANDS: Record<string, Command> = {
     }
     const review = store.publishReview(compact({ sessionId, title, html, page: file }));
     print(`review ${review.id} round ${review.rounds.at(-1)?.n ?? 1}: ${review.title}`);
-    print(`The developer will find it in To review on the desk${inlined ? ` (${inlined} image(s) inlined)` : ""}. Do not wait for it: end your turn. When they send it, read it with: agent-desk review ${review.id}`);
+    print(`The developer will find it on its session's card on the desk${inlined ? ` (${inlined} image(s) inlined)` : ""}. Do not wait for it: end your turn. When they send it, read it with: agent-desk review ${review.id}`);
   },
 
   reviews(args, store) {
@@ -730,14 +730,14 @@ function readReview(store: Store, reviewId: string, sessionId: string | undefine
 }
 
 /**
- * Closes a review for good: it leaves To review, kept in the store with its answers. Closing one
+ * Closes a review for good: it leaves the desk, kept in the store with its answers. Closing one
  * already closed changes nothing and says so. Never reads it, so it is not recorded as read.
  */
 function closeReview(store: Store, reviewId: string, reason: string | undefined, sessionId: string | undefined): void {
   if (!store.getReview(reviewId)) throw new InputError(`no review ${reviewId} on the desk; agent-desk reviews lists this project's`);
   const { review, already } = store.closeReview(reviewId, compact({ reason, by: sessionId }));
   if (already) return print(`Review ${JSON.stringify(review.title)} (${review.id}) was already ${closedText(review)}; nothing changed.`);
-  print(`Closed review ${JSON.stringify(review.title)} (${review.id}): it left To review, kept in the store with its answers. Publishing the same title again starts a new review.`);
+  print(`Closed review ${JSON.stringify(review.title)} (${review.id}): it left the desk, kept in the store with its answers. Publishing the same title again starts a new review.`);
 }
 
 /** When a review was closed, by which session, and why, as the CLI prints it. */

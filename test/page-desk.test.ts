@@ -1,12 +1,15 @@
-// The page in a real headless Chrome, over the demo store: the desk: questions, agents, branches, strip.
+// The page in a real headless Chrome, over the demo store: questions open on the board, the sessions' agents and
+// branches in their panel, the warnings in the bell's menu, and what the page tells while hidden.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import assert from "node:assert/strict";
-import { after, before, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { execFileSync } from "node:child_process";
-import { Browser, type Page } from "./browser.ts";
+import { type Page } from "./browser.ts";
 import { Store } from "../src/store/store.ts";
-import { arrived, base, browser, cardOf, DRAWN, fetchNow, open, pages, setupPage, SKIP, STILL, store, toConversation, worktrees } from "./page-harness.ts";
+import { pushWhatNeedsYou } from "../src/server/server.ts";
+import { type Push } from "../src/server/push.ts";
+import { arrived, base, browser, DRAWN, fetchNow, open, pages, pickQuestion, sessionChipOf, setupPage, SKIP, STILL, store, toConversation, withBoards } from "./page-harness.ts";
 import { gitIn, landedRepo, runScript, serve, tempHome, waitingScript } from "./helpers.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { projectId, scanProject } from "../src/project/scan.ts";
@@ -29,13 +32,14 @@ async function noticing(extra = ""): Promise<Page> {
   return page;
 }
 
-describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
+describe("page: questions, agents, branches, warnings", SKIP, () => {
   setupPage();
 
-  it("draws the oldest question large and every live session", async () => {
+  it("draws the oldest question whole in Waiting on you, and a way to every live session", async () => {
     const page = await open();
-    assert.match(await page.eval<string>("document.querySelector('.next').textContent"), /VAT be rounded per line/);
-    assert.equal(await page.eval<number>("document.querySelectorAll('.scard').length"), 3);
+    assert.match(await page.eval<string>("document.querySelector('.pv-col[data-column=Waiting] .next.pv-open').textContent"), /VAT be rounded per line/);
+    // invoices-api first: its VAT question is the oldest open.
+    assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.pv-ses b')].map((b) => b.textContent)"), ["VAT rounding", "checkout redesign", "payment webhooks"]);
     assert.equal(await page.eval<string>("document.title").then((t) => t.endsWith("Agent Desk")), true);
   });
 
@@ -43,12 +47,12 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     store.upsertSession({ id: "all-done", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "all agents done" });
     store.upsertAgent("all-done", "only", { goal: "One finished job", state: "done" });
     const page = await open();
-    const card = cardOf("all agents done");
-    await page.waitFor(card);
-    assert.equal(await page.eval<boolean>(`!!${card}.querySelector('.s-l1 .live .st-working')`), true, "a working dot for the session");
-    assert.match(await page.eval<string>(`${card}.querySelector('.s-l3').textContent`), /^1 done$/);
+    const chip = sessionChipOf("all agents done");
+    await page.waitFor(chip);
+    assert.equal(await page.eval<boolean>(`!!${chip}.querySelector('.live .st-working')`), true, "a working dot for the session");
+    assert.equal(await page.eval<string>(`${chip}.querySelector('small').textContent`), "Working");
     store.updateSession("all-done", (s) => ({ ...s, state: "waiting" }));
-    await page.waitFor(`!${card}.querySelector('.st-working')`);
+    await page.waitFor(`!${chip}.querySelector('.st-working')`);
   });
 
   it("shows a closing list of decisions whole, titled by the line that introduces it", async () => {
@@ -60,35 +64,53 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
       "   - Node 20 first.",
       "   - A token in plain text.",
     ].join("\n");
-    store.ask({ sessionId: "demo-pagos", kind: "waiting", text: decisions });
-    const page = await open();
-    await page.click(".qrow", "Three things are left for you to decide");
-    await page.waitFor("document.querySelector('.next')?.textContent.includes('Shall I push this fix?')");
-    assert.equal(await page.eval<string>("document.querySelector('.next .qtext').textContent"), "Three things are left for you to decide:");
-    assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.next ol > li')].map((li) => li.firstChild.textContent)"), ["Shall I push this fix?", "Shall I log API errors always?", "Your ~/.bashrc has two problems:"]);
+    const q = store.ask({ sessionId: "demo-pagos", kind: "waiting", text: decisions });
+    try {
+      const page = await open();
+      await pickQuestion(page, "payment webhooks", "Shall I push this fix?");
+      assert.equal(await page.eval<string>("document.querySelector('.next .qtext').textContent"), "Three things are left for you to decide:");
+      assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.next ol > li')].map((li) => li.firstChild.textContent)"), ["Shall I push this fix?", "Shall I log API errors always?", "Your ~/.bashrc has two problems:"]);
+    } finally {
+      store.dismiss(q.id);
+    }
   });
 
-  it("leaves a report that asks nothing out of Needs you, marked new on its session's card", async () => {
+  it("leaves a report that asks nothing out of what waits on the developer, marked new on its session's card", async () => {
     store.upsertSession({ id: "report-only", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "nightly report", state: "waiting", lastMessage: { text: "Both builds are green; 8 agents still at work.", at: new Date().toISOString() } });
-    const page = await open();
-    const card = cardOf("nightly report");
-    await page.waitFor(card);
-    assert.match(await page.eval<string>(`${card}.querySelector('.quiet-line.unread').textContent`), /New message.*Both builds are green/);
-    assert.equal(await page.eval<boolean>("document.querySelector('.col-needs').textContent.includes('Both builds are green')"), false);
+    await withBoards({ "web-shop": "# web-shop\n\n## Doing\n- Nightly builds [lock] report-only\n" }, async () => {
+      const page = await open();
+      const card = "document.querySelector('.pv-card[data-title=\"Nightly builds\"]')";
+      await page.waitFor(`${card}?.querySelector('.pv-msg')`);
+      assert.match(await page.eval<string>(`${card}.querySelector('.pv-msg').textContent`), /New.*Both builds are green/);
+      assert.equal(await page.eval<string>(`${card}.closest('.pv-col').dataset.column`), "Doing", "not in Waiting on you");
+      assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.pv-need, .next')].some((n) => n.textContent.includes('Both builds are green'))"), false);
+    });
   });
 
-  it("shows the number of pending items on the app's icon", async () => {
+  it("counts on the app's icon what a phone's push counts, and in the title what Waiting on you lists, failures too", async () => {
     const page = await browser.newPage(1400, 900);
     pages.push(page);
     await page.send("Page.addScriptToEvaluateOnNewDocument", { source: "window.badges = []; navigator.setAppBadge = async (n) => { badges.push(n); }; navigator.clearAppBadge = async () => { badges.push(0); };" });
     await page.goto(base + "/");
     await page.waitFor("document.querySelector('.next')");
-    const pending = await page.eval<number>("Number(/^\\((\\d+)\\)/.exec(document.title)?.[1])");
-    assert.ok(pending > 0);
-    assert.equal(await page.eval<number>("badges.at(-1)"), pending, "the icon counts what the title counts");
+    // The desk's own push, to a phone subscribed: what it sends is the count the icon must show.
+    const sent: string[] = [];
+    const phone = { subscriptions: () => [{}], send: async (payload: string) => (sent.push(payload), []) } as unknown as Push;
+    const check = pushWhatNeedsYou(store, phone);
+    const asked = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Counted alike on the icon and by the push?" });
+    try {
+      await check();
+      const pushed = (JSON.parse(sent.at(-1) ?? "{}") as { count?: number }).count ?? 0;
+      assert.ok(pushed > 0, "the push told of it");
+      await page.waitFor(`badges.at(-1) === ${pushed} && document.title.startsWith('(')`);
+      const title = await page.eval<number>("Number(/^\\((\\d+)\\)/.exec(document.title)?.[1])");
+      assert.ok(title > pushed, `the title (${title}) counts the failures not seen too, which the icon (${pushed}) leaves to the board`);
+    } finally {
+      store.dismiss(asked.id);
+    }
   });
 
-  it("warns in amber of an agent quiet for a while, or failing its calls in a row, on its session's card and row", async () => {
+  it("warns of an agent quiet for a while, or failing its calls in a row, in its session's agents", async () => {
     store.upsertSession({ id: "stuck", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "stuck agents", state: "working", activityAt: new Date().toISOString() });
     const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
     store.upsertAgent("stuck", "silent", { goal: "Silent agent", activityAt: ago(8) });
@@ -101,25 +123,10 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     new Store(store.paths.home, () => new Date(Date.now() - 20 * 60_000)).upsertAgent("stuck", "unstamped", { goal: "Unstamped agent" });
     store.upsertSession({ id: "on-job", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "waiting on its build", state: "working", activityAt: ago(9), waitsForJob: true, activity: "TaskOutput" });
     const page = await open();
-    const card = cardOf("stuck agents");
-    await page.waitFor(card);
-    const lines = await page.eval<{ text: string; color: string; tip: string; code: number }[]>(
-      `[...${card}.querySelectorAll('.s-bad')].map((l) => ({ text: l.textContent, color: getComputedStyle(l).color, tip: l.title, code: l.querySelectorAll('code').length }))`,
-    );
-    assert.deepEqual(
-      lines.map((l) => l.text),
-      ["Broken agent · No space left on device", "Looping agent · 3 failed calls in a row", "Silent agent · no activity for 8 min"],
-      "what matters about the session, one line each, failed agents first",
-    );
-    const [broken, looping, silent] = lines;
-    assert.notEqual(looping?.color, broken?.color, "only a failed agent is red");
-    assert.equal(looping?.color, silent?.color, "calls failing in a row warn, as a quiet agent does");
-    assert.equal(looping?.code, 0, "the failing call is not printed in the card");
-    assert.equal(looping?.tip, "", "not even in a tooltip: the call stays in the session panel");
-    const jobCard = cardOf("waiting on its build");
-    assert.equal(await page.eval<number>(`${jobCard}.querySelectorAll('.s-bad').length`), 0, "a session waiting on its own job is not quiet");
-    assert.equal(await page.eval<string>(`${jobCard}.querySelector('.s-l1 .dot').title`), "Waiting on its job");
-    await page.click(".scard", "stuck agents");
+    const jobChip = sessionChipOf("waiting on its build");
+    await page.waitFor(jobChip);
+    assert.equal(await page.eval<string>(`${jobChip}.querySelector('.dot').title`), "Waiting on its job");
+    await page.click(".pv-ses", "stuck agents");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.click("#session .agents-fold > summary");
@@ -135,7 +142,7 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     await page.press("Escape");
   });
 
-  it("says when a check sent a session's turn back to work, and names a check still failing in Needs you", async () => {
+  it("says when a check sent a session's turn back to work, and names a check still failing on its session's card", async () => {
     const project = { name: "web-shop", dir: "/home/demo/Projects/web-shop" };
     const reason = "verify failed. Fix it before finishing:\n\n[web-shop] typecheck: 1 error";
     store.upsertSession({ id: "checked", provider: "Test", project, title: "reopened by its check", state: "working", activityAt: new Date().toISOString(), checkReopened: { times: 2, reason, at: new Date().toISOString() } });
@@ -143,21 +150,21 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     const q = store.ask({ sessionId: "gave-up", kind: "waiting", text: "verify keeps failing after 3 attempts", context: reason, checkFailing: true });
     try {
       const page = await open();
-      const card = cardOf("reopened by its check");
-      await page.waitFor(card);
-      const line = await page.eval<{ text: string; tip: string }>(`(() => { const l = ${card}.querySelector('.s-bad'); return { text: l.textContent, tip: l.title }; })()`);
-      assert.deepEqual(line, { text: "A check sent it back to work 2 times · verify failed. Fix it before finishing:", tip: reason }, "plain text: the count and the refusal's first line, the rest in its tip");
-      const row = "[...document.querySelectorAll('.qrow')].find((r) => r.textContent.includes('verify keeps failing'))";
+      const row = "[...document.querySelectorAll('.pv-need')].find((r) => r.textContent.includes('verify keeps failing'))";
       await page.waitFor(row);
       assert.equal(await page.eval<string>(`${row}.querySelector('.badge').textContent`), "Check failing");
+      assert.equal(await page.eval<boolean>(`${row}.closest('.pv-card').textContent.includes('its check gave up')`), true, "on the card of its session");
+      await page.click(".pv-ses", "reopened by its check");
+      await page.waitFor(arrived("session"));
+      await toConversation(page);
+      const told = `[...document.querySelectorAll('#session .working-now .adoing')].find((l) => l.title === ${JSON.stringify(reason)})`;
+      await page.waitFor(told);
+      assert.equal(await page.eval<string>(`${told}.textContent`), "A check sent it back to work 2 times · verify failed. Fix it before finishing:", "plain text: the count and the refusal's first line, the rest in its tip");
       // Its next end waits while the checks run on it again, its waiter reading them: the panel still says the turn goes on.
       store.updateSession("checked", (s) => ({ ...s, state: "waiting", turnEndedAt: new Date().toISOString() }));
       const stop = store.listen("checked", process.pid, { checks: true });
       let again: (() => void) | undefined;
       try {
-        await page.click(".scard", "reopened by its check");
-        await page.waitFor(arrived("session"));
-        await toConversation(page);
         await page.waitFor("document.querySelector('#session .working-now')?.textContent.includes('Its checks run again')");
         assert.match(await page.eval<string>("document.querySelector('#session .working-now').textContent"), /Its checks run again.*A check sent it back to work 2 times · verify failed/);
         // Its waiter cannot read them (an unreadable transcript) and listens on for answers: nothing says they run.
@@ -182,7 +189,7 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     }
   });
 
-  it("warns of the machine's load, memory and heat in the strip, and shows an agent at the load gate waiting for the machine, not stuck", async () => {
+  it("warns of the machine's load, memory and heat in the bell's menu, and shows an agent at the load gate waiting for the machine, not stuck", async () => {
     const sick = tempHome();
     fs.writeFileSync(path.join(sick, "loadavg"), "21.37 9.00 4.00 9/900 1234\n");
     fs.writeFileSync(path.join(sick, "meminfo"), "MemTotal:       32000000 kB\nMemAvailable:    1953125 kB\n");
@@ -202,16 +209,16 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     const page = await browser.newPage(1400, 900);
     try {
       await page.goto(own.base + "/");
-      await page.waitFor("document.querySelector('#strip')?.textContent.includes('Load: 21.4')");
+      await page.waitFor("document.querySelector('#warnings')?.textContent.includes('Load: 21.4')");
+      await page.click("#alerts");
+      await page.waitFor("!document.getElementById('alerts-menu').hidden");
       assert.deepEqual(
-        await page.eval<string[]>("[...document.querySelectorAll('#strip .chip.warn')].map((c) => c.textContent).filter((t) => /^(Load|Memory|Temperature):/.test(t))"),
+        await page.eval<string[]>("[...document.querySelectorAll('#warnings .alert-row.warn')].map((c) => c.textContent).filter((t) => /^(Load|Memory|Temperature):/.test(t))"),
         ["Load: 21.4, above its 12 cores", "Memory: 2.0 GB free, under 3.3 GB", "Temperature: 97 °C, at or above 95 °C"],
         "what is high, its reading and its limit, one line each",
       );
-      const card = cardOf("agents at the gate");
-      await page.waitFor(card);
-      assert.equal(await page.eval<number>(`${card}.querySelectorAll('.s-bad').length`), 0, "an agent waiting for the machine is not quiet");
-      await page.click(".scard", "agents at the gate");
+      await page.press("Escape");
+      await page.click(".pv-ses", "agents at the gate");
       await page.waitFor(arrived("session"));
       await toConversation(page);
       await page.click("#session .agents-fold > summary");
@@ -233,7 +240,7 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     assert.deepEqual(page.errors, [], "the page reports no errors");
   });
 
-  it("keeps an agent's failure loud only until its session ends a turn after it, then one failed row in its list", async () => {
+  it("tells of an agent's failure only until its session ends a turn after it, then keeps one failed row in its list", async () => {
     const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
     const page = await noticing();
     await page.eval("localStorage.setItem('agent-desk:failures', 'on')");
@@ -245,16 +252,11 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     // It failed during the turn now running.
     store.upsertSession({ id: "fresh", provider: "Test", project, title: "failing this turn", state: "working", activityAt: ago(0), turnEndedAt: ago(30) });
     new Store(store.paths.home, () => new Date(Date.now() - 5 * 60_000)).upsertAgent("fresh", "build", { goal: "Build agent", state: "failed", activity: "No space left on device" });
-    const told = cardOf("told of its failure");
-    const fresh = cardOf("failing this turn");
-    await page.waitFor(`${told} && ${fresh}`);
-    assert.deepEqual(await page.eval<string[]>(`[...${fresh}.querySelectorAll('.s-bad')].map((l) => l.textContent)`), ["Build agent · No space left on device"], "a failure of the turn at work stays loud");
-    assert.equal(await page.eval<number>(`${told}.querySelectorAll('.s-bad').length`), 0, "a failure its session has told of is not");
-    assert.ok(await page.eval<boolean>(`(() => { const cards = [...document.querySelectorAll('.scard')]; return cards.indexOf(${fresh}) < cards.indexOf(${told}); })()`), "nor does it raise its session");
+    await page.waitFor(`${sessionChipOf("told of its failure")} && ${sessionChipOf("failing this turn")}`);
     await page.waitFor("raised.some((t) => t.includes('Build agent'))");
-    assert.equal(await page.eval<boolean>("raised.some((t) => t.includes('Profile agent'))"), false, "and calls for no notice");
+    assert.equal(await page.eval<boolean>("raised.some((t) => t.includes('Profile agent'))"), false, "a failure its session has told of calls for no notice");
     await page.eval("localStorage.removeItem('agent-desk:failures')");
-    await page.click(".scard", "told of its failure");
+    await page.click(".pv-ses", "told of its failure");
     const chip = await page.eval<{ text: string; bad: boolean; mark: boolean }>(`(() => {
       const chip = [...document.querySelectorAll('#session .pchips > .chip')].find((c) => c.textContent.includes('agents'));
       return { text: chip.textContent, bad: chip.classList.contains('bad'), mark: !!chip.querySelector('.dot') };
@@ -272,7 +274,7 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     await page.eval("localStorage.setItem('agent-desk:failures', 'on')");
     const project = { name: "web-shop", dir: "/home/demo/Projects/web-shop" };
     store.upsertSession({ id: "left", provider: "Test", project, title: "left after a failure", state: "working", turnEndedAt: new Date(Date.now() - 60_000).toISOString() });
-    await page.waitFor(cardOf("left after a failure"));
+    await page.waitFor(sessionChipOf("left after a failure"));
     // Ended first, then its agent's failure recorded: the session is off the desk before the page hears of it.
     store.updateSession("left", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
     store.upsertAgent("left", "deploy", { goal: "Deploy agent", state: "failed", activity: "Host unreachable" });
@@ -284,7 +286,7 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     }
   });
 
-  it("draws each state in a shape of its own, solid only where it needs the developer, 14px on a card and 16px in a row", async () => {
+  it("draws each state in a shape of its own, 16px in a row of the session's agents", async () => {
     const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
     store.upsertSession({ id: "marks", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "every state", state: "working" });
     for (const [name, state] of [["w", "working"], ["j", "waiting"], ["b", "blocked"], ["i", "idle"], ["f", "failed"], ["d", "done"]] as const) {
@@ -292,35 +294,20 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     }
     store.ask({ sessionId: "marks", kind: "question", text: "Which state is this?" });
     const page = await open();
-    const card = cardOf("every state");
-    await page.waitFor(`${card}?.querySelector('.s-bad')`);
-    const size = (el: string) => `(() => { const r = ${el}.getBoundingClientRect(); return [r.width, r.height]; })()`;
-    assert.deepEqual(await page.eval<number[]>(size(`${card}.querySelector('.s-l1 .dot.st-needs')`)), [14, 14], "the session's mark on its card");
-    assert.deepEqual(await page.eval<string[]>(`[...${card}.querySelectorAll('.s-bad .dot')].map((d) => d.className)`), ["dot st-failed", "dot st-blocked"]);
-    for (const line of await page.eval<number[][]>(`[...${card}.querySelectorAll('.s-bad')].map((l) => { const r = l.querySelector('.dot').getBoundingClientRect(); return [r.width, l.querySelector('span:not(.dot)').getBoundingClientRect().left]; })`)) {
-      assert.equal(line[0], 14, "a trouble line's mark is the card's size");
-      assert.ok(Math.abs((line[1] ?? 0) - (await page.eval<number>(`${card}.querySelector('.sname').getBoundingClientRect().left`))) <= 1, "its text starts under the session's name");
-    }
-    // The legend holds all seven: one shape each, filled solid, on a tint or as an outline.
-    const legend = await page.eval<{ cls: string; w: number; mask: string; fill: string }[]>(`[...document.querySelectorAll('.legend .dot')].map((d) => ({
-      cls: d.className, w: d.getBoundingClientRect().width, mask: getComputedStyle(d, '::before').maskImage, fill: getComputedStyle(d).backgroundColor }))`);
-    assert.deepEqual(legend.map((d) => d.cls.replace("dot st-", "")), ["needs", "working", "waiting", "blocked", "idle", "failed", "done"]);
-    assert.ok(legend.every((d) => d.w === 14), "one size in the legend");
-    assert.equal(new Set(legend.map((d) => d.mask)).size, 7, "no two states share a shape");
-    const tinted = legend.filter((d) => !/rgba\(0, 0, 0, 0\)|transparent/.test(d.fill)).map((d) => d.cls.replace("dot st-", ""));
-    assert.deepEqual(tinted, ["working", "waiting", "blocked", "done"], "work in progress sits on a soft disc; needs you and failed are solid, idle an outline");
-    await page.click(".scard", "every state");
+    const chip = sessionChipOf("every state");
+    await page.waitFor(`${chip}?.querySelector('.dot.st-needs')`);
+    await page.click(".pv-ses", "every state");
     await page.click("#session .pchips button.chip", "agents");
     await page.waitFor("document.querySelectorAll('#session .ppart .arow .dot').length === 6");
-    assert.deepEqual(
-      await page.eval<string[]>("[...document.querySelectorAll('#session .ppart .arow .dot')].map((d) => `${d.className.replace('dot st-', '')} ${d.getBoundingClientRect().width}`)"),
-      ["failed 16", "blocked 16", "idle 16", "working 16", "waiting 16", "done 16"],
+    const marks = await page.eval<{ mark: string; mask: string }[]>(
+      "[...document.querySelectorAll('#session .ppart .arow .dot')].map((d) => ({ mark: `${d.className.replace('dot st-', '')} ${d.getBoundingClientRect().width}`, mask: getComputedStyle(d, '::before').maskImage }))",
     );
+    assert.deepEqual(marks.map((m) => m.mark), ["failed 16", "blocked 16", "idle 16", "working 16", "waiting 16", "done 16"]);
+    assert.equal(new Set([...marks.map((m) => m.mask), await page.eval<string>(`getComputedStyle(${chip}.querySelector('.dot.st-needs'), '::before').maskImage`)]).size, 7, "no two states share a shape, the session's needing the developer among them");
     const turning = "getComputedStyle(document.querySelector('#session .arow .live > .st-working'), '::before').animationName";
     assert.equal(await page.eval<string>(turning), "mark-turn", "an agent at work turns");
     await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     assert.equal(await page.eval<string>(turning), "none", "and stays still when the system asks for less motion");
-    assert.equal(await page.eval<string>("getComputedStyle(document.querySelector('.legend .st-working'), '::before').animationName"), "none", "the legend's never turns");
     await page.press("Escape");
   });
 
@@ -336,7 +323,7 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     ] as const;
     for (const [name, activity, min] of agents) store.upsertAgent("timeline", name, { goal: `Goal ${name}`, activity, startedAt: ago(min) });
     const page = await open();
-    await page.click(".scard", "agents on a timeline");
+    await page.click(".pv-ses", "agents on a timeline");
     await page.click("#session .pchips button.chip", "agents");
     await page.waitFor("document.querySelectorAll('#session .atimeline .abar').length === 5");
     const progress = await page.eval<Record<string, string | null>>(
@@ -363,8 +350,7 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
 
   it("on a phone, keeps a session's agents and their bars inside the screen", async () => {
     const page = await open(390, 844);
-    await page.click(".tabbar button", "Sessions");
-    await page.click(".scard", "checkout redesign");
+    await page.click(".pv-ses", "checkout redesign");
     await page.click("#session .pchips button.chip", "agents");
     await page.waitFor("document.querySelectorAll('#session .atimeline .abar').length");
     const [scroll, client, widest, bars] = await page.eval<[number, number, number, number]>(`(() => {
@@ -388,7 +374,7 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
 
   it("shows where the session's branches stand under its agents, with how old the reading is", async () => {
     const page = await open();
-    await page.click(".scard", "checkout redesign");
+    await page.click(".pv-ses", "checkout redesign");
     await page.click("#session .pchips button.chip", "agents");
     await page.waitFor("document.querySelectorAll('#session .branches-sec .brow').length === 4");
     const rows = await page.eval<string[]>("[...document.querySelectorAll('#session .branches-sec .brow')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())");
@@ -418,7 +404,7 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     store.putProjectScan({ ...scan, measuredAt: new Date(Date.now() + 1000).toISOString() });
     try {
       const page = await open();
-      await page.click(".scard", "integrated work");
+      await page.click(".pv-ses", "integrated work");
       await page.click("#session .pchips button.chip", "agents");
       await page.waitFor("document.querySelector('#session .branches-sec .bgone')");
       assert.equal(await page.eval<string>("document.querySelector('#session .bgone').textContent"), "3 finished agents: branch already gone, integrated or deleted");
@@ -460,7 +446,7 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     try {
       await browser.send("Browser.grantPermissions", { origin: base, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
       const page = await open();
-      await page.click(".scard", "landed work");
+      await page.click(".pv-ses", "landed work");
       await page.click("#session .pchips button.chip", "1 agent");
       const tags = (branch: string) => `[...document.querySelectorAll('#session .brow')].find((r) => r.querySelector('.bname').textContent === ${JSON.stringify(branch)})?.querySelectorAll('.btag')`;
       await page.waitFor(`${tags("agent/picked")}?.length`);
@@ -509,23 +495,32 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     // The page's 30 s tick runs every 200 ms here.
     const page = await noticing("const tick = window.setInterval; window.setInterval = (f, ms, ...a) => tick(f, ms === 30000 ? 200 : ms, ...a);");
     const earlier = new Store(store.paths.home, () => new Date(Date.now() - 20 * 60_000));
-    earlier.ask({ sessionId: "demo-pagos", kind: "question", text: "Still there?" });
-    await page.waitFor("raised.some((t) => t.startsWith('Still waiting for you'))");
-    await new Promise((r) => setTimeout(r, 600));
-    assert.equal(await page.eval<number>("raised.filter((t) => t.startsWith('Still waiting for you')).length"), 1, "once, not at every tick");
+    const q = earlier.ask({ sessionId: "demo-pagos", kind: "question", text: "Still there?" });
+    try {
+      await page.waitFor("raised.some((t) => t.startsWith('Still waiting for you'))");
+      await new Promise((r) => setTimeout(r, 600));
+      assert.equal(await page.eval<number>("raised.filter((t) => t.startsWith('Still waiting for you')).length"), 1, "once, not at every tick");
+    } finally {
+      store.dismiss(q.id);
+    }
   });
 
   it("tells of a new failure only when failures are switched on", async () => {
     const page = await noticing();
     const failedToast = "raised.some((t) => t.startsWith('Failed in'))";
-    store.upsertAgent("demo-pagos", "quiet-failure", { goal: "First failure", state: "failed" });
-    await page.waitFor("[...document.querySelectorAll('.scard')].some((c) => c.textContent.includes('failed'))");
-    await new Promise((r) => setTimeout(r, 2000));
-    assert.equal(await page.eval<boolean>(failedToast), false, "off by default");
-    await page.eval("localStorage.setItem('agent-desk:failures', 'on')");
-    store.upsertAgent("demo-pagos", "loud-failure", { goal: "Second failure", state: "failed" });
-    await page.waitFor("raised.some((t) => t.includes('Second failure'))");
-    await page.eval("localStorage.removeItem('agent-desk:failures')");
+    try {
+      store.upsertAgent("demo-pagos", "quiet-failure", { goal: "First failure", state: "failed" });
+      await page.waitFor(`import("/agents.js").then((m) => m.sessionAgents("demo-pagos").some((a) => a.goal === "First failure" && a.state === "failed"))`);
+      await new Promise((r) => setTimeout(r, 2000));
+      assert.equal(await page.eval<boolean>(failedToast), false, "off by default");
+      await page.eval("localStorage.setItem('agent-desk:failures', 'on')");
+      store.upsertAgent("demo-pagos", "loud-failure", { goal: "Second failure", state: "failed" });
+      await page.waitFor("raised.some((t) => t.includes('Second failure'))");
+    } finally {
+      await page.eval("localStorage.removeItem('agent-desk:failures')");
+      // A turn ended after them: told of, they no longer raise its card for the tests that follow.
+      store.updateSession("demo-pagos", (s) => ({ ...s, turnEndedAt: new Date(Date.now() + 1000).toISOString() }));
+    }
   });
 
   it("plays a new question's entrance once, not at every redraw", async () => {
@@ -539,23 +534,28 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
         return animate.call(this, frames, options);
       };
     })()`);
-    const q = store.ask({ sessionId: "demo-iva", kind: "question", text: "Which rounding mode?" });
-    await page.waitFor("[...document.querySelectorAll('.qrow, .next')].some((e) => e.textContent.includes('Which rounding mode?'))");
+    // Asked by a session that needed nothing yet: its card enters Waiting on you with the question.
+    const q = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Which rounding mode?" });
+    await page.waitFor("[...document.querySelectorAll('.pv-col[data-column=Waiting] .pv-card')].some((e) => e.textContent.includes('Which rounding mode?'))");
     // Changes that make the page redraw while the arrival is still fresh.
-    for (const title of ["VAT rounding a", "VAT rounding b", "VAT rounding c"]) {
-      store.updateSession("demo-iva", (s) => ({ ...s, title }));
+    for (const title of ["payment webhooks a", "payment webhooks b", "payment webhooks c"]) {
+      store.updateSession("demo-pagos", (s) => ({ ...s, title }));
       await page.waitFor(`document.body.textContent.includes(${JSON.stringify(title)})`);
     }
     assert.equal(await page.eval<number>("entrances"), 1, "the entrance is drawn once");
     store.dismiss(q.id);
+    store.updateSession("demo-pagos", (s) => ({ ...s, title: "payment webhooks" }));
   });
 
   it("numbers a list shown from its third item from 3", async () => {
-    store.ask({ sessionId: "demo-pagos", kind: "waiting", text: "3. Shall I rotate the token?\n4. Shall I remove line 119?" });
-    const page = await open();
-    await page.click(".qrow", "Shall I rotate the token?");
-    await page.waitFor("document.querySelector('.next ol')");
-    assert.equal(await page.eval<string>("document.querySelector('.next ol').getAttribute('start')"), "3");
+    const q = store.ask({ sessionId: "demo-pagos", kind: "waiting", text: "3. Shall I rotate the token?\n4. Shall I remove line 119?" });
+    try {
+      const page = await open();
+      await pickQuestion(page, "payment webhooks", "Shall I rotate the token?");
+      assert.equal(await page.eval<string>("document.querySelector('.next ol').getAttribute('start')"), "3");
+    } finally {
+      store.dismiss(q.id);
+    }
   });
 
   it("copies a command of the session's text with a click", async () => {
@@ -563,8 +563,8 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     store.addContext(asked.id, "Run this, then `git worktree prune`:\n\n```\n! rm -rf build\n```");
     await browser.send("Browser.grantPermissions", { origin: base, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
     const page = await open();
-    await page.click(".qrow", "Shall I free the disk?");
-    await page.waitFor(STILL); // the card grows out of its row: its code is clicked once in view
+    await pickQuestion(page, "payment webhooks", "Shall I free the disk?");
+    await page.waitFor(STILL); // its code is clicked once in view
     await page.click(".next pre[data-copy]");
     // Said in the block itself: "Copied" in its corner, once however often it is clicked, and never copied with it.
     await page.waitFor("document.querySelector('.next pre[data-copy] > .said')?.textContent === 'Copied'");
@@ -577,9 +577,10 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     await page.waitFor("document.querySelector('.next code[data-copy] > .said')?.textContent === 'Copied'");
     assert.equal(await page.eval<string>("navigator.clipboard.readText()"), "git worktree prune");
     await page.waitFor("!document.querySelector('.next .said')", 4000); // gone after a moment
+    store.dismiss(asked.id);
   });
 
-  it("offers a project's pending handoffs from the strip, each with its age and its command copied with a click, and hides one past its end", async () => {
+  it("offers a project's pending handoffs from the bell's menu, each with its age and its command copied with a click, and hides one past its end", async () => {
     const hour = 3600_000;
     const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
     const resumes = { id: "web-shop-0badc0de", name: "web-shop", dir: "/home/demo/Projects/web-shop", source: "test-notes", at: iso(0), notes: [
@@ -591,8 +592,9 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     try {
       await browser.send("Browser.grantPermissions", { origin: base, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
       const page = await open();
-      await page.click("#strip .resume-chip", "web-shop: 2 handoffs to resume");
-      await page.waitFor(arrived("session"));
+      await page.click("#alerts");
+      await page.click("#warnings button.alert-row", "web-shop: 2 handoffs to resume");
+      await page.waitFor(`${arrived("session")} && document.getElementById('alerts-menu').hidden`);
       const rows = await page.eval<string[]>("[...document.querySelectorAll('#session .resume')].map((r) => r.textContent)");
       assert.equal(rows.length, 2, "the expired one is not offered");
       assert.match(rows[0] ?? "", /^Finish the pay page <b>now<\/b>written 3 h ago · offered until \w{3} \d\d:\d\d\/load 1$/, "its objective as plain text, and until when its note says it is offered");
@@ -613,15 +615,16 @@ describe("page: the desk: questions, agents, branches, strip", SKIP, () => {
     const resumes = { id: "shop-0badc0de", name: "shop", dir: "/home/demo/Projects/shop", source: "test-notes", at: iso(0), notes: [{ title: "Wire the cart", writtenAt: iso(-3600_000), expiresAt: iso(40 * 3600_000), command: "/load" }] };
     store.putResumes(resumes);
     store.upsertSession({ id: "in-subfolder", provider: "Test", project: { name: "shop-ui", dir: "/home/demo/Projects/shop/shop-ui" }, resumesId: resumes.id, title: "subfolder work", state: "waiting" });
+    const handoffs = "[...document.querySelectorAll('#warnings .alert-row')].map((r) => r.textContent).filter((t) => t.includes('to resume')).join()";
     try {
       const page = await open();
       await page.click("#projects button", "shop-ui");
-      await page.waitFor("[...document.querySelectorAll('#strip .resume-chip')].map((c) => c.textContent).join() === 'shop: 1 handoff to resume'");
+      await page.waitFor(`${handoffs} === 'shop: 1 handoff to resume'`);
       // The filter takes several projects: shop-ui left, invoices-api alone chosen.
       await page.click("#projects button", "shop-ui");
       await page.click("#projects button", "invoices-api");
       await page.waitFor("[...document.querySelectorAll('#projects button[aria-pressed=\"true\"]')].map((b) => b.dataset.key).join() === 'invoices-api'");
-      await page.waitFor("document.querySelectorAll('#strip .resume-chip').length === 0");
+      await page.waitFor(`${handoffs} === ''`);
       await page.click("#projects button", "All");
     } finally {
       store.putResumes({ ...resumes, notes: [] });

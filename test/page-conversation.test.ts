@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { arrived, ownDesk, ownPhone, setupPage, SKIP, STILL, toConversation } from "./page-harness.ts";
+import { arrived, ownDesk, ownPhone, sessionChipOf, setupPage, SKIP, STILL, toConversation } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 import { type Store } from "../src/store/store.ts";
 
@@ -217,15 +217,15 @@ describe("page: the session panel's conversation", SKIP, () => {
     );
   });
 
-  it("shows a compaction under way as work in the session's row and conversation, then a line across the conversation where it ended", async () => {
-    const card = `[...document.querySelectorAll('.scard')].find((c) => c.textContent.includes('compacting its context'))`;
+  it("shows a compaction under way as work on the session's chip and in its conversation, then a line across the conversation where it ended", async () => {
+    const chip = sessionChipOf("compacting its context");
     await ownDesk(
       async (page, own) => {
-        await page.waitFor(`${card}?.querySelector('.quiet-line')?.textContent.startsWith('Waiting for you')`);
+        await page.waitFor(`${chip}?.querySelector('small')?.textContent === 'Waiting for you'`);
         own.startCompaction("compactor", "manual");
-        await page.waitFor(`${card}?.querySelector('.quiet-line')?.textContent === 'Compacting…'`);
-        assert.deepEqual(await page.eval(`(() => { const d = ${card}.querySelector('.s-l1 .live > .dot'); return [d.classList.contains('st-working'), d.title]; })()`), [true, "The session is working"], "its dot at work, named so");
-        await page.click(".scard", "compacting its context");
+        await page.waitFor(`${chip}?.querySelector('small')?.textContent === 'Working'`);
+        assert.deepEqual(await page.eval(`(() => { const d = ${chip}.querySelector('.live > .dot'); return [d.classList.contains('st-working'), d.title]; })()`), [true, "The session is working"], "its dot at work, named so");
+        await page.click(".pv-ses", "compacting its context");
         await page.waitFor(arrived("session"));
         await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .working-now .msg-meta')?.textContent.trim() === 'Compacting…'`);
@@ -243,7 +243,7 @@ describe("page: the session panel's conversation", SKIP, () => {
         // One that never ended (cancelled in its terminal, which tells nothing) stops showing after 10 minutes.
         own.updateSession("compactor", (s) => ({ ...s, compacting: { trigger: "auto", since: new Date(Date.now() - 11 * 60_000).toISOString() } }));
         await page.eval("dispatchEvent(new Event('online'))");
-        await page.waitFor(`${card}?.querySelector('.quiet-line')?.textContent.startsWith('Waiting for you')`);
+        await page.waitFor(`${chip}?.querySelector('small')?.textContent === 'Waiting for you'`);
       },
       (own) => {
         own.upsertSession({ id: "compactor", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "compacting its context", state: "waiting" });

@@ -3,7 +3,7 @@
 // (card-detail.js): what it asks, its reviews, its failures, its results not seen yet, its new message.
 import { h } from "./dom.js";
 import { TEXT } from "./text.js";
-import { sessionAgents, standWord, troubleText } from "./agents.js";
+import { sessionAgents, spoken, standWord } from "./agents.js";
 import { decisionOf } from "./answer.js";
 import { firstLine, headline, stamp } from "./format.js";
 import { badge, dot, kindOf } from "./pieces.js";
@@ -15,6 +15,8 @@ import { endedUnseen, heldFor, nameOf, unread } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Agent} Agent */
 /** @typedef {import("../core/protocol.ts").Result} Result */
+/** @typedef {import("../core/protocol.ts").Review} Review */
+/** @typedef {import("./dom.js").Leaf} Leaf */
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").ColumnName} ColumnName */
 /** @typedef {import("./state.js").Item} Item */
@@ -54,10 +56,13 @@ export function failureLine(r) {
 }
 
 /** An agent failed since its session's last turn, in one line; its session's next turn sees it. @param {Agent} a */
-const agentFailureLine = (a) => h("div", { class: "pv-need failed", "data-key": `fa-${a.name}` }, badge("failed"), " ", h("span", {}, `${a.goal ?? a.name} · ${troubleText(a, true)}`));
+const agentFailureLine = (a) => h("div", { class: "pv-need failed", "data-key": `fa-${a.name}` }, badge("failed"), " ", h("span", {}, `${a.goal ?? a.name} · ${spoken(a) ?? TEXT.failedAgent}`));
 
-/** What a session needs from the developer but its questions, a line each: its reviews and its failures. @param {Held} held */
-export const otherNeeds = (held) => [...held.reviews.map(reviewCardLine), ...held.failures.map(failureLine), ...held.failedAgents.map(agentFailureLine)];
+/**
+ * What a session needs from the developer but its questions, a line each: its reviews (drawn by `review`) and its
+ * failures. @param {Held} held @param {(r: Review) => Leaf | Leaf[]} [review]
+ */
+export const otherNeeds = (held, review = reviewCardLine) => [...held.reviews.flatMap((r) => review(r)), ...held.failures.map(failureLine), ...held.failedAgents.map(agentFailureLine)];
 /** What a session needs from the developer, a line each, but the item shown open elsewhere (`open`). @param {Held} held @param {Item | undefined} [open] */
 export const needLines = (held, open) => [held.items.filter((it) => it !== open && it.key !== open?.key).map(questionLine), otherNeeds(held)];
 

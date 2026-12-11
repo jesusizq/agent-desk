@@ -1,5 +1,5 @@
-// The page in a real headless Chrome, over the demo store and the boards of the Projects mock: the
-// Projects tab's kanban, and the project filter it shares with Desk.
+// The page in a real headless Chrome, over the demo store and the boards of the Projects mock: the board,
+// the page's one screen, and its project filter.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import { Store } from "../src/store/store.ts";
 import type { Review } from "../src/core/protocol.ts";
 import { tempHome } from "./helpers.ts";
 import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { base, browser, DRAWN, open, openPhone, pages, setupPage, SKIP, store } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, open, openDetail, openPhone, ownDesk, pages, setFolded, setupPage, sickMachine, SKIP, store } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const KEY = "agent-desk:projects";
@@ -18,20 +18,11 @@ const texts = (selector: string) => `[...document.querySelectorAll(${JSON.string
 const projectsIn = (column: string) => `[...document.querySelectorAll('.pv-${column} .pv-g')].map((g) => g.dataset.key.slice(2))`;
 /** The cards of a part of Waiting on you ("n-": what needs the developer now; "g-": the board's Waiting cards), by title or, a dotted one, by key. */
 const cardsIn = (part: string) => `[...document.querySelectorAll('.pv-waiting .pv-g[data-key^="${part}"] > .pv-card')].map((c) => c.dataset.title ?? c.dataset.key)`;
+/** The page's text outside its windows (dialogs) the bell's menu and a card's detail: the board, the header and the status line. */
+const outsideWindows = `(() => { const page = document.body.cloneNode(true); page.querySelectorAll("dialog, #alerts-menu, .pv-detail").forEach((e) => e.remove()); return page.textContent; })()`;
 /** The projects chosen in the filter, as its chips say. */
 const chosen = `[...document.querySelectorAll('#projects button[aria-pressed="true"]')].map((b) => b.dataset.key)`;
 
-/** The desk on its Projects tab, nothing chosen in the filter (each test clears what it chose). */
-async function openProjects(phone = false): Promise<Page> {
-  const page = phone ? await openPhone() : await open();
-  await toProjects(page, phone);
-  return page;
-}
-async function toProjects(page: Page, phone = false): Promise<void> {
-  if (phone) await page.tap(".tabbar button", "Projects");
-  else await page.click("#views button", "Projects");
-  await page.waitFor("document.querySelector('.pv-board')");
-}
 /**
  * A desk page hidden behind another window, the only time it raises notifications, each kept in
  * `window.notes` (its title as `t`); its 30 s tick runs every 200 ms, nothing chosen in the filter.
@@ -50,8 +41,10 @@ async function noticing(): Promise<Page> {
   await page.waitFor(DRAWN);
   return page;
 }
-/** What the Needs you pill and the window's title count. */
-const counted = `[document.getElementById('needs-pill').textContent, document.title]`;
+/** What the window's title counts: everything that waits on the developer, in every project. */
+const counted = "Number(/^\\((\\d+)\\) /.exec(document.title)?.[1] ?? 0)";
+/** The way, in Waiting on you's head, to what waits in projects the filter does not show. */
+const ELSEWHERE = "document.querySelector('.pv-waiting .pv-ch .elsewhere')";
 
 /** Chooses (or leaves) a project in the filter, as a click on its chip does. */
 async function toggle(page: Page, name: string): Promise<void> {
@@ -60,7 +53,7 @@ async function toggle(page: Page, name: string): Promise<void> {
   await page.waitFor(`${chosen}.includes(${JSON.stringify(name)}) === ${!was.includes(name)}`);
 }
 
-describe("page: the Projects tab", SKIP, () => {
+describe("page: the board", SKIP, () => {
   // The pages share one profile: what a test chose, a failed one included, must not reach the next.
   // Registered before setupPage's, which closes the test's pages, so it runs while one is still open.
   afterEach(async () => {
@@ -87,7 +80,7 @@ describe("page: the Projects tab", SKIP, () => {
   });
 
   it("draws one kanban of every project with nothing chosen: Waiting on you first, cards grouped by project, each task in brief", async () => {
-    const page = await openProjects();
+    const page = await open();
     assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 5", "In progress · 3", "To do · 8", "Done · latest"], "board cards counted, a dotted card not");
     // The same order in every column: who needs the developer most first, then who has cards in Waiting on you, then by name.
     assert.deepEqual(await page.eval<string[]>(projectsIn("doing")), ["web-shop", "docs-site"], "invoices-api's only card In progress shows in Waiting on you");
@@ -128,16 +121,14 @@ describe("page: the Projects tab", SKIP, () => {
     assert.match(off[1] ?? "", /^infra\s*its board can't be read: board\.md line 3: unknown column "Blocked"/);
   });
 
-  it("shares one multi-select filter across Desk and Projects, kept on this device until All clears it", async () => {
-    const page = await openProjects();
-    assert.deepEqual(await page.eval<string[]>(texts("#projects button")), ["All", "data-pipeline", "docs-site", "infra", "invoices-api", "web-shop"], "every project with a board or a session, the same in every tab");
+  it("keeps one multi-select filter on this device until All clears it", async () => {
+    const page = await open();
+    assert.deepEqual(await page.eval<string[]>(texts("#projects button")), ["All", "data-pipeline", "docs-site", "infra", "invoices-api", "web-shop"], "every project with a board or a session");
     await toggle(page, "invoices-api");
     await toggle(page, "data-pipeline");
     assert.deepEqual(await page.eval<string[]>(chosen), ["data-pipeline", "invoices-api"]);
     assert.deepEqual(await page.eval<string[]>(projectsIn("todo")), ["invoices-api"], "only the projects chosen");
-    await page.click("#views button", "Desk");
-    await page.waitFor("document.querySelector('.col-sessions')");
-    assert.deepEqual((await page.eval<string[]>(texts(".scard .sname b"))).sort(), ["VAT rounding", "nightly import retries"], "the desk shows the same projects");
+    assert.deepEqual((await page.eval<string[]>(texts(".pv-ses b"))).sort(), ["VAT rounding", "nightly import retries"], "their sessions only");
     // Kept on this device: a reload shows the same choice.
     assert.deepEqual(JSON.parse(await page.eval<string>(`localStorage.getItem('${KEY}')`)), ["invoices-api", "data-pipeline"]);
     await page.goto(base + "/");
@@ -151,7 +142,7 @@ describe("page: the Projects tab", SKIP, () => {
   });
 
   it("with projects chosen, heads each with its main checkout, folder and sessions, and shows every detail of its cards", async () => {
-    const page = await openProjects();
+    const page = await open();
     await toggle(page, "web-shop");
     await toggle(page, "invoices-api");
     await page.waitFor("document.querySelectorAll('.pv-ph').length === 2");
@@ -171,13 +162,23 @@ describe("page: the Projects tab", SKIP, () => {
     assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 4", "In progress · 2", "To do · 5", "Done · 4"]);
   });
 
+  it("shows the context of the session a card holds in the card's detail, never on its card", async () => {
+    const page = await open();
+    assert.doesNotMatch(await page.eval<string>(outsideWindows), /Context \d+%/);
+    await openDetail(page, "Per-line VAT rounding");
+    await page.waitFor("document.querySelector('.pv-detail .s-work')");
+    assert.match(await page.eval<string>("document.querySelector('.pv-detail .s-work').textContent"), /Context 86%/, "in its work line");
+    assert.equal(await page.eval<number>("document.querySelector('.pv-detail').textContent.split('Context 86%').length - 1"), 1, "once in the detail");
+    assert.doesNotMatch(await page.eval<string>(outsideWindows), /Context \d+%/, "nor on the board beside it");
+  });
+
   it("folds a project in every column at once, what waits on the developer too, its Waiting on you line counting it, and unfolds it from a line", async () => {
     // invoices-api waits on the developer with a question and a review on its card, and a Waiting card; docs-site, without its Waiting card, with nothing.
     const docs = path.join(root, "docs-site", "board.md");
     fs.writeFileSync(docs, DOCS_BOARD.replace("## Waiting\n- New logo in the header\n  waits: the designer's SVG files\n\n", ""));
     const review = store.publishReview({ sessionId: "demo-iva", title: "Rounding examples", html: "<!doctype html><html><head><title>r</title></head><body><p>a</p></body></html>" });
     try {
-      const page = await openProjects();
+      const page = await open();
       await page.waitFor("!document.querySelector('.pv-waiting .pv-g[data-key=\"g-docs-site\"]') && document.querySelector('.pv-card[data-title=\"Per-line VAT rounding\"] .rv-sline')?.textContent.includes('Rounding examples')");
       assert.equal(await page.eval<number>("document.querySelectorAll('.pv-g.folded').length"), 0, "unfolded on a computer");
       await page.click(".pv-waiting .pv-g[data-key='n-invoices-api'] .pv-gl");
@@ -204,7 +205,7 @@ describe("page: the Projects tab", SKIP, () => {
     const group = (index: number) => ({ id: "pipe-together", index, size: 2 });
     const asked = [0, 1].map((i) => store.ask({ sessionId: "demo-pipe", kind: "question", group: group(i), text: `Together ${i}?`, options: ["Yes", "No"] }));
     try {
-      const page = await openProjects(true);
+      const page = await openPhone();
       await page.waitFor("document.querySelector('.pv-waiting .pv-g[data-key=\"n-data-pipeline\"]')");
       const groups = await page.eval<number>("document.querySelectorAll('.pv-g').length");
       assert.equal(await page.eval<number>("document.querySelectorAll('.pv-g.folded').length"), groups, "folded by default on a phone");
@@ -233,7 +234,7 @@ describe("page: the Projects tab", SKIP, () => {
       fs.writeFileSync(store.paths.reviewAlerts, JSON.stringify({ since: new Date(Date.now() - 48 * 60 * 60_000).toISOString() }));
       const earlier = new Store(store.paths.home, () => new Date(Date.now() - 24 * 60 * 60_000));
       review = earlier.publishReview({ sessionId: "demo-pipe", title: "Import retry policies", html: "<!doctype html><html><head><title>r</title></head><body><p>a</p></body></html>" });
-      const page = await openProjects();
+      const page = await open();
       const dotted = `document.querySelector('.pv-card[data-key="nc-demo-pipe"]')`;
       await page.waitFor(`${dotted}?.querySelector('.rv-sline')`);
       // A round of a day ago, older than every question, still ranks after them: a question is the next thing to do.
@@ -251,68 +252,129 @@ describe("page: the Projects tab", SKIP, () => {
   });
 
   it("adds the project of a question that arrives to the projects chosen, keeping them", async () => {
-    const page = await openProjects();
+    const page = await open();
     await toggle(page, "docs-site");
     const asked = store.ask({ sessionId: "demo-pipe", kind: "question", text: "Retry the import at once?" });
     try {
       await page.waitFor("document.getElementById('arrival')?.matches(':popover-open') && document.getElementById('arrival').textContent.includes('Retry the import at once?')");
       await page.click("#arrival .arr-go");
       await page.waitFor(`${chosen}.join() === 'data-pipeline,docs-site'`);
-      assert.ok((await page.eval<string>("document.querySelector('.next:not([data-leaving])').textContent")).includes("Retry the import at once?"), "shown in Needs you");
+      assert.ok((await page.eval<string>("document.querySelector('.next:not([data-leaving])').textContent")).includes("Retry the import at once?"), "shown open in Waiting on you");
       assert.deepEqual(JSON.parse(await page.eval<string>(`localStorage.getItem('${KEY}')`)).sort(), ["data-pipeline", "docs-site"]);
     } finally {
       store.dismiss(asked.id);
     }
   });
 
-  it("never hides what waits on the developer in a project not chosen: the pill and title count it, Needs you says it and leads to it", async () => {
-    const page = await openProjects();
-    await page.click("#views button", "Desk");
+  it("never hides what waits on the developer in a project not chosen: the title counts it, Waiting on you says it and leads to it", async () => {
+    const page = await open();
     await page.waitFor("document.querySelector('.next')");
-    const [pill, title] = await page.eval<[string, string]>(counted);
+    const n = await page.eval<number>(counted);
+    assert.ok(n > 0, "the title counts what waits");
+    assert.equal(await page.eval<boolean>(`!${ELSEWHERE}`), true, "every project shown: nothing elsewhere");
     await toggle(page, "docs-site");
     await page.waitFor("!document.querySelector('.next')");
-    assert.deepEqual(await page.eval<[string, string]>(counted), [pill, title], "the same count with only docs-site shown, which asks nothing");
-    const n = Number(/\d+/.exec(pill)?.[0]);
-    assert.ok(n > 0, pill);
-    assert.equal(await page.eval<string>("document.querySelector('.col-needs .col-body .empty .elsewhere')?.textContent ?? ''"), `+${n} in other projects`, "said in the body, as its empty state");
-    assert.equal(await page.eval<number>("document.querySelectorAll('.col-needs .col-head .count, .col-needs .col-head .elsewhere, .col-needs [data-key=allclear]').length"), 0, "no count, nor all-clear, for what the column does not list");
-    await page.click(".col-needs .elsewhere");
+    assert.equal(await page.eval<number>(counted), n, "the same count with only docs-site shown, which asks nothing");
+    assert.equal(await page.eval<string>(`${ELSEWHERE}?.textContent ?? ''`), `+${n} in other projects`, "said in Waiting on you's head");
+    assert.equal(await page.eval<number>("document.querySelectorAll('.elsewhere').length"), 1, "once on the page");
+    await page.click(".pv-waiting .pv-ch .elsewhere");
     await page.waitFor(`${chosen}.join() === 'docs-site,invoices-api'`);
-    assert.match(await page.eval<string>("document.querySelector('.next:not([data-leaving])').textContent"), /VAT be rounded per line/, "the oldest, its project chosen with the others");
+    assert.match(await page.eval<string>("document.querySelector('.next.pv-card.pv-open:not([data-leaving])').textContent"), /VAT be rounded per line/, "the oldest open in its card, its project chosen with the others");
+    assert.ok(Number(/\d+/.exec(await page.eval<string>(`${ELSEWHERE}.textContent`))?.[0]) < n, "less left elsewhere");
   });
 
-  it("counts in Needs you what it lists, and beside it how much more waits in projects not chosen", async () => {
-    const page = await openProjects();
-    await page.click("#views button", "Desk");
+  it("says beside Waiting on you how much more waits in projects not chosen: with what the board shows, what the title counts", async () => {
+    const page = await open();
     await page.waitFor("document.querySelector('.next')");
-    const n = Number(/\d+/.exec((await page.eval<[string, string]>(counted))[0])?.[0]);
+    const n = await page.eval<number>(counted);
     await toggle(page, "web-shop");
-    await page.waitFor("document.querySelector('.col-needs .col-head .elsewhere')");
-    const listed = Number(await page.eval<string>("document.querySelector('.col-needs .col-head .count').textContent"));
-    const more = Number(/\d+/.exec(await page.eval<string>("document.querySelector('.col-needs .col-head .elsewhere').textContent"))?.[0]);
+    await page.waitFor(ELSEWHERE);
+    // Each thing once: the question open in its card, a line for each other question and failure, and for each
+    // review whose round is new; one opened waits at the developer's pace, shown but not counted.
+    const listed = await page.eval<number>("[...document.querySelectorAll('.pv-waiting .next.pv-open, .pv-waiting .pv-need, .pv-waiting .rv-sline')].filter((e) => !e.matches('.rv-sline') || / · New( · |$)/.test(e.querySelector('.rv-sl-t').textContent)).length");
+    const more = Number(/\d+/.exec(await page.eval<string>(`${ELSEWHERE}.textContent`))?.[0]);
     assert.ok(listed > 0 && more > 0, `${listed} listed, ${more} elsewhere`);
-    assert.equal(listed + more, n, "together, what the pill counts");
+    assert.equal(listed + more, n, "together, what the title counts");
   });
 
-  it("leads the pill and a tapped notification to what waits in a project not chosen, its project chosen", async () => {
-    const page = await openProjects();
-    await page.click("#views button", "Desk");
+  it("leads from \"+N in other projects\" to a review round or a failure waiting there, its project chosen and its cards in view", () =>
+    ownDesk(async (page, own) => {
+      own.upsertSession({ id: "pipe", provider: "Test", project: { name: "data-pipeline", dir: "/home/demo/Projects/data-pipeline" }, title: "nightly import", state: "waiting" });
+      const failed = own.addResult({ sessionId: "pipe", title: "Nightly import: failed", status: "failed", summary: "The source timed out." });
+      const pipeline = `document.querySelector('.pv-waiting [data-key="n-data-pipeline"]')`;
+      const inView = `(${pipeline} && ${pipeline}.getBoundingClientRect().top >= 0 && ${pipeline}.getBoundingClientRect().top < innerHeight)`;
+      try {
+        for (const [what, leave] of [["a failure", () => own.markResultSeen(failed.id)], ["a review round", () => {}]] as const) {
+          if (what === "a review round") own.publishReview({ sessionId: "pipe", title: "Import retry policies", html: "<!doctype html><html><head><title>r</title></head><body><p>a</p></body></html>" });
+          await toggle(page, "web-shop");
+          await toggle(page, "invoices-api");
+          await page.waitFor(`${ELSEWHERE}?.textContent === '+1 in other projects'`);
+          await page.click(".pv-waiting .pv-ch .elsewhere");
+          await page.waitFor(`${chosen}.join() === 'data-pipeline,invoices-api,web-shop' && ${inView}`);
+          assert.equal(await page.eval<boolean>(`!${ELSEWHERE}`), true, `${what}: nothing left elsewhere`);
+          leave();
+          await toggle(page, "data-pipeline");
+          await toggle(page, "web-shop");
+          await toggle(page, "invoices-api");
+        }
+      } finally {
+        await page.eval(`localStorage.removeItem('${KEY}')`);
+      }
+    }));
+
+  it("leads from \"+N in other projects\" to the failure the board puts first, the oldest, whether an agent's or a result", () =>
+    ownDesk(async (page, own) => {
+      own.upsertSession({ id: "early", provider: "Test", project: { name: "alpha-app", dir: "/home/demo/Projects/alpha-app" }, title: "failed early", state: "working" });
+      own.upsertSession({ id: "late", provider: "Test", project: { name: "beta-app", dir: "/home/demo/Projects/beta-app" }, title: "failed late", state: "working" });
+      new Store(own.paths.home, () => new Date(Date.now() - 60 * 60_000)).upsertAgent("early", "build", { goal: "Build", state: "failed", activity: "Out of memory" });
+      own.addResult({ sessionId: "late", title: "Deploy: failed", status: "failed", summary: "Host unreachable." });
+      try {
+        await toggle(page, "web-shop");
+        await toggle(page, "invoices-api");
+        await page.waitFor(`${ELSEWHERE}?.textContent === '+2 in other projects'`);
+        await page.click(".pv-waiting .pv-ch .elsewhere");
+        await page.waitFor(`${chosen}.join() === 'alpha-app,invoices-api,web-shop'`);
+      } finally {
+        await page.eval(`localStorage.removeItem('${KEY}')`);
+      }
+    }));
+
+  it("counts no failure whose session left the store: the board has no card to show it in", () =>
+    ownDesk(async (page, own) => {
+      own.upsertSession({ id: "left", provider: "Test", project: { name: "data-pipeline", dir: "/home/demo/Projects/data-pipeline" }, title: "left the store", state: "ended" });
+      const n = await page.eval<number>(counted);
+      own.addResult({ sessionId: "left", title: "Build: failed", status: "failed", summary: "Out of memory." });
+      await page.waitFor(`${counted} === ${n + 1}`);
+      // Its record gone (archived, or unreadable), its failed result stays: nowhere on the board to open it.
+      fs.rmSync(own.paths.session("left"));
+      await page.waitFor(`!document.querySelector('.pv-waiting [data-key="n-data-pipeline"]')`);
+      await page.waitFor(`${counted} === ${n}`);
+    }));
+
+  it("counts no question whose session left the store, in the title nor on the app's icon", () =>
+    ownDesk(async (page, own) => {
+      own.upsertSession({ id: "left", provider: "Test", project: { name: "data-pipeline", dir: "/home/demo/Projects/data-pipeline" }, title: "left the store", state: "waiting" });
+      await page.eval("window.badges = []; navigator.setAppBadge = async (n) => { badges.push(n); }; navigator.clearAppBadge = async () => { badges.push(0); };");
+      const n = await page.eval<number>(counted);
+      own.ask({ sessionId: "left", kind: "question", text: "Asked before its record went?" });
+      await page.waitFor(`${counted} === ${n + 1} && badges.length > 0`);
+      const badge = await page.eval<number>("badges.at(-1)");
+      fs.rmSync(own.paths.session("left"));
+      await page.waitFor(`${counted} === ${n}`);
+      await page.waitFor(`badges.at(-1) === ${badge - 1}`, 3000);
+    }));
+
+  it("leads a tapped notification to what waits in a project not chosen, its project chosen", async () => {
+    const page = await open();
     await toggle(page, "docs-site");
-    await page.waitFor("document.querySelector('.col-needs .empty .elsewhere')");
-    await page.click("#needs-pill");
-    await page.waitFor(`${chosen}.join() === 'docs-site,invoices-api'`);
-    await page.waitFor("document.querySelector('.next:not([data-leaving])')?.textContent.includes('VAT be rounded per line')");
-    await toggle(page, "invoices-api");
-    await page.waitFor("document.querySelector('.col-needs .empty .elsewhere')");
+    await page.waitFor(ELSEWHERE);
     await page.eval(`navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { show: "needs" } }))`);
     await page.waitFor(`${chosen}.join() === 'docs-site,invoices-api'`);
     await page.waitFor("document.querySelector('.next:not([data-leaving])')?.textContent.includes('VAT be rounded per line')");
   });
 
-  it("shows on the desk a question seen in the panel of a session of a project not chosen, its project chosen", async () => {
-    const page = await openProjects();
-    await page.click("#views button", "Desk");
+  it("shows on the board a question seen in the panel of a session of a project not chosen, its project chosen", async () => {
+    const page = await open();
     await toggle(page, "docs-site");
     await page.eval(`location.hash = "#s=demo-iva"`);
     await page.waitFor("document.getElementById('session').open");
@@ -331,10 +393,24 @@ describe("page: the Projects tab", SKIP, () => {
     const asked = earlier.ask({ sessionId: "demo-pipe", kind: "question", text: "Skip the broken rows?" });
     try {
       await page.waitFor("notes.some((n) => n.t.startsWith('New question')) && notes.some((n) => n.t.startsWith('Still waiting for you'))");
-      assert.match(await page.eval<string>(counted + "[1]"), /^\(\d+\) /);
+      assert.ok((await page.eval<number>(counted)) > 0, "the title counts it");
       await page.eval("notes.find((n) => n.t.startsWith('Still waiting for you')).onclick()");
       await page.waitFor(`${chosen}.join() === 'data-pipeline,docs-site'`);
       await page.waitFor("document.querySelector('.next:not([data-leaving])')?.textContent.includes('Skip the broken rows?')");
+    } finally {
+      store.dismiss(asked.id);
+    }
+  });
+
+  it("shows a notified question from wherever the page was: a card's detail closed, its project folded by hand unfolded", async () => {
+    const page = await noticing();
+    await setFolded(page, "invoices-api", true);
+    await openDetail(page, "Stripe webhooks");
+    const asked = store.ask({ sessionId: "demo-iva", kind: "question", text: "Round the credit notes the same way?" });
+    try {
+      await page.waitFor("notes.some((n) => n.t.startsWith('New question'))");
+      await page.eval("notes.find((n) => n.t.startsWith('New question')).onclick()");
+      await page.waitFor("!document.querySelector('.pv-detail') && !!document.querySelector('.pv-board .next:not([data-leaving])')?.textContent.includes('Round the credit notes the same way?')");
     } finally {
       store.dismiss(asked.id);
     }
@@ -345,15 +421,64 @@ describe("page: the Projects tab", SKIP, () => {
     await page.eval(`localStorage.setItem('${KEY}', '{"web-shop"')`);
     await page.goto(base + "/");
     await page.waitFor(DRAWN);
-    await page.waitFor("(document.querySelector('#strip .status-line.bad .status-text')?.textContent ?? '').includes('the projects chosen on this device are unreadable, dropped')");
+    await page.waitFor("(document.querySelector('#status .status-line.bad .status-text')?.textContent ?? '').includes('the projects chosen on this device are unreadable, dropped')");
     assert.equal(await page.eval<string | null>(`localStorage.getItem('${KEY}')`), null);
     assert.deepEqual(await page.eval<string[]>(chosen), [""], "All: every project shown");
     assert.equal(page.errors.splice(0).filter((e) => !e.includes("the projects chosen on this device are unreadable")).length, 0);
     await page.eval(`localStorage.setItem('${KEY}', '{"not": "a list"}')`);
     await page.goto(base + "/");
     await page.waitFor(DRAWN);
-    await page.waitFor("(document.querySelector('#strip .status-line.bad .status-text')?.textContent ?? '').includes('are not a list of names, dropped')");
+    await page.waitFor("(document.querySelector('#status .status-line.bad .status-text')?.textContent ?? '').includes('are not a list of names, dropped')");
     assert.equal(await page.eval<string | null>(`localStorage.getItem('${KEY}')`), null);
     assert.equal(page.errors.splice(0).filter((e) => !e.includes("the projects chosen on this device are not a list of names")).length, 0);
   });
+});
+
+describe("page: the board as the page's one screen", SKIP, () => {
+  setupPage();
+
+  it("opens on the board, its four columns in order, and nothing of the views it replaced", async () => {
+    const page = await open();
+    assert.equal(await page.eval<number>("document.querySelectorAll('#view > .pv-page > .page > .pv > .pv-board').length"), 1, "the board is the view");
+    assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.pv-board > section.pv-col')].map((c) => c.dataset.column)"), ["Waiting", "Doing", "Todo", "Done"]);
+    const heads = await page.eval<string[]>(texts(".pv-board > section.pv-col > .pv-ch"));
+    ["Waiting on you", "In progress", "To do", "Done"].forEach((name, i) => assert.ok(heads[i]?.startsWith(name), `${heads[i]} heads ${name}`));
+    assert.equal(await page.eval<boolean>("!document.querySelector('#views, #needs-pill, #strip, #q, .tabbar, .legend, .qrow, .col-sessions, .col-needs')"), true, "no views, pill, strip, search, tab bar, legend nor Needs you rows");
+    const header = await page.eval<string>(`(() => { const top = document.querySelector("header.top").cloneNode(true); top.querySelector(".brand").remove(); return top.textContent; })()`);
+    assert.doesNotMatch(header, /\b(Desk|History|Projects)\b/, "no view named in the header but its mark");
+    const all = await page.eval<string>("document.documentElement.textContent");
+    assert.doesNotMatch(all, /Not reviewed|Mark all as seen/);
+    assert.equal(await page.eval<boolean>("document.querySelector('.credits').getClientRects().length > 0"), true, "the credits on a computer");
+  });
+
+  it("shows a session's context once, in its panel, never on the board nor under the header", async () => {
+    const page = await open();
+    assert.doesNotMatch(await page.eval<string>(outsideWindows), /Context \d+%/);
+    await page.click(".pv-ses", "VAT rounding");
+    await page.waitFor(arrived("session"));
+    await page.waitFor("document.querySelector('#session .pchips')?.textContent.includes('Context 86%')");
+    assert.equal(await page.eval<number>("document.querySelector('#session').textContent.split('Context 86%').length - 1"), 1, "once in the panel");
+    assert.doesNotMatch(await page.eval<string>(outsideWindows), /Context \d+%/, "nor beside the panel open");
+  });
+
+  it("lists the machine past its limits in the bell's menu, the bell counting the warnings, and nowhere else", () =>
+    ownDesk(
+      async (page) => {
+        const load = "Load: 21.4, above its 12 cores";
+        const memory = "Memory: 2.0 GB free, under 3.3 GB";
+        const rows = texts("#alerts-menu #warnings .alert-list .alert-row.warn");
+        await page.waitFor(`${rows}.includes(${JSON.stringify(load)})`);
+        assert.equal(await page.eval<boolean>("document.getElementById('alerts-menu').hidden"), true, "closed until the bell is clicked");
+        assert.doesNotMatch(await page.eval<string>(outsideWindows), /Load:|Memory:/);
+        await page.click("#alerts");
+        await page.waitFor("!document.getElementById('alerts-menu').hidden");
+        const shown = await page.eval<string[]>(rows);
+        assert.ok(shown.includes(load) && shown.includes(memory), shown.join(" | "));
+        assert.equal(await page.eval<boolean>("[...document.querySelectorAll('#warnings .alert-row')].every((r) => r.getClientRects().length > 0)"), true, "in sight once open");
+        assert.equal(await page.eval<string | undefined>("document.getElementById('alerts').dataset.warnings"), String(shown.length), "the bell counts those that warn");
+        assert.equal(await page.eval<number>(`document.body.textContent.split(${JSON.stringify(load)}).length - 1`), 1, "once on the page");
+      },
+      undefined,
+      { machine: sickMachine() },
+    ));
 });

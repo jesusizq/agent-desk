@@ -1,153 +1,112 @@
-// The page in a real headless Chrome, over the demo store: phones, the strip, pictures and desktop windows.
+// The page in a real headless Chrome, over the demo store: phones, the header's menus, pictures and desktop windows.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { Store } from "../src/store/store.ts";
-import { arrived, base, browser, fetchNow, LOW_DISK, open, openDialogs, openPhone, openResultOf, ownDesk, ownPhone, pages, planWindows, setupPage, sickMachine, SKIP, STILL, store, toConversation, touch, touchPanel, underFinger, worktrees } from "./page-harness.ts";
+import { arrived, browser, fetchNow, LOW_DISK, open, openDialogs, openPhone, openResultOf, ownDesk, ownPhone, pickQuestion, planWindows, sessionChipOf, setupPage, sickMachine, SKIP, STILL, store, toConversation, touch, touchPanel, underFinger, worktrees } from "./page-harness.ts";
 import { serve, tempHome } from "./helpers.ts";
 import { type Page } from "./browser.ts";
 
-describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
+/** The warnings' rows in the bell's menu, each row's text. */
+const ROWS = "[...document.querySelectorAll('#warnings .alert-row')].map((r) => r.textContent)";
+/** A handoff to resume in web-shop, written ten hours ago. */
+function handoffs() {
+  const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
+  return { id: "web-shop-0badc0de", name: "web-shop", dir: "/home/demo/Projects/web-shop", source: "test-notes", at: iso(0), notes: [{ title: "Pick up the pay page", writtenAt: iso(-10 * 3600_000), expiresAt: iso(38 * 3600_000), command: "/load" }] };
+}
+/** The bell's menu open, done moving in. */
+const MENU_OPEN = `!document.getElementById('alerts-menu').hidden && ${STILL}`;
+
+describe("page: phones, the header's menus, pictures and desktop windows", SKIP, () => {
   setupPage();
 
-
-  it("on a phone, marks seen with a tap in sight on To review only what it lists: no failure, no other project's result", async () => {
-    await ownPhone(async (page, own) => {
-      await page.tap("#projects button", "web-shop");
-      await page.tap(".tabbar button", "To review");
-      await page.waitFor(`document.querySelectorAll('.col-review .rtile-wrap').length === 2 && ${STILL}`);
-      const needs = "document.querySelector('.tabbar .tcount.accent')?.textContent";
-      const waiting = await page.eval<string>(needs);
-      const button = "[...document.querySelectorAll('.col-review .col-head button')].find((b) => b.textContent === 'Mark all as seen')";
-      await page.waitFor(button);
-      for (const [where, y] of [["its top", "r.y + 1"], ["its middle", undefined], ["its bottom", "r.bottom - 1"]] as const) {
-        assert.equal(await page.eval<boolean>(underFinger(button, y)), true, `in sight, ${where} under the finger`);
-      }
-      assert.ok((await page.eval<number>(`${button}.getBoundingClientRect().height`)) >= 44, "a finger's height");
-      await page.tap(".col-review .col-head button", "Mark all as seen");
-      await page.waitFor("!document.querySelector('.col-review .rtile-wrap')");
-      assert.equal(await page.eval<boolean>("!!document.querySelector('.col-review .rv-tile')"), true, "the reviews stay: only results are marked seen");
-      assert.deepEqual(
-        own.listResults().filter((r) => !r.seenAt).map((r) => r.title).sort(),
-        ["Checkout e2e: failed, disk full", "Migration 0041 applied locally"],
-        "the failure waits in Needs you, and invoices-api's result was not shown",
-      );
-      assert.equal(own.getSeen(), undefined, "nothing else is marked seen");
-      assert.equal(await page.eval<string>(needs), waiting, "Needs you still counts the failure");
-      await page.tap("#projects button", "All");
-      await page.waitFor("[...document.querySelectorAll('.col-review .rtile-wrap')].map((t) => t.textContent).join(' ').includes('Migration 0041')");
-    });
-  });
-
-  it("on a phone, draws the strip's chips one height, each whole in its border, each button a finger's reach, and fades the edge that hides more", async () => {
-    await ownPhone(
+  it("on a touch screen in two columns, gives the bell menu's warnings that open something a finger's whole height", async () => {
+    await ownDesk(
       async (page) => {
-        const chips = "[...document.querySelectorAll('#strip > .chip')]";
-        await page.waitFor(`${chips}.length >= 3 && document.querySelector('#strip .alerts-chip') && document.getElementById('strip').textContent.includes('5 h limit')`);
-        const shape = await page.eval<{ heights: number[]; spilled: string[]; kinds: string[]; down: boolean; cut: string | undefined }>(`(() => {
-          const strip = document.getElementById('strip');
-          return {
-            heights: [...new Set(${chips}.map((c) => c.getBoundingClientRect().height))],
-            spilled: ${chips}.filter((c) => c.scrollWidth > c.clientWidth).map((c) => c.textContent),
-            kinds: [...new Set(${chips}.map((c) => c.tagName))].sort(),
-            down: strip.scrollHeight > strip.clientHeight,
-            cut: strip.dataset.cut,
-          };
-        })()`);
-        assert.deepEqual(shape.kinds, ["BUTTON", "SPAN"], "warnings that open something and warnings that only inform");
-        assert.equal(shape.heights.length, 1, `one height for every chip, not ${shape.heights.join(", ")}`);
-        assert.deepEqual(shape.spilled, [], "no chip's text runs out of its border");
-        assert.equal(shape.down, false, "the strip scrolls sideways only");
-        assert.equal(shape.cut, "end", "its end fades, where more is hidden");
-        const first = `${chips}.find((c) => c.tagName === 'BUTTON')`;
-        await page.eval(`${first}.scrollIntoView({ inline: 'start', block: 'nearest' })`);
-        // 32 px drawn, 44 px to a finger: its invisible margin takes a tap just above or below it.
-        for (const [where, y] of [["on it", undefined], ["5 px above it", "r.y - 5"], ["5 px below it", "r.bottom + 5"]] as const) {
-          assert.equal(await page.eval<boolean>(underFinger(first, y)), true, `a warning that opens something takes a tap ${where}`);
+        await page.resize(1024, 768);
+        // Chrome emulates a coarse pointer only on a touch screen.
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
+        await page.waitFor("matchMedia('(pointer: coarse)').matches && document.querySelector('#warnings button.alert-row')");
+        await page.click("#alerts");
+        await page.waitFor(MENU_OPEN);
+        const rows = "[...document.querySelectorAll('#warnings button.alert-row')]";
+        assert.equal(await page.eval<number>(`${rows}.length`), 2, "the handoff and the worktrees open what they name");
+        for (let i = 0; i < 2; i++) {
+          const row = `${rows}[${i}]`;
+          const name = await page.eval<string>(`${row}.textContent`);
+          assert.ok((await page.eval<number>(`${row}.getBoundingClientRect().height`)) >= 44, `${name}: a finger's height, drawn, with no invisible margin, which would cover the row above or below`);
+          for (const [where, y] of [["its top", "r.y + 1"], ["its bottom", "r.bottom - 1"]] as const) {
+            assert.equal(await page.eval<boolean>(underFinger(row, y)), true, `${name}: a tap on ${where} is its own`);
+          }
         }
       },
       (own) => {
         worktrees(own);
-        planWindows(own);
+        own.putResumes(handoffs());
       },
-      sickMachine(),
     );
   });
 
-  it("on a touch screen in two columns, gives the strip's chips that open something a finger's whole height, drawn", async () => {
-    const page = await open(1024, 768);
-    // Chrome emulates a coarse pointer only on a touch screen.
-    await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
-    const chip = "document.querySelector('#strip > button.chip')";
-    await page.waitFor(`${chip} && matchMedia('(pointer: coarse)').matches`);
-    assert.ok((await page.eval<number>(`${chip}.getBoundingClientRect().height`)) >= 44, "the strip wraps here: no invisible margin, which would cover the row above or below");
-    for (const [where, y] of [["its top", "r.y + 1"], ["its bottom", "r.bottom - 1"]] as const) {
-      assert.equal(await page.eval<boolean>(underFinger(chip, y)), true, `a tap on ${where} is its own`);
-    }
-  });
-
-  it("on a phone, keeps in the strip what wants a look now and gathers the other warnings behind one Alerts chip, which counts them and opens each", async () => {
+  it("on a phone, lists every warning a row in the bell's menu, counts on the bell those that warn, opens what a row names, and follows them as they go", async () => {
     const machine = sickMachine();
-    const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
-    const resumes = { id: "web-shop-0badc0de", name: "web-shop", dir: "/home/demo/Projects/web-shop", source: "test-notes", at: iso(0), notes: [{ title: "Pick up the pay page", writtenAt: iso(-10 * 3600_000), expiresAt: iso(38 * 3600_000), command: "/load" }] };
+    const resumes = handoffs();
     await ownPhone(
       async (page, own) => {
-        await page.eval(LOW_DISK);
+        await page.eval(`window.realFetch = window.fetch; ${LOW_DISK}`);
         await fetchNow(page);
-        const strip = "document.getElementById('strip').textContent";
-        await page.waitFor(`${strip}.includes('Disk: 12.0 GB free') && document.querySelector('#strip .alerts-chip')`);
-        const shown = await page.eval<string[]>("[...document.querySelectorAll('#strip > *')].map((c) => c.textContent)");
-        assert.equal(shown.length, 4, shown.join(" | "));
-        assert.equal(shown[0], "5 alerts", "the unreadable file, load, memory, the handoff and the worktrees, counted, first so it is in sight");
-        assert.equal(shown[1], "Disk: 12.0 GB free (web-shop)");
-        assert.equal(shown[2], "Context 86% · invoices-api › VAT rounding", "the fact first, in sight however long the name");
-        assert.match(shown[3] ?? "", /^5 h limit: at this pace, out around /, "a window running out before its reset");
-        assert.equal(await page.eval<boolean>("document.querySelector('#strip .alerts-chip').classList.contains('warn')"), true, "loud: warnings among them");
-        assert.doesNotMatch(await page.eval<string>(strip), /7 d limit/, "how full a window gets by its reset only informs: not on a phone");
-        assert.doesNotMatch(await page.eval<string>(strip), /Not reviewed|Mark all as seen/, "To review counts what is new, and marks it seen");
+        await page.waitFor(`${ROWS}.some((t) => t.startsWith('Disk: 12.0 GB free'))`);
         const openAlerts = async () => {
-          assert.equal(await page.eval<boolean>(underFinger("document.querySelector('#strip .alerts-chip')")), true, "in sight without scrolling the strip");
-          await page.tap("#strip .alerts-chip");
-          await page.waitFor(arrived("strip-alerts"));
+          assert.equal(await page.eval<boolean>(underFinger("document.getElementById('alerts')")), true, "the bell in sight");
+          await page.tap("#alerts");
+          await page.waitFor(MENU_OPEN);
         };
         await openAlerts();
-        const rows = await page.eval<string[]>("[...document.querySelectorAll('#strip-alerts .alert-row')].map((r) => r.textContent)");
-        assert.equal(rows.length, 5, rows.join(" | "));
-        assert.match(rows[0] ?? "", /^1 unreadable file.*broken\.json/, "with the file and why, which a finger cannot hover for");
-        assert.deepEqual(rows.slice(1), ["Load: 21.4, above its 12 cores", "Memory: 2.0 GB free, under 3.3 GB", "web-shop: 1 handoff to resume", "a-checkout-project-with-a-long-name: 9.0 GB in worktrees · 2 merged (8.0 GB)"]);
-        assert.ok((await page.eval<number>("Math.min(...[...document.querySelectorAll('#strip-alerts button.alert-row')].map((r) => r.getBoundingClientRect().height))")) >= 44, "each a finger's height");
-        // Each row does what its chip does, in place of the sheet.
-        await page.tap("#strip-alerts .alert-row", "in worktrees");
-        await page.waitFor(`!document.getElementById('strip-alerts').open && ${arrived("session")} && document.querySelector('#session h3')?.textContent === 'Worktrees'`);
+        const rows = await page.eval<string[]>(ROWS);
+        assert.equal(rows.length, 8, rows.join(" | "));
+        assert.match(rows[0] ?? "", /^1 unreadable file[\s\S]*broken\.json/, "with the file and why, which a finger cannot hover for");
+        assert.equal(rows[1], "Disk: 12.0 GB free (web-shop)");
+        assert.deepEqual(rows.slice(2, 4), ["Load: 21.4, above its 12 cores", "Memory: 2.0 GB free, under 3.3 GB"]);
+        assert.match(rows[4] ?? "", /^5 h limit: at this pace, out around /, "a window running out before its reset");
+        assert.match(rows[5] ?? "", /^7 d limit: at its pace so far, about 90% by its reset/, "how full a window gets by its reset, which only informs");
+        assert.deepEqual(rows.slice(6), ["web-shop: 1 handoff to resume", "a-checkout-project-with-a-long-name: 9.0 GB in worktrees · 2 merged (8.0 GB)"]);
+        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "6", "the bell counts the warnings, not the handoff nor the 7 d window, which only inform");
+        assert.equal(await page.eval<string>("document.querySelector('#warnings .menu-h').textContent"), "6 warnings");
+        assert.doesNotMatch(rows.join(" "), /Context|Not reviewed|Mark all as seen/, "the menu holds warnings only");
+        const buttons = "[...document.querySelectorAll('#warnings button.alert-row')]";
+        assert.ok((await page.eval<number>(`Math.min(...${buttons}.map((r) => r.getBoundingClientRect().height))`)) >= 44, "each a finger's height");
+        assert.deepEqual(await page.eval<boolean[]>(`${buttons}.map((_, i) => ${underFinger(`${buttons}[i]`)})`), [true, true], "each in sight, nothing over it");
+        await page.tap("#warnings .alert-row", "in worktrees");
+        await page.waitFor(`document.getElementById('alerts-menu').hidden && ${arrived("session")} && document.querySelector('#session h3')?.textContent === 'Worktrees'`);
         await page.press("Escape");
         await page.waitFor("!document.getElementById('session').open");
         await openAlerts();
-        await page.tap("#strip-alerts .alert-row", "handoff to resume");
-        await page.waitFor(`!document.getElementById('strip-alerts').open && ${arrived("session")} && document.querySelector('#session .resume')?.textContent.includes('/load')`);
+        await page.tap("#warnings .alert-row", "handoff to resume");
+        await page.waitFor(`document.getElementById('alerts-menu').hidden && ${arrived("session")} && document.querySelector('#session .resume')?.textContent.includes('/load')`);
         await page.press("Escape");
         await page.waitFor("!document.getElementById('session').open");
-        // Beside the columns the strip shows every warning itself, with the line on what is new and its Mark all as seen.
+        // Beside the columns, the same menu holds the same rows.
         await page.resize(1400, 900);
-        await page.waitFor("!document.querySelector('#strip .alerts-chip') && document.querySelector('#strip > .muted')");
-        const wide = await page.eval<string>(strip);
-        for (const part of ["Not reviewed: 3 finished, 1 failure.", "Mark all as seen", "1 unreadable file", "Disk: 12.0 GB free", "Load: 21.4", "Memory: 2.0 GB", "Context 86%", "5 h limit: at this pace", "7 d limit: at its pace so far, about 90% by its reset", "web-shop: 1 handoff to resume", "9.0 GB in worktrees"]) {
-          assert.ok(wide.includes(part), `${part} in ${wide}`);
-        }
-        // Back on a phone, with only the handoff left: one alert, quiet, since a handoff only informs; then none, and no chip.
+        await page.click("#alerts");
+        await page.waitFor(MENU_OPEN);
+        assert.deepEqual(await page.eval<string[]>(ROWS), rows, "every warning, on every device");
+        await page.press("Escape");
+        // Back on a phone, the machine and the disk well again, the file read and the worktrees gone: the 5 h window, which warns, and two rows that only inform.
         await page.resize(390, 844);
-        await page.waitFor("document.querySelector('#strip .alerts-chip')?.textContent === '5 alerts'");
         fs.writeFileSync(path.join(machine.proc, "loadavg"), "0.50 0.50 0.50 1/900 1234\n");
         fs.writeFileSync(path.join(machine.proc, "meminfo"), "MemTotal:       32000000 kB\nMemAvailable:   30000000 kB\n");
         fs.rmSync(path.join(own.paths.metricsDir, "broken.json"));
         worktrees(own, false);
+        await page.eval("window.fetch = window.realFetch");
         await fetchNow(page);
-        await page.waitFor("document.querySelector('#strip .alerts-chip')?.textContent === '1 alert'");
-        assert.equal(await page.eval<boolean>("document.querySelector('#strip .alerts-chip').classList.contains('warn')"), false, "quiet: a handoff to resume is no warning");
+        await page.waitFor(`${ROWS}.length === 3`);
+        assert.deepEqual((await page.eval<string[]>(ROWS)).map((r) => r.slice(0, 9)), ["5 h limit", "7 d limit", "web-shop:"]);
+        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "1", "only the 5 h window warns");
         own.putResumes({ ...resumes, notes: [] });
         await fetchNow(page);
-        await page.waitFor("!document.querySelector('#strip .alerts-chip')");
+        await page.waitFor(`${ROWS}.length === 2`);
+        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "1", "a handoff gone takes nothing off the count: it never warned");
       },
       (own) => {
         worktrees(own);
@@ -159,49 +118,39 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
     );
   });
 
-  it("on a phone, keeps the Alerts sheet's rows clear of a new question, follows its warnings while open, and closes on Escape, its backdrop or when they all go", async () => {
+  it("on a phone, follows the bell menu's warnings while open, and closes it on Escape or a tap elsewhere", async () => {
     const machine = sickMachine();
     await ownPhone(
-      async (page, own) => {
-        const sheet = "document.getElementById('strip-alerts')";
+      async (page) => {
+        const menu = "document.getElementById('alerts-menu')";
         const openAlerts = async () => {
-          await page.tap("#strip .alerts-chip");
-          await page.waitFor(arrived("strip-alerts"));
+          await page.tap("#alerts");
+          await page.waitFor(MENU_OPEN);
         };
-        await page.waitFor("document.querySelector('#strip .alerts-chip')?.textContent === '2 alerts'");
+        await page.waitFor("document.getElementById('alerts').dataset.warnings === '2'");
         await openAlerts();
-        // What comes in over the sheet comes in at the screen's top, not under the sheet's head, over its rows.
-        const asked = own.ask({ sessionId: "demo-pagos", kind: "question", text: "Over the alerts?" });
-        const bubble = "document.getElementById('arrival')";
-        await page.waitFor(`${bubble}.matches(':popover-open') && !${bubble}.inert && !${bubble}.getAnimations().length`);
-        const clear = await page.eval<boolean>(`${bubble}.getBoundingClientRect().bottom <= document.querySelector('#strip-alerts .alert-list').getBoundingClientRect().top`);
-        assert.equal(clear, true, "it does not cover the rows about to be tapped");
-        own.dismiss(asked.id);
-        await page.waitFor(`!${bubble}.matches(':popover-open')`);
         await page.press("Escape");
-        await page.waitFor(`!${sheet}.open`);
+        await page.waitFor(`${menu}.hidden`);
         await openAlerts();
-        const top = await page.eval<number>(`${sheet}.getBoundingClientRect().top`);
-        await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 195, y: top / 2 }] });
-        await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-        await page.waitFor(`!${sheet}.open`);
-        // Open, it follows its warnings: the memory back, one row left; the load too, and it closes by itself.
+        await page.tap("header .brand");
+        await page.waitFor(`${menu}.hidden`);
+        // Open, it follows its warnings: the memory back, one row left; the load too, and none.
         await openAlerts();
         fs.writeFileSync(path.join(machine.proc, "meminfo"), "MemTotal:       32000000 kB\nMemAvailable:   30000000 kB\n");
         await fetchNow(page);
-        await page.waitFor(`${sheet}.open && document.querySelectorAll('#strip-alerts .alert-row').length === 1`);
-        assert.match(await page.eval<string>("document.querySelector('#strip-alerts .alert-row').textContent"), /^Load: 21\.4/);
-        assert.equal(await page.eval<string>("document.querySelector('#strip .alerts-chip').textContent"), "1 alert");
+        await page.waitFor(`!${menu}.hidden && ${ROWS}.length === 1`);
+        assert.match(await page.eval<string>("document.querySelector('#warnings .alert-row').textContent"), /^Load: 21\.4/);
+        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "1");
         fs.writeFileSync(path.join(machine.proc, "loadavg"), "0.50 0.50 0.50 1/900 1234\n");
         await fetchNow(page);
-        await page.waitFor(`!${sheet}.open && !document.querySelector('#strip .alerts-chip')`);
+        await page.waitFor("!document.getElementById('warnings').childElementCount && !('warnings' in document.getElementById('alerts').dataset)");
       },
       undefined,
       machine,
     );
   });
 
-  it("on a phone, gives the strip's room to the board before the first data and with nothing that wants a look, and still shows Offline", async () => {
+  it("on a phone, gives the status line no room before the first data and with nothing to say, and still shows Offline", async () => {
     const desk = await serve(new Store(path.join(tempHome(), "store")));
     const page = await browser.newPage(390, 844);
     try {
@@ -216,68 +165,25 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
         })()`,
       });
       await page.goto(desk.base + "/");
-      await page.waitFor("document.querySelector('.board[aria-busy]')");
-      const strip = "({ room: document.getElementById('strip').getBoundingClientRect().height, placeholder: !!document.querySelector('#strip .skel') })";
-      assert.deepEqual(await page.eval(strip), { room: 0, placeholder: false }, "no placeholder for a line a phone does not show, which its strip would give back once loaded");
+      await page.waitFor("document.querySelector('.pv-page[aria-busy]')");
+      const status = "({ room: document.getElementById('status').getBoundingClientRect().height, placeholder: !!document.querySelector('#status .skel') })";
+      assert.deepEqual(await page.eval(status), { room: 0, placeholder: false }, "no placeholder for a line with nothing to say yet");
       await page.eval("releaseState()");
-      await page.waitFor("!document.querySelector('.board[aria-busy]')");
-      assert.deepEqual(await page.eval(strip), { room: 0, placeholder: false }, "nothing wants a look: still no strip");
+      await page.waitFor("!document.querySelector('.pv-page[aria-busy]')");
+      assert.deepEqual(await page.eval(status), { room: 0, placeholder: false }, "nothing to say: still no line");
       await page.eval("window.cut = true");
       await fetchNow(page);
-      await page.waitFor("document.querySelector('#strip .offline')");
+      await page.waitFor("document.querySelector('#status .offline')");
       assert.deepEqual(
-        await page.eval("(() => { const strip = document.getElementById('strip'); const r = strip.querySelector('.offline').getBoundingClientRect(); return [getComputedStyle(strip).display !== 'none', strip.childElementCount, r.height > 0 && r.top >= 0 && r.bottom <= innerHeight]; })()"),
+        await page.eval("(() => { const status = document.getElementById('status'); const r = status.querySelector('.offline').getBoundingClientRect(); return [getComputedStyle(status).display !== 'none', status.childElementCount, r.height > 0 && r.top >= 0 && r.bottom <= innerHeight]; })()"),
         [true, 1, true],
-        "Offline alone in the strip, in sight",
+        "Offline alone in the status line, in sight",
       );
     } finally {
       await page.close();
       await desk.close();
     }
     assert.deepEqual(page.errors, [], "the page reports no errors");
-  });
-
-  it("on a phone, Mark all as seen on To review marks in one request, says how many it could not mark, and takes a result gone meanwhile as done", async () => {
-    await ownPhone(async (page, own) => {
-      await page.tap(".tabbar button", "To review");
-      await page.waitFor(`document.querySelectorAll('.col-review .rtile-wrap').length === 3 && ${STILL}`);
-      const id = (title: string) => own.listResults().find((r) => r.title === title)?.id ?? assert.fail(`no result ${title}`);
-      const refused = id("Three pay button variants");
-      const gone = id("Migration 0041 applied locally");
-      // The desk's state waits, so the page still lists the result removed below when it is tapped; the desk refuses one mark.
-      await page.eval(`(() => {
-        const real = window.fetch;
-        const held = [];
-        window.marks = [];
-        window.releaseState = () => { window.fetch = real; held.splice(0).forEach((go) => go()); };
-        window.fetch = (url, init) => {
-          const route = String(url);
-          if (route === "/api/state") return new Promise((r) => held.push(() => r(real(url, init))));
-          if (!route.endsWith("/seen")) return real(url, init);
-          const ids = JSON.parse(init.body).ids;
-          window.marks.push({ route, ids: ids.length });
-          return real(url, { ...init, body: JSON.stringify({ ids: ids.filter((i) => i !== "${refused}") }) }).then(async (res) => {
-            const reply = await res.json();
-            reply.failed.push({ id: "${refused}", error: "disk full" });
-            return new Response(JSON.stringify(reply), { status: res.status, headers: { "Content-Type": "application/json" } });
-          });
-        };
-      })()`);
-      fs.rmSync(own.paths.result(gone));
-      await page.tap(".col-review .col-head button", "Mark all as seen");
-      await page.waitFor("window.marks.length === 1");
-      await page.eval("releaseState()");
-      const note = "document.querySelector('.col-review .col-head + .said-note.bad')";
-      await page.waitFor(note);
-      assert.deepEqual(await page.eval("window.marks"), [{ route: "/api/results/seen", ids: 3 }], "one request for what the tab lists");
-      assert.equal(await page.eval<string>(`${note}.textContent`), "1 of 3 results could not be marked seen: disk full", "under the head whose button it answers: the one refused, counted; the one gone has nothing left to mark");
-      assert.equal(await page.eval<string>(`${note}.getAttribute('role')`), "alert");
-      await page.waitFor("[...document.querySelectorAll('.col-review .rtile-wrap .rt')].map((t) => t.textContent).join() === 'Three pay button variants'"); // only the refused one left to mark
-      assert.deepEqual(
-        own.listResults().filter((r) => !r.seenAt && r.status !== "failed").map((r) => r.title),
-        ["Three pay button variants"],
-      );
-    });
   });
 
   it("marks seen in requests of at most 5000 ids, takes ids gone as done, and says it cannot tell what was marked when the desk does not say", async () => {
@@ -329,7 +235,7 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
     await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
     await page.waitFor("localStorage.getItem('agent-desk:failures') === 'on'");
     assert.equal(await page.eval<boolean>("document.activeElement === document.querySelectorAll('#alerts-menu input')[2] && document.activeElement.checked"), true, "a switch keeps the focus");
-    await page.click(".col-head", "Needs you");
+    await page.click(".pv-ch", "Waiting on you");
     await page.waitFor("document.getElementById('alerts-menu').hidden");
     await page.eval("localStorage.clear()");
   });
@@ -349,7 +255,7 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
 
   it("keeps a dialog open when text selected in it is released over the backdrop", async () => {
     const page = await open();
-    await page.click(".scard", "checkout redesign");
+    await page.click(".pv-ses", "checkout redesign");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .msg.from-session')`);
@@ -429,13 +335,12 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
 
   it("on a phone, slides a session in from the right, opaque, and takes it back with a swipe from the left edge", async () => {
     const page = await openPhone();
-    await page.click(".tabbar button", "Sessions");
     await page.eval(`(() => {
       window.frames = [];
       const d = document.getElementById("session");
       const tick = () => { frames.push([d.getBoundingClientRect().x, Number(getComputedStyle(d).opacity)]); if (frames.length < 30) requestAnimationFrame(tick); };
       requestAnimationFrame(tick);
-      [...document.querySelectorAll(".scard")].find((c) => c.textContent.includes("checkout redesign")).click();
+      ${sessionChipOf("checkout redesign")}.click();
     })()`);
     await page.waitFor(`${arrived("session")} && window.frames.length >= 30`);
     const frames = await page.eval<[number, number][]>("window.frames");
@@ -466,8 +371,7 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
     const whole = { leaving: true, bodyFull: true, bodyUnderHead: true, headOnTop: true };
     for (const [width, height] of [[1400, 900], [390, 844]] as const) {
       const page = await open(width, height);
-      if (width < 700) await page.click(".tabbar button", "Sessions");
-      await page.click(".scard", "checkout redesign");
+      await page.click(".pv-ses", "checkout redesign");
       await page.waitFor(arrived("session"));
       assert.deepEqual(await closing(page, "session"), whole, `the session's window at ${width} px`);
       await page.waitFor(`!document.querySelector('dialog[open]') && ${STILL}`);
@@ -494,24 +398,9 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
     await page.press("Escape");
   });
 
-  it("on a phone, each tab keeps its scroll, and a tap on the tab shown goes back to its top", async () => {
-    const page = await open(390, 600);
-    await page.click(".tabbar button", "Sessions");
-    const room = await page.eval<number>("document.documentElement.scrollHeight - innerHeight");
-    assert.ok(room > 120, `the sessions scroll (${room} px)`);
-    await page.eval("window.scrollTo(0, 120)");
-    await page.eval(`[...document.querySelectorAll(".tabbar button")].find((b) => b.textContent.includes("Needs you")).click()`);
-    await page.eval(`[...document.querySelectorAll(".tabbar button")].find((b) => b.textContent.includes("Sessions")).click()`);
-    assert.equal(await page.eval<number>("Math.round(scrollY)"), 120, "back on Sessions, where it was left");
-    await page.eval(`[...document.querySelectorAll(".tabbar button")].find((b) => b.textContent.includes("Sessions")).click()`);
-    await page.waitFor("scrollY === 0");
-  });
-
-  it("shows keyboard focus on a session card, and no grey flash on a tap", async () => {
+  it("shows no grey flash on a tap on a session's chip or card", async () => {
     const page = await open();
-    await page.eval("document.querySelector('.scard').focus({ focusVisible: true })");
-    assert.equal(await page.eval<string>("getComputedStyle(document.querySelector('.scard')).outlineOffset"), "-2px", "a ring inside the card, which the list's rounded box would clip");
-    assert.equal(await page.eval<string>("getComputedStyle(document.querySelector('.scard')).webkitTapHighlightColor"), "rgba(0, 0, 0, 0)");
+    for (const el of [".pv-ses", ".pv-card"]) assert.equal(await page.eval<string>(`getComputedStyle(document.querySelector('${el}')).webkitTapHighlightColor`), "rgba(0, 0, 0, 0)", el);
   });
 
   describe("on a desktop window", () => {
@@ -525,45 +414,38 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
       store.dismiss(long);
       store.updateSession("far-project", (s) => ({ ...s, state: "ended" }));
     });
-    const rect = (sel: string) => `JSON.parse(JSON.stringify(document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect()))`;
 
-    it("keeps every header control on screen with three projects, from 900 to 1450 px", async () => {
+    it("keeps every header control on screen with three projects, from 720 to 1450 px", async () => {
       const page = await open(1024, 768);
       await page.waitFor("document.querySelectorAll('#projects button').length === 4");
-      for (const width of [900, 1024, 1180, 1280, 1450]) {
+      for (const width of [720, 900, 1024, 1180, 1280, 1450]) {
         await page.resize(width, 768);
-        const m = await page.eval<{ over: number; right: number; pill: boolean }>(`(() => {
-          const hd = document.querySelector('header.top'), pill = document.getElementById('needs-pill');
-          return { over: hd.scrollWidth - hd.clientWidth, right: document.getElementById('theme').getBoundingClientRect().right, pill: pill.scrollWidth <= pill.clientWidth };
+        const m = await page.eval<{ over: number; right: number }>(`(() => {
+          const hd = document.querySelector('header.top');
+          return { over: hd.scrollWidth - hd.clientWidth, right: document.getElementById('theme').getBoundingClientRect().right };
         })()`);
         assert.equal(m.over, 0, `the header does not overflow at ${width} px`);
         assert.ok(m.right <= width, `Display stays on screen at ${width} px`);
-        assert.ok(m.pill, `the needs pill is whole at ${width} px`);
-        if (width === 900) assert.ok(await page.eval<boolean>("document.getElementById('projects').scrollWidth > document.getElementById('projects').clientWidth"), "the projects scroll instead");
+        if (width === 720) assert.ok(await page.eval<boolean>("document.getElementById('projects').scrollWidth > document.getElementById('projects').clientWidth"), "the projects scroll instead");
       }
     });
 
-    it("keeps the header's controls in place when a view or project is picked", async () => {
+    it("keeps the header's controls in place when a project is picked", async () => {
       const page = await open(1440, 900);
-      const at = () => page.eval<number[]>("['#alerts', '#needs-pill', '#projects button:last-child'].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().right))");
+      const at = () => page.eval<number[]>("['#alerts', '#theme', '#projects button:last-child'].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().right))");
       const before = await at();
       await page.click("#projects button", "invoices-api");
-      await page.click("#views button", "Projects");
-      await page.waitFor("document.querySelector('.pv-board')");
-      const [alerts, , lastProject] = await at();
-      assert.deepEqual([alerts, lastProject], [before[0], before[2]], "nothing moves sideways");
-      assert.equal(Math.round(await page.eval<number>(`${rect("#needs-pill")}.right`)), before[1], "the needs pill stays where it was");
-      await page.click("#views button", "Desk");
+      await page.waitFor("document.querySelector('.pv.whole .pv-board')");
+      assert.deepEqual(await at(), before, "nothing moves sideways");
       await page.click("#projects button", "All");
     });
 
-    it("cuts a long session name before the age in the large card", async () => {
+    it("keeps a long session name clear of the age in the card open to answer", async () => {
       const page = await open(1024, 768);
-      await page.click(".qrow", "token service");
-      await page.waitFor("document.querySelector('.next')?.textContent.includes('Postgres or Redis?')");
+      await pickQuestion(page, "Migrate the authentication", "Postgres or Redis?");
       const m = await page.eval<{ where: number; age: number; card: number }>(`(() => {
-        const meta = document.querySelector('.next .meta');
-        return { where: meta.querySelector('.where').getBoundingClientRect().right, age: meta.querySelector('.age').getBoundingClientRect().left, card: document.querySelector('.next').getBoundingClientRect().right };
+        const top = document.querySelector('.next .pv-t');
+        return { where: top.querySelector(':scope > span').getBoundingClientRect().right, age: top.querySelector(':scope > .age').getBoundingClientRect().left, card: document.querySelector('.next').getBoundingClientRect().right };
       })()`);
       assert.ok(m.where <= m.age, "the session's name ends before the age");
       assert.ok(m.age < m.card, "the age stays inside the card");
@@ -571,55 +453,17 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
 
     it("shows a long question whole in its session's panel", async () => {
       const page = await open(1280, 800);
-      await page.click(".scard", "Migrate the authentication");
+      await page.click(".pv-ses", "Migrate the authentication");
       await page.waitFor(arrived("session"));
       await toConversation(page);
       assert.match(await page.eval<string>("document.querySelector('#session .panel-question').textContent"), /Postgres or Redis\?/);
       await page.press("Escape");
     });
-
-    it("lines up the inbox rows' times whatever the kind of row", async () => {
-      const page = await open(1280, 800);
-      const rows = await page.eval<{ time: number; text: number }[]>("[...document.querySelectorAll('.qrow')].map((r) => ({ time: Math.round(r.querySelector('.qwhen').getBoundingClientRect().right), text: Math.round(r.querySelector('.qbody').getBoundingClientRect().left) }))");
-      assert.ok(rows.length >= 3, "questions and a failure in the list");
-      assert.equal(new Set(rows.map((r) => r.time)).size, 1, `one column of times: ${JSON.stringify(rows)}`);
-      assert.equal(new Set(rows.map((r) => r.text)).size, 1, "one left edge for the text");
-    });
-
-    it("grows the right column with the window, keeps a dragged width, and caps the inbox", async () => {
-      const page = await open(1920, 1080);
-      const side = () => page.eval<number>(`Math.round(${rect(".col-sessions")}.width)`);
-      assert.equal(await side(), 560, "a wide window gives the sessions more room");
-      assert.ok((await page.eval<number>(`${rect(".next")}.width`)) <= 880, "the inbox keeps a reading width");
-      await page.resize(1280, 800);
-      assert.equal(await side(), 384);
-      await page.eval("document.querySelector('.split').focus()");
-      await page.press("ArrowLeft");
-      assert.equal(await side(), 400, "the splitter still sets the width");
-      await page.resize(1920, 1080);
-      assert.equal(await side(), 400, "and a set width stays set");
-      await page.eval("document.querySelector('.split').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))");
-      assert.equal(await side(), 560, "a double click goes back to the window's width");
-    });
-
-    it("fades a list where its scroll area cuts it, and only there", async () => {
-      const page = await open(1280, 600);
-      const cut = () => page.eval<string | null>("document.querySelector('.col-sessions .col-body').dataset.cut ?? null");
-      assert.equal(await cut(), "end", "cut at the bottom only");
-      await page.eval("(() => { const b = document.querySelector('.col-sessions .col-body'); b.scrollTop = b.scrollHeight; })()");
-      await page.waitFor("document.querySelector('.col-sessions .col-body').dataset.cut === 'start'");
-      assert.notEqual(await page.eval<string>("getComputedStyle(document.querySelector('.col-sessions .col-body')).maskImage"), "none");
-    });
   });
 
-  it("on a phone, sets the tab bar on the bottom edge, over the home indicator, and the credit in the display menu", async () => {
+  it("on a phone, hides the credits band and puts the credit in the display menu", async () => {
     const page = await open(390, 844);
-    await page.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 47, bottom: 34, left: 0, right: 0 } });
-    const bar = "document.querySelector('.tabbar')";
-    await page.waitFor(`getComputedStyle(${bar}).paddingBottom === "34px"`);
-    assert.equal(await page.eval<number>(`Math.round(${bar}.getBoundingClientRect().bottom)`), 844, "the tab bar reaches the bottom edge");
-    assert.equal(await page.eval<number>("document.querySelector('.credits').getClientRects().length"), 0, "no credits band under it");
-    assert.equal(await page.eval<number>("document.getElementById('needs-pill').getClientRects().length"), 0, "the Inbox tab counts the questions, not a header pill");
+    assert.equal(await page.eval<number>("document.querySelector('.credits').getClientRects().length"), 0, "no credits band");
     await page.click("#theme");
     const link = "document.querySelector('#display-menu .menu-credit a')";
     await page.waitFor(`${link}?.getClientRects().length && ${STILL}`); // measured once the menu has opened

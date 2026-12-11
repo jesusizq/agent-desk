@@ -1,5 +1,5 @@
 // The page in a real headless Chrome: on a touch phone, a sideways swipe in a session's panel goes to
-// the next or previous session that needs the developer, in the Needs you list's order.
+// the next or previous session that needs the developer, in the order of their open questions, oldest first.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type Store } from "../src/store/store.ts";
@@ -26,17 +26,16 @@ function longTalk(own: Store, sessionId: string): void {
     own.addMessage({ sessionId, from: "session", text: `Step ${i} done.\n\n- one\n- two\n- three`, via: "terminal" });
   }
 }
-/** Payment webhooks asks after VAT rounding and checkout redesign: the Needs you list is VAT, checkout, payments. */
+/** Payment webhooks asks after VAT rounding and checkout redesign: the sessions that ask are VAT, checkout, payments. */
 function threeAsking(own: Store): void {
   own.ask({ sessionId: "demo-pagos", kind: "question", text: "Retry failed webhooks for a day or a week?", options: ["A day", "A week"] });
   for (const sid of ["demo-pagos", "demo-iva", "demo-checkout"]) longTalk(own, sid);
 }
 
-/** A finger held on a touch screen read as coarse, the panel of a session opened from the Sessions tab, at its end. */
+/** A finger held on a touch screen read as coarse, the panel of a session opened from its chip on the board, at its end. */
 async function openPanel(page: Page, title: string, sid: string): Promise<void> {
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
-  if (await page.eval<boolean>("!!document.querySelector('.tabbar') && getComputedStyle(document.querySelector('.tabbar')).display !== 'none'")) await page.tap(".tabbar button", "Sessions");
-  await page.click(".scard", title);
+  await page.click(".pv-ses", title);
   await page.waitFor(arrived("session"));
   await toConversation(page);
   await page.waitFor(atEnd(sid));
@@ -68,7 +67,7 @@ describe("page: a session's panel swiped sideways on a phone", SKIP, () => {
       await swipe(page, [300, y], [160, y + 6], { hold: true });
       const held = { shift: await shift(page), label: await page.eval<string>("document.querySelector('#session .swipe-to')?.textContent ?? ''"), side: await page.eval<string>("document.querySelector('#session .swipe-to')?.dataset.side ?? ''") };
       assert.ok(held.shift < -20 && held.shift >= -80, `it follows the finger, damped: ${held.shift}`);
-      assert.match(held.label, /payment webhooks/, "the next in Needs you: payments asked last");
+      assert.match(held.label, /payment webhooks/, "the next that asks: payments asked last");
       assert.equal(held.side, "right");
       await touch(page, "touchEnd", []);
       await swipedTo(page, "demo-pagos");
@@ -190,7 +189,7 @@ describe("page: a session's panel swiped sideways on a phone", SKIP, () => {
     await ownDesk(async (page) => {
       await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
       await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "fine" }, { name: "hover", value: "hover" }] });
-      await page.click(".scard", "checkout redesign");
+      await page.click(".pv-ses", "checkout redesign");
       await page.waitFor(arrived("session"));
       await toConversation(page);
       await page.waitFor(atEnd("demo-checkout"));

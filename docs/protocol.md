@@ -250,7 +250,7 @@ The page finds a session's board by its `project.name`, its card by `lock` equal
 and whether the work of the checkout the session works in is pushed by that worktree's `unpushed` and
 `noUpstream` in `projects` (`projectOf`, `src/web/projects.js`). The session panel opens on its Status
 tab, which draws the board's columns one to one as Waiting on you, In progress, To do and Done, the
-order of the Projects tab too (`COLUMN_ORDER` and `statusOf`, `src/web/board-status.js`): a Doing card whose session has an open question also under
+order of the board too (`COLUMN_ORDER` and `statusOf`, `src/web/board-status.js`): a Doing card whose session has an open question also under
 Waiting on you, the session's open reviews there too, its running agents under the card it holds in
 Doing (else on a Running row), its questions answerable in place (a digit key picks an option of the
 first one there too), and in place of the groups a line saying there is no board yet, or why it cannot be
@@ -258,7 +258,7 @@ read; what of the checkout is not pushed goes on Done's head, or on How the work
 Done group shows; a card's lock is tagged This session, the running session holding it (its title,
 opening it) or "Its session ended" when its session is not running (ended, gone, or one the desk does not
 know: the lock rules count it ended, so any session may take the card), which opens that session's
-conversation while the desk still has the session, the last also on the Projects tab; board text is drawn as text, and `[[path]]` links as plain text. The desk's state only reads boards: it writes nothing under the
+conversation while the desk still has the session, the last also on the board; board text is drawn as text, and `[[path]]` links as plain text. The desk's state only reads boards: it writes nothing under the
 boards root, makes no missing root or folder, and runs no process (`loadBoard`, `src/board/file.ts`).
 Every state reads each board again with all of `loadBoard`'s checks, so any change (an edit in place
 within one mtime tick, a permission, a `.git` put in its folder) shows at the next state: at the latest the 1.5 s check of How
@@ -346,7 +346,7 @@ takes its pending notices to its new title (`Store.renameBoardNotices`, under th
 still refuse once and still give the card back. A notice is dropped when its
 session ends or is forgotten.
 
-The Projects tab (`src/web/projects-tab.js`, columns from `projectStatusOf`) draws every project's
+The board, the page's main screen (`src/web/projects-tab.js`, columns from `projectStatusOf`), draws every project's
 board in one kanban, Waiting on you, In progress, To do, Done, each column's cards grouped under their
 project's tag and name, the projects in the same order in every column: the one that needs the
 developer most first (its card that needs them most, by `needRank`, `src/web/state.js`: an open question
@@ -360,9 +360,17 @@ prompt, an open review, a failed result not seen yet: `waitsSince`, `src/web/sta
 in Waiting on you instead, each of those a line inside it, with the session's name and the board column
 it stays in as a tag; board.md never changes, and the card goes back once nothing waits. Waiting on you
 holds those cards first, in the same order (`needRank`), so the oldest open question leads it, then under a "Waiting" line the board's Waiting cards,
-which wait on something else. The oldest open question of the projects shown (or the one selected on
-the desk) is open in its card, answerable there as Needs you answers it (options, its own words,
-dictation, "Earlier in this session", Dismiss; a digit key picks an option). A session of the project
+which wait on something else. The oldest open question of the projects shown (or the one chosen: from a
+notification, the arrival bubble or a session's panel) is open in its card, answerable there (options,
+its own words, dictation, "Earlier in this session", Dismiss); a digit key 1–9 picks an option of its
+first open question (of the card's detail open, when it shows one), its box taking the focus, and Enter
+sends it (`src/web/app.js`). A push notification tapped, and `#needs` (what it opens with no window of
+the desk open), show the board with no window nor card's detail over it, the project unfolded and in
+view: the oldest question open, else the first review round or failure that waits, its project's cards
+in Waiting on you; with nothing waiting in the projects shown, the first that waits elsewhere, its
+project chosen (`showWhatWaits`, `src/web/layout.js`; `route`, `src/web/app.js`). A desktop
+notification of a question, the arrival bubble's Go and "See it on the desk" show that question so
+(`showQuestion`). A session of the project
 the board shows that holds none of its cards (needing the developer, with results not seen, or in
 `noCard`) gets a dotted card: in Waiting on you while it needs the developer, else In progress; the
 column heads count board cards only. A click on a card (or Space) opens its detail beside the board,
@@ -382,18 +390,21 @@ its line of what needs the developer says how many cards (a dotted one included;
 Projects start folded on a phone (the columns one under another) and unfolded on a computer. Each board
 card carries `data-project`, its board column as `data-column` and `data-title`.
 
-The project filter in the header is one choice for every tab (Desk, Projects): a set of
+The project filter in the header (`src/web/header.js`) chooses the projects the board shows, and the
+project rows of the bell menu: a set of
 project names, empty for all of them, kept on the device in `localStorage` (`agent-desk:projects`,
-dropped with the drafts when a device's unlock ends). It lists the same projects everywhere: every one
+dropped with the drafts when a device's unlock ends). It lists every project
 with a board, read or not, and every one with a session on the desk, a result not seen yet or an open
 review; it hides below two, and a project no longer listed leaves the choice. The filter never hides
-that something waits on the developer: the Needs you pill, the window's title and the app's badge count
-what Needs you holds in every project, a new question or review round of a project not chosen calls and
-is brought up again as any other, and Needs you, listing and counting the projects chosen, says in its
-head how many wait in the others (in its body, in place of the all-clear, when it lists nothing), which
-leads to the first of them. Going to a question from a project not chosen (that line,
-the pill when nothing waits in the projects chosen, the arrival bubble, a notification, a session's
-panel) adds its project to the choice.
+that something waits on the developer: the window's title counts what Waiting on you lists in
+every project (`waitingOnYou`, `src/web/state.js`: questions, review rounds not opened, failures not
+looked at), the app's badge what the phone's push counts (`pushedKeys`, `src/web/review-rules.js`:
+questions and review rounds, the same on both, so it never jumps), a new question or review round of a
+project not chosen calls and is brought up again as any other, and Waiting on you's head says "+N in
+other projects" while the filter hides N of them (`waiting`), which adds the project of the first
+(a question, else a review, else a failure) to the choice and shows it unfolded, a question open in its
+card, else its project's cards in Waiting on you (`showWaitingElsewhere`, `src/web/layout.js`). Going to a question from a project not chosen (that line,
+the arrival bubble, a notification, a session's panel) adds its project to the choice.
 
 ## Machine health
 
@@ -417,13 +428,14 @@ parsed goes to `problems`.
 
 ## What needs the developer
 
-"Needs you" holds open questions (asked by the model with `agent-desk ask`, permission prompts, the
-provider's own dialogs, and turns that end with a question), then review rounds not opened yet (see
-Reviews), then failures not looked at yet. A failure is a failed result not seen, or an agent failed
-that its session has not told of yet (`failedUnseen`): no turn of it ended since, and no failed result
-of it stands for it. Each failed result posted since the last turn ended stands for at most one agent
-failure, the latest before it that no earlier result stood for, so one failure shows once, and two
-failures told of by one result still show one of them. A question asked with `agent-desk ask`
+What waits on the developer is open questions (asked by the model with `agent-desk ask`, permission
+prompts, the provider's own dialogs, and turns that end with a question), review rounds not opened yet
+(see Reviews) and failures not looked at yet (`waitingOnYou`, `src/web/state.js`), each in the card of
+its session in Waiting on you. A failure is a failed result not seen, or an agent failed that its session
+has not told of yet (`failedUnseen`): no turn of it ended since, and no failed result of it stands for it.
+Each failed result posted since the last turn ended stands for at most one agent failure, the latest before
+it that no earlier result stood for, so one failure shows once, and two failures told of by one result
+still show one of them. A question asked with `agent-desk ask`
 during a turn is held (`writing`) until the turn ends and adds its message to it, or for 5 minutes at
 most, so it never shows half written; permission prompts and dialogs stop the session and show at
 once. A turn that ends with a question in plain text is titled with the sentences of its last
@@ -450,7 +462,7 @@ it?", two questions) leaves the question with a free answer, as before. A questi
 `agent-desk ask` during the turn is kept instead, with its own options.
 
 A turn that ends with a report is kept as the session's last message and shown quietly
-on its card ("Finished · waiting for your next instruction"); the session panel always shows it in full, also after its item was dismissed, and can
+on the card its session holds (its first line, marked New, while unread); the session panel always shows it in full, also after its item was dismissed, and can
 reply to it while the session takes messages (see below). In the panel, an open question's box
 leaves out the context its conversation already shows above it (every paragraph of the context in
 one of its messages) and takes at most half the window.
@@ -468,10 +480,10 @@ terminal or the session ends: a later end that asks something else, or reports w
 that end says. An end replaces only a question it asks again in the same words (case, spacing,
 punctuation and Markdown marks set aside). Asked with `agent-desk ask`, it replaces at once: a check
 never takes that question away. Asked in the end's own words, it replaces only once the end stands:
-until then the items it asks again are marked `replacedAt` and held from Needs you, and if a check
+until then the items it asks again are marked `replacedAt` and held from the desk, and if a check
 refuses that end they stay and the end's copy goes, so one copy stays. A waiting item asked at an end
 the turn went on past (a check refused it, or a message from the desk delivered at it sent the turn
-on), and an item that end asked again (a refusal keeps it), is held from Needs you while the turn
+on), and an item that end asked again (a refusal keeps it), is held from the desk while the turn
 goes on (`wentOnAt`, that end's `turnEndedAt`), and shows again once a later end is recorded,
 whatever that end says, except one asking it again in the same words, which keeps it hidden
 (`replacedAt`) and shows its own copy; a later refused end of the same turn holds it again. An end that stands ends the turn and drops the
@@ -545,14 +557,16 @@ the answer the prompt that started the turn gave, or one given on the desk since
 ## Reviews
 
 A session publishes an HTML page it made for the developer to review or choose from
-(`agent-desk review "<title>" --page <file.html>`) and ends its turn. The page is shown in To
-review. Until its latest round is opened on the desk (`openedAt`, on any device), it also calls the
-developer as a question does, whoever published it (a page opened in the browser too): a row in
-Needs you with an Open button, counted in its pill, the page's title and the app badge, the page's
-chime and notification, and the phone's push; each new round calls again. Opened, it waits in To
-review at the developer's pace. Only a round published at or after `review-alerts.json`'s `since`
+(`agent-desk review "<title>" --page <file.html>`) and ends its turn. The review is then
+open on the desk (`inToReview`, `src/web/review-rules.js`): a line in the card its
+session holds, in Waiting on you (`reviewCardLine`, `src/web/review.js`), with its title, its round, New
+while its latest round is not opened, the page's progress, and "Open ›" or, once opened, "Continue ›",
+which opens the review's window. Until its latest round is opened on the desk (`openedAt`, on any
+device), it also calls the developer as a question does, whoever published it (a page opened in the
+browser too): counted in the page's title and the app badge, the page's chime and notification, and
+the phone's push; each new round calls again. Opened, it waits in its card at the developer's pace. Only a round published at or after `review-alerts.json`'s `since`
 calls (`reviewNeedsYou`, `src/web/review-rules.js`, applied by the server for the phone's push and by the page):
-a round left unopened from before shows as New in To review alone.
+a round left unopened from before shows as New on its line alone.
 
 - **Rounds.** Publishing again with the same title (compared trimmed, ignoring case) in the same
   project (`project.dir`), while that review is not closed, is its next round: the saved state
@@ -696,9 +710,8 @@ a round left unopened from before shows as New in To review alone.
   review is "sent, not read" while its latest send is newer than `collected`; Claude Code's adapter
   names those of the project, titles quoted and cut at 60 characters, in three lines at most, in
   the context it gives a starting session.
-- **Close.** A review leaves To review, for good, when the developer closes it on the desk (the × on
-  its tile or Close review in its bar, each after a confirming second click; or Send with "Keep it in
-  To review" unchecked), or a session runs `agent-desk review <id> --close [--reason "<text>"]`. It
+- **Close.** A review leaves the desk, for good, when the developer closes it on the desk (Close review in
+  its window's bar, after a confirming second click; or Send with "Keep it open on its card" unchecked), or a session runs `agent-desk review <id> --close [--reason "<text>"]`. It
   keeps its rounds, saved state and sends, and records the session that closed
   it (`closedBy`, absent on the desk or outside a session) and the reason (`closedReason`: one line,
   300 characters at most, no control characters). Closing a closed review changes nothing and says
@@ -707,12 +720,12 @@ a round left unopened from before shows as New in To review alone.
   command) is taken as the answer to each open review whose latest round that session published, that
   the developer opened on the desk before the prompt (`openedAt` at or after that round) and that was
   not sent since (`Store.answerReviewsInTerminal`, from Claude Code's `UserPromptSubmit`): probable,
-  as for a question. A round never opened was never seen, so nothing typed answers it: it stays in To
-  review until it is sent or closed. So does a page that counts its marks (`progress`): its answer is
+  as for a question. A round never opened was never seen, so nothing typed answers it: it stays on the
+  desk until it is sent or closed. So does a page that counts its marks (`progress`): its answer is
   those marks, sent, and what is typed meanwhile is usually about something else. An `answered` an
-  older desk wrote on the latest round of such a page is read as none, as below. The round is recorded (`answered`); it leaves To review and
-  `agent-desk status`, and `agent-desk reviews` shows it as `answered in the terminal`. It is not closed: its next round continues it, with its saved state, and is in
-  To review again. Sent from the desk afterwards, it is in To review again unless that send closed
+  older desk wrote on the latest round of such a page is read as none, as below. The round is recorded (`answered`); it leaves the desk and
+  `agent-desk status`, and `agent-desk reviews` shows it as `answered in the terminal`. It is not closed: its next round continues it, with its saved state, and is on
+  the desk again. Sent from the desk afterwards, it is on the desk again unless that send closed
   it. An `answered` on a round not opened before it is read as none (`readReview`, through
   `answerAfterOpening`), so it counts for none of this, leaves the file at the review's next write, and
   the first prompt after the round is opened writes a new one. Only stores written before opening was
@@ -824,7 +837,7 @@ that one module, not the endpoints or the page.
    `/api/dictation/transcribe` as a form with a prompt: the words likely in it, to bias their spelling. The
    prompt holds, within the engine's 224 tokens (counted high, 24 kept apart): one fixed sentence a
    developer would say, using commit, push, branch, rebase, worktree, pull request, diff, dashboard
-   and the desk's own Needs you label, in the page's language (Spanish when `navigator.language`
+   and the desk's own Waiting on you label, in the page's language (Spanish when `navigator.language`
    starts with `es`, else English), since the engine reads its prompt as the transcript before
    the recording, and a sentence teaches it how the words are used better than a list does; then the names on the desk,
    this session's first and then the most recently active, 60 tokens at most (projects, session
@@ -957,13 +970,13 @@ Tailscale host and login (`SECURITY.md`).
 | `POST /api/questions/<id>/delete` | takes back the question's answer or message from the desk while its session has not taken it: the question opens again, a message's item is dismissed; the same 409 and 400 answers as an edit |
 | `POST /api/sessions/<id>/message` `{ "text": "…", "images"?: ["<id>"], "sendId"?: "<uuid>" }` | message to a session that asked nothing: a reply while it waits, or a message while it works; kept in the history against its last message. `sendId`, here and in an answer: the id the page gave what it sends from a session's conversation, a random lowercase UUID v4 (`crypto.randomUUID()`; 400 `{ error }` for any other), kept on its message in the conversation; posted again with an id the session's conversation already holds (its answer was lost on the way back), nothing is delivered and it returns `{ alreadySent: true, message }`, the message the first post delivered, whatever the session or question still in the store is doing now. A card's box sends none: it keeps no stand-in to post again |
 | `POST /api/results/<id>/seen` | mark one result seen; 404 `{ error }` when the store holds no such result. The page does not use it: it sends even one result to `POST /api/results/seen`, which takes a result gone since it was drawn as done |
-| `POST /api/results/seen` `{ "ids": ["<id>"] }` | mark just these results seen (5000 at most, the page sends more in several requests), each under its own lock: the strip's "Mark all as seen" sends those its line counts, a phone's To review those it lists, a result's × or its opened window that one result; returns `{ seen, missing: ["<id>"], failed: [{ id, error }] }`, one the store no longer holds named in `missing`, one that could not be marked (unreadable) in `failed` with its reason, while the others are marked |
+| `POST /api/results/seen` `{ "ids": ["<id>"] }` | mark just these results seen (5000 at most, the page sends more in several requests), each under its own lock: a card's detail opened sends the results not seen yet (failures aside) of the session it carries (`openCard`, `src/web/card-detail.js`), a result's × or its opened window that one result; returns `{ seen, missing: ["<id>"], failed: [{ id, error }] }`, one the store no longer holds named in `missing`, one that could not be marked (unreadable) in `failed` with its reason, while the others are marked |
 | `POST /api/boards/<project>/move` `{ "card", "from", "to", "before"?, "waits"? }`, `POST /api/boards/<project>/undo` `{ "token" }` | the developer moves a card on the desk, and undoes that move within 30 s (Project boards › The developer moves a card): 200 `{ token, board }` / `{ board }`, 404 no such card or board, 409 `{ error, redraw: true }` the board is not as the page saw it, 503 the board is busy, 400 naming what failed |
 | `GET /review/<id>`, `GET /review/<id>/raw` | a review's latest page, with the shim or without, only with `reviewHeaders` (see Reviews) |
 | `GET /api/reviews/<id>/state` | `{ data, summary?, options?, rev }` (`options`: what the options marked in the page read as) |
 | `POST /api/reviews/<id>/state` `{ "ops": [{ "op": "set", "key", "value" } \| { "op": "remove", "key" } \| { "op": "clear" }], "progress"?: "12/97", "summary"?: "…" }` | applies the page's changes; returns `{ rev }`; 5 MB body at most |
 | `POST /api/reviews/<id>/send` `{ "to": "session" \| "other", "rev": n, "note"?: "…", "options"?: "…" }` | returns `{ line }` (the line, then the note); 409 `{ error, stale: true, rev }` when the state changed since the desk showed it at `rev`, 409 `{ error }` when the session takes no message now |
-| `POST /api/reviews/<id>/opened`, `POST /api/reviews/<id>/close` | opened on the desk (`openedAt`, set again when a newer round came since; the page sends it at every opening by the developer, never at a reload or a back and forward, since its copy may not have the newest round yet, and a repeat changes nothing); leaves To review (the store keeps it) |
+| `POST /api/reviews/<id>/opened`, `POST /api/reviews/<id>/close` | opened on the desk (`openedAt`, set again when a newer round came since; the page sends it at every opening by the developer, never at a reload or a back and forward, since its copy may not have the newest round yet, and a repeat changes nothing); leaves the desk (the store keeps it) |
 
 Every `POST` and `PUT` needs `Origin: http://127.0.0.1:<port>` (or `localhost`) exactly and the header
 `X-Agent-Desk-Secret`; bodies are JSON, 64 KB at most, except an image, a review's state and a recording.

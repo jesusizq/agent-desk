@@ -2131,7 +2131,7 @@ export class Store {
   }
 
   /**
-   * It leaves To review, and stays in History with its answers; `reason` and `by` (the session that
+   * It leaves the desk, and stays in the store with its answers; `reason` and `by` (the session that
    * closed it) are kept with it. Publishing its title again then starts a new review. Closing a closed
    * review changes nothing: `already` says so.
    */

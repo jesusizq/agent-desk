@@ -219,6 +219,27 @@ describe("push", () => {
     assert.deepEqual(payloads, [{ count: 1 }]);
   });
 
+  it("counts no question whose session left the store, as Waiting on you does not: the board has no card to show it in", async () => {
+    const store = testStore();
+    addSession(store);
+    addSession(store, "left");
+    const push = new Push(store.paths.push);
+    const ua = createECDH("prime256v1");
+    const device = phone(APPLE, ua);
+    push.subscribe(subscription(device), Date.now() + 3600_000);
+    const payloads: unknown[] = [];
+    const post = (async (_url: string, init: RequestInit) => {
+      payloads.push(opened(init.body as Buffer, ua, b64(device.keys.auth)));
+      return new Response(null, { status: 201 });
+    }) as typeof fetch;
+    const check = pushWhatNeedsYou(store, push, post);
+    store.ask({ sessionId: "left", kind: "question", text: "Asked before its record went?" });
+    fs.rmSync(store.paths.session("left"));
+    store.ask({ sessionId: "s1", kind: "question", text: "Ready?" });
+    await check();
+    assert.deepEqual(payloads, [{ count: 1 }]);
+  });
+
   it("keeps in the error log a push that failed, for new questions and for an ended PIN", async () => {
     const store = testStore();
     addSession(store);

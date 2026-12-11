@@ -300,7 +300,7 @@ overlay().addEventListener("cancel", (e) => {
   e.preventDefault(); // Escape closes it with its own motion
   closeMenu();
 });
-// Closed from elsewhere (back to Needs you, or by the browser at an Escape it would not let wait), or with
+// Closed from elsewhere (back to the board, or by the browser at an Escape it would not let wait), or with
 // the session panel under it: its message shows again. An earlier closing's event arriving once it reopened is not.
 overlay().addEventListener("close", () => !overlay().open && focus && closeNow(focus));
 dialog("session").addEventListener("close", () => focus && closeNow(focus));

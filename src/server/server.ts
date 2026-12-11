@@ -27,7 +27,7 @@ import { BoardMoves, MoveWritten } from "./board-moves.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX, SHELL_LINE_MAX } from "../web/input-rules.js";
 import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
-import { reviewDocument, reviewHeaders, reviewNeedsYou, roundKey } from "../web/review-rules.js";
+import { pushedKeys, reviewDocument, reviewHeaders } from "../web/review-rules.js";
 import { AlreadyDelivered, AlreadySent, type ArchiveLimits, type DeskSend, HeldElsewhere, heldOf, MissingError, readReviewChange, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
 import { type FeedOptions, StateFeed } from "./feed.ts";
 import { PAGE_ERRORS_BODY_LIMIT, PageErrors, readPageErrors } from "./page-errors.ts";
@@ -54,7 +54,6 @@ const STATIC: Record<string, string> = {
   "/sent.js": "text/javascript; charset=utf-8",
   "/find.js": "text/javascript; charset=utf-8",
   "/follow.js": "text/javascript; charset=utf-8",
-  "/desk.js": "text/javascript; charset=utf-8",
   "/format.js": "text/javascript; charset=utf-8",
   "/header.js": "text/javascript; charset=utf-8",
   "/layout.js": "text/javascript; charset=utf-8",
@@ -773,11 +772,9 @@ export function pushWhatNeedsYou(store: Store, push: Push, post: typeof fetch = 
     // Unreadable files are named on the page (deskState); the phones need only the count of the rest.
     const problems: string[] = [];
     const held = store.heldQuestions(undefined, problems);
-    const questions = store.openQuestions(undefined, problems).filter((q) => !held.has(q.id)).map((q) => q.id);
+    const questions = store.openQuestions(undefined, problems).filter((q) => !held.has(q.id));
     // A review counts by its latest round: each new one is new again until the developer opens it.
-    const since = store.reviewAlertsSince(problems);
-    const rounds = store.listReviews(problems).filter((r) => reviewNeedsYou(r, since)).map(roundKey);
-    return [...questions, ...rounds];
+    return pushedKeys(questions, store.listSessions(problems), store.listReviews(problems), store.reviewAlertsSince(problems));
   };
   const known = new Set(waiting());
   return async () => {

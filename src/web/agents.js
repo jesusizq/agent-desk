@@ -5,7 +5,7 @@ import { TEXT } from "./text.js";
 import { ago, hm } from "./format.js";
 import { dot } from "./pieces.js";
 import { openProject } from "./projects.js";
-import { agentOf, asksOf, compactingNow, data, failedUnseen, waitingOn } from "./state.js";
+import { agentOf, asksOf, compactingNow, data, waitingOn } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Agent} Agent */
@@ -20,7 +20,7 @@ const onTheMachine = (a) => a.state === "working" && a.waitingFor === "machine-l
 /** Waiting on something other than its agents, so neither working nor quiet. @param {Agent} a */
 const waitingAside = (a) => onItsJob(a) || onTheMachine(a);
 /** One dot per agent says the shape of a session at a glance. `words`: its tooltip holds no tool call. @param {Agent} a @param {boolean} [words] */
-export function agentDot(a, words = false) {
+function agentDot(a, words = false) {
   const st = waitingAside(a) ? "waiting" : a.state;
   const mark = dot(st);
   mark.title = [a.name, onTheMachine(a) ? TEXT.waitsForMachine : TEXT.state[st], words ? spoken(a) : a.activity].filter(Boolean).join(" · ");
@@ -57,24 +57,10 @@ function waitsLine(a) {
 export function agentDoing(a) {
   return waitsLine(a) ?? (onTheMachine(a) ? TEXT.waitsForMachine : null) ?? a.activity ?? (a.type ? TEXT.agentType(a.type) : "");
 }
-/**
- * Why an agent is in trouble, in a few words. `words`: only what the session or the adapter wrote,
- * never a tool call. @param {Agent} a @param {boolean} [words]
- */
-export function troubleText(a, words = false) {
-  if (a.state === "failed") return (words ? spoken(a) : a.activity) ?? TEXT.failedAgent;
-  return waitsLine(a) ?? TEXT.idleSince(hm(a.updatedAt));
-}
 /** Its activity as words someone wrote; of a tool call, only how far it has got ("9/14"). @param {Agent | Session} x */
 export const spoken = (x) => (x.activityIsCall ? (progressOf(x.activity) ?? undefined) : x.activity);
-/** What an agent is at, for a card that shows no tool calls: why it is in trouble, or what it was said to do. @param {Agent} a */
-export function agentGist(a) {
-  if (a.state === "failed" || a.state === "blocked" || a.state === "idle") return troubleText(a, true);
-  if (onTheMachine(a)) return TEXT.waitsForMachine;
-  return spoken(a) ?? (onItsJob(a) ? TEXT.state.waiting : "");
-}
 /** How long it has run, or how long it took. @param {Agent} a */
-export const agentAge = (a) => (a.endedAt ? TEXT.tookFor(ago(a.startedAt, a.endedAt)) : ago(a.startedAt));
+const agentAge = (a) => (a.endedAt ? TEXT.tookFor(ago(a.startedAt, a.endedAt)) : ago(a.startedAt));
 // An agent or session at work with no tool call for this long, and no job of its own to wait on, may be stuck.
 const QUIET_MS = 5 * 60_000;
 /** Minutes since `at`, once past QUIET_MS; otherwise 0. @param {string} at */
@@ -87,9 +73,9 @@ const quietMinutes = (at) => {
  * calls can be quiet: an older adapter's agents carry no such stamp, and their last update says nothing.
  * @param {Agent} a
  */
-export const agentQuiet = (a) => (a.state === "working" && a.activityAt && !waitingAside(a) ? quietMinutes(a.activityAt) : 0);
+const agentQuiet = (a) => (a.state === "working" && a.activityAt && !waitingAside(a) ? quietMinutes(a.activityAt) : 0);
 /** Its tool calls that failed in a row: any successful call ends the streak. @param {Agent | Session} x */
-export const failedInARow = (x) => x.failedAt?.length ?? 0;
+const failedInARow = (x) => x.failedAt?.length ?? 0;
 /** At work and its calls keep failing: two in a row is a retry, three is a pattern. @param {Agent | Session} x */
 export const failing = (x) => x.state === "working" && failedInARow(x) >= 3;
 /** The call that keeps failing, kept for a tooltip: it is not printed in the line. @param {Agent | Session} x */
@@ -98,14 +84,12 @@ export const failingTip = (x) => (x.failedWhat ? TEXT.lastFailed(x.failedWhat) :
  * Why a working agent may be stuck (quiet, or failing its calls in a row), with the call that keeps
  * failing for a tooltip; null while it is not. @param {Agent} a
  */
-export function stuckNote(a) {
+function stuckNote(a) {
   const quiet = agentQuiet(a);
   const fails = failing(a);
   if (!quiet && !fails) return null;
   return { text: [quiet ? TEXT.quietFor(quiet) : "", fails ? TEXT.failingCalls(failedInARow(a)) : ""].filter(Boolean).join(" · "), tip: fails ? failingTip(a) : undefined };
 }
-/** It needs a look: failed since its session's last turn, blocked, idle, or at work and maybe stuck. @param {Agent} a */
-export const inTrouble = (a) => failedUnseen(a) || a.state === "blocked" || a.state === "idle" || stuckNote(a) !== null;
 /**
  * A working session none of whose own calls nor working agents' has moved for a while: minutes, or 0.
  * Never while it, or one of its working agents, waits on a job of its own. @param {Session} s
@@ -120,7 +104,7 @@ export function sessionQuiet(s) {
 /** @param {string} sid */
 export const sessionAgents = (sid) => data.agents.filter((a) => a.sessionId === sid).sort((a, b) => ATTENTION.indexOf(a.state) - ATTENTION.indexOf(b.state));
 /** An agent at work: working, or waiting on a job of its own. @param {Agent} a */
-export const agentAtWork = (a) => a.state === "working" || a.state === "waiting";
+const agentAtWork = (a) => a.state === "working" || a.state === "waiting";
 /** The session's agents not finished (a failed, blocked or idle one included), trouble first. @param {string} sid */
 export const agentsLeft = (sid) => sessionAgents(sid).filter((a) => a.state !== "done");
 /** Whether any of the session's agents is at work. @param {string} sid */

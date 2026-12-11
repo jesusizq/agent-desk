@@ -3,11 +3,12 @@
 // that hide more, the keyboard over the page.
 import { dialog, topDialog, WINDOWS } from "./dom.js";
 import { LIVE_ROW } from "./answer-parts.js";
-import { addProject, goToQuestion, inbox, inProject, itemKey, openItems, page, S, ui, waitingElsewhere } from "./state.js";
+import { addProject, goToQuestion, howMany, inSelected, itemKey, needRank, openItems, page, S, selectedItem, ui, waiting } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Question} Question */
+/** @typedef {import("./state.js").Waiting} Waiting */
 
-// In one column (a phone) the large card sits above the queue, maybe off screen. Same query as style.css.
+// One column: a phone, where the card open in Waiting on you may be off screen. Same query as style.css.
 export const ONE_COLUMN = matchMedia("(max-width: 700px), (max-height: 500px)");
 /** A finger, not a mouse: no hover, and a focused box raises a keyboard. */
 export const COARSE = matchMedia("(pointer: coarse)");
@@ -24,47 +25,74 @@ export function enterAction(e) {
   if (!sends) return null;
   return e.repeat ? "hold" : "send";
 }
-/** @param {ScrollLogicalPosition} [block] */
-export function revealNext(block = "nearest") {
-  if (ONE_COLUMN.matches) document.querySelector(".next")?.scrollIntoView({ block });
-}
 
-/** The session's panel is open on top, on a tab: what the session asks appears there, in the conversation's foot or under Needs you. @param {string} sid */
+/** The session's panel is open on top, on a tab: what the session asks appears there, in the conversation's foot or under its status. @param {string} sid */
 export const panelShowsAsks = (sid) => topDialog()?.id === "session" && ui.panelSession === sid && ui.panelPart === null;
-/** The question shows where it lives: in its session's open panel, or under Needs you with nothing over it. @param {Question} q */
+/** Folded on a phone, unfolded on a computer, until the developer folds or unfolds it. @param {string} name */
+export const folded = (name) => ui.folds.get(name) ?? ONE_COLUMN.matches;
+
+/**
+ * The question shows where it lives: in its session's open panel, or with nothing over it in the card's detail
+ * open on its session, or on the board, in its session's card, drawn (its project shown, unfolded) and not
+ * under a detail full screen (a phone). @param {Question} q
+ */
 export function questionInSight(q) {
   if (panelShowsAsks(q.sessionId)) return true;
-  return !topDialog() && ui.view === "desk" && (!ONE_COLUMN.matches || ui.tab === "inbox") && inProject(q.sessionId);
-}
-
-/** Back to the desk, on what needs the developer: nothing left open on top of it. */
-export function showNeedsYou() {
-  ui.view = "desk";
-  ui.tab = "inbox";
-  for (const id of WINDOWS) dialog(id).close();
-  page.render();
-  revealNext("start");
-}
-
-/** The first, in Needs you's order, of what waits in a project the filter does not show: its project joins the chosen ones. */
-export function showWaitingElsewhere() {
-  const { questions, reviews, failures } = waitingElsewhere();
-  const [q, r, f] = [questions[0], reviews[0], failures[0]];
-  if (q) goToQuestion(q.sessionId, itemKey(q));
-  else if (r) addProject(r.project.name);
-  else if (f) addProject(S(f.sessionId)?.project.name);
-  showNeedsYou();
+  if (topDialog()) return false;
+  if (ui.card !== null && ui.cardHolder === q.sessionId) return true;
+  const project = S(q.sessionId)?.project.name;
+  return !(ui.card !== null && ONE_COLUMN.matches) && project !== undefined && inSelected(project) && !folded(project);
 }
 
 /**
- * What waits on the developer, from the pill or a notification tapped: Needs you on its first item, or, with
- * nothing of it in the projects shown, the first of it elsewhere, its project chosen.
+ * The board, on what waits on the developer: nothing left over it (windows, a card's detail), its project unfolded
+ * and in view the card open in Waiting on you; or, given the `project` of what waits when that is no question
+ * (a review round, a failure), that project's cards in Waiting on you. @param {string} [project]
  */
+export function showWaiting(project) {
+  for (const id of WINDOWS) dialog(id).close();
+  ui.card = null;
+  const lead = project === undefined ? selectedItem(openItems())?.questions[0] : undefined;
+  const name = lead ? S(lead.sessionId)?.project.name : project;
+  if (name !== undefined) ui.folds.set(name, false);
+  page.render();
+  const shown = lead ? document.querySelector(".pv-board .next:not([data-leaving])") : name !== undefined ? document.querySelector(`.pv-waiting [data-key="${CSS.escape(`n-${name}`)}"]`) : null;
+  shown?.scrollIntoView({ block: ONE_COLUMN.matches ? "start" : "nearest" });
+}
+
+/** The board on a question, its item open in Waiting on you (goToQuestion). @param {string} sessionId @param {string} key its item's */
+export function showQuestion(sessionId, key) {
+  goToQuestion(sessionId, key);
+  showWaiting();
+}
+
+/**
+ * The first of what waits in `w`, in the board's order (needRank): its session's question open in Waiting on you,
+ * else its project's cards there, that project joining those chosen if the filter hid it. @param {Waiting} w
+ */
+function showFirst({ questions, reviews, failures, failedAgents }) {
+  /** @type {Map<string, string | undefined>} each session in `w`, with its project */
+  const projects = new Map([...questions, ...failures, ...failedAgents].map((x) => [x.sessionId, S(x.sessionId)?.project.name]));
+  for (const r of reviews) projects.set(r.sessionId, r.project.name);
+  const ranked = [...projects.keys()].flatMap((id) => {
+    const rank = needRank(id);
+    return rank === null ? [] : [{ id, rank }];
+  });
+  const sid = ranked.sort((a, b) => a.rank.localeCompare(b.rank))[0]?.id;
+  const q = questions.find((x) => x.sessionId === sid);
+  if (q) return showQuestion(q.sessionId, itemKey(q));
+  const project = sid === undefined ? undefined : projects.get(sid);
+  if (project !== undefined && !inSelected(project)) addProject(project);
+  showWaiting(project);
+}
+
+/** The first of what waits in a project the filter does not show. */
+export const showWaitingElsewhere = () => showFirst(waiting(false));
+
+/** What waits on the developer, from #needs or a notification tapped: the first of it in the projects shown, else elsewhere. */
 export function showWhatWaits() {
-  const { elsewhere, count } = inbox();
-  if (elsewhere && count === elsewhere) return showWaitingElsewhere();
-  ui.sel = openItems()[0]?.key ?? null;
-  showNeedsYou();
+  const here = waiting(true);
+  showFirst(howMany(here) ? here : waiting(false));
 }
 
 /** What followKeyboard last measured: the height a keyboard covers (iOS), and a keyboard up for a finger's box (Android resizes instead). */

@@ -21,7 +21,7 @@ describe("page: errors kept in the desk's log", SKIP, () => {
   it("sends an uncaught error, a failed request and a failure the status line says once each", () =>
     ownDesk(async (page, own) => {
       // Each is said on the status line in turn, the latest in place of the one before: none is only in the log.
-      const line = "document.querySelector('#strip .status-line.bad .status-text')?.textContent ?? ''";
+      const line = "document.querySelector('#status .status-line.bad .status-text')?.textContent ?? ''";
       const failures = [
         ['dispatchEvent(new ErrorEvent("error", { message: "x is undefined", filename: location.origin + "/app.js", lineno: 3, colno: 7, error: new Error("x is undefined") }))', "Page error: x is undefined"],
         ['setTimeout(() => Promise.reject(new Error("rejected in the test")))', "Page error: rejected in the test"],

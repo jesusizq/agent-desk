@@ -4,15 +4,18 @@
 without going to look for it.
 
 <p align="center">
-  <img src="docs/images/dashboard.png" width="720" alt="The dashboard: what needs you on the left, answered in place; sessions and reviews on the right">
+  <img src="docs/images/dashboard.png" width="720" alt="The dashboard: the board, each question answered in its card in Waiting on you, the work in progress beside them">
 </p>
 
 You run several AI coding sessions across a few projects, each with its own swarm of sub-agents,
 and step away. When you come back, one browser tab shows:
 
-- **What needs you, in order.** Questions and permission prompts from every session, the oldest
-  shown large, with the session's whole message before its options. Answer on the page (one click on
-  an option, or a few words) and the session carries on by itself; or
+- **What needs you, in order.** Every project's board in one kanban (Waiting on you, In progress,
+  To do, Done), each session inside the card it holds. A session that needs you brings its card into
+  Waiting on you, the oldest wait first, its questions, permission prompts, reviews and failures a
+  line each; the oldest question is open in its card, with the session's whole message before its
+  options. Answer on the page (one click on an option, or a few words) and the session carries on by
+  itself; or
   press "Go to session" and its exact terminal tab comes to the front.
 - **What finished,** with pictures to review: before/after with a slider, zoom, and the local URL to
   see it live.
@@ -33,14 +36,13 @@ and step away. When you come back, one browser tab shows:
 - **Work left for a new conversation:** each project's pending handoffs (written by a handoff
   plugin, while it still offers them and they are not loaded yet; the Claude Code adapter reads the
   `ahorro` plugin's), with what each is about, how old it is, until when it is offered and the
-  command that loads it, copied with a click, from the project's chip in the strip.
-- **Warnings before something breaks:** a context nearly full, a disk nearly full, the machine
-  loaded past its cores, short of memory or at 95 °C, worktrees piling
+  command that loads it, copied with a click, from the project's row in the bell menu.
+- **Warnings before something breaks:** a disk nearly full, the machine loaded past its cores,
+  short of memory or at 95 °C, a plan window running out before its reset, worktrees piling
   up (how much each takes, which are already merged into the main branch or landed there by
-  cherry-pick, and the commands to remove them and their branches, copied, never run). On a
-  phone the strip keeps in sight only a disk or context nearly full and a plan window running out
-  before its reset; the other warnings and the handoffs wait behind one Alerts chip that counts
-  them.
+  cherry-pick, and the commands to remove them and their branches, copied, never run), each a row
+  of the bell menu, whose bell counts them; a session's context nearly full shows in its panel and
+  in its card's detail.
 - **From your phone,** through your own Tailscale tailnet, behind a PIN.
 
 It costs almost nothing: a short set of instructions per session; everything else is done
@@ -158,7 +160,7 @@ Decisions in invoices-api (/home/demo/Projects/invoices-api), newest first: 2 of
 An answer given on the desk to that very question, or in the session's own dialog, is certain. One
 taken from the next message you typed in the terminal is marked as such: you may have written about
 something else. When you did, the session runs `agent-desk unanswered`: the question opens again in
-Needs you, in its place, and your message stays in the conversation, not as a decision. An
+its session's card, in Waiting on you, and your message stays in the conversation, not as a decision. An
 interpretation (`agent-desk interpret`) goes only on an answer given in the session's current turn.
 
 It also lists the decisions sessions reported with their results, and the ones archived after 60
@@ -186,7 +188,7 @@ agent-desk review "Pay button variant" --options choice.json        # the desk d
 agent-desk review "Checkout copy proposals" --page proposals.html   # the same title again: its next round
 agent-desk review rv-…                                              # what you answered, read by any later session
 agent-desk reviews                                                  # this project's reviews and where each stands
-agent-desk review rv-… --close --reason "replaced by round 3"       # discard it: out of To review, kept in the store
+agent-desk review rv-… --close --reason "replaced by round 3"       # discard it: off the desk, kept in the store
 ```
 
 A page the session simply opens in your browser (`xdg-open proposals.html`) is published the same
@@ -198,7 +200,7 @@ screenshots and which it recommends; `agent-desk review --help` has the format) 
 the page in its own look, phone first, images zoomed with a tap. A page the session writes itself
 that marks each option with `data-agent-desk-option="<label>"` (and each question with
 `data-agent-desk-group="<question>"`) gets the desk's own Choose, Iterate and Discard on every option
-and None of these on every question, with no code of its own. It shows in To review, and in Needs you (with a chime, a notification and a push) until you open its latest round on any device. The page opens whole on the desk inside a sandbox with no
+and None of these on every question, with no code of its own. It shows as a line in its session's card, in Waiting on you, while it is open, and calls you (a chime, a notification and a push) until you open its latest round on any device. The page opens whole on the desk inside a sandbox with no
 origin and no network: its own scripts and styles run, the images beside it are inlined when it is
 published (only those inside its folder), and nothing else loads. What it keeps in `localStorage`
 is kept on the desk instead, so you can go on from the phone or days later, and the next round
@@ -206,8 +208,8 @@ starts with your answers. Send hands the session a line telling it how to read t
 that line to paste into another conversation, followed word for word by your note when you write one
 (drop some options, iterate one: a note alone is enough to send); your answers are also kept as a decision, so
 `agent-desk decisions --search` finds them. A new session in the project is told about reviews sent
-and not read yet. A review you no longer want is closed without sending it: the × on its tile, or
-Close review in its bar, each asking for a second click; the store keeps it, with the reason when a
+and not read yet. A review you no longer want is closed without sending it: Close review in its window's
+bar, asking for a second click; the store keeps it, with the reason when a
 session closed it with `--close`. A link you click in a review page opens in a new tab when it is a
 local preview (`localhost`), so a session can offer live prototypes that screenshots cannot show (an
 option's `url` in `--options` becomes "Open live ↗"); on the phone it says it runs on the computer,
@@ -343,7 +345,7 @@ outbound call, and only to `*.push.apple.com`, `fcm.googleapis.com` or
 Each notification replaces the previous one, so the lock screen holds one with the latest count.
 
 A device gets notifications only while its PIN is in. When its 24 hours end it is told once, they
-stop, and they start again when the PIN is entered. Tapping a notification opens "Needs you", and the app's icon shows how
+stop, and they start again when the PIN is entered. Tapping a notification opens the board on the oldest question, open in its card, and the app's icon shows how
 many needed you at the last notification, corrected when the app is open.
 
 ### The terminal itself, from the phone (Termius)

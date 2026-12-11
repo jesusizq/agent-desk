@@ -10,7 +10,7 @@ import { readOptionsReview, renderOptionsPage } from "../src/cli/review-options.
 import { Store } from "../src/store/store.ts";
 import { Browser, findChrome, type Page } from "./browser.ts";
 import { serve, tempHome } from "./helpers.ts";
-import { toConversation } from "./page-harness.ts";
+import { arrived, DRAWN, sickMachine, STILL, toConversation } from "./page-harness.ts";
 import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 
 /** The demo's now and the page's, frozen: every time the page shows is the same on every run. */
@@ -37,11 +37,10 @@ function skipped(): string | false {
 type Renderer = { chrome: string; fonts: string[] };
 type Device = "desktop" | "phone";
 type Theme = "light" | "dark";
-/** `moving`: the busy desk with a session at work without a card, on boards of its own that its show moves cards of. */
-type Screen = { name: string; device: Device; theme: Theme; quiet?: boolean; marked?: boolean; sent?: boolean; activity?: boolean; servers?: boolean; boards?: boolean; moving?: boolean; show?: (page: Page) => Promise<void> };
-
-const STILL = "document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity)";
-const arrived = (id: string) => `document.getElementById('${id}').open && !document.getElementById('${id}').getAnimations().length`;
+/** The demo desk a screen opens, as `before` prepares each: `busy` unless it says otherwise. */
+type Desk = "busy" | "marked" | "sent" | "activity" | "servers" | "moving" | "sick";
+/** `moving`: on boards of its own, which its show moves cards of. */
+type Screen = { name: string; device: Device; theme: Theme; desk?: Desk; boards?: boolean; show?: (page: Page) => Promise<void> };
 const SIZES: Record<Device, { width: number; height: number; deviceScaleFactor: number; mobile: boolean }> = {
   desktop: { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false },
   // Twice the pixels, as a phone draws them; three times would only make the files larger.
@@ -109,9 +108,8 @@ const desktop = (name: string, extra: Omit<Screen, "name" | "device" | "theme"> 
 
 describe("what the page looks like", { skip: skipped() }, () => {
   let browser: Browser;
-  let busy: Store;
-  let urls: { busy: string; quiet: string; marked: string; sent: string; activity: string; servers: string; moving: string };
-  let closers: (() => Promise<void>)[] = [];
+  let desks: Record<Desk, { store: Store; base: string }>;
+  const closers: (() => Promise<void>)[] = [];
   let boards = "";
   const noBoards = process.env.AGENT_DESK_BOARDS;
   /** Compares two PNGs in Chrome itself, which decodes and encodes them without a PNG library. */
@@ -131,14 +129,9 @@ describe("what the page looks like", { skip: skipped() }, () => {
   }
 
   before(async () => {
-    busy = demoStore();
+    const busy = demoStore();
     // A session the developer can write to while it works, so its panel shows the composer.
     busy.updateSession("demo-checkout", (s) => ({ ...s, takesMessagesWhileWorking: true }));
-    const quiet = demoStore();
-    for (const q of quiet.listQuestions()) if (q.status === "open") quiet.dismiss(q.id);
-    for (const r of quiet.listResults()) if (!r.seenAt) quiet.markResultSeen(r.id);
-    // A review round not opened yet needs the developer: opened, the reviews wait at their pace.
-    for (const r of quiet.listReviews()) quiet.markReviewOpened(r.id);
     // The busy desk and one more review, whose page marks its options for the desk's controls.
     const marked = demoStore();
     marked.publishReview({ sessionId: "demo-checkout", title: "Empty cart headline", html: MARKED_PAGE });
@@ -169,9 +162,14 @@ describe("what the page looks like", { skip: skipped() }, () => {
     const moving = demoStore();
     moving.upsertSession({ id: "demo-cart", provider: "Claude Code", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "cart test fixes", terminal: "vscode", state: "working", startedAt: NOW });
     moving.updateSession("demo-cart", (s) => ({ ...s, workedWithoutCardAt: NOW }));
-    const servers = [await serve(busy), await serve(quiet), await serve(marked), await serve(sent), await serve(activity), await serve(withServers), await serve(moving)];
-    closers = servers.map((s) => s.close);
-    urls = { busy: servers[0]?.base ?? "", quiet: servers[1]?.base ?? "", marked: servers[2]?.base ?? "", sent: servers[3]?.base ?? "", activity: servers[4]?.base ?? "", servers: servers[5]?.base ?? "", moving: servers[6]?.base ?? "" };
+    // The busy desk on a machine past its cores' load and short of memory: two warnings in the bell's menu.
+    const sick = demoStore();
+    const desk = async (store: Store, machine?: Parameters<typeof serve>[3]) => {
+      const served = await serve(store, undefined, undefined, machine);
+      closers.push(served.close);
+      return { store, base: served.base };
+    };
+    desks = { busy: await desk(busy), marked: await desk(marked), sent: await desk(sent), activity: await desk(activity), servers: await desk(withServers), moving: await desk(moving), sick: await desk(sick, sickMachine()) };
     boards = mockBoards();
     browser = await Browser.launch(chrome ?? "");
     lab = await browser.newPage(64, 64);
@@ -212,7 +210,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
   }
 
   /** The desk as `device` shows it, in `theme`, drawn and at rest. */
-  async function open(device: Device, theme: Theme, quiet = false, marked = false, sent = false, activity = false, withServers = false, moving = false): Promise<Page> {
+  async function open(device: Device, theme: Theme, desk: Desk = "busy"): Promise<Page> {
     const size = SIZES[device];
     const page = await browser.newPage(size.width, size.height);
     pages.push(page);
@@ -224,8 +222,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
     await page.send("Emulation.setTimezoneOverride", { timezoneId: "Europe/Madrid" });
     await page.send("Emulation.setLocaleOverride", { locale: "en-GB" });
     await page.send("Page.addScriptToEvaluateOnNewDocument", { source: FIRST_VISIT });
-    await page.goto((quiet ? urls.quiet : marked ? urls.marked : sent ? urls.sent : activity ? urls.activity : withServers ? urls.servers : moving ? urls.moving : urls.busy) + "/");
-    await page.waitFor(quiet ? "document.querySelector('.board.quiet .all-clear')" : `document.querySelector('.next') && document.querySelectorAll('.scard').length === ${moving ? 4 : 3}`);
+    await page.goto(desks[desk].base + "/");
+    await page.waitFor(DRAWN);
     await page.waitFor(`document.documentElement.dataset.theme === '${theme}'`);
     // Inherited by every box: a blinking caret would make two captures differ.
     await page.eval("document.documentElement.style.caretColor = 'transparent'");
@@ -297,41 +295,54 @@ describe("what the page looks like", { skip: skipped() }, () => {
   }
 
   const screens: Screen[] = [
-    ...desktop("desk"),
-    ...desktop("projects-all", { boards: true, show: (page) => showProjects(page, false, []) }),
-    ...desktop("projects-two", { boards: true, show: (page) => showProjects(page, false, ["invoices-api", "web-shop"]) }),
-    { name: "phone-projects-all", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, true, []) },
-    { name: "phone-projects-two", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, true, ["invoices-api", "web-shop"]) },
+    // The page as it opens: on the boards, the oldest question open in its session's card in Waiting on you.
+    ...desktop("board", { boards: true }),
+    // Without boards: the line of projects off the board with their sessions, and the sessions as dotted cards.
+    { name: "board-no-boards-light", device: "desktop", theme: "light" },
+    ...desktop("projects-two", { boards: true, show: (page) => showProjects(page, ["invoices-api", "web-shop"]) }),
+    { name: "phone-projects-all", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, []) },
+    { name: "phone-projects-two", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, ["invoices-api", "web-shop"]) },
+    // The project of the oldest question unfolded: its cards, the question open in its session's.
+    { name: "phone-board", device: "phone", theme: "light", boards: true, show: (page) => unfold(page, "invoices-api") },
     // Moving cards: the bar after a drop, the Waiting window, «Move to…» by a card from the keyboard, and on a phone its sheet and bar.
-    { name: "projects-move-bar-light", device: "desktop", theme: "light", boards: true, moving: true, show: (page) => moveCard(page, "todo", "Todo") },
-    { name: "projects-move-waits-light", device: "desktop", theme: "light", boards: true, moving: true, show: (page) => moveCard(page, "waiting", "Doing") },
-    { name: "projects-move-menu-light", device: "desktop", theme: "light", boards: true, moving: true, show: (page) => openMoveTo(page, false) },
-    { name: "phone-projects-move-sheet", device: "phone", theme: "light", boards: true, moving: true, show: (page) => openMoveTo(page, true) },
+    { name: "projects-move-bar-light", device: "desktop", theme: "light", boards: true, desk: "moving", show: (page) => moveCard(page, "todo", "Todo") },
+    { name: "projects-move-waits-light", device: "desktop", theme: "light", boards: true, desk: "moving", show: (page) => moveCard(page, "waiting", "Doing") },
+    { name: "projects-move-menu-light", device: "desktop", theme: "light", boards: true, desk: "moving", show: (page) => openMoveTo(page, false) },
+    { name: "phone-projects-move-sheet", device: "phone", theme: "light", boards: true, desk: "moving", show: (page) => openMoveTo(page, true) },
     {
       name: "phone-projects-move-bar",
       device: "phone",
       theme: "light",
       boards: true,
-      moving: true,
+      desk: "moving",
       show: async (page) => {
         await openMoveTo(page, true);
         await page.tap("#board-move .mv-row", "To do");
         await page.waitFor(`document.querySelector('#move-bar .mv-bar') && !document.getElementById('board-move').open && ${STILL}`);
       },
     },
-    ...desktop("desk-quiet", { quiet: true }),
+    // The machine's warnings, the bell counting them.
+    {
+      name: "alerts-menu-light",
+      device: "desktop",
+      theme: "light",
+      desk: "sick",
+      show: async (page) => {
+        await page.waitFor("document.getElementById('alerts').dataset.warnings === '2'");
+        await page.click("#alerts");
+        await page.waitFor(`!document.getElementById('alerts-menu').hidden && ${STILL}`);
+      },
+    },
     ...desktop("session-agents", {
       show: async (page) => {
-        await page.click(".scard", "checkout redesign");
-        await page.waitFor(arrived("session"));
+        await openCheckout(page, false);
         await page.click("#session .pchips button.chip", "agents");
         await page.waitFor("document.querySelectorAll('#session .atimeline .abar').length === 5");
       },
     }),
     ...desktop("session-branches", {
       show: async (page) => {
-        await page.click(".scard", "checkout redesign");
-        await page.waitFor(arrived("session"));
+        await openCheckout(page, false);
         await page.click("#session .pchips button.chip", "agents");
         await page.waitFor("document.querySelectorAll('#session .branches-sec .brow').length === 4");
         await page.eval("document.querySelector('#session .branches-sec').scrollIntoView({ block: 'end' })");
@@ -339,12 +350,11 @@ describe("what the page looks like", { skip: skipped() }, () => {
     }),
     ...desktop("session-composer", {
       show: async (page) => {
-        await page.click(".scard", "checkout redesign");
-        await page.waitFor(arrived("session"));
+        await openCheckout(page, false);
         await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .chat-footer textarea')`);
         // Focused with a draft: the ring is the whole rounded box's. (The frozen clock holds off the panel's redraws after
-        // its scroll, so a picture is shown in the Needs-you card's box instead.)
+        // its scroll, so a picture is shown in the open question's box instead.)
         await page.eval(`(() => {
           const t = document.querySelector("#session .chat-footer textarea");
           t.value = "Variant B reads best: keep its padding, drop A and C.";
@@ -359,7 +369,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
       device: "desktop",
       theme: "light",
       show: async (page) => {
-        // A picture and a draft of several lines: both inside the rounded box, the text grown, its buttons at its foot.
+        // In the open question's card, a picture and a draft of several lines: both inside the rounded box, the text grown, its buttons at its foot.
         await page.eval(`(() => {
           const c = document.createElement("canvas");
           c.width = 320; c.height = 200;
@@ -377,45 +387,51 @@ describe("what the page looks like", { skip: skipped() }, () => {
           t.value = "Per line, as the PDF does.\\nKeep a test that checks the total against the PDF for three lines of €0.333.\\nThen tell me the diff.";
           t.dispatchEvent(new Event("input", { bubbles: true }));
         })()`);
+        // Its card is below the web shop's, which waits longer: the box is brought into view.
+        await page.eval(`document.querySelector(".next .answer").scrollIntoView({ block: "center" })`);
         await page.waitFor(`document.querySelector('.next .answer textarea').offsetHeight > 60 && ${STILL}`);
       },
     },
     ...desktop("result-compare", {
       show: async (page) => {
-        const r = busy.listResults().find((x) => x.title === "Checkout: before and after");
+        const r = desks.busy.store.listResults().find((x) => x.title === "Checkout: before and after");
         assert.ok(r, "the demo has its before and after");
         await page.eval(`location.hash = "#r=${r.id}"`);
         await page.waitFor(`${arrived("result")} && document.querySelector('#result .compare img')?.complete`);
       },
     }),
-    { name: "phone-needs-you", device: "phone", theme: "light" },
     {
       name: "phone-needs-you-review",
       device: "phone",
       theme: "light",
       show: async (page) => {
-        // Below the questions, the review round not opened yet with its Open button, which a phone shows too.
-        await page.eval(`document.querySelector('.col-needs [data-key^="row-rv-"] .rv-open').scrollIntoView({ block: 'center' })`);
+        // On the card of its session, a review round not opened yet with its Open button, which a phone shows too.
+        await unfold(page, "web-shop");
+        await page.eval(`${reviewLine("Landing hero headlines")}.scrollIntoView({ block: 'center' })`);
         await page.waitFor(STILL);
       },
     },
+    // Five local servers on the checkout session in its card's detail: two shown, the rest folded.
     {
-      name: "phone-sessions",
+      name: "phone-card-servers",
       device: "phone",
-      theme: "light",
-      show: showSessions,
+      theme: "dark",
+      boards: true,
+      desk: "servers",
+      show: async (page) => {
+        await unfold(page, "web-shop");
+        await page.tap(".pv-card[data-title='Order summary beside the cart'] .pv-t > span");
+        await page.waitFor(`document.querySelector('.pv-detail .s-svcs .svc-more') && ${STILL}`);
+        await page.eval("document.querySelector('.pv-detail .pvd-ses').scrollIntoView({ block: 'center' })");
+        await page.waitFor(STILL);
+      },
     },
-    // Five local servers on the checkout card: two shown, the rest folded.
-    { name: "phone-sessions-servers", device: "phone", theme: "dark", servers: true, show: showSessions },
     {
       name: "phone-session-branches",
       device: "phone",
       theme: "light",
       show: async (page) => {
-        await page.tap(".tabbar button", "Sessions");
-        await page.waitFor(STILL);
-        await page.tap(".scard", "checkout redesign");
-        await page.waitFor(arrived("session"));
+        await openCheckout(page, true);
         // Its agents told of their failure: their chip no longer leads the row, which scrolls sideways.
         await page.eval("[...document.querySelectorAll('#session .pchips button.chip')].find((c) => c.textContent.includes('agents')).scrollIntoView({ inline: 'nearest', block: 'nearest' })");
         await page.tap("#session .pchips button.chip", "agents");
@@ -428,10 +444,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
       device: "phone",
       theme: "light",
       show: async (page) => {
-        await page.tap(".tabbar button", "Sessions");
-        await page.waitFor(STILL);
-        await page.tap(".scard", "checkout redesign");
-        await page.waitFor(arrived("session"));
+        await openCheckout(page, true);
         await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .chat-footer textarea')`);
       },
@@ -448,15 +461,6 @@ describe("what the page looks like", { skip: skipped() }, () => {
         await sameId(page);
       },
     }),
-    {
-      name: "phone-review-tab",
-      device: "phone",
-      theme: "light",
-      show: async (page) => {
-        await page.tap(".tabbar button", "To review");
-        await page.waitFor(`document.querySelector('.tabbar button[aria-pressed="true"]')?.textContent.includes('To review') && ${STILL}`);
-      },
-    },
     { name: "phone-review-open", device: "phone", theme: "light", show: (page) => openReview(page, "Checkout copy proposals", true) },
     {
       name: "phone-review-send",
@@ -469,17 +473,17 @@ describe("what the page looks like", { skip: skipped() }, () => {
         await sameId(page);
       },
     },
-    ...desktop("review-options", { marked: true, show: (page) => markOptions(page, false) }),
-    { name: "phone-review-options", device: "phone", theme: "light", marked: true, show: (page) => markOptions(page, true) },
-    ...desktop("review-drawn", { marked: true, show: (page) => openDrawn(page, false) }),
-    { name: "phone-review-drawn", device: "phone", theme: "dark", marked: true, show: (page) => openDrawn(page, true) },
-    { name: "phone-sent-menu", device: "phone", theme: "light", sent: true, show: (page) => holdSent(page, "same lock") },
-    { name: "phone-sent-menu-read", device: "phone", theme: "dark", sent: true, show: (page) => holdSent(page, "sticky") },
+    ...desktop("review-options", { desk: "marked", show: (page) => markOptions(page, false) }),
+    { name: "phone-review-options", device: "phone", theme: "light", desk: "marked", show: (page) => markOptions(page, true) },
+    ...desktop("review-drawn", { desk: "marked", show: (page) => openDrawn(page, false) }),
+    { name: "phone-review-drawn", device: "phone", theme: "dark", desk: "marked", show: (page) => openDrawn(page, true) },
+    { name: "phone-sent-menu", device: "phone", theme: "light", desk: "sent", show: (page) => holdSent(page, "same lock") },
+    { name: "phone-sent-menu-read", device: "phone", theme: "dark", desk: "sent", show: (page) => holdSent(page, "sticky") },
     {
       name: "phone-sent-edit",
       device: "phone",
       theme: "light",
-      sent: true,
+      desk: "sent",
       show: async (page) => {
         await holdSent(page, "same lock");
         await page.tap("#msg-focus .mf-menu button", "Edit");
@@ -488,16 +492,15 @@ describe("what the page looks like", { skip: skipped() }, () => {
     },
     // Its reply's `! ` line cannot run from the desk (the session is not in tmux): the block says why.
     ...desktop("session-command-blocked", {
-      activity: true,
+      desk: "activity",
       show: async (page) => {
-        await page.click(".scard", "checkout redesign");
-        await page.waitFor(arrived("session"));
+        await openCheckout(page, false);
         await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .shell-run.blocked') && ${STILL}`);
       },
     }),
-    { name: "phone-activity", device: "phone", theme: "light", activity: true, show: (page) => openActivity(page, false) },
-    { name: "phone-activity-open", device: "phone", theme: "dark", activity: true, show: (page) => openActivity(page, true) },
+    { name: "phone-activity", device: "phone", theme: "light", desk: "activity", show: (page) => openActivity(page, false) },
+    { name: "phone-activity-open", device: "phone", theme: "dark", desk: "activity", show: (page) => openActivity(page, true) },
     {
       name: "phone-display-menu",
       device: "phone",
@@ -509,12 +512,29 @@ describe("what the page looks like", { skip: skipped() }, () => {
     },
   ];
 
+  /** The checkout session's panel, opened from its chip in the line of projects off the board, by a tap or a click. */
+  async function openCheckout(page: Page, touch: boolean): Promise<void> {
+    if (touch) await page.tap(".pv-ses", "checkout redesign");
+    else await page.click(".pv-ses", "checkout redesign");
+    await page.waitFor(arrived("session"));
+  }
+
+  /** A phone's board with `project` unfolded in every column by a tap on its first folded line, at rest. */
+  async function unfold(page: Page, project: string): Promise<void> {
+    const fold = `document.querySelector('.pv-g.folded[data-key$="-${project}"] .pv-fold')`;
+    await page.waitFor(fold);
+    await page.eval(`${fold}.scrollIntoView({ block: 'center' })`);
+    await page.waitFor(STILL);
+    await page.tapAt(...(await page.centre(fold)));
+    await page.waitFor(`!document.querySelector('.pv-g.folded[data-key$="-${project}"]') && ${STILL}`);
+  }
+
+  /** A review's line on the card of its session. */
+  const reviewLine = (title: string) => `[...document.querySelectorAll('.rv-sline')].find((l) => l.title === ${JSON.stringify(title)})`;
+
   /** The busy desk's checkout session open on a phone, and the menu of the message from the desk whose text holds `text`, opened as a right-click does. */
   async function holdSent(page: Page, text: string): Promise<void> {
-    await page.tap(".tabbar button", "Sessions");
-    await page.waitFor(STILL);
-    await page.tap(".scard", "checkout redesign");
-    await page.waitFor(arrived("session"));
+    await openCheckout(page, true);
     await toConversation(page);
     const bubble = `[...document.querySelectorAll('#session .msg.sent')].find((m) => m.textContent.includes(${JSON.stringify(text)}))`;
     await page.waitFor(`${arrived("session")} && ${bubble} && ${STILL}`);
@@ -523,11 +543,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
   }
 
   /** The activity store's checkout session open on a phone, its activity line closed or open, in sight. */
-  async function openActivity(page: Page, unfold: boolean): Promise<void> {
-    await page.tap(".tabbar button", "Sessions");
-    await page.waitFor(STILL);
-    await page.tap(".scard", "checkout redesign");
-    await page.waitFor(arrived("session"));
+  async function openActivity(page: Page, unfoldLine: boolean): Promise<void> {
+    await openCheckout(page, true);
     await toConversation(page);
     // The tab scrolls the conversation to its end at the next frame, which would undo a scroll made before it.
     const atEnd = "(() => { const b = document.querySelector('#session .session-body'); return b.scrollHeight - b.scrollTop - b.clientHeight < 2; })()";
@@ -536,7 +553,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
     const underChips = "(() => { const b = document.querySelector('#session .session-body'); b.scrollTop -= b.querySelector('.pchips-bar').getBoundingClientRect().bottom - b.querySelector('.act-line').getBoundingClientRect().top; })()";
     await page.eval(underChips);
     await page.waitFor(STILL);
-    if (unfold) {
+    if (unfoldLine) {
       await page.tap("#session .act-line");
       // Unfolded, the conversation goes back to its end, which leaves the timeline under the chips: brought back into sight.
       await page.waitFor(`!document.querySelector('#session .act-tl').inert && ${atEnd} && ${STILL}`);
@@ -585,22 +602,19 @@ describe("what the page looks like", { skip: skipped() }, () => {
   }
   let heard = 0;
 
-  /** The Projects tab at rest, with `chosen` projects chosen in the filter (none: all of them). */
-  async function showProjects(page: Page, phone: boolean, chosen: string[]): Promise<void> {
-    if (phone) await page.tap(".tabbar button", "Projects");
-    else await page.click("#views button", "Projects");
+  /** The board at rest, with `chosen` projects chosen in the filter (none: all of them). */
+  async function showProjects(page: Page, chosen: string[]): Promise<void> {
     await page.waitFor("document.querySelectorAll('.pv-col').length === 4");
     for (const name of chosen) await page.eval(`document.querySelector('#projects button[data-key="${name}"]').click()`);
     await page.waitFor(`document.querySelectorAll('#projects button[aria-pressed="true"]').length === ${Math.max(chosen.length, 1)} && document.querySelectorAll('.pv-ph').length === ${chosen.length} && ${STILL}`);
   }
 
-  /** A phone's Sessions tab, at rest. */
   /**
-   * The web shop's "Stripe webhooks" dragged on the Projects tab with nothing chosen, from In progress to
+   * The web shop's "Stripe webhooks" dragged on the board with nothing chosen, from In progress to
    * the end of `column` (`then`: "Todo" waits for the bar, "Doing" for the Waiting window).
    */
   async function moveCard(page: Page, column: string, then: "Todo" | "Doing"): Promise<void> {
-    await showProjects(page, false, []);
+    await showProjects(page, []);
     const group = `[...document.querySelectorAll('.pv-${column} > .pv-g')].find((g) => g.dataset.key === 'g-web-shop')`;
     const from = await page.centre(`document.querySelector('.pv-card[data-title="Stripe webhooks"]')`);
     await page.drag(from, () => page.eval<[number, number]>(`(() => { const r = (${group}).getBoundingClientRect(); return [r.x + r.width / 2, r.bottom - 3]; })()`), { lifted: "document.querySelector('.mv-ghost')" });
@@ -608,7 +622,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
   }
   /** «Move to…» of the web shop's "Stripe webhooks": from Enter on the card on a computer, from its ⋯ on a phone. */
   async function openMoveTo(page: Page, phone: boolean): Promise<void> {
-    await showProjects(page, phone, []);
+    await showProjects(page, []);
     const card = `document.querySelector('.pv-card[data-title="Stripe webhooks"]')`;
     if (phone) {
       await page.tap(".pv-doing .pv-fold", "Stripe webhooks");
@@ -622,18 +636,14 @@ describe("what the page looks like", { skip: skipped() }, () => {
     await page.waitFor(`${arrived("board-move")} && ${STILL}`);
   }
 
-  async function showSessions(page: Page): Promise<void> {
-    await page.tap(".tabbar button", "Sessions");
-    await page.waitFor(`document.querySelector('.tabbar button[aria-pressed="true"]')?.textContent.includes('Sessions') && ${STILL}`);
-  }
-
   /** A demo review open, its page drawn in its frame. */
   async function openReview(page: Page, title: string, touch = false): Promise<void> {
     if (touch) {
-      await page.tap(".tabbar button", "To review");
+      await unfold(page, "web-shop");
+      await page.eval(`${reviewLine(title)}.scrollIntoView({ block: 'center' })`);
       await page.waitFor(STILL);
-      await page.tap(".rv-tile", title);
-    } else await page.click(".rv-tile", title);
+      await page.tapAt(...(await page.centre(reviewLine(title))));
+    } else await page.click(".rv-sline", title);
     await page.waitFor(`${arrived("review")} && document.querySelector('#review iframe') && document.querySelector('.rv-saved')`);
     await page.inFrame("/review/", "document.fonts.ready.then(() => true)");
   }
@@ -641,13 +651,13 @@ describe("what the page looks like", { skip: skipped() }, () => {
   for (const screen of screens) {
     it(screen.name, async (t) => {
       if (mismatch) return t.skip(mismatch);
-      // Only these screens read boards: the Status tab of every other one shows a desk without them.
-      if (screen.boards) process.env.AGENT_DESK_BOARDS = screen.moving ? mockBoards() : boards;
+      // Only these screens read boards: the board of every other one shows its projects off the board.
+      if (screen.boards) process.env.AGENT_DESK_BOARDS = screen.desk === "moving" ? mockBoards() : boards;
       t.after(() => {
         if (noBoards === undefined) delete process.env.AGENT_DESK_BOARDS;
         else process.env.AGENT_DESK_BOARDS = noBoards;
       });
-      const page = await open(screen.device, screen.theme, screen.quiet, screen.marked, screen.sent, screen.activity, screen.servers, screen.moving);
+      const page = await open(screen.device, screen.theme, screen.desk);
       await screen.show?.(page);
       const actual = await capture(page, screen.device);
       const file = path.join(BASELINES, `${screen.name}.png`);

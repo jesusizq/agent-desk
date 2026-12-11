@@ -11,7 +11,7 @@ import { badge, inform, localLink, projectMark, report, sayIn, sheetError, short
 import { DeskError, getJson, OfflineError, post, postJson, refresh, run, statusLine, unlockEnded } from "./server.js";
 import { data, ID, isLive, label, ON_THIS_MACHINE, page, projectColor, S, takesMessages, ui } from "./state.js";
 import { LOCAL_URL, LOCAL_URL_MAX } from "./input-rules.js";
-import { latestRoundAt, parseProgress, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine, roundUnopened } from "./review-rules.js";
+import { parseProgress, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, latestRoundAt, reviewLine, roundUnopened } from "./review-rules.js";
 
 /** @typedef {import("../core/protocol.ts").Review} Review */
 /** `options`: what the options marked in the page read as, built by the desk (src/core/options.ts). @typedef {{ data: Record<string, string>, summary?: string, options?: string, rev: number }} Saved */
@@ -352,7 +352,7 @@ function drawView() {
       ),
     ),
     h("div", { class: "rv-line" }, line),
-    // The window covers the strip: the status line shows under its bar.
+    // The window covers the status bar: the status line shows under its own bar.
     statusLine("rv-status"),
   );
 }
@@ -712,8 +712,8 @@ function submit(r, line) {
 // ---------- Closing ----------
 
 /**
- * Closes the review without sending it, after a confirming click: it leaves To review. What the page
- * changed last is saved first.
+ * Closes the review without sending it, after a confirming click: it leaves its session's card. What the
+ * page changed last is saved first.
  * @param {Review} r @param {string} cls @param {import("./dom.js").Child} idle @param {string} ask @param {() => void} redraw
  */
 function closeButton(r, cls, idle, ask, redraw) {
@@ -722,14 +722,11 @@ function closeButton(r, cls, idle, ask, redraw) {
     flushNow(r.id)
       .then(() => post(`/api/reviews/${encodeURIComponent(r.id)}/close`))
       .then(() => {
-        // Closed, it leaves To review, and its window closes.
+        // Closed, it leaves its session's card, and its window closes.
         if (current?.id === r.id) dialog("review").close();
       });
   return armedButton({ key: `${r.id} close`, id: "rv-close", text: t.closeTitle, ask, act, redraw, cls: `${cls} arm-swap`, title: t.closeHint, idle });
 }
-
-/** Its own clicks and keys: not the tile's, which open the review. @param {Event} e */
-const stop = (e) => e.stopPropagation();
 
 // ---------- On the desk ----------
 
@@ -740,64 +737,20 @@ function changedOn(r) {
   return ON_THIS_MACHINE ? w.thisComputer : w.yourComputer;
 }
 
-/** The last send, and whether a session has read it since. @param {Review} r */
-function sentLine(r) {
-  const last = r.sends.at(-1);
-  if (!last) return null;
-  const read = r.collected && r.collected.at >= last.at ? ago(r.collected.at) : null;
-  return h("div", { class: "rv-sent" }, icon("check"), h("span", {}, last.to ? TEXT.review.sentSession(ago(last.at), read) : TEXT.review.sentOther(ago(last.at), read)));
-}
-
-/** A review in To review: what it is, how far along, and when it was last touched. @param {Review} r */
-export function reviewTile(r) {
+/**
+ * Where a review stands beyond its line, in its card's detail: its last send and whether a session read it
+ * since; else that it lies untouched, or where and when it last changed; nothing for one never touched.
+ * @param {Review} r
+ */
+export function reviewFacts(r) {
   const t = TEXT.review;
-  const s = S(r.sessionId);
-  const fresh = roundUnopened(r);
-  const latest = r.rounds.at(-1);
-  const bar = h("i", {});
-  bar.style.width = `${percentOf(r.progress)}%`;
-  // A round newer than the developer's last change replaced what they saw: the foot says so first.
-  const replaced = latest && r.rounds.length > 1 && latest.at > (r.updatedAt ?? "");
-  const foot = untouched(r)
-    ? t.untouched(dayLabel(touchedAt(r)))
-    : replaced
-      ? t.newRound(latest.n, ago(latest.at))
-      : r.updatedAt
-        ? t.lastChange(changedOn(r), ago(r.updatedAt))
-        : t.published(ago(latest?.at ?? ""));
-  const open = () => openReview(r.id);
-  const tile = h(
-    "article",
-    {
-      class: `rv-tile${untouched(r) ? " still" : ""}`,
-      role: "button",
-      tabindex: "0",
-      "data-key": `rv-${r.id}`,
-      onclick: open,
-      onkeydown: (e) => {
-        const k = /** @type {KeyboardEvent} */ (e).key;
-        if (k === "Enter" || k === " ") (e.preventDefault(), open());
-      },
-    },
-    h(
-      "div",
-      { class: "rv-top" },
-      h("span", { class: "rv-ico" }, icon("doc")),
-      h("div", { class: "rv-titles" }, h("b", {}, r.title), h("span", { class: "rv-from" }, projectMark(r.project.name)[1], s ? [h("span", { class: "sep" }, "›"), s.title ?? ""] : null)),
-      h("span", { class: "rv-badges" }, r.rounds.length > 1 ? h("span", { class: "badge rv-round" }, t.round(r.rounds.length)) : null, fresh ? h("span", { class: "badge rv-new" }, t.new) : null),
-    ),
-    h("div", { class: "rv-prog" }, h("span", { class: "rv-meter" }, bar), h("span", { class: "num" }, countOf(r.progress))),
-    h(
-      "div",
-      { class: "rv-foot" },
-      h("span", { class: "faint" }, foot),
-      h("span", { class: "rv-x", onclick: stop, onkeydown: stop }, closeButton(r, "icon-btn", icon("x"), t.closeShort, () => page.renderView())),
-      h("span", { class: "rv-go" }, fresh ? t.open : t.continue, icon("arrow")),
-    ),
-    sentLine(r),
-  );
-  tile.style.setProperty("--g", projectColor(r.project.name));
-  return tile;
+  const last = r.sends.at(-1);
+  if (last) {
+    const read = r.collected && r.collected.at >= last.at ? ago(r.collected.at) : null;
+    return h("div", { class: "rv-sent", "data-key": `rvf-${r.id}` }, icon("check"), h("span", {}, last.to ? t.sentSession(ago(last.at), read) : t.sentOther(ago(last.at), read)));
+  }
+  const text = untouched(r) ? t.untouched(dayLabel(touchedAt(r))) : r.updatedAt ? t.lastChange(changedOn(r), ago(r.updatedAt)) : null;
+  return text === null ? null : h("div", { class: "rv-facts faint", "data-key": `rvf-${r.id}` }, text);
 }
 
 /**

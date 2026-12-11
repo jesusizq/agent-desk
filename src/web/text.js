@@ -4,13 +4,7 @@
 /** @param {number} n @param {string} one @param {string} many */
 export const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-/** @param {number} done @param {number} failed */
-const counts = (done, failed) =>
-  [done && plural(done, "finished", "finished"), failed && plural(failed, "failure", "failures")].filter(Boolean).join(", ");
-
 const NOW = "now";
-// One name per part of the desk, the same on a phone's tab bar as on the desktop's columns.
-const COLS = { needs: "Needs you", sessions: "Sessions", review: "To review" };
 /** @param {number} c */
 const contextAt = (c) => `Context ${Math.round(c)}%`;
 /** A cost in US dollars, to the cent; one under half a cent is not shown as nothing. @param {number} v */
@@ -21,28 +15,19 @@ const tokens = (n) => `${n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${
 /** @typedef {import("../core/protocol.ts").Suggestion} Suggestion */
 /** What resuming over a cold cache costs: its price when known, else the tokens it rewrites. @param {Metrics} m */
 const resuming = (m) => (m.coldResume?.costUsd !== undefined ? `≈ ${usd(m.coldResume.costUsd)}` : `rewrites ${tokens(m.contextTokens ?? 0)}`);
-const CLEAR = "All clear";
 const DICTATE_HOW = "tap, speak, then tap ✓; the text goes in the box, not sent";
 /** @typedef {import("../core/protocol.ts").CompactionTrigger} CompactionTrigger */
 /** @typedef {import("../core/protocol.ts").ColumnName} ColumnName */
 /** @type {Record<CompactionTrigger, string>} */
 const compactionHow = { manual: "manual", auto: "automatic" };
-/** @param {boolean} resultsToo @param {number} [reviews] reviews open, at the developer's pace */
-const clearRest = (resultsToo, reviews = 0) =>
-  reviews ? `nothing needs you · ${reviews === 1 ? "1 review open" : `${reviews} reviews open`}, at your pace` : resultsToo ? "nothing needs you, nothing new to review" : "nothing needs you";
 
 export const TEXT = {
   appName: "Agent Desk",
   locale: "en-GB",
-  views: { desk: "Desk", projects: "Projects" },
-  viewsLabel: "View",
   projectsLabel: "Project",
   allProjects: "All",
   /** @param {number} n what waits for the developer in projects the filter does not show */
   waitingElsewhere: (n) => `+${n} in other projects`,
-  nothingWaitsHere: "Nothing waits on you in the projects shown.",
-  /** @param {number} n */
-  needsPill: (n) => (n ? `${n} need${n === 1 ? "s" : ""} you` : "Nothing pending"),
   theme: { auto: "Auto", light: "Light", dark: "Dark" },
   display: {
     title: "Display",
@@ -51,29 +36,12 @@ export const TEXT = {
     /** @param {string} size */
     sizes: (size) => `${size[0]?.toUpperCase()}${size.slice(1)} text`,
   },
-  cols: COLS,
-  tabbar: { inbox: COLS.needs, sessions: COLS.sessions, review: COLS.review, projects: "Projects" },
   /** @param {number} n */
   nOptions: (n) => plural(n, "option", "options"),
 
   /** @param {number} m */
   quietFor: (m) => `no activity for ${m} min`,
   sessionLine: {
-    asks: "Asks you:",
-    now: "Now:",
-    permission: "Asks permission:",
-    /** @param {number} n */
-    more: (n) => `and ${n} more`,
-    /** @param {number} n */
-    moreAsks: (n) => `+${n} more`,
-    /** @param {number} n */
-    moreAgents: (n) => `+${plural(n, "more agent", "more agents")}`,
-    /** @param {number} n */
-    moreAtWork: (n) => `+${n} more at work`,
-    /** @param {number} n */
-    agentsDone: (n) => `${n} done`,
-    /** @param {number} n */
-    agentsFailed: (n) => `${n} failed`,
     /** @param {number} working @param {number} done */
     agents: (working, done) => [working && `${working} agent${working === 1 ? "" : "s"} working`, done && `${done} done`].filter(Boolean).join(" · "),
   },
@@ -110,22 +78,8 @@ export const TEXT = {
   noLink: (terminal) => `Cannot bring a "${terminal}" terminal to the front; find it by hand`,
   noTerminal: "This session did not say which terminal it runs in",
   remoteNoLink: "Opened from another device: answer here, or go to the computer",
-  keysHint: "oldest first · ↑ ↓ · 1–9 picks an option, Enter sends it · Ctrl+Enter sends · Enter in a box sends",
-  /** @param {boolean} resultsToo @param {number} [reviews] */
-  allClear: (resultsToo, reviews = 0) =>
-    reviews ? `${CLEAR}: nothing needs you. ${reviews === 1 ? "One review is" : `${reviews} reviews are`} open in To review, at your pace.` : `${CLEAR}: ${clearRest(resultsToo)}.`,
-  // The desk when nothing needs the developer: Needs you is one line, the sessions take the centre.
-  quiet: {
-    clear: CLEAR,
-    rest: clearRest,
-    /** @param {number} working @param {number} agents */
-    sessionsAside: (working, agents) => [working && `${working} working`, agents && `${plural(agents, "agent", "agents")} at work`].filter(Boolean).join(" · "),
-  },
-  emptyResults: "Nothing new to review.",
-  dismissResult: "Seen, take it off the desk",
-  emptyRunning: "No sessions running.",
+  dismissResult: "Seen, take it off the board",
   now: NOW,
-  go: "Go",
   next: "Next",
   unfoldMessage: "Show the whole message",
   foldMessage: "Show less",
@@ -136,8 +90,6 @@ export const TEXT = {
     /** @param {number} n @param {number} answered */
     waits: (n, answered) =>
       answered >= n ? `All ${n} answered.` : answered ? `${answered} of ${n} answered: its terminal waits for ${n - answered === 1 ? "the last one" : `the other ${n - answered}`}.` : `Asked together: its terminal waits for all ${n} answers.`,
-    /** @param {number} n @param {number} answered */
-    row: (n, answered) => (answered ? `${answered} of ${n} answered` : `${n} questions asked together`),
   },
   // Placeholders fit one line of a phone's box: the options above say the rest.
   answerPlaceholder: "Or your own answer…",
@@ -185,7 +137,7 @@ export const TEXT = {
     deniedLine: "Denied",
   },
   dismiss: "Dismiss",
-  dismissTitle: "Remove from the list without answering",
+  dismissTitle: "Take it off the board without answering",
   answered: "Answered",
   /** @param {string} where */
   newQuestion: (where) => `New question in ${where}`,
@@ -196,25 +148,18 @@ export const TEXT = {
     expand: "Expand",
     collapse: "Collapse",
     go: "Go",
-    goTitle: "Show it in Needs you",
-    dismiss: "Hide this notice: the question stays in Needs you",
+    goTitle: "Show it in Waiting on you",
+    dismiss: "Hide this notice: the question stays on the board",
     /** @param {number} n */
     more: (n) => `+${n} more`,
   },
   newBadge: "New message",
   markUnread: "Mark unread",
   markUnreadHint: "Keep it as a new message until you open it again",
-  endedAsking: "It ended while asking",
-  goneAsking: "Its process is gone: no answer reaches it",
-  seenBadge: "Seen",
-  /** @param {string} t */
-  seenAt: (t) => `Opened at ${t}`,
   /** @param {string} names */
   waits: (names) => `waits for ${names}`,
   waitsForMachine: "waits for the machine's load to drop",
   flow: "Flow",
-  /** @param {string} t how long ago its turn ended */
-  waitingForYou: (t) => `Waiting for you${t && t !== NOW ? ` · ${t}` : ""}`,
   /** @param {string} t how long its context has been compacting */
   compactingFor: (t) => `Compacting…${t && t !== NOW ? ` · ${t}` : ""}`,
   /** @param {string} t */
@@ -372,13 +317,7 @@ export const TEXT = {
   state: { needs: "Needs you", working: "Working", waiting: "Waiting on its job", blocked: "Blocked", idle: "Idle", done: "Done", failed: "Failed" },
   sessionWorking: "The session is working",
   failedAgent: "failed",
-  /** @param {string} t */
-  idleSince: (t) => `idle since ${t}`,
   context: contextAt,
-  /** @param {number} done @param {number} failed */
-  unseenSummary: (done, failed) => `Not reviewed: ${counts(done, failed)}.`,
-  nothingYet: "Nothing has finished yet.",
-  markSeen: "Mark all as seen",
   /** @param {number} failed @param {number} total @param {string} why */
   notSeen: (failed, total, why) => `${failed} of ${plural(total, "result", "results")} could not be marked seen: ${why}`,
   /** @param {number} total */
@@ -393,8 +332,6 @@ export const TEXT = {
     /** @param {number} c @param {number} limit */
     temperature: (c, limit) => `Temperature: ${c} °C, at or above ${limit} °C`,
   },
-  /** @param {string} where @param {number} c */
-  contextWarn: (where, c) => `${contextAt(c)} · ${where}`,
   limitForecast: {
     pace: { recent: "at this pace", window: "at its pace so far", usual: "at your usual pace" },
     /** @param {string} label @param {string} pace @param {string} out @param {string} reset clock times */
@@ -404,11 +341,11 @@ export const TEXT = {
   },
   /** @param {number} n */
   problems: (n) => plural(n, "unreadable file", "unreadable files"),
-  /** On a phone, the strip's warnings that can wait a moment, behind one chip. */
-  stripAlerts: {
-    title: "Alerts",
+  /** The warnings about the machine, the plan and the projects, in the alerts menu. */
+  warnings: {
+    title: "Warnings",
     /** @param {number} n */
-    chip: (n) => plural(n, "alert", "alerts"),
+    count: (n) => plural(n, "warning", "warnings"),
   },
   /** @param {string} name @param {string} size @param {number} merged @param {string} reclaim */
   worktreeChip: (name, size, merged, reclaim) => `${name}: ${size} in worktrees${merged ? ` · ${merged} merged (${reclaim})` : ""}`,
@@ -560,7 +497,7 @@ export const TEXT = {
   noSavedDesk: (m) => `This browser cannot keep the desk to show while the computer is off (${m}); the desk works as usual.`,
   /** @param {"status" | "conversation"} tab */
   backTo: (tab) => `← ${tab === "status" ? "Status" : "Conversation"}`,
-  /** The Projects tab: one kanban of every project's board, cards grouped by project in each column. */
+  /** The board: one kanban of every project's board, cards grouped by project in each column. */
   projects: {
     none: "No project yet: a session or a board under the boards root makes one.",
     latestDone: "Done · latest",
@@ -739,8 +676,6 @@ export const TEXT = {
     /** @param {number | null} n the session's replies, unknown until its conversation is fetched */
     seeConversation: (n) => `See the conversation${n === null ? "" : ` · ${plural(n, "reply", "replies")}`} ›`,
   },
-  splitTitle: "Drag to resize the columns, or use ← →; double-click to reset",
-  splitLabel: "Width of the sessions column",
   alerts: {
     title: "Notifications and sound",
     notify: "Desktop notifications",
@@ -817,8 +752,6 @@ export const TEXT = {
     tooMany: "Too many wrong PINs. Try again in 15 minutes.",
   },
   review: {
-    group: "Reviews",
-    results: "Results",
     new: "New",
     /** @param {number} n */
     round: (n) => `Round ${n}`,
@@ -829,10 +762,6 @@ export const TEXT = {
     continue: "Continue",
     /** @param {string} where @param {string} t */
     lastChange: (where, t) => `Last change on ${where} · ${t}`,
-    /** @param {string} t */
-    published: (t) => `Published ${t} by the session`,
-    /** @param {number} n @param {string} t */
-    newRound: (n, t) => `Round ${n} published ${t} by the session`,
     /** @param {string} day */
     untouched: (day) => `Untouched since ${day}`,
     where: { thisComputer: "this computer", yourComputer: "your computer", phone: "your phone" },
@@ -840,8 +769,8 @@ export const TEXT = {
     sentSession: (t, read) => `Sent to the session ${t} · ${read ? `read ${read}` : "not read yet"} · you can go on and send again`,
     /** @param {string} t @param {string | null} read */
     sentOther: (t, read) => `Copied for another conversation ${t} · ${read ? `read ${read}` : "not read yet"}`,
-    back: "Desk",
-    backTitle: "Back to the desk (Esc)",
+    back: "Board",
+    backTitle: "Back to the board (Esc)",
     frameTitle: "The review page",
     strayed: "This page tried to open another address, so the desk closed it.",
     reopen: "Open the review again",
@@ -866,8 +795,7 @@ export const TEXT = {
     close: "Close review",
     closeTitle: "Close the review",
     closeConfirm: "Close review?",
-    closeShort: "Close?",
-    closeHint: "Takes it out of To review without sending it",
+    closeHint: "Takes it off the board without sending it",
     sheet: {
       title: "Send the review",
       /** @param {number} total */
@@ -890,7 +818,7 @@ export const TEXT = {
       answers: "The answers it will read",
       /** @param {number} n */
       noSummary: (n) => `The page has not handed over its summary: the session reads everything the page saved (${plural(n, "entry", "entries")}).`,
-      keep: "Keep it in To review to go on later",
+      keep: "Keep it open on its card to go on later",
       cancel: "Cancel",
       go: "Send",
       copyLine: "Copy the line",

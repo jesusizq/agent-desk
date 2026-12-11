@@ -1,24 +1,18 @@
 // @ts-check
 // What is new since the last fetch: questions, review rounds, failures and messages, told by sound, badges and notification.
-import { byId } from "./dom.js";
-import { bump } from "./motion.js";
 import { TEXT } from "./text.js";
 import { alertOn, chime, notify } from "./alerts.js";
-import { panelShowsAsks, questionInSight } from "./layout.js";
+import { panelShowsAsks, showQuestion } from "./layout.js";
 import { openResult } from "./result.js";
 import { openReview } from "./review.js";
 import { roundKey } from "./review-rules.js";
 import { openSession } from "./session.js";
-import { data, failedUnseen, goToQuestion, itemKey, itemOf, label, needsYou, page, reviewSource, S, ui } from "./state.js";
+import { data, failedUnseen, itemKey, itemOf, label, needsYou, reviewSource, S, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Question} Question */
 
-/** What a notification of a question opens: its item, large on the desk. @param {Question} q */
-const showOnDesk = (q) => () => {
-  ui.view = "desk";
-  goToQuestion(q.sessionId, itemKey(q));
-  page.render();
-};
+/** What a notification of a question opens: its item, open on the board in Waiting on you. @param {Question} q */
+const showOnDesk = (q) => () => showQuestion(q.sessionId, itemKey(q));
 
 export function noticeArrivals() {
   const open = data.questions.filter((q) => q.status === "open");
@@ -32,11 +26,10 @@ export function noticeArrivals() {
   }
   noticeFailures();
   let chimed = false;
-  // What arrived together chimes once; the pill bumps at each.
+  // What arrived together chimes once.
   const call = () => {
     if (!chimed) chime();
     chimed = true;
-    bump(byId("needs-pill"));
   };
   /** @type {Set<string>} */
   const told = new Set();
@@ -48,12 +41,12 @@ export function noticeArrivals() {
     told.add(itemKey(q));
     const where = label(S(q.sessionId));
     call();
-    // Where it is already in sight, it comes in there; elsewhere a small bubble tells of it.
+    // In its open panel it comes in there; elsewhere the bubble, drawn after the page, keeps it only out of sight (renderArrival).
     if (panelShowsAsks(q.sessionId)) ui.panelArrival = itemKey(q);
-    else if (!questionInSight(q)) ui.arrivals = [...ui.arrivals.filter((k) => k !== itemKey(q)), itemKey(q)];
+    else ui.arrivals = [...ui.arrivals.filter((k) => k !== itemKey(q)), itemKey(q)];
     notify(TEXT.newQuestion(where), q.text, q.id, showOnDesk(q));
   }
-  // A review's new round calls as a question does; its row in Needs you, not a bubble, holds it.
+  // A review's new round calls as a question does; its line in its session's card, not a bubble, holds it.
   for (const r of rounds) {
     const key = roundKey(r);
     if (ui.known.has(key)) continue;

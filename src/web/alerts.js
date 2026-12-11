@@ -108,6 +108,6 @@ export function renderAlerts() {
     row("sound", TEXT.alerts.sound, TEXT.alerts.soundHint, alertOn("sound"), false),
     row("failures", TEXT.alerts.failures, TEXT.alerts.failuresHint, alertOn("failures"), false),
   ];
-  const menu = byId("alerts-menu");
-  if (rows.some((r, i) => menu.children[i] !== r)) menu.replaceChildren(...rows);
+  const switches = byId("alert-switches");
+  if (rows.some((r, i) => switches.children[i] !== r)) switches.replaceChildren(...rows);
 }

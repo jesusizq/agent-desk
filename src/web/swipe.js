@@ -1,6 +1,6 @@
 // @ts-check
 // On a phone, a sideways swipe across the session panel's body opens the next (left) or previous
-// (right) session the Needs you list asks for, without going back to the desk.
+// (right) session that asks the developer something, without going back to the board.
 import { dialog, h, inTextField } from "./dom.js";
 import { slideIn, springBack } from "./motion.js";
 import { TEXT } from "./text.js";
@@ -19,7 +19,7 @@ const RESIST = { rate: 0.12, max: 20 }; // nowhere to go: the body only gives a 
 const SLIDE_PX = 48;
 
 /**
- * The session a swipe goes to, in the Needs you list's order, round from either end: the first (step 1)
+ * The session a swipe goes to, in the order of their open questions, oldest first, round from either end: the first (step 1)
  * or last (-1) when the panel's session is not in it; none while no other session needs the developer.
  * @param {string} sid @param {1 | -1} step
  */

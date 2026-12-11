@@ -81,7 +81,7 @@ describe("reviews in the store", () => {
     assert.equal(needsYou(), false, "closed unopened, it no longer needs anyone");
   });
 
-  it("calls only for the rounds published from when the desk first counted them, the earlier ones left New in To review", () => {
+  it("calls only for the rounds published from when the desk first counted them, the earlier ones left New on their session's card", () => {
     const { store, id } = withReview("Before");
     // A store from before reviews called the developer: no cut-off, and a desk now starting on it.
     fs.rmSync(store.paths.reviewAlerts);
@@ -93,7 +93,7 @@ describe("reviews in the store", () => {
     assert.equal(alertsSince(new Store(store.paths.home)), since, "written once, every later desk reads it");
     const old = later.getReview(id) ?? assert.fail();
     assert.equal(reviewNeedsYou(old, since), false, "left unopened before: it stays quiet");
-    assert.equal(inToReview(old), true, "and waits in To review");
+    assert.equal(inToReview(old), true, "and waits on its session's card");
     assert.equal(old.openedAt, undefined, "still New: no opening is made up for it");
     assert.equal(reviewNeedsYou(later.publishReview({ sessionId: "s1", title: "Before", html: PAGE }), since), true, "its next round calls");
     assert.equal(reviewNeedsYou(later.publishReview({ sessionId: "s1", title: "After", html: PAGE }), since), true, "as a new review does");
@@ -182,7 +182,7 @@ describe("reviews in the store", () => {
     store.changeReviewState(id, { ops: [{ op: "set", key: "card-1", value: "yes" }] }, "local");
     const next = store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
     assert.equal(next.id, id, "its next round continues it");
-    assert.equal(inToReview(next), true, "and is in To review again");
+    assert.equal(inToReview(next), true, "and is on its session's card again");
     assert.deepEqual(store.answerReviewsInTerminal("s1"), [], "until its new round is opened too");
     assert.deepEqual(store.reviewState(id).data, { "card-1": "yes" });
     store.markReviewOpened(id);
@@ -198,7 +198,7 @@ describe("reviews in the store", () => {
     assert.deepEqual(store.answerReviewsInTerminal("s1").map((r) => r.title), ["Other"], "a closed review is left as it is");
   });
 
-  it("keeps in To review a page that counts its marks, whatever is typed, until it is sent or closed", () => {
+  it("keeps on its session's card a page that counts its marks, whatever is typed, until it is sent or closed", () => {
     const { store, id } = withReview();
     store.markReviewOpened(id);
     for (const progress of ["0/48", "1/48", "48/48"]) {
@@ -217,7 +217,7 @@ describe("reviews in the store", () => {
     assert.equal(inToReview(store.getReview(id) ?? assert.fail()), false);
   });
 
-  it("keeps in To review a round an older store marked answered in the terminal without its being opened", () => {
+  it("keeps on its session's card a round an older store marked answered in the terminal without its being opened", () => {
     const { store, id } = withReview();
     // What the desk wrote before a round had to be opened to be answered.
     const mark = (review: object) => {
@@ -709,7 +709,7 @@ describe("review writes", () => {
       const decisions = store.listQuestions();
       assert.equal(decisions.length, 2);
       assert.ok(decisions.every((q) => q.status === "answered" && q.answer?.text === "<b>my answers</b>" && q.answer.via === "review" && q.review?.id === id && q.text === "Review «Proposals «2»», round 1"));
-      assert.deepEqual(store.openQuestions(), [], "never in Needs you");
+      assert.deepEqual(store.openQuestions(), [], "never an open question");
       const found = store.decisions({ project: { dir: "/work/shop" }, search: "my answers", limit: 10 });
       assert.equal(found.total, 2);
       store.upsertSession({ id: "s1", provider: "Test", project: { name: "shop", dir: "/work/shop" }, state: "ended" });
@@ -745,7 +745,7 @@ describe("review writes", () => {
       ]);
       assert.equal(store.listQuestions().filter((q) => q.review && !q.review.note).length, 3, "each send keeps the page's answers as before");
       assert.equal(store.decisions({ project: { dir: "/work/shop" }, search: "Iterate 1", limit: 10 }).total, 1, "the note is a decision the project can find");
-      assert.deepEqual(store.openQuestions(), [], "never in Needs you");
+      assert.deepEqual(store.openQuestions(), [], "never an open question");
     } finally {
       await server.close();
     }

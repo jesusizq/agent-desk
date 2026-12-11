@@ -7,15 +7,20 @@ import { after, before, describe, it } from "node:test";
 import { PNG, serve, tempHome } from "./helpers.ts";
 import { Store } from "../src/store/store.ts";
 import { writeJson } from "../src/store/fsx.ts";
-import { arrived, base, browser, cardOf, DRAWN, elsewhere, fetchNow, open, ownPhone, pages, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
+import { SHOP_BOARD } from "./board-fixtures.ts";
+import { arrived, base, browser, DRAWN, elsewhere, fetchNow, open, openDetail, ownDesk, pages, pickQuestion, sessionChipOf, setupPage, SKIP, STILL, store, toConversation, withBoards } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 describe("page: sessions, the unlock, the connection and the event stream", SKIP, () => {
   setupPage();
 
-  it("opens a session from its card, shows the turn at work, and closes with Escape", async () => {
+  /** Waiting on you, the board's column of what needs the developer. */
+  const WAITING = "document.querySelector('.pv-col[data-column=Waiting]')";
+  /** The open card's detail, beside the board. */
+  const DETAIL = "document.querySelector('.pv-detail')";
+  it("opens a session from its chip, shows the turn at work, and closes with Escape", async () => {
     const page = await open();
-    await page.click(".scard", "checkout redesign");
+    await page.click(".pv-ses", "checkout redesign");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor("document.getElementById('session').open");
@@ -41,7 +46,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("writes to a session while it works, when its adapter delivers mid-turn", async () => {
     store.upsertSession({ id: "mid-turn", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "release notes", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "release notes");
+    await page.click(".pv-ses", "release notes");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.click("#session .chat-footer textarea");
@@ -69,7 +74,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("shows a message once while its send is slow to answer and the conversation already holds it, and the same text sent again twice", async () => {
     store.upsertSession({ id: "slow-send", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "slow send", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "slow send");
+    await page.click(".pv-ses", "slow send");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
@@ -107,7 +112,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("shows the same words sent again before the conversation holds the first as a second message, sending, until its own copy arrives", async () => {
     store.upsertSession({ id: "said-twice", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "said twice", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "said twice");
+    await page.click(".pv-ses", "said twice");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
@@ -165,7 +170,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("takes a send whose answer is lost after the conversation showed it as sent, and one lost before the desk has it as not sent", async () => {
     store.upsertSession({ id: "lost-answer", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "lost answer", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "lost answer");
+    await page.click(".pv-ses", "lost answer");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
@@ -216,7 +221,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("shows a send that never reached the desk as not sent, though another device sent the same words meanwhile", async () => {
     store.upsertSession({ id: "same-words", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "same words", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "same words");
+    await page.click(".pv-ses", "same words");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
@@ -258,7 +263,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("sends once what is sent again after its answer was lost before the conversation showed it, and drops a lost one the conversation then holds", async () => {
     store.upsertSession({ id: "lost-unseen", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "lost unseen", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "lost unseen");
+    await page.click(".pv-ses", "lost unseen");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes'");
@@ -320,14 +325,13 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     const asked = store.ask({ sessionId: "asked-at-work", kind: "question", text: "Keep the old endpoint?", options: ["Yes", "No"] });
     try {
       const page = await open();
-      await page.click(".qrow", "Keep the old endpoint?");
-      await page.waitFor("document.querySelector('.next')?.textContent.includes('Keep the old endpoint?')");
+      await pickQuestion(page, "endpoint cleanup", "Keep the old endpoint?");
       assert.deepEqual(
         await page.eval("[!!document.querySelector('.next .answer.off'), !!document.querySelector('.next .go-link kbd')]"),
         [false, false],
-        "on the desk too, its box answers and Enter is not offered as the only way",
+        "on the board too, its box answers and Enter is not offered as the only way",
       );
-      await page.click(".scard", "endpoint cleanup");
+      await page.click(".pv-ses", "endpoint cleanup");
       await page.waitFor(arrived("session"));
       await toConversation(page);
       const panel = "document.querySelector('#session .panel-question')";
@@ -364,11 +368,10 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     const stop = store.listen("prompt-at-work", process.pid, { questions: [awaited.id] });
     try {
       const page = await open();
-      await page.click(".qrow", awaited.text);
-      await page.waitFor(`document.querySelector('.next')?.textContent.includes(${JSON.stringify(awaited.text)}) && !document.querySelector('.next .answer.off') && !document.querySelector('.next').getAnimations({ subtree: true }).length`);
+      await pickQuestion(page, "prompt at work", awaited.text);
+      assert.equal(await page.eval<boolean>("!!document.querySelector('.next .answer.off')"), false, "the prompt whose hook waits is answered from the board");
       for (const q of asked) {
-        await page.click(".qrow", q.text);
-        await page.waitFor(`document.querySelector('.next')?.textContent.includes(${JSON.stringify(q.text)}) && !document.querySelector('.next').getAnimations({ subtree: true }).length`);
+        await pickQuestion(page, q.sessionId === "deaf-at-work" ? "deaf at work" : "prompt at work", q.text);
         assert.deepEqual(
           await page.eval(`[!!document.querySelector('.next .answer.off'), document.querySelector('.next textarea').placeholder, !!document.querySelector('.next .go-link kbd')]`),
           [true, "Answer in its terminal", true],
@@ -387,7 +390,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     const asked = store.ask({ sessionId: "earlier", kind: "question", text: "Ship the earlier turns?" });
     try {
       const page = await open();
-      await page.click(".qrow", "Ship the earlier turns?");
+      await pickQuestion(page, "earlier turns", "Ship the earlier turns?");
       await page.click(".next button", "Earlier in this session");
       const block = "document.querySelector('.next .conversation')";
       await page.waitFor(`${block} && ${STILL}`);
@@ -407,7 +410,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     const asked = store.ask({ sessionId: "pin-copy", kind: "waiting", text: "¿Lo dejo así, o la borro?", context: "Si el PIN caduca, la copia guardada sigue en el móvil. Yo recomiendo borrarla.\n\nLos tests pasan." });
     try {
       const page = await open();
-      await page.click(".qrow", "¿Lo dejo así, o la borro?");
+      await pickQuestion(page, "pin copy", "¿Lo dejo así, o la borro?");
       assert.equal(await page.eval<string>("document.querySelector('.next .qtext').textContent"), "¿Lo dejo así, o la borro?");
       assert.ok((await page.eval<string>("document.querySelector('.next .qctx').textContent")).startsWith("Si el PIN caduca"), "the rest of its paragraph comes first");
       await page.click(".next button", "Earlier in this session");
@@ -424,7 +427,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.upsertSession({ id: "live-steps", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "live steps", state: "working" });
     store.addMessage({ sessionId: "live-steps", from: "developer", text: "migrate the schema", via: "terminal" });
     const page = await open();
-    await page.click(".scard", "live steps");
+    await page.click(".pv-ses", "live steps");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor("document.querySelector('#session .session-body')?.dataset.fetched === 'yes' && document.querySelector('#session').textContent.includes('migrate the schema')");
@@ -439,7 +442,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("asks for the PIN again when the unlock ends, and drops what was being written", async () => {
     store.upsertSession({ id: "pin-ended", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "pin ended", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "pin ended");
+    await page.click(".pv-ses", "pin ended");
     await page.click("#session .chat-footer textarea");
     await page.type("half a thought");
     await page.waitFor("(localStorage.getItem('agent-desk:drafts') ?? '').includes('half a thought')");
@@ -450,9 +453,9 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       window.fetch = (url, init) => String(url) === "/api/state" ? Promise.resolve(new Response("{}", { status: 401, headers: { "X-Agent-Desk-Locked": "1" } })) : real(url, init);
     })()`);
     await page.reloadedBy(() => fetchNow(page));
-    await page.waitFor("window.beforeReload === undefined && document.querySelector('.scard')");
+    await page.waitFor(`window.beforeReload === undefined && ${DRAWN}`);
     assert.equal(await page.eval<string | null>("localStorage.getItem('agent-desk:drafts')"), null, "nothing written outlives the unlock");
-    await page.click(".scard", "pin ended");
+    await page.click(".pv-ses", "pin ended");
     await page.waitFor("document.querySelector('#session .chat-footer textarea')");
     assert.equal(await page.eval<string>("document.querySelector('#session .chat-footer textarea').value"), "");
   });
@@ -460,13 +463,13 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("keeps what was being written when the app closes while the desk is unlocked", async () => {
     store.upsertSession({ id: "app-closed", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "app closed", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "app closed");
+    await page.click(".pv-ses", "app closed");
     await page.click("#session .chat-footer textarea");
     await page.type("half a thought");
     // As iOS closing the app: nothing warned the page, the draft is already on the device.
     await page.goto(base + "/");
-    await page.waitFor("document.querySelector('.scard')");
-    await page.click(".scard", "app closed");
+    await page.waitFor(DRAWN);
+    await page.click(".pv-ses", "app closed");
     await page.waitFor("document.querySelector('#session .chat-footer textarea')?.value === 'half a thought'");
     await page.click("#session .chat-footer .primary");
     await page.waitFor("localStorage.getItem('agent-desk:drafts') === null");
@@ -492,7 +495,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     await page.eval(`localStorage.setItem("agent-desk:drafts", JSON.stringify({ drafts: [["message-demo-pagos", "unsent idea"]], images: [] }))`);
     await page.eval(`localStorage.setItem("agent-desk:reviews", JSON.stringify({ "rv-gone": { ops: [{ op: "set", key: "answers", value: "kept offline" }], at: 0.4 } }))`);
     await page.reloadedBy(() => fetchNow(page));
-    await page.waitFor("window.beforeReload === undefined && document.querySelector('.scard')");
+    await page.waitFor(`window.beforeReload === undefined && ${DRAWN}`);
     const [ends, left] = await page.eval<[number, number]>(`[Number(sessionStorage.getItem("ends")), Number(sessionStorage.getItem("left"))]`);
     assert.ok(ends > 0 && left >= ends, `not before the end (left at ${left}, the unlock ended at ${ends})`);
     assert.equal(await page.eval<string | null>("localStorage.getItem('agent-desk:drafts')"), null, "its drafts went with the unlock");
@@ -537,7 +540,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     const page = await open();
     await page.eval(`localStorage.setItem("agent-desk:drafts", JSON.stringify({ drafts: [["answer-closed", "too late"], ["message-gone", "nobody"]], images: [] }))`);
     await page.goto(base + "/");
-    await page.waitFor("document.querySelector('.scard') && localStorage.getItem('agent-desk:drafts') === null");
+    await page.waitFor(`${DRAWN} && localStorage.getItem('agent-desk:drafts') === null`);
   });
 
   it("says when the device is not allowed, and how old the saved desk is", async () => {
@@ -547,7 +550,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       window.fetch = (url, init) => String(url) === "/api/state" ? Promise.resolve(new Response("{}", { status: 421 })) : window.realFetch(url, init);
     })()`);
     await fetchNow(page);
-    await page.waitFor("document.querySelector('#strip .offline')?.textContent.includes('not allowed')");
+    await page.waitFor("document.querySelector('#status .offline')?.textContent.includes('not allowed')");
     const yesterday = new Date(Date.now() - 864e5).toISOString();
     await page.eval(`(() => {
       window.fetch = async (url, init) => {
@@ -556,9 +559,9 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
         return new Response(await (await window.realFetch(url)).blob(), { headers });
       };
     })()`);
-    await page.waitFor("document.querySelector('#strip .offline')?.textContent.includes('Offline · last update Yesterday')");
+    await page.waitFor("document.querySelector('#status .offline')?.textContent.includes('Offline · last update Yesterday')");
     await page.eval("window.fetch = window.realFetch");
-    await page.waitFor("!document.querySelector('#strip .offline')");
+    await page.waitFor("!document.querySelector('#status .offline')");
   });
 
 
@@ -567,7 +570,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     const remote = away.url;
     /** The titles of the page's own notifications when a question opens while it is hidden. @param url where the page runs */
     const notified = async (url: string, text: string) => {
-      const page = await browser.newPage(390, 800);
+      // Where the page runs decides, not its size: a window wide enough to show the question in its card.
+      const page = await browser.newPage(1400, 900);
       pages.push(page);
       await page.send("Page.addScriptToEvaluateOnNewDocument", {
         source: `Object.defineProperty(document, "hidden", { get: () => true });
@@ -594,22 +598,25 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
 
   it("a tapped notification shows what needs the developer, whatever was open", async () => {
     const page = await open(390, 800);
-    const on = (tab: string) => `document.querySelector('.tabbar button[aria-pressed="true"]')?.textContent.includes(${JSON.stringify(tab)})`;
-    await page.click(".tabbar button", "Projects");
-    await page.waitFor(on("Projects"));
+    const [oldest] = store.openQuestions().sort((x, y) => x.askedAt.localeCompare(y.askedAt));
+    assert.ok(oldest, "the demo asks something");
+    // The board, its oldest question open in its session's card, in view, nothing over it.
+    const shown = `!document.querySelector('dialog[open]') && (() => { const n = document.querySelector('.next'); const r = n?.getBoundingClientRect(); return n?.dataset.key === ${JSON.stringify(`nc-${oldest.sessionId}`)} && r.top >= 0 && r.top < innerHeight; })()`;
+    await page.click(".pv-ses", "payment webhooks");
+    await page.waitFor(arrived("session"));
     await page.eval(`navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { show: "needs" } }))`);
-    await page.waitFor(on("Needs you"));
-    await page.click(".tabbar button", "Projects");
-    await page.waitFor(on("Projects"));
+    await page.waitFor(shown);
+    await page.click(".pv-ses", "payment webhooks");
+    await page.waitFor(arrived("session"));
     await page.eval(`location.hash = "#needs"`);
-    await page.waitFor(on("Needs you"));
+    await page.waitFor(shown);
     await page.eval(`location.hash = ""`);
   });
 
   it("says the connection is lost when requests hang, also inside a session, and recovers", async () => {
     store.upsertSession({ id: "hung", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "hung line", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "hung line");
+    await page.click(".pv-ses", "hung line");
     await page.waitFor("document.querySelector('#session .chat-footer textarea')");
     // A computer asleep: no answer and no failure, only the page's own limit ends the wait (shortened here).
     await page.eval(`(() => {
@@ -619,10 +626,10 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       window.fetch = (url, init) => String(url) === "/api/state" ? new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason))) : window.realFetch(url, init);
     })()`);
     await fetchNow(page);
-    await page.waitFor("document.querySelector('#strip .offline')?.textContent.includes('agent-desk serve')");
+    await page.waitFor("document.querySelector('#status .offline')?.textContent.includes('agent-desk serve')");
     await page.waitFor("document.querySelector('#session .panel-status.offline')?.textContent.includes('agent-desk serve')");
     await page.eval("window.fetch = window.realFetch");
-    await page.waitFor("!document.querySelector('#strip .offline') && !document.querySelector('#session .panel-status.offline')");
+    await page.waitFor("!document.querySelector('#status .offline') && !document.querySelector('#session .panel-status.offline')");
   });
 
   it("shows a question as soon as it is asked, told by the desk's event stream, with no poll at all", async () => {
@@ -634,24 +641,24 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     await page.waitFor("document.querySelector('.next') && document.documentElement.dataset.live === 'stream'");
     const q = store.ask({ sessionId: "demo-iva", kind: "question", text: "Told by the stream?" });
     try {
-      await page.waitFor("document.querySelector('.col-needs')?.textContent.includes('Told by the stream?')");
+      await page.waitFor(`${WAITING}?.textContent.includes('Told by the stream?')`);
     } finally {
       store.dismiss(q.id);
     }
-    await page.waitFor("!document.querySelector('.col-needs')?.textContent.includes('Told by the stream?')");
+    await page.waitFor(`!${WAITING}?.textContent.includes('Told by the stream?')`);
   });
 
-  it("shows a question the session opened again in Needs you, in its place by when it was asked", async () => {
+  it("shows a question the session opened again in Waiting on you, in its place by when it was asked", async () => {
     const reopened = store.ask({ sessionId: "demo-iva", kind: "waiting", text: "Opened again in its place?" });
     const later = store.ask({ sessionId: "demo-iva", kind: "question", text: "Asked after it?" });
     store.closeOpen("demo-iva", { answer: "something else entirely", probable: true, which: (q) => q.id === reopened.id });
-    // What waits, in order: the large card, then the rows.
-    const waits = "[...document.querySelectorAll('.col-needs .next .qtext, .col-needs .qrow .qt')].map((e) => e.textContent)";
+    // What waits, in order: the question open in its card, then a line each.
+    const waits = "[...document.querySelectorAll('.pv-col[data-column=Waiting] :is(.next .qtext, .pv-need)')].map((e) => e.textContent)";
     const shows = (text: string) => `${waits}.some((t) => t.includes(${JSON.stringify(text)}))`;
     try {
       const page = await open();
       await page.waitFor(shows("Asked after it?"));
-      assert.equal(await page.eval<boolean>(shows("Opened again in its place?")), false, "answered, it left Needs you");
+      assert.equal(await page.eval<boolean>(shows("Opened again in its place?")), false, "answered, it left Waiting on you");
       store.unanswered("demo-iva", reopened.id);
       await page.waitFor(shows("Opened again in its place?"));
       const order = await page.eval<string[]>(waits);
@@ -677,7 +684,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     const second = await tab();
     const streams = (page: Page) => page.eval<number[]>("navigator.locks.query().then((s) => [s.held.length, s.pending.length])");
     assert.deepEqual(await streams(second), [1, 1], "one tab holds the stream, the other waits to take it over");
-    const shows =(text: string) => `document.querySelector('.col-needs')?.textContent.includes(${JSON.stringify(text)})`;
+    const shows = (text: string) => `${WAITING}?.textContent.includes(${JSON.stringify(text)})`;
     const q1 = store.ask({ sessionId: "demo-iva", kind: "question", text: "Heard in both tabs?" });
     try {
       await first.waitFor(shows("Heard in both tabs?"));
@@ -706,15 +713,15 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     const page = await browser.newPage(1400, 900);
     try {
       await page.goto(own.base + "/");
-      await page.waitFor("document.querySelector('.scard') && document.documentElement.dataset.live === 'stream'");
-      await page.click(".scard", "desk stopping");
+      await page.waitFor(`${DRAWN} && document.documentElement.dataset.live === 'stream'`);
+      await page.click(".pv-ses", "desk stopping");
       await page.click("#session .chat-footer textarea");
       await page.type("half a thought");
       const box = "document.querySelector('#session .chat-footer textarea')";
 
       await own.close();
-      await page.waitFor("document.querySelector('#strip .offline')?.textContent.includes('Offline · last update')");
-      assert.match(await page.eval<string>("document.querySelector('#strip .offline').textContent"), /agent-desk serve/, "and why");
+      await page.waitFor("document.querySelector('#status .offline')?.textContent.includes('Offline · last update')");
+      assert.match(await page.eval<string>("document.querySelector('#status .offline').textContent"), /agent-desk serve/, "and why");
       assert.equal(await page.eval<string>("document.documentElement.dataset.live"), "poll", "polled while the stream is away");
       await page.waitFor(`${box}?.readOnly`);
       assert.deepEqual(
@@ -726,7 +733,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
 
       back = createDeskServer(store, own.port);
       await new Promise<void>((r) => back?.listen(own.port, "127.0.0.1", r));
-      await page.waitFor(`!document.querySelector('#strip .offline') && !${box}.readOnly && document.documentElement.dataset.live === 'stream'`, 10_000);
+      await page.waitFor(`!document.querySelector('#status .offline') && !${box}.readOnly && document.documentElement.dataset.live === 'stream'`, 10_000);
       assert.equal(await page.eval<string>(`${box}.value`), "half a thought");
       await page.press("Escape");
     } finally {
@@ -745,7 +752,6 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     const q = store.ask({ sessionId: "still-writing", kind: "question", text: "Half-written question?", writing: true });
     const page = await open();
     const seen = "document.body.textContent.includes('Half-written question?')";
-    await page.waitFor("document.querySelector('.scard')");
     await new Promise((r) => setTimeout(r, 1800)); // more than a poll
     assert.equal(await page.eval<boolean>(seen), false, "held while its turn runs");
     store.addContext(q.id, "The whole explanation.");
@@ -757,12 +763,12 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("gives two projects whose names hash alike colours of their own", async () => {
     for (const [id, name] of [["hue-a", "psicolegalmente"], ["hue-b", "cooktops-ng"]] as const) store.upsertSession({ id, provider: "Test", project: { name, dir: `/home/demo/Projects/${name}` }, title: `colour of ${name}` });
     const page = await open();
-    const colours = await page.eval<string[]>(`["psicolegalmente", "cooktops-ng"].map((n) => getComputedStyle([...document.querySelectorAll('#projects .pname, .scard .pname')].find((e) => e.textContent === n)).color)`);
+    const colours = await page.eval<string[]>(`["psicolegalmente", "cooktops-ng"].map((n) => getComputedStyle([...document.querySelectorAll('#projects .pname, .pv-off .pname')].find((e) => e.textContent === n)).color)`);
     assert.notEqual(colours[0], colours[1], `${colours[0]} and ${colours[1]}`);
     for (const id of ["hue-a", "hue-b"]) store.updateSession(id, (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
   });
 
-  it("still honours the seen.json cut-off an earlier page wrote: results before it are seen, after it new, and marking leaves the earlier ones alone", async () => {
+  it("still honours the seen.json cut-off an earlier page wrote: results before it are seen, after it new, and opening one leaves the earlier ones alone", async () => {
     const own = new Store(path.join(tempHome(), "store"));
     own.upsertSession({ id: "legacy", provider: "Test", project: { name: "alpha", dir: "/home/demo/Projects/alpha" }, title: "work in alpha", state: "working" });
     const before = own.addResult({ sessionId: "legacy", title: "finished before the cut-off" });
@@ -773,13 +779,13 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     const page = await browser.newPage(1400, 900);
     try {
       await page.goto(served.base + "/");
-      const strip = "document.querySelector('#strip').textContent";
-      await page.waitFor(`${strip}.includes('Not reviewed: 1 finished.')`);
-      assert.equal(await page.eval<string>("[...document.querySelectorAll('.col-review .rtile-wrap .rt')].map((t) => t.textContent).join()"), "finished after it", "To review lists only what came after the cut-off");
-      await page.click("#strip button", "Mark all as seen");
-      await page.waitFor(`${strip}.includes('Nothing new to review.')`);
+      const fresh = "[...document.querySelectorAll('.pv-r .pv-r-t')].map((t) => t.textContent)";
+      await page.waitFor(`${fresh}.length`);
+      assert.deepEqual(await page.eval<string[]>(fresh), ["finished after it"], "its session's card shows as new only what came after the cut-off");
+      await page.click(".pv-r", "finished after it");
+      await page.waitFor(`${arrived("result")} && !${fresh}.length`);
       const seen = Object.fromEntries(own.listResults().map((r) => [r.title, r.seenAt !== undefined]));
-      assert.deepEqual(seen, { "finished before the cut-off": false, "finished after it": true }, "only what the line counted is marked; the cut-off keeps the earlier one seen");
+      assert.deepEqual(seen, { "finished before the cut-off": false, "finished after it": true }, "only the result opened is marked; the cut-off keeps the earlier one seen");
       assert.equal(own.getSeen()?.since, before.at, "the cut-off is read, never rewritten");
     } finally {
       // The page first: a desk closed under it breaks its event stream, which the page reports as an error.
@@ -789,40 +795,10 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     assert.deepEqual(page.errors, [], "the page reports no errors");
   });
 
-  it("marks seen from the strip only what its line counts: the project shown, its failures too, no other project's results", async () => {
-    // A desk of its own: the shared one has results other tests count on staying new.
-    const own = new Store(path.join(tempHome(), "store"));
-    for (const name of ["alpha", "beta"]) {
-      own.upsertSession({ id: `seen-${name}`, provider: "Test", project: { name, dir: `/home/demo/Projects/${name}` }, title: `work in ${name}`, state: "working" });
-      own.addResult({ sessionId: `seen-${name}`, title: `${name} finished` });
-      own.addResult({ sessionId: `seen-${name}`, title: `${name} broke`, status: "failed" });
-    }
-    const served = await serve(own);
-    const page = await browser.newPage(1400, 900);
-    try {
-      await page.goto(served.base + "/");
-      const strip = "document.querySelector('#strip').textContent";
-      await page.waitFor(`${strip}.includes('Not reviewed: 2 finished, 2 failures.')`);
-      await page.click("#projects button", "alpha");
-      await page.waitFor(`${strip}.includes('Not reviewed: 1 finished, 1 failure.')`);
-      await page.click("#strip button", "Mark all as seen");
-      await page.waitFor(`${strip}.includes('Nothing new to review.')`);
-      const seen = Object.fromEntries(own.listResults().map((r) => [r.title, r.seenAt !== undefined]));
-      assert.deepEqual(seen, { "alpha finished": true, "alpha broke": true, "beta finished": false, "beta broke": false }, "what the line counted is cleared, beta's results stay new");
-      assert.equal(own.getSeen(), undefined, "nothing marks everything at once");
-      await page.click("#projects button", "All");
-      await page.waitFor(`${strip}.includes('Not reviewed: 1 finished, 1 failure.')`);
-    } finally {
-      await page.close();
-      await served.close();
-    }
-    assert.deepEqual(page.errors, [], "the page reports no errors");
-  });
-
   it("takes a result the store no longer holds as seen, from its × or its window, with no error", async () => {
     const own = new Store(path.join(tempHome(), "store"));
     own.upsertSession({ id: "gone-result", provider: "Test", project: { name: "alpha", dir: "/home/demo/Projects/alpha" }, title: "work in alpha", state: "working" });
-    const dismissed = own.addResult({ sessionId: "gone-result", title: "alpha finished" });
+    const dismissed = own.addResult({ sessionId: "gone-result", title: "alpha broke", status: "failed" });
     const opened = own.addResult({ sessionId: "gone-result", title: "alpha built" });
     const served = await serve(own);
     const page = await browser.newPage(1400, 900);
@@ -841,16 +817,18 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
           return res;
         };
       })`);
-      for (const [r, button] of [[dismissed, ".rdismiss"], [opened, ".rtile"]] as const) {
-        const tile = `document.querySelector('[data-key="r-${r.id}"]')`;
-        await page.waitFor(`!!${tile}?.querySelector('${button}')`);
-        // Held before the store loses it: the click comes from a tile still drawn when it went.
-        await page.eval(`window.held = ${tile}.querySelector('${button}'); window.seenRead = false`);
+      const line = `document.querySelector('[data-key="f-${dismissed.id}"]')`;
+      const thumbnail = `document.querySelector('[data-key="r-${opened.id}"]')`;
+      // A failure's line in its session's card has its ×; a result's thumbnail there opens its window.
+      for (const [r, tile, button] of [[dismissed, line, `${line}?.querySelector('.rdismiss')`], [opened, thumbnail, thumbnail]] as const) {
+        await page.waitFor(`!!${button}`);
+        // Held before the store loses it: the click comes from a line still drawn when it went.
+        await page.eval(`window.held = ${button}; window.seenRead = false`);
         fs.rmSync(own.paths.result(r.id));
         await page.eval("window.held.click()");
         await page.waitFor("window.seenRead && window.desk.requestsWaiting === 0");
         await page.eval("new Promise((done) => setTimeout(done, 0))");
-        assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.said-note, .status-line[data-key^=said]')].map((t) => t.textContent)"), [], `${button}: nothing says it is missing`);
+        assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.said-note, .status-line[data-key^=said]')].map((t) => t.textContent)"), [], `${r.title}: nothing says it is missing`);
         await page.waitFor(`!${tile}`);
       }
     } finally {
@@ -866,7 +844,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.updateSession(sid, (s) => ({ ...s, state: "working", activityAt: new Date().toISOString() }));
     store.addMessage({ sessionId: sid, from: "session", text: "Running the whole suite" });
     const page = await open();
-    await page.click(".scard", "a computer at full load");
+    await page.click(".pv-ses", "a computer at full load");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     const chat = "document.querySelector('#session .conversation.chat')";
@@ -897,30 +875,34 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     await page.press("Escape");
   });
 
-  it("marks a session unread back to the list, and opening it reads it again", async () => {
+  it("marks a session unread back to the board, and opening it reads it again", async () => {
     store.upsertSession({ id: "come-back", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "come back later" });
     store.updateSession("come-back", (s) => ({ ...s, state: "waiting", lastMessage: { text: "Here is the long report", at: new Date().toISOString() } }));
-    const page = await open();
-    const card = cardOf("come back later");
-    await page.waitFor(`${card}?.textContent.includes('New message')`);
-    await page.click(".scard", "come back later");
-    await page.waitFor(`document.querySelector('#session .dhead')?.textContent.includes('Mark unread')`);
-    await page.waitFor(`${card}?.textContent.includes('Waiting for you')`);
-    assert.ok(store.getSession("come-back")?.readAt, "opened: read");
-    await page.click("#session .dhead button", "Mark unread");
-    await page.waitFor(`!document.getElementById('session').open && ${card}?.textContent.includes('New message')`);
-    assert.equal(store.getSession("come-back")?.readAt, undefined);
-    await page.click(".scard", "come back later");
-    await page.waitFor(`${card}?.textContent.includes('Waiting for you')`);
-    await page.press("Escape");
+    // The card the session holds says what it said last while the developer has not read it.
+    await withBoards({ "web-shop": "# web-shop\n\n## Doing\n- Read the long report [lock] come-back\n" }, async () => {
+      const page = await open();
+      const card = "document.querySelector('.pv-board .pv-card[data-title=\"Read the long report\"]')";
+      const unread = `${card}?.querySelector('.pv-msg')?.textContent.includes('New message')`;
+      const read = `${card}?.textContent.includes('Waiting for you') && !${card}.querySelector('.pv-msg')`;
+      await page.waitFor(unread);
+      await page.click(".pv-card .st-tag.other", "come back later");
+      await page.waitFor(`document.querySelector('#session .dhead')?.textContent.includes('Mark unread')`);
+      await page.waitFor(read);
+      assert.ok(store.getSession("come-back")?.readAt, "opened: read");
+      await page.click("#session .dhead button", "Mark unread");
+      await page.waitFor(`!document.getElementById('session').open && ${unread}`);
+      assert.equal(store.getSession("come-back")?.readAt, undefined);
+      await page.click(".pv-card .st-tag.other", "come back later");
+      await page.waitFor(read);
+      await page.press("Escape");
+    });
   });
 
   it("fits Mark unread in a session's header on a phone, as an icon large enough to tap", async () => {
     store.upsertSession({ id: "phone-head", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "a long session title that needs two lines on a phone" });
     store.updateSession("phone-head", (s) => ({ ...s, state: "waiting", lastMessage: { text: "Report", at: new Date().toISOString() } }));
     const page = await open(390, 800);
-    await page.click(".tabbar button", "Sessions");
-    await page.click(".scard", "a long session title");
+    await page.click(".pv-ses", "a long session title");
     const button = "[...document.querySelectorAll('#session .dhead button')].find((b) => b.getAttribute('aria-label') === 'Mark unread')";
     await page.waitFor(`${button} && ${arrived("session")}`); // measured at rest: mid-slide its width is off by a float's error
     const size = await page.eval<{ w: number; h: number; inner: number; label: number }>(`(() => { const b = ${button}; const r = b.getBoundingClientRect(); return { w: r.width, h: r.height, inner: b.scrollWidth, label: b.querySelector('.lbl').getClientRects().length }; })()`);
@@ -933,17 +915,17 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     store.upsertSession({ id: "ended-asking", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "gone mid question" });
     store.updateSession("ended-asking", (s) => ({ ...s, state: "ended", endedAsking: true, lastMessage: { text: "Should I delete it?", at: new Date().toISOString() } }));
     const page = await open();
-    const card = cardOf("gone mid question");
-    await page.waitFor(`${card}?.textContent.includes('It ended while asking')`);
-    await page.click(".scard", "gone mid question");
+    const chip = sessionChipOf("gone mid question");
+    await page.waitFor(`${chip}?.textContent.includes('Ended')`);
+    await page.click(".pv-ses", "gone mid question");
     await page.waitFor(`document.getElementById('session').open`);
     await page.waitFor(`document.querySelector('#session .dhead')?.textContent.includes('Mark unread')`);
     await page.press("Escape");
-    await page.waitFor(`!${card}`);
+    await page.waitFor(`!${chip}`);
     // Started again, it is an ordinary live session even if an old mark is left on it.
     store.updateSession("ended-asking", (s) => ({ ...s, state: "waiting", readAt: undefined as never, lastMessage: { text: "Should I delete it?", at: new Date().toISOString() } }));
-    await page.waitFor(`${card}?.textContent.includes('New message')`);
-    assert.ok(!(await page.eval<string>(`${card}.textContent`)).includes("It ended while asking"));
+    await page.waitFor(`${chip}?.textContent.includes('Waiting for you')`);
+    assert.ok(!(await page.eval<string>(`${chip}.textContent`)).includes("Ended"));
   });
 
   it("warns only when a plan window fills before it resets", async () => {
@@ -952,15 +934,16 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     const resetsAt = new Date(Date.now() + 3 * 3600_000).toISOString();
     store.recordPlan([{ label: "5 h", percent: 50, resetsAt }], at(40));
     store.recordPlan([{ label: "5 h", percent: 70, resetsAt }], at(1));
-    await page.waitFor(`document.querySelector('#strip')?.textContent.includes('5 h limit: at this pace, out around')`);
+    // A row of the bell's menu, among the warnings it counts.
+    await page.waitFor(`[...document.querySelectorAll('#warnings .alert-row.warn')].some((r) => r.textContent.includes('5 h limit: at this pace, out around'))`);
     fs.rmSync(store.paths.plan);
-    await page.waitFor(`!document.querySelector('#strip')?.textContent.includes('5 h limit')`);
+    await page.waitFor(`!document.querySelector('#warnings')?.textContent.includes('5 h limit')`);
   });
 
   it("sends an image pasted into the box with the message", async () => {
     store.upsertSession({ id: "with-image", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "hero picture", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "hero picture");
+    await page.click(".pv-ses", "hero picture");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.click("#session .chat-footer textarea");
@@ -984,7 +967,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("leaves to the browser a file copied in a file manager, pasted with its name as text, and attaches an untyped image pasted alone", async () => {
     store.upsertSession({ id: "pasting-files", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "files pasted from a file manager", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "files pasted from a file manager");
+    await page.click(".pv-ses", "files pasted from a file manager");
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
     await page.eval(`(() => {
       const real = window.fetch;
@@ -1015,7 +998,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("counts the images still on their way toward the 10 a message takes", async () => {
     store.upsertSession({ id: "dropping-fast", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "screenshots dropped fast", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "screenshots dropped fast");
+    await page.click(".pv-ses", "screenshots dropped fast");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
@@ -1047,7 +1030,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("converts a dropped image the store does not keep as is (an iPhone's HEIC) one at a time, and names one this browser cannot read", async () => {
     store.upsertSession({ id: "dropping-heic", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "screenshots from a phone", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "screenshots from a phone");
+    await page.click(".pv-ses", "screenshots from a phone");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
@@ -1167,7 +1150,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("attaches an image as its bytes say, whatever its label, and names what it leaves out", async () => {
     store.upsertSession({ id: "mislabelled", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "images labelled oddly", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "images labelled oddly");
+    await page.click(".pv-ses", "images labelled oddly");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
@@ -1243,7 +1226,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("takes images dropped onto the box, which lights up while they are over it; leaves other files out and text to the box", async () => {
     store.upsertSession({ id: "dropping", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "dropped screenshots", takesMessagesWhileWorking: true });
     const page = await open();
-    await page.click(".scard", "dropped screenshots");
+    await page.click(".pv-ses", "dropped screenshots");
     await page.waitFor(arrived("session"));
     await toConversation(page);
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
@@ -1337,109 +1320,104 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     }
   });
 
-  it("names each local server by its program and port, and past three shows two on the card, the rest unfolding in place", async () => {
-    await ownPhone(
-      async (page, own) => {
-        await page.tap(".tabbar button", "Sessions");
-        const card = cardOf("checkout redesign");
-        const chips = `[...${card}.querySelectorAll('.s-live')]`;
-        const more = `${card}.querySelector('.svc-more')`;
-        await page.waitFor(more);
-        assert.deepEqual(await page.eval<string[]>(`${chips}.map((c) => c.textContent.trim())`), ["vite dev :5173", "storybook :6006"]);
-        assert.match(await page.eval<string>(`${chips}[0].title`), /^vite dev · http:\/\/localhost:5173\/?\nup for /);
-        assert.deepEqual(await page.eval<string[]>(`[${more}.textContent, ${more}.getAttribute('aria-expanded')]`), ["+3 more", "false"]);
-        await page.tap(".svc-more", "more");
-        await page.waitFor(`${chips}.length === 5 && ${more}.getAttribute('aria-expanded') === 'true'`);
-        assert.equal(await page.eval<boolean>("document.getElementById('session').open"), false, "the click stays off the card, which opens the session");
-        own.addService({ sessionId: "demo-checkout", name: "hugo server", url: "http://localhost:1313" });
-        await page.waitFor(`${chips}.length === 6`);
-        await page.tap(".svc-more", "Show fewer");
-        await page.waitFor(`${chips}.length === 2 && ${more}.textContent === '+4 more'`);
-        await page.eval(`${more}.focus()`);
-        await page.press("Enter");
-        assert.equal(await page.eval<boolean>("document.getElementById('session').open"), false, "Enter on it stays off the card too");
-      },
-      (own) => {
-        for (const [name, port] of [["next dev", 3000], ["python3 -m http.server", 8000], ["@storybook/cli dev", 6007]] as const) own.addService({ sessionId: "demo-checkout", name, url: `http://localhost:${port}` });
-      },
-    );
-  });
+  it("names each local server by its program and port, and past three shows two in its card's detail, the rest unfolding in place", () =>
+    withBoards({ "web-shop": SHOP_BOARD }, () =>
+      ownDesk(
+        async (page, own) => {
+          await openDetail(page, "Order summary beside the cart");
+          const chips = `[...${DETAIL}.querySelectorAll('.s-live')]`;
+          const more = `${DETAIL}.querySelector('.svc-more')`;
+          await page.waitFor(more);
+          assert.deepEqual(await page.eval<string[]>(`${chips}.map((c) => c.textContent.trim())`), ["vite dev :5173", "storybook :6006"]);
+          assert.match(await page.eval<string>(`${chips}[0].title`), /^vite dev · http:\/\/localhost:5173\/?\nup for /);
+          assert.deepEqual(await page.eval<string[]>(`[${more}.textContent, ${more}.getAttribute('aria-expanded')]`), ["+3 more", "false"]);
+          await page.click(".pv-detail .svc-more", "more");
+          await page.waitFor(`${chips}.length === 5 && ${more}.getAttribute('aria-expanded') === 'true'`);
+          assert.equal(await page.eval<boolean>("document.getElementById('session').open"), false, "the click opens no session");
+          own.addService({ sessionId: "demo-checkout", name: "hugo server", url: "http://localhost:1313" });
+          await page.waitFor(`${chips}.length === 6`);
+          await page.click(".pv-detail .svc-more", "Show fewer");
+          await page.waitFor(`${chips}.length === 2 && ${more}.textContent === '+4 more'`);
+          await page.eval(`${more}.focus()`);
+          await page.press("Enter");
+          assert.equal(await page.eval<boolean>("document.getElementById('session').open"), false, "nor does Enter on it");
+        },
+        (own) => {
+          for (const [name, port] of [["next dev", 3000], ["python3 -m http.server", 8000], ["@storybook/cli dev", 6007]] as const) own.addService({ sessionId: "demo-checkout", name, url: `http://localhost:${port}` });
+        },
+      ),
+    ));
 
-  it("rises in only the servers an unfold reveals, names what it unfolds, and folds a card again once it has stopped folding", async () => {
-    await ownPhone(
-      async (page, own) => {
-        await page.tap(".tabbar button", "Sessions");
-        const card = cardOf("checkout redesign");
-        const chips = `[...${card}.querySelectorAll('.s-live')]`;
-        const more = `${card}.querySelector('.svc-more')`;
-        const rising = () => page.eval<string[]>(`${chips}.filter((c) => c.classList.contains('late')).map((c) => c.textContent.trim())`);
-        await page.waitFor(more);
-        assert.equal(await page.eval<boolean>(`document.getElementById(${more}.getAttribute('aria-controls')) === ${card}.querySelector('.s-svcs')`), true, "the button names the list it unfolds");
-        await page.tap(".svc-more", "more");
-        await page.waitFor(`${chips}.length === 5`);
-        assert.deepEqual(await rising(), ["next dev :3000", "python3 -m http.server :8000", "@storybook/cli dev :6007"]);
-        // A server listed first pushes storybook, already shown, past the first two.
-        writeJson(own.paths.service("svc-0first"), { id: "svc-0first", sessionId: "demo-checkout", name: "hugo server", url: "http://localhost:1313", startedAt: new Date().toISOString() });
-        await page.waitFor(`${chips}.length === 6`);
-        assert.deepEqual(await page.eval<string[]>(`${chips}.slice(0, 3).map((c) => c.textContent.trim())`), ["hugo server :1313", "vite dev :5173", "storybook :6006"]);
-        assert.deepEqual(await rising(), ["next dev :3000", "python3 -m http.server :8000", "@storybook/cli dev :6007"], "storybook keeps still");
-        for (const name of ["hugo server", "next dev", "python3 -m http.server"]) own.removeService("demo-checkout", name);
-        await page.waitFor(`${chips}.length === 3 && !${more}`);
-        own.addService({ sessionId: "demo-checkout", name: "next dev", url: "http://localhost:3000" });
-        await page.waitFor(`${more}?.textContent === '+2 more'`);
-        assert.deepEqual([await page.eval<number>(`${chips}.length`), await page.eval<string>(`${more}.getAttribute('aria-expanded')`)], [2, "false"], "folded again");
-        // A session the desk no longer has takes its card's fold with it: back, its card folds afresh.
-        await page.tap(".svc-more", "more");
-        await page.waitFor(`${more}?.getAttribute('aria-expanded') === 'true'`);
-        const file = own.paths.session("demo-checkout");
-        const saved = fs.readFileSync(file, "utf8");
-        fs.rmSync(file);
-        await page.waitFor(`!${card}`);
-        fs.writeFileSync(file, saved, { mode: 0o600 });
-        await page.waitFor(`${card}?.querySelector('.svc-more')?.getAttribute('aria-expanded') === 'false'`);
-        assert.equal(await page.eval<number>(`${chips}.length`), 2, "folded afresh");
-      },
-      (own) => {
-        for (const [name, port] of [["next dev", 3000], ["python3 -m http.server", 8000], ["@storybook/cli dev", 6007]] as const) own.addService({ sessionId: "demo-checkout", name, url: `http://localhost:${port}` });
-      },
-    );
-  });
+  it("rises in only the servers an unfold reveals, names what it unfolds, and folds a card's servers again once they have stopped folding", () =>
+    withBoards({ "web-shop": SHOP_BOARD }, () =>
+      ownDesk(
+        async (page, own) => {
+          await openDetail(page, "Order summary beside the cart");
+          const chips = `[...${DETAIL}.querySelectorAll('.s-live')]`;
+          const more = `${DETAIL}.querySelector('.svc-more')`;
+          const rising = () => page.eval<string[]>(`${chips}.filter((c) => c.classList.contains('late')).map((c) => c.textContent.trim())`);
+          await page.waitFor(more);
+          assert.equal(await page.eval<boolean>(`document.getElementById(${more}.getAttribute('aria-controls')) === ${DETAIL}.querySelector('.s-svcs')`), true, "the button names the list it unfolds");
+          await page.click(".pv-detail .svc-more", "more");
+          await page.waitFor(`${chips}.length === 5`);
+          assert.deepEqual(await rising(), ["next dev :3000", "python3 -m http.server :8000", "@storybook/cli dev :6007"]);
+          // A server listed first pushes storybook, already shown, past the first two.
+          writeJson(own.paths.service("svc-0first"), { id: "svc-0first", sessionId: "demo-checkout", name: "hugo server", url: "http://localhost:1313", startedAt: new Date().toISOString() });
+          await page.waitFor(`${chips}.length === 6`);
+          assert.deepEqual(await page.eval<string[]>(`${chips}.slice(0, 3).map((c) => c.textContent.trim())`), ["hugo server :1313", "vite dev :5173", "storybook :6006"]);
+          assert.deepEqual(await rising(), ["next dev :3000", "python3 -m http.server :8000", "@storybook/cli dev :6007"], "storybook keeps still");
+          for (const name of ["hugo server", "next dev", "python3 -m http.server"]) own.removeService("demo-checkout", name);
+          await page.waitFor(`${chips}.length === 3 && !${more}`);
+          own.addService({ sessionId: "demo-checkout", name: "next dev", url: "http://localhost:3000" });
+          await page.waitFor(`${more}?.textContent === '+2 more'`);
+          assert.deepEqual([await page.eval<number>(`${chips}.length`), await page.eval<string>(`${more}.getAttribute('aria-expanded')`)], [2, "false"], "folded again");
+          // A session the desk no longer has takes its servers' fold with it: back, they fold afresh.
+          await page.click(".pv-detail .svc-more", "more");
+          await page.waitFor(`${more}?.getAttribute('aria-expanded') === 'true'`);
+          const file = own.paths.session("demo-checkout");
+          const saved = fs.readFileSync(file, "utf8");
+          fs.rmSync(file);
+          await page.waitFor(`${DETAIL} && !${DETAIL}.querySelector('.s-svcs')`);
+          fs.writeFileSync(file, saved, { mode: 0o600 });
+          await page.waitFor(`${DETAIL}?.querySelector('.svc-more')?.getAttribute('aria-expanded') === 'false'`);
+          assert.equal(await page.eval<number>(`${chips}.length`), 2, "folded afresh");
+        },
+        (own) => {
+          for (const [name, port] of [["next dev", 3000], ["python3 -m http.server", 8000], ["@storybook/cli dev", 6007]] as const) own.addService({ sessionId: "demo-checkout", name, url: `http://localhost:${port}` });
+        },
+      ),
+    ));
 
-  it("from another device, names each local server on its card and in its panel, unlinked, as on the computer", async () => {
-    const away = await elsewhere();
-    // A phone, whose cards have the room to show each session's servers.
-    const page = await browser.newPage(390, 844);
-    try {
-      await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-      await page.goto(away.url);
-      await page.waitFor(DRAWN);
-      await page.tap(".tabbar button", "Sessions");
-      const card = cardOf("checkout redesign");
-      const named = (list: string) => page.eval<[string, string, boolean][]>(`[...${list}.querySelectorAll('.s-live')].map((c) => [c.textContent.trim(), c.querySelector('.faint')?.title, !c.querySelector('a')])`);
-      await page.waitFor(`${card}?.querySelector('.s-live')`);
-      const remote = [["vite dev :5173", "Live at localhost:5173 (on the computer)", true], ["storybook :6006", "Live at localhost:6006 (on the computer)", true]];
-      assert.deepEqual(await named(card), remote);
-      await page.tap(".scard", "checkout redesign");
-      await page.waitFor(arrived("session"));
-      // Its chip row scrolls sideways, this chip past the screen's edge.
-      await page.eval("[...document.querySelectorAll('#session .pchips .chip')].find((c) => c.textContent.includes('2 live')).click()");
-      await page.waitFor("document.querySelector('#session .links.s-svcs')");
-      assert.deepEqual(await named("document.querySelector('#session .links.s-svcs')"), remote);
-      assert.deepEqual(page.errors, []);
-    } finally {
-      await page.close();
-      await away.close();
-    }
-  });
+  // Opening the card marks the checkout's results seen on the shared desk: no later test counts them.
+  it("from another device, names each local server in its card's detail and in its panel, unlinked, as on the computer", () =>
+    withBoards({ "web-shop": SHOP_BOARD }, async () => {
+      const away = await elsewhere();
+      const page = await browser.newPage(1400, 900);
+      try {
+        await page.goto(away.url);
+        await page.waitFor(DRAWN);
+        await openDetail(page, "Order summary beside the cart");
+        const named = (list: string) => page.eval<[string, string, boolean][]>(`[...${list}.querySelectorAll('.s-live')].map((c) => [c.textContent.trim(), c.querySelector('.faint')?.title, !c.querySelector('a')])`);
+        await page.waitFor(`${DETAIL}?.querySelector('.s-live')`);
+        const remote = [["vite dev :5173", "Live at localhost:5173 (on the computer)", true], ["storybook :6006", "Live at localhost:6006 (on the computer)", true]];
+        assert.deepEqual(await named(DETAIL), remote);
+        await page.click(".pv-detail .pvd-name", "checkout redesign");
+        await page.waitFor(arrived("session"));
+        // Its chip row scrolls sideways, this chip past the window's edge.
+        await page.eval("[...document.querySelectorAll('#session .pchips .chip')].find((c) => c.textContent.includes('2 live')).click()");
+        await page.waitFor("document.querySelector('#session .links.s-svcs')");
+        assert.deepEqual(await named("document.querySelector('#session .links.s-svcs')"), remote);
+        assert.deepEqual(page.errors, []);
+      } finally {
+        await page.close();
+        await away.close();
+      }
+    }));
 
-  it("on a phone, shows the project's name whole and keeps a long draft where it is written", async () => {
+  it("on a phone, keeps a long draft where it is written", async () => {
     store.upsertSession({ id: "long-draft", provider: "Test", project: { name: "invoices-api", dir: "/home/demo/Projects/invoices-api" }, title: "a session whose title is far too long for a phone", takesMessagesWhileWorking: true });
     const page = await open(390, 844);
-    await page.click(".tabbar button", "Sessions");
-    const proj = `${cardOf("far too long")}.querySelector('.sproj')`;
-    await page.waitFor(proj);
-    assert.equal(await page.eval<boolean>(`${proj}.scrollWidth <= ${proj}.clientWidth`), true, "the project's name is not cut");
-    await page.click(".scard", "far too long");
+    await page.click(".pv-ses", "far too long");
     await page.click("#session .chat-footer textarea");
     const box = "document.querySelector('#session .chat-footer textarea')";
     const before = await page.eval<number>(`${box}.clientHeight`);
@@ -1463,7 +1441,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       await page.goto(base + "/");
       await page.waitFor("document.querySelector('#boot-failed')?.textContent.includes('could not load all its files')");
       assert.ok(await page.eval<boolean>("!!document.querySelector('#boot-failed button')"), "with a way to reload");
-      assert.equal(await page.eval<number>("document.querySelectorAll('.scard').length"), 0, "the desk did not start");
+      assert.equal(await page.eval<boolean>(`!!(${DRAWN})`), false, "the desk did not start");
       page.errors.length = 0; // the blocked file is this test's doing
       await page.send("Network.setBlockedURLs", { urls: [] });
       await page.goto(base + "/");

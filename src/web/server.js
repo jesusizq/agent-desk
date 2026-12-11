@@ -162,7 +162,7 @@ function offlineNotice(cls) {
   );
 }
 /**
- * The one status line, in the strip or a window that covers it: the desk out of reach with Reconnect, and
+ * The one status line, in the status bar under the header or a window that covers it: the desk out of reach with Reconnect, and
  * the last failure or notice no element of the page stands for. A window that draws it marks the element
  * it is drawn in `data-status-line`. @param {string} cls
  */
@@ -170,7 +170,7 @@ export const statusLine = (cls) => [ui.offline ? offlineNotice(cls) : null, said
 
 /**
  * The status line at the top of the window on top when that window does not draw it (a result, a picture,
- * a sheet, a project's checkouts): a modal window covers the strip and keeps it out of reach. Drawn with the
+ * a sheet, a project's checkouts): a modal window covers the status bar and keeps it out of reach. Drawn with the
  * page, and when a window opens, closes or is rebuilt (onWindowChange).
  */
 export function renderStatusOver() {
@@ -363,7 +363,7 @@ async function load() {
     const failure = error instanceof DeskError && worthLogging(error) ? error.message : "";
     if (failure !== "" && failure !== loadFailure) logRequestError(failure, error);
     loadFailure = failure;
-    setOffline(true); // shown in the strip; the poll goes on, and tells when it is back
+    setOffline(true); // shown in the status bar; the poll goes on, and tells when it is back
     return;
   } finally {
     requestsWaiting--;

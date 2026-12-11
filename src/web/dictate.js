@@ -28,8 +28,8 @@ const NAME_TOKENS = 16;
  */
 const opening = () =>
   /^es(-|$)/i.test(navigator.language ?? "")
-    ? `Vale, haz commit y push de la rama; luego un rebase del worktree, abre el pull request y revisa el diff en el dashboard de ${TEXT.cols.needs}.`
-    : `Okay, commit and push the branch, then rebase the worktree, open the pull request and check the diff in the ${TEXT.cols.needs} dashboard.`;
+    ? `Vale, haz commit y push de la rama; luego un rebase del worktree, abre el pull request y revisa el diff en el dashboard de ${TEXT.work.groups.Waiting}.`
+    : `Okay, commit and push the branch, then rebase the worktree, open the pull request and check the diff in the ${TEXT.work.groups.Waiting} dashboard.`;
 /** The longest the microphone takes to start (a permission prompt left open, a worklet that does not load): then the take is given up. */
 const START_MS = 30_000;
 /** Added to what the desk may take on a call: the recording's way up from a phone and the answer's way back. */

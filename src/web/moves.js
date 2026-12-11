@@ -5,7 +5,7 @@ import { byId, h, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
 import { COLUMN_ORDER, UNDO_MS } from "./board-status.js";
 import { DeskError, OfflineError, postShown, refresh, run } from "./server.js";
-import { asksOf as asking, data, page, putBoard, S, sessionName, ui } from "./state.js";
+import { asksOf as asking, data, page, putBoard, S, sessionName } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").ColumnName} ColumnName */
 /** @typedef {import("../core/protocol.ts").BoardView} BoardView */
@@ -61,9 +61,9 @@ export const titlesIn = (project, column) => (boardOf(project)?.columns.find((c)
 /** The session holding a card now, as the page has the board. @param {string} project @param {string} title */
 export const lockOf = (project, title) => boardOf(project)?.columns.flatMap((c) => c.cards).find((c) => c.title === title)?.lock;
 
-/** The bar's place: under the Projects tab only, and its seconds left to undo. */
+/** The bar's place: under the board, and its seconds left to undo. */
 export function renderMoveBar() {
-  patch(byId("move-bar"), ui.view === "projects" && bar ? barView(bar) : null);
+  patch(byId("move-bar"), bar ? barView(bar) : null);
 }
 
 /** @param {Bar} b */

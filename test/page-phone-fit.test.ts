@@ -7,7 +7,7 @@ import { after, before, describe, it } from "node:test";
 import { type Page } from "./browser.ts";
 import { tempHome } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { arrived, base, browser, DRAWN, open, pages, planWindows, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, pages, planWindows, sessionChipOf, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
 
 const LONG = {
   id: "fit-long",
@@ -15,6 +15,8 @@ const LONG = {
   title: "Redesign the mobile review experience so explorations are readable in landscape and portrait on small phones",
 };
 const OPTIONS = ["Scroll horizontally in one row", "Collapse into a select menu", "Hide on scroll down, show on scroll up", "Leave it as it is"];
+/** A web-shop card the checkout session holds, which asks the developer: drawn in Waiting on you. */
+const CHECKOUT_CARD = "Order summary beside the cart";
 /** A notched phone on its side: the notch and the rounded corners take this much of each side. */
 const SIDE_INSETS = { top: 0, left: 47, right: 47, bottom: 21 };
 
@@ -130,11 +132,6 @@ const MISFITS = (inset: { left: number; right: number }) => `(async () => {
     const resting = !box || (r.left >= box.left - 0.5 && r.right <= box.right + 0.5);
     if (${inset.left + inset.right} && e.matches(CONTROL) && resting && (r.left < ${inset.left} - 0.5 || r.right > vw - ${inset.right} + 0.5)) out.push('under the side inset: ' + where(e) + ' [' + Math.round(r.left) + ', ' + Math.round(r.right) + '] in ' + vw);
   }
-  // A session card on a phone: its title says which session, so it is never cut shorter than the project.
-  for (const s of top.querySelectorAll('.scard .sname')) {
-    const [proj, title] = [s.querySelector('.sproj'), s.querySelector('b')];
-    if (proj && title && title.scrollWidth > title.clientWidth + 1 && title.clientWidth + 1 < proj.clientWidth) out.push('a card cuts its title before its project: ' + where(s) + ' (title ' + title.clientWidth + ' px, project ' + proj.clientWidth + ' px)');
-  }
   return [...new Set(out)];
 })()`;
 
@@ -157,6 +154,22 @@ const MARKS = `(() => {
   window.roundMarks = out.marks;
   return { count: out.marks.length, names: out.marks.map(name), textGlyphs: [...new Set(out.textGlyphs)] };
 })()`;
+
+/**
+ * Taps a project's line among `selector`'s (a folded one's `.pv-fold` unfolds it, an unfolded one's `.pv-gl` folds it),
+ * brought into sight, until none is left: `project`'s, or every project's. A tap folds or unfolds it in every column.
+ */
+async function tapLines(page: Page, selector: string, project = ""): Promise<void> {
+  const all = `document.querySelectorAll(${JSON.stringify(selector)})`;
+  const line = `[...${all}].find((b) => b.getBoundingClientRect().height && b.textContent.includes(${JSON.stringify(project)}))`;
+  while (await page.eval<boolean>(`!!${line}`)) {
+    const was = await page.eval<number>(`${all}.length`);
+    await page.eval(`${line}.scrollIntoView({ block: "center", behavior: "instant" })`);
+    const [x, y] = await page.centre(line);
+    await page.tapAt(x, y);
+    await page.waitFor(`${all}.length < ${was} && ${STILL}`);
+  }
+}
 
 /** How far the ink of a round mark's glyph sits from the mark's centre, in CSS px, from a 3× capture of the mark. */
 async function inkOffset(lab: Page, png: string): Promise<{ dx: number; dy: number } | null> {
@@ -199,39 +212,60 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
 
   /** A phone whose drafts hold the long session's images. */
   const longPhone = (width: number, height: number) => phone(width, height, drafted(ids.images, ids.question));
-  const tab = (label: string) => async (page: Page) => {
+  /** The board on top: no menu or window over it, no card's detail open. */
+  const board = async (page: Page) => {
+    if (await page.eval<boolean>("!!document.querySelector('header .menu:not([hidden])')")) await page.tap("header .brand");
     await page.eval("document.querySelector('dialog[open]')?.close()");
-    await page.tap(".tabbar button", label);
-    await page.waitFor(`[...document.querySelectorAll('.tabbar button')].find((b) => b.textContent.includes(${JSON.stringify(label)}))?.getAttribute('aria-pressed') === 'true' && ${STILL}`);
+    if (await page.eval<boolean>("!!document.querySelector('.pv-detail')")) await page.tap(".pvd-back");
+    await page.waitFor(`!document.querySelector('header .menu:not([hidden]), .pv-detail, dialog[open]') && ${STILL}`);
   };
   const route = (hash: string, dialog: string) => async (page: Page) => {
     await page.eval("document.querySelector('dialog[open]')?.close()");
     await page.eval(`location.hash = ${JSON.stringify(hash)}`);
     await page.waitFor(`${arrived(dialog)} && ${STILL}`);
   };
-  /** A session's window, opened from its card as a finger does. */
+  /** A session's window, opened from its chip in the line of projects not on the board, as a finger does. */
   const session = (title: string) => async (page: Page) => {
-    await tab("Sessions")(page);
-    await page.eval(`[...document.querySelectorAll('.scard .sname')].find((e) => e.textContent.includes(${JSON.stringify(title)})).scrollIntoView({ block: "center", behavior: "instant" })`);
-    await page.tap(".scard .sname", title);
+    await board(page);
+    await page.eval(`${sessionChipOf(title)}.scrollIntoView({ block: "center", behavior: "instant" })`);
+    await page.tap(".pv-ses", title);
     await page.waitFor(`${arrived("session")} && ${STILL}`);
   };
+  /** A card's detail, opened from its title on the board as a finger does, its project unfolded first. */
+  const detail = (project: string, title: string) => async (page: Page) => {
+    await board(page);
+    await tapLines(page, ".pv-g.folded > .pv-fold", project);
+    const name = `[...document.querySelectorAll('.pv-board .pv-card .pv-t > span')].find((e) => e.textContent.startsWith(${JSON.stringify(title)}))`;
+    await page.eval(`${name}.scrollIntoView({ block: "center", behavior: "instant" })`);
+    await page.tap(".pv-board .pv-card .pv-t > span", title);
+    await page.waitFor(`document.querySelector('.pv-detail h2')?.textContent.startsWith(${JSON.stringify(title)}) && ${STILL}`);
+  };
   const menu = (button: string, id: string) => async (page: Page) => {
-    await tab("Needs you")(page);
+    await board(page);
     await page.click(`#${button}`);
     await page.waitFor(`!document.getElementById('${id}').hidden && ${STILL}`);
   };
   const views: { name: string; show: (page: Page) => Promise<void> }[] = [
-    { name: "Needs you", show: tab("Needs you") },
-    { name: "Sessions", show: tab("Sessions") },
-    { name: "To review", show: tab("To review") },
-    { name: "Projects", show: async (page) => (await tab("Projects")(page), await page.waitFor("document.querySelector('.pv-board')")) },
+    { name: "the board, every project folded", show: async (page) => (await board(page), await tapLines(page, ".pv-g:not(.folded) > .pv-gl"), await page.eval("scrollTo(0, 0)")) },
+    {
+      name: "the board, every project unfolded",
+      show: async (page) => (await board(page), await tapLines(page, ".pv-g.folded > .pv-fold"), await page.waitFor("document.querySelector('.pv-board .next.pv-open')"), await page.eval("scrollTo(0, 0)")),
+    },
+    { name: "a card's detail", show: detail("web-shop", CHECKOUT_CARD) },
     { name: "the display menu", show: menu("theme", "display-menu") },
     { name: "the alerts menu", show: menu("alerts", "alerts-menu") },
     { name: "a session's status", show: session(LONG.title) },
     { name: "a session's agents", show: async (page) => (await session(LONG.title)(page), await page.click("#session .pchips button.chip", "agents"), await page.waitFor(`document.querySelector('#session .ppart') && ${STILL}`)) },
     { name: "a session's conversation", show: async (page) => (await session(LONG.title)(page), await toConversation(page), await page.waitFor(STILL)) },
-    { name: "a session's tasks", show: session("checkout redesign") },
+    {
+      name: "a session's tasks",
+      show: async (page) => {
+        await detail("web-shop", CHECKOUT_CARD)(page);
+        await page.eval("document.querySelector('.pvd-name').scrollIntoView({ block: 'center', behavior: 'instant' })");
+        await page.tap(".pvd-name", "checkout redesign");
+        await page.waitFor(`${arrived("session")} && ${STILL}`);
+      },
+    },
     { name: "a result", show: async (page) => route(`#r=${ids.result}`, "result")(page) },
     { name: "a review", show: async (page) => (await route(`#rv=${ids.review}`, "review")(page), await page.waitFor("document.querySelector('#review iframe')")) },
   ];
@@ -258,14 +292,14 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
       const glyphs = new Set<string>();
       const measured = new Set<string>();
       const found = new Set<string>();
-      for (const view of views.filter((v) => ["Needs you", "Projects", "a session's tasks"].includes(v.name))) {
+      for (const view of views.filter((v) => ["the board, every project folded", "the board, every project unfolded", "a session's tasks"].includes(v.name))) {
         await view.show(page);
         const marks = await page.eval<{ count: number; names: string[]; textGlyphs: string[] }>(MARKS);
         for (const g of marks.textGlyphs) glyphs.add(g);
         for (let i = 0; i < marks.count; i++) {
           const name = marks.names[i] ?? "";
           found.add(name);
-          // Brought into sight; a bar that still covers it (the tab bar, a session's foot, at the end of a short screen) hides for the capture.
+          // Brought into sight; a bar that still covers it (a session's foot, at the end of a short screen) hides for the capture.
           const box = await page.eval<{ x: number; y: number; width: number; height: number }>(`(async () => {
             const e = roundMarks[${i}]; e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
             await new Promise((r) => requestAnimationFrame(r));
@@ -286,64 +320,13 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
           if (Math.abs(ink.dx) > 0.75 || Math.abs(ink.dy) > 0.75) off.push(`${view.name}: ${name} off by (${ink.dx}, ${ink.dy}) px`);
         }
       }
-      for (const kind of ["span.tcount", "span.pv-wait-n", "i.st-m.you", "i.st-m.done", "i.st-m.wait"]) assert.ok([...measured].some((n) => n.startsWith(kind)), `a ${kind} measured, of ${[...found].join(", ")}`);
+      for (const kind of ["span.pv-wait-n", "i.st-m.you", "i.st-m.done", "i.st-m.wait"]) assert.ok([...measured].some((n) => n.startsWith(kind)), `a ${kind} measured, of ${[...found].join(", ")}`);
       assert.deepEqual([...found].filter((n) => !measured.has(n)), [], "every kind of round mark measured somewhere");
       // A glyph drawn as text sits where its font puts it, which differs on iOS: an SVG mask sits where it is drawn.
       const problems = [...[...glyphs].map((g) => `${g}, as text`), ...new Set(off)];
       assert.deepEqual(problems, [], problems.join("\n"));
     });
-
-    it(`at ${width} × ${height}, keeps each tab's label on one line, as wide chosen as not`, async () => {
-      const page = await longPhone(width, height);
-      const labels = "[...document.querySelectorAll('.tabbar button > span:not(.tcount)')]";
-      const widths = new Map<string, Set<number>>();
-      const wrapped: string[] = [];
-      for (const label of ["Needs you", "Sessions", "To review", "Projects"]) {
-        await tab(label)(page);
-        const shown = await page.eval<{ text: string; width: number; lines: number }[]>(`${labels}.map((s) => {
-          const range = document.createRange(); range.selectNodeContents(s);
-          return { text: s.textContent, width: Math.round(s.getBoundingClientRect().width * 10) / 10, lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size };
-        })`);
-        for (const s of shown) {
-          if (s.lines !== 1) wrapped.push(`${s.text} on ${s.lines} lines with ${label} chosen`);
-          widths.set(s.text, (widths.get(s.text) ?? new Set()).add(s.width));
-        }
-      }
-      assert.deepEqual(wrapped, []);
-      assert.deepEqual([...widths].filter(([, w]) => w.size > 1).map(([t, w]) => `${t}: ${[...w].join(" / ")} px`), [], "choosing a tab does not change its label's width");
-    });
   }
-
-  it("on a phone, names a session's full context first in its strip chip, the fact in sight however long the session's name", async () => {
-    const page = await longPhone(390, 844);
-    const chip = `[...document.querySelectorAll('#strip > .chip')].find((c) => c.textContent.includes(${JSON.stringify(LONG.project)}))`;
-    await page.waitFor(chip);
-    assert.match(await page.eval<string>(`${chip}.textContent`), /^Context 93%/);
-    const range = await page.eval<{ right: number; edge: number }>(`(() => {
-      const c = ${chip}; const text = [...c.querySelectorAll('*'), c].flatMap((e) => [...e.childNodes]).find((n) => n.nodeType === 3 && n.textContent.includes('Context'));
-      const r = document.createRange(); r.setStart(text, text.textContent.indexOf('Context')); r.setEnd(text, text.textContent.indexOf('%') + 1);
-      return { right: r.getBoundingClientRect().right, edge: document.getElementById('strip').getBoundingClientRect().right };
-    })()`);
-    assert.ok(range.right <= range.edge, `"Context 93%" ends in the strip: ${range.right} <= ${range.edge}`);
-  });
-
-  it("titles a strip chip with its whole text only while the strip cuts it: on a phone, never on a wide window", async () => {
-    const chip = `[...document.querySelectorAll('#strip > .chip')].find((c) => c.textContent.includes(${JSON.stringify(LONG.project)}))`;
-    // Over every chip, then the context chip's title read, and those of the chips repeating their own text.
-    const hovered = `(() => {
-      for (const c of document.querySelectorAll('#strip > .chip')) c.dispatchEvent(new PointerEvent('pointerenter'));
-      const c = ${chip};
-      return { title: c.getAttribute('title'), text: c.textContent, repeated: [...document.querySelectorAll('#strip > .chip')].filter((o) => o !== c && o.title === o.textContent).map((o) => o.textContent) };
-    })()`;
-    const small = await longPhone(390, 844);
-    await small.waitFor(`${chip} && document.getElementById('strip').textContent.includes('5 h limit')`);
-    const cut = await small.eval<{ title: string | null; text: string; repeated: string[] }>(hovered);
-    assert.equal(cut.title, cut.text, "cut on a phone: its title holds the whole");
-    assert.deepEqual(cut.repeated, [], "no other chip's title repeats what it shows");
-    const wide = await open();
-    await wide.waitFor(`${chip} && document.getElementById('strip').textContent.includes('5 h limit')`);
-    assert.deepEqual(await wide.eval<{ title: string | null; text: string; repeated: string[] }>(hovered), { ...cut, title: null }, "whole on a wide window: no title repeating it");
-  });
 
   it("on a phone, keeps a scroll area's faded end through a redraw that changes nothing", async () => {
     const page = await longPhone(390, 844);

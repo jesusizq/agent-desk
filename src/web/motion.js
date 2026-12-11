@@ -161,6 +161,12 @@ function tall(el, height = el.getBoundingClientRect().height) {
   return { height: `${height}px`, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom, borderTopWidth: cs.borderTopWidth, borderBottomWidth: cs.borderBottomWidth };
 }
 
+/** Laid out in more than one column: a grid of one track is a column, and moves as one. @param {Element} list */
+const isGrid = (list) => {
+  const cs = getComputedStyle(list);
+  return cs.display === "grid" && cs.gridTemplateColumns.trim().split(/\s+/).length > 1;
+};
+
 /**
  * Runs `update` (a redraw) and animates what it changed in the lists under `scope`, the elements
  * marked `data-list`, whose cards carry `data-key`. In a column, a new card opens from no height and a
@@ -190,7 +196,7 @@ export function animateLists(scope, update) {
     .map(({ list, scroller, items, leftovers }) => {
       const was = new Map(items.map((it) => [it.el, it.rect]));
       const now = itemsOf(list);
-      return { list, scroller, grid: getComputedStyle(list).display === "grid", items, was, now, added: now.filter((el) => !was.has(el)), leftovers: leftovers.filter((it) => it.el.parentElement === list) };
+      return { list, scroller, grid: isGrid(list), items, was, now, added: now.filter((el) => !was.has(el)), leftovers: leftovers.filter((it) => it.el.parentElement === list) };
     });
   const columns = [...new Set(changes.filter((c) => !c.grid).map((c) => c.scroller))];
   /** @type {Map<HTMLElement, Seen>} a new card, and the gone one it grows out of */

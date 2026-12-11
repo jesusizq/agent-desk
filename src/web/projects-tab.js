@@ -1,6 +1,6 @@
 // @ts-check
-// The Projects tab: one kanban of every project's board, its cards grouped by project in each column
-// (board-status.js). Each card carries the session that holds it (cards.js); while that session needs the
+// The board, the page's main screen: one kanban of every project's board, its cards grouped by project in
+// each column (board-status.js). Each card carries the session that holds it (cards.js); while that session needs the
 // developer the card shows in Waiting on you, the oldest question there open to answer. A click opens the
 // card's detail (card-detail.js). With projects chosen in the filter, a header for each. The developer
 // moves cards: dragged on a computer (drag.js), from «Move to…» on a phone or from the keyboard
@@ -13,14 +13,15 @@ import { COLUMN_ORDER, drawnAs, holderOf, needsNow, projectStatusOf } from "./bo
 import { cardDetail, openCard } from "./card-detail.js";
 import { NOTHING_HELD, needLines, newMessage, newResults, onControl, PANEL, sessionWords, standTag } from "./cards.js";
 import { ago } from "./format.js";
-import { ONE_COLUMN } from "./layout.js";
+import { folded, ONE_COLUMN, showWaitingElsewhere } from "./layout.js";
 import { emptyState, projectMark } from "./pieces.js";
+import { forgetGoneFolds } from "./services.js";
 import { inToReview } from "./review-rules.js";
 import { moving } from "./moves.js";
 import { openMoves } from "./move-menu.js";
 import { openSession } from "./session.js";
 import { count, deskSessions, HEAD_MARK, lockTag, mark, pushState, runView } from "./status.js";
-import { data, heldFor, holdsAny, inSelected, isLive, nameOf, needRank, onDesk, openItems, page, projectNames, S, selectedItem, sessionName, ui, waitsSince } from "./state.js";
+import { data, heldFor, holdsAny, inSelected, isLive, nameOf, needRank, onDesk, openItems, page, projectNames, S, selectedItem, sessionName, ui, waitingOnYou, waitsSince } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").DeskBoard} DeskBoard */
 /** @typedef {import("../core/protocol.ts").ColumnName} ColumnName */
@@ -33,7 +34,7 @@ import { data, heldFor, holdsAny, inSelected, isLive, nameOf, needRank, onDesk, 
 /** @typedef {import("./dom.js").Child} Child */
 
 /**
- * A project as the tab shows it: its board, its sessions on the desk, and its columns.
+ * A project as the board shows it: its board, its sessions on the desk, and its columns.
  * @typedef {{ name: string, board: DeskBoard | undefined, sessions: Session[], groups: Group[] }} Project
  */
 
@@ -81,26 +82,27 @@ function byNeed(a, b) {
   return since || some(rowsIn(b, "Waiting").length) - some(rowsIn(a, "Waiting").length) || some(rowsIn(b, "Doing").length) - some(rowsIn(a, "Doing").length) || a.name.localeCompare(b.name);
 }
 
-/** Folded on a phone, unfolded on a computer, until the developer folds or unfolds it. @param {string} name */
-const folded = (name) => ui.folds.get(name) ?? ONE_COLUMN.matches;
 /** Folds or unfolds a project in every column at once. @param {string} name @param {boolean} fold */
 function setFold(name, fold) {
   ui.folds.set(name, fold);
   page.render({ instant: true });
 }
+// The cards fold on a phone and unfold on a computer: crossing into one column, or out of it, redraws them.
+ONE_COLUMN.addEventListener("change", () => page.render({ instant: true }));
 
 /**
- * The tab: with nothing chosen in the filter, every project, each task in brief and only the latest done,
+ * The board: with nothing chosen in the filter, every project, each task in brief and only the latest done,
  * and a line above for projects not on the board; with projects chosen, only those, a header for each and
  * all of their detail. Beside it, the detail of the card opened.
  */
 export function projectsView() {
+  forgetGoneFolds();
   const whole = ui.projects.size > 0;
   const shown = projectNames()
     .filter(inSelected)
     .map((name) => projectOf(name, whole))
     .sort(byNeed);
-  // The item shown open: as Needs you on the desk picks it, and selected for the keys.
+  // The item shown open, the oldest unless another was chosen.
   const lead = selectedItem(openItems());
   return h(
     "div",
@@ -115,6 +117,21 @@ export function projectsView() {
       ),
     ),
     cardDetail(shown, lead),
+  );
+}
+
+/** The board's shape while the first data arrives. */
+export function skeleton() {
+  /** @param {number[]} heights */
+  const blocks = (heights) => heights.map((px) => h("div", { class: "skel", style: `height:${px}px` }));
+  return h(
+    "div",
+    { class: "pv-page", "aria-busy": "true" },
+    h(
+      "div",
+      { class: "page" },
+      h("div", { class: "pv" }, h("div", { class: "pv-board" }, COLUMN_ORDER.map((name, i) => h("section", { class: `pv-col pv-${name.toLowerCase()}` }, h("h2", { class: "pv-ch" }, h("span", { class: "skel", style: "width:90px;height:12px" })), blocks(i ? [54, 54] : [150, 54]))))),
+    ),
   );
 }
 
@@ -176,10 +193,18 @@ function column(name, projects, whole, lead) {
   const label = TEXT.work.groups[name];
   const now = name === "Waiting" ? projects.reduce((sum, p) => sum + needing(p).length, 0) : 0;
   const parked = name === "Waiting" ? projects.reduce((sum, p) => sum + rowsIn(p, name).filter((r) => !needsNow(r)).length, 0) : 0;
+  // The filter never hides that something waits: how much, in projects it does not show, and the way to the first of it.
+  const elsewhere = name === "Waiting" ? waitingOnYou().elsewhere : 0;
   return h(
     "section",
     { class: `pv-col pv-${name.toLowerCase()}`, "data-key": `col-${name}`, "data-column": name, "aria-label": label },
-    h("h2", { class: "pv-ch" }, mark(HEAD_MARK[name]), name === "Done" && !whole ? TEXT.projects.latestDone : TEXT.work.counted(label, n)),
+    h(
+      "h2",
+      { class: "pv-ch" },
+      mark(HEAD_MARK[name]),
+      name === "Done" && !whole ? TEXT.projects.latestDone : TEXT.work.counted(label, n),
+      elsewhere ? h("button", { class: "linkish elsewhere", onclick: showWaitingElsewhere }, TEXT.waitingElsewhere(elsewhere)) : null,
+    ),
     name === "Waiting"
       ? [
           projects.map((p) => group(p, name, whole, lead, "now")),
@@ -225,7 +250,7 @@ function group(p, name, whole, lead, part) {
   const slot = drag ? ` mv-slot${drag.over?.column === name ? " mv-over" : ""}` : "";
   return h(
     "div",
-    { class: `pv-g${slot}${dim}`, "data-key": key },
+    { class: `pv-g${slot}${dim}`, "data-key": key, "data-list": true },
     h("button", { class: "pv-gl", title: TEXT.projects.fold(p.name), "aria-expanded": "true", onclick: () => setFold(p.name, true) }, projectMark(p.name)),
     drag && !tasks.length ? h("div", { class: "mv-empty", "data-key": "mv-empty" }, TEXT.moves.dropHere) : null,
     cards,

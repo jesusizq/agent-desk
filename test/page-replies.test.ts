@@ -19,9 +19,8 @@ const chip = (text: string) => `${chips}.find((b) => b.title === ${JSON.stringif
 const edit = "#session .chat-footer .send-col .reply-edit";
 
 /** The session's panel open on its conversation, its chips drawn. */
-async function openPanel(page: Page, phone = false): Promise<void> {
-  if (phone) await page.tap(".tabbar button", "Sessions");
-  await page.click(".scard", "saved replies at work");
+async function openPanel(page: Page): Promise<void> {
+  await page.click(".pv-ses", "saved replies at work");
   await page.waitFor(arrived("session"));
   await toConversation(page);
   await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes' && document.querySelector('${edit}') && ${STILL}`);
@@ -71,11 +70,12 @@ describe("page: saved replies", SKIP, () => {
         assert.equal(await page.eval<number>("document.querySelectorAll('#view .answer .replies .reply-edit').length"), 0, "the chips row holds the replies only");
         assert.ok(await page.eval<number>("document.querySelectorAll('#view .answer .send-col .reply-edit').length") > 0, "the button that edits them is among the box's buttons");
         // A permission prompt or a choice dialog of that same session is no reply: only its hook settles it.
+        // Each opens in turn as the oldest question left, the demo's own dismissed first.
+        for (const q of [...own.openQuestions("demo-iva"), ...own.openQuestions("demo-checkout")]) own.dismiss(q.id);
         for (const q of [
           own.ask({ sessionId: "demo-iva", kind: "permission", text: "Bash: rm -rf dist", options: ["Allow", "Deny"] }),
           own.ask({ sessionId: "demo-iva", kind: "question", text: "Which layout?", options: ["A", "B"], dialog: true }),
         ]) {
-          await page.click(".qrow", q.text);
           await page.waitFor(`document.querySelector('.next')?.textContent.includes(${JSON.stringify(q.text)}) && ${STILL}`);
           assert.equal(await page.eval<number>("document.querySelectorAll('.next .answer .replies').length"), 0, `${q.text}: no chips`);
           own.dismiss(q.id);
@@ -98,14 +98,14 @@ describe("page: saved replies", SKIP, () => {
       })()`;
       await own(
         async (page) => {
-          await openPanel(page, phone);
+          await openPanel(page);
           assert.deepEqual(await page.eval(place), { row: true, right: true, text: "", title: "Save replies…", rows: 0 }, "none saved: an icon in the box's row, no row above the box");
         },
         (o) => atWork(o),
       );
       await own(
         async (page) => {
-          await openPanel(page, phone);
+          await openPanel(page);
           assert.deepEqual(await page.eval(place), { row: true, right: true, text: "", title: "Edit replies", rows: 1 }, "saved: the chips keep their row, the pencil stays in the box's");
         },
         (o) => atWork(o, REPLIES),
@@ -292,7 +292,7 @@ describe("page: saved replies", SKIP, () => {
   it("on a phone, a long press puts a reply in the box without sending it, and a tap sends it", async () => {
     await ownPhone(
       async (page, own) => {
-        await openPanel(page, true);
+        await openPanel(page);
         const [x, y] = await centre(page, chip("revísalo con un subagente"));
         await touch(page, "touchStart", [[x, y]]);
         await pause(650);
@@ -318,7 +318,7 @@ describe("page: saved replies", SKIP, () => {
     const long = Array.from({ length: 8 }, (_, i) => `saved reply number ${i + 1}, long enough to be cut`);
     await ownPhone(
       async (page, own) => {
-        await openPanel(page, true);
+        await openPanel(page);
         const row = "document.querySelector('#session .replies')";
         const shape = await page.eval<{ lines: number; wider: boolean; cut: boolean }>(`(() => {
           const r = ${row};

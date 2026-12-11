@@ -7,8 +7,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { tempHome } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { arrived, open, ownDesk, ownPhone, setupPage, SKIP } from "./page-harness.ts";
-import { type Page } from "./browser.ts";
+import { arrived, open, openDetail, ownDesk, ownPhone, setFolded, setupPage, SKIP, STILL } from "./page-harness.ts";
 import { Store } from "../src/store/store.ts";
 
 /** The web shop's board with a card for the demo's ended session, whose review then waits in it. */
@@ -23,17 +22,6 @@ const drawnIn = (title: string) => `(${card(title)}?.closest('.pv-col')?.dataset
 function looseSession(own: Store): void {
   own.upsertSession({ id: "demo-loose", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "lint fixes", state: "working" });
   own.updateSession("demo-loose", (s) => ({ ...s, workedWithoutCardAt: new Date().toISOString() }));
-}
-
-async function toProjects(page: Page, phone = false): Promise<void> {
-  if (phone) await page.tap(".tabbar button", "Projects");
-  else await page.click("#views button", "Projects");
-  await page.waitFor("document.querySelector('.pv-board')");
-}
-/** Opens a card's detail as a click on its title does. */
-async function openDetail(page: Page, title: string): Promise<void> {
-  await page.eval(`${card(title)}.querySelector('.pv-t > span').click()`);
-  await page.waitFor(`document.querySelector('.pv-detail h2')?.textContent.startsWith(${JSON.stringify(title)})`);
 }
 
 describe("page: board cards carry the session that holds them", SKIP, () => {
@@ -52,7 +40,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("puts a session's question, review, failure and results not seen inside the card it holds, a line each, the card in Waiting on you with its column as a tag", async () => {
     const page = await open();
-    await toProjects(page);
     assert.equal(await page.eval(drawnIn("Order summary beside the cart")), "Waiting", "risen, its session asks");
     const order = card("Order summary beside the cart");
     assert.deepEqual(await page.eval<string[]>(`[...${order}.querySelectorAll('.pv-need, .rv-sline')].map((e) => e.textContent.trim())`), [
@@ -75,7 +62,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("opens the oldest question in its card, answerable there; answered, its card goes back to its column and the next question opens", () =>
     ownDesk(async (page, own) => {
-      await toProjects(page);
       const open = "document.querySelector('.pv-card.next:not([data-leaving])')";
       await page.waitFor(`${open}?.dataset.title === 'Per-line VAT rounding'`);
       assert.match(await page.eval<string>(`${open}.querySelector('.qtext').textContent`), /^Should VAT be rounded per line or on the invoice total\?/);
@@ -94,7 +80,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("takes a failure off its card with its ×, as seen; the card stays while its session asks", () =>
     ownDesk(async (page, own) => {
-      await toProjects(page);
       const failed = `${card("Order summary beside the cart")}.querySelector('.pv-need.failed[data-key^="f-"]')`;
       await page.waitFor(failed);
       await page.eval(`${failed}.querySelector('.rdismiss').click()`);
@@ -106,7 +91,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("leads from «Its session ended» to that session's conversation", async () => {
     const page = await open();
-    await toProjects(page);
     const tag = `${card("Landing hero headlines")}.querySelector('button.st-tag.ended')`;
     await page.waitFor(tag);
     assert.equal(await page.eval<string>(`${tag}.title`), "See what «landing headlines» did: its conversation");
@@ -121,7 +105,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
   it("draws a session holding no card dotted: In progress while it works without one, in Waiting on you while it asks", () =>
     ownDesk(
       async (page, own) => {
-        await toProjects(page);
         const dotted = "document.querySelector('.pv-card.nocard[data-key=\"nc-demo-loose\"]')";
         await page.waitFor(`${dotted}?.closest('.pv-col').dataset.column === 'Doing'`);
         assert.equal(await page.eval<string>(`${dotted}.querySelector('.pv-t').textContent`), "lint fixes is working without a card");
@@ -140,7 +123,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("opens a card's detail beside the board, its results seen from then on, a failure left until dismissed; Escape closes it", () =>
     ownDesk(async (page, own) => {
-      await toProjects(page);
       await page.waitFor(card("Order summary beside the cart"));
       await openDetail(page, "Order summary beside the cart");
       const d = "document.querySelector('.pv-detail')";
@@ -185,7 +167,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("keeps a review opened in its card without raising it; an agent failed raises its card until its session's next turn", () =>
     ownDesk(async (page, own) => {
-      await toProjects(page);
       const landing = card("Landing hero headlines");
       await page.waitFor(`${landing}?.parentElement.dataset.key === 'n-web-shop'`);
       const review = own.listReviews().find((r) => r.title === "Landing hero headlines");
@@ -206,7 +187,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("shows an agent's failure once its session reports it with a failed result: the result's line, in the card and in its detail", () =>
     ownDesk(async (page, own) => {
-      await toProjects(page);
       own.upsertAgent("demo-pagos", "refunds", { state: "failed", activity: "Tests crashed: out of memory" });
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Waiting'`);
       // The session tells of it mid-turn (agent-desk result --failed): one failure, as the session words it.
@@ -224,7 +204,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("lets one failed result stand for one agent's failure only: of two agents failed, the other still shows in the card", () =>
     ownDesk(async (page, own) => {
-      await toProjects(page);
       new Store(own.paths.home, () => new Date(Date.now() - 2 * 60_000)).upsertAgent("demo-pagos", "refunds", { state: "failed", activity: "Tests crashed: out of memory" });
       new Store(own.paths.home, () => new Date(Date.now() - 60_000)).upsertAgent("demo-pagos", "webhooks", { state: "failed", activity: "Signature check failed" });
       const lines = `[...${card("Stripe webhooks")}.querySelectorAll('.pv-need.failed')].map((e) => e.textContent.trim())`;
@@ -239,7 +218,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("lets an agent's failure go with its session: ended, it raises the card while the end is unread, until read or forgotten", () =>
     ownDesk(async (page, own) => {
-      await toProjects(page);
       own.upsertAgent("demo-pagos", "refunds", { state: "failed", activity: "Tests crashed: out of memory" });
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Waiting'`);
       // It ends with no turn end after the failure: still on the desk while its end is unread.
@@ -258,7 +236,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("keeps an agent's failure of a session that ended with nothing asked raised until its detail is opened, or the session forgotten", () =>
     ownDesk(async (page, own) => {
-      await toProjects(page);
       own.upsertAgent("demo-pagos", "refunds", { state: "failed", activity: "Tests crashed: out of memory" });
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Waiting'`);
       // It ends with no question open and no turn end after the failure: off the desk, its failure not seen yet.
@@ -280,7 +257,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("keeps an agent's failure of a session gone without an end (a crash) raised until its detail or its panel is opened", () =>
     ownDesk(async (page, own) => {
-      await toProjects(page);
       own.upsertAgent("demo-pagos", "refunds", { state: "failed", activity: "Tests crashed: out of memory" });
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Waiting'`);
       own.updateSession("demo-pagos", (s) => ({ ...s, process: { pid: 2 ** 31 - 3, ancestors: [] } }));
@@ -302,7 +278,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("keeps a session of a project with no board that ended holding an agent's failure in Waiting on you, its project offered, until its detail is opened", () =>
     ownDesk(async (page, own) => {
-      await toProjects(page);
       own.upsertSession({ id: "demo-solo", provider: "Test", project: { name: "solo-app", dir: "/home/demo/Projects/solo-app" }, title: "solo run", state: "working" });
       own.upsertAgent("demo-solo", "build", { state: "failed", activity: "Build crashed" });
       const dotted = "document.querySelector('.pv-card.nocard[data-key=\"nc-demo-solo\"]')";
@@ -323,7 +298,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("opening the detail of a session that ended asking, its end unread, shows what it asked and reads it, its agent's failure with it", () =>
     ownDesk(async (page, own) => {
-      await toProjects(page);
       own.upsertAgent("demo-pagos", "refunds", { state: "failed", activity: "Tests crashed: out of memory" });
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Waiting'`);
       own.updateSession("demo-pagos", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString(), endedAsking: true, lastMessage: { text: "Shall I retry with more memory?", at: new Date().toISOString() } }));
@@ -339,7 +313,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
   it("opening the detail of a live session leaves its new message unread: its panel reads it", () =>
     ownDesk(async (page, own) => {
       own.updateSession("demo-pagos", (s) => ({ ...s, lastMessage: { text: "Webhooks wired; refunds next.", at: new Date().toISOString() } }));
-      await toProjects(page);
       await openDetail(page, "Stripe webhooks");
       await page.waitFor(`document.querySelector('.pv-detail .st-last')`);
       await page.eval("new Promise((done) => setTimeout(done, 500))");
@@ -350,7 +323,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
   it("marked unread from its panel with a card's detail showing it open, the session stays unread: the detail closes", () =>
     ownDesk(async (page, own) => {
       own.updateSession("demo-pagos", (s) => ({ ...s, lastMessage: { text: "Webhooks wired; refunds next.", at: new Date().toISOString() } }));
-      await toProjects(page);
       await openDetail(page, "Stripe webhooks");
       await page.waitFor(`document.querySelector('.pv-detail .st-last')`);
       await page.click(".pv-detail .pvd-name");
@@ -367,7 +339,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("with the panel and a card's detail open on one session, marks it read once, a failed mark not posted again at each draw", () =>
     ownDesk(async (page, own) => {
-      await toProjects(page);
       own.upsertAgent("demo-pagos", "refunds", { state: "failed", activity: "Tests crashed: out of memory" });
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Waiting'`);
       // Ended after the failure with a message not read: off the desk, the message newer than the failure.
@@ -387,7 +358,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
   it("answered with the keys, the next question's box takes the focus where it was answered: in the detail, that session's, never another's", () =>
     ownDesk(
       async (page, own) => {
-        await toProjects(page);
         const second = own.listQuestions().find((q) => q.text.startsWith("Keep the old summary"));
         assert.ok(second);
         const ctrlEnter = async () => {
@@ -418,7 +388,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
   it("opens a dotted card's detail, seeing its results as they arrive; ended with only results not seen, it is Done, gone once they are seen", () =>
     ownDesk(
       async (page, own) => {
-        await toProjects(page);
         const dotted = "document.querySelector('.pv-card.nocard[data-key=\"nc-demo-loose\"]')";
         const d = "document.querySelector('.pv-detail')";
         await page.waitFor(`${dotted}?.closest('.pv-col').dataset.column === 'Doing'`);
@@ -466,7 +435,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
   it("asks again, at a later draw, for a result its detail failed to mark seen, never at once in a loop", () =>
     ownDesk(
       async (page, own) => {
-        await toProjects(page);
         const dotted = "document.querySelector('.pv-card.nocard[data-key=\"nc-demo-loose\"]')";
         // The first mark is refused, as a desk that cannot write it answers; the next ones reach the desk.
         await page.eval(`(() => {
@@ -497,7 +465,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("a drag cancelled with Escape leaves the detail open; one no click ends leaves the next click to what it lands on", async () => {
     const page = await open();
-    await toProjects(page);
     await openDetail(page, "Coupon field");
     // Pointer events with no click after them, as when a redraw takes the pressed card away; off the board, nothing moves.
     const drag = (steps: string[]) =>
@@ -523,7 +490,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("a real drag released on the card it lifted ends with the drag's click, which opens no detail", async () => {
     const page = await open();
-    await toProjects(page);
     const title = `${card("Saved cards")}.querySelector('.pv-t > span')`;
     const at = await page.centre(title);
     await page.drag(at, async () => at, { lifted: "document.querySelector('.mv-ghost')" });
@@ -537,24 +503,91 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("opens a card's detail full screen on a phone, and goes back to the board from it", () =>
     ownPhone(async (page) => {
-      await toProjects(page, true);
       await page.tap(".pv-waiting .pv-g[data-key='n-web-shop'] .pv-fold");
       await page.waitFor(card("Order summary beside the cart"));
       await page.tap(".pv-card[data-title='Order summary beside the cart'] .pv-t > span");
       await page.waitFor("document.querySelector('.pv-detail')");
       const box = await page.eval<number[]>("(() => { const r = document.querySelector('.pv-detail').getBoundingClientRect(); return [r.left, r.top, r.width, Math.round(r.height)]; })()");
       assert.deepEqual(box, [0, 0, 390, 844], "the whole screen");
-      assert.equal(await page.eval<string>("document.elementFromPoint(195, 830).closest('.pv-detail, .tabbar')?.className"), "pv-detail", "over the tab bar");
+      assert.equal(await page.eval<string>("document.elementFromPoint(195, 830).closest('.pv-detail')?.className"), "pv-detail", "on top down to the screen's bottom edge");
       assert.equal(await page.eval<number>("document.querySelector('.pv-detail').scrollWidth - document.querySelector('.pv-detail').clientWidth"), 0, "nothing wider than the screen");
       await page.tap(".pv-detail .pvd-back");
       await page.waitFor("!document.querySelector('.pv-detail')");
     }),
   );
 
+  it("shows what waits over a card's detail full screen on a phone: the detail closes, the question's project unfolds, its card on top", () =>
+    ownPhone(async (page) => {
+      await setFolded(page, "web-shop", false);
+      await setFolded(page, "invoices-api", true);
+      await page.tap(".pv-card[data-title='Order summary beside the cart'] .pv-t > span");
+      await page.waitFor("document.querySelector('.pv-detail')");
+      await page.eval(`location.hash = "#needs"`);
+      const next = "document.querySelector('.pv-board .next:not([data-leaving])')";
+      await page.waitFor(`${next}?.dataset.title === 'Per-line VAT rounding' && ${STILL}`);
+      const probe = await page.eval<{ detail: boolean; top: number; onTop: boolean }>(`(() => {
+        const r = ${next}.querySelector('.qtext').getBoundingClientRect();
+        return { detail: !!document.querySelector('.pv-detail'), top: Math.round(r.top), onTop: ${next}.contains(document.elementFromPoint(r.left + r.width / 2, r.top + 8)) };
+      })()`);
+      assert.deepEqual(probe, { detail: false, top: probe.top, onTop: true }, "nothing over the question");
+      assert.ok(probe.top >= 0 && probe.top < 844, `in view (its top at ${probe.top} px)`);
+    }),
+  );
+
+  it("shows what waits in a project folded by hand on a computer, the card's detail closed", () =>
+    ownDesk(async (page) => {
+      await setFolded(page, "invoices-api", true);
+      await openDetail(page, "Order summary beside the cart");
+      await page.eval(`location.hash = "#needs"`);
+      await page.waitFor("!document.querySelector('.pv-detail') && document.querySelector('.pv-board .next:not([data-leaving])')?.dataset.title === 'Per-line VAT rounding'");
+    }),
+  );
+
+  it("leads a tapped push to a review round that waits, nothing asked, on a phone: its project unfolds, its card in view", () =>
+    ownPhone(
+      async (page) => {
+        await setFolded(page, "web-shop", true);
+        await page.eval(`navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { show: "needs" } }))`);
+        await page.waitFor(`(() => {
+          const g = document.querySelector(".pv-waiting .pv-g[data-key='n-web-shop']:not(.folded)");
+          const top = g?.getBoundingClientRect().top ?? -1;
+          return !!g?.querySelector('.pv-card[data-title="Landing hero headlines"] .rv-sline') && top >= 0 && top < innerHeight;
+        })()`);
+      },
+      (own) => {
+        for (const q of own.openQuestions()) own.dismiss(q.id);
+      },
+    ),
+  );
+
+  it("says in a card's detail where its session's review stands: its last change, then what was sent and whether it was read", () =>
+    ownDesk(async (page, own) => {
+      const review = own.listReviews().find((r) => r.title === "Checkout copy proposals");
+      assert.ok(review, "the demo has it");
+      await openDetail(page, "Order summary beside the cart");
+      const facts = `document.querySelector('.pv-detail [data-key="rvf-${review.id}"]')?.textContent`;
+      await page.waitFor(`${facts}?.startsWith('Last change on this computer')`);
+      own.sendReview(review.id, "other", own.reviewState(review.id).rev);
+      await page.waitFor(`${facts}?.startsWith('Copied for another conversation') && ${facts}.endsWith('not read yet')`);
+      own.collectReview(review.id, "demo-checkout");
+      await page.waitFor(`/ · read /.test(${facts} ?? '')`);
+    }),
+  );
+
+  it("picks with a digit in the question of the card's detail open, not in the board's", () =>
+    ownDesk(async (page) => {
+      await page.waitFor(`document.querySelector('.pv-card.next:not([data-leaving])')?.dataset.title === 'Per-line VAT rounding'`);
+      await openDetail(page, "Order summary beside the cart");
+      await page.waitFor("document.querySelector('.pv-detail .next .opts')");
+      for (const type of ["rawKeyDown", "char", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "1", code: "Digit1", text: type === "char" ? "1" : undefined, windowsVirtualKeyCode: 49 });
+      await page.waitFor("document.activeElement instanceof HTMLTextAreaElement");
+      assert.equal(await page.eval<boolean>("!!document.activeElement.closest('.pv-detail')"), true, "the detail's question took the digit");
+    }),
+  );
+
   it("keeps a failure line's cross clear of its words on a touch screen, with a finger's reach around it", () =>
     ownPhone(async (page) => {
       await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
-      await toProjects(page, true);
       await page.tap(".pv-waiting .pv-g[data-key='n-web-shop'] .pv-fold");
       const line = `${card("Order summary beside the cart")}?.querySelector('.pv-need.failed[data-key^="f-"]')`;
       await page.waitFor(line);

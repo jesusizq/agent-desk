@@ -156,21 +156,21 @@ describe("Claude Code hooks", () => {
     store.markReviewOpened(review.id);
     handleHook(event("UserPromptSubmit", { prompt: "and the footer too" }), live);
     assert.equal(store.getReview(review.id)?.answered, undefined, "typed while the session works");
-    handleHook(event("Stop", { last_assistant_message: "It is in To review." }), live);
+    handleHook(event("Stop", { last_assistant_message: "It is on the desk." }), live);
     handleHook(event("UserPromptSubmit", { prompt: "/compact keep the review" }), live);
     assert.equal(store.getReview(review.id)?.answered, undefined, "a slash command");
     handleHook(event("Stop", { last_assistant_message: "Compacted." }), live);
     handleHook(event("UserPromptSubmit", { prompt: "2, 3 and 4 no; iterate from here" }), live);
     assert.equal(store.getReview(review.id)?.answered?.round, 1);
-    assert.equal(inToReview(store.getReview(review.id) ?? assert.fail()), false, "it leaves To review");
+    assert.equal(inToReview(store.getReview(review.id) ?? assert.fail()), false, "it is no longer open on the desk");
   });
 
-  it("leaves in To review a review never opened, whatever is typed to the session waiting on it", () => {
+  it("keeps open on the desk a review never opened, whatever is typed to the session waiting on it", () => {
     const store = testStore();
     const live = { ...ctx(store), sessionProcess: () => ({ pid: process.pid, ancestors: [] }) };
     handleHook(event("UserPromptSubmit", { prompt: "make the autocorrect test page" }), live);
     const review = store.publishReview({ sessionId: "cc-1", title: "Autocorrect test", html: "<html></html>" });
-    handleHook(event("Stop", { last_assistant_message: "It is in To review." }), live);
+    handleHook(event("Stop", { last_assistant_message: "It is on the desk." }), live);
     // Typed 32 s after the page was published, about something else, before the developer saw it.
     handleHook(event("UserPromptSubmit", { prompt: "now look at the build warnings" }), live);
     const now = store.getReview(review.id) ?? assert.fail();

@@ -10,13 +10,17 @@ import { renderOptionsPage } from "../src/cli/review-options.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { Store } from "../src/store/store.ts";
 import { Browser, findChrome, type Page } from "./browser.ts";
+import { writeBoards } from "./board-fixtures.ts";
 import { projectId, scanProject } from "../src/project/scan.ts";
 import { gitIn, landedRepo, PNG, runScript, serve, tempHome, waitingScript } from "./helpers.ts";
 
 export const chrome = findChrome();
 /** Nothing on the page moving any more, but for the marks of work in progress, which turn for as long as the work goes on. */
-/** The session card whose text holds `text`, as an expression for page.eval. */
-export const cardOf = (text: string) => `[...document.querySelectorAll('.scard')].find((c) => c.textContent.includes(${JSON.stringify(text)}))`;
+/**
+ * The way to a session on the board by its name, as an expression for page.eval: its chip in the line of
+ * projects not on the board (the demo has no boards), or in its project's header once that project is chosen.
+ */
+export const sessionChipOf = (text: string) => `[...document.querySelectorAll('.pv-ses')].find((c) => c.textContent.includes(${JSON.stringify(text)}))`;
 export const STILL = "document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity)";
 /**
  * Fails when `part` jumps between two frames. Every motion of a redraw runs style.css's --dur-3 (280 ms) on
@@ -74,8 +78,8 @@ export function setupPage(): void {
   });
 }
 
-/** The desk's first data drawn: its board, no longer the placeholder, and the sessions on it. */
-export const DRAWN = "document.querySelector('.board:not([aria-busy])') && document.querySelectorAll('.scard').length";
+/** The desk's first data drawn: the board, no longer the placeholder. */
+export const DRAWN = "document.querySelector('.pv-page:not([aria-busy])')";
 
 /** The desk loaded at a window size, its data drawn. */
 export async function open(width = 1400, height = 900): Promise<Page> {
@@ -243,10 +247,57 @@ export async function touchPanel(page?: Page): Promise<Page> {
   page ??= await open(390, 640);
   await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
-  await page.click(".tabbar button", "Sessions");
-  await page.click(".scard", "checkout redesign");
+  await page.click(".pv-ses", "checkout redesign");
   await page.waitFor(arrived("session"));
   await toConversation(page);
   await page.waitFor(`document.querySelector('#session .pchips button.chip') && document.querySelector('#session .session-body').scrollTop > 0 && ${STILL}`);
   return page;
+}
+
+/**
+ * A question chosen to answer on the board, as from its session's panel: «See it on the desk» closes the panel
+ * and opens the question whole in its session's card, the only one open, at rest.
+ */
+export async function pickQuestion(page: Page, session: string, text: string): Promise<void> {
+  await page.click(".pv-ses", session);
+  await page.waitFor(arrived("session"));
+  await toConversation(page);
+  const asks = "document.querySelector('#session .panel-question')";
+  // The panel shows one of the session's questions at a time; Next brings the following one.
+  for (let i = 0; i < 10 && !(await page.eval<boolean>(`!!${asks}?.textContent.includes(${JSON.stringify(text)})`)); i++) {
+    const key = await page.eval<string>(`${asks}.dataset.key`);
+    await page.click("#session .panel-question .meta button", "Next");
+    await page.waitFor(`${asks}?.dataset.key !== ${JSON.stringify(key)}`);
+  }
+  await page.click("#session .panel-question button", "See it on the desk");
+  await page.waitFor(`!document.getElementById('session').open && document.querySelectorAll('.next').length === 1 && document.querySelector('.next').textContent.includes(${JSON.stringify(text)}) && !document.querySelector('.next').getAnimations({ subtree: true }).length`);
+}
+
+/** Opens a board card's detail as a click on its title does. */
+export async function openDetail(page: Page, title: string): Promise<void> {
+  await page.eval(`document.querySelector(${JSON.stringify(`.pv-board .pv-card[data-title=${JSON.stringify(title)}] .pv-t > span`)}).click()`);
+  await page.waitFor(`document.querySelector('.pv-detail h2')?.textContent.startsWith(${JSON.stringify(title)})`);
+}
+
+/** Folds or unfolds a project on the board, as a click on its line in Waiting on you does, whatever it was drawn as. */
+export async function setFolded(page: Page, project: string, fold: boolean): Promise<void> {
+  const group = JSON.stringify(`.pv-waiting .pv-g[data-key='n-${project}']`);
+  const done = `document.querySelector(${group})?.matches('.folded') === ${fold}`;
+  if (await page.eval<boolean>(done)) return;
+  await page.eval(`document.querySelector(${group}).querySelector(${JSON.stringify(fold ? ".pv-gl" : ".pv-fold")}).click()`);
+  await page.waitFor(done);
+}
+
+/** Runs `test` with the desk reading these project boards, as it reads them at each request. */
+export async function withBoards(boards: Record<string, string>, test: () => Promise<void>): Promise<void> {
+  const saved = process.env.AGENT_DESK_BOARDS;
+  const root = path.join(tempHome(), "boards");
+  writeBoards(root, boards);
+  process.env.AGENT_DESK_BOARDS = root;
+  try {
+    await test();
+  } finally {
+    if (saved === undefined) delete process.env.AGENT_DESK_BOARDS;
+    else process.env.AGENT_DESK_BOARDS = saved;
+  }
 }

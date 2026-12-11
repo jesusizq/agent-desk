@@ -599,12 +599,12 @@ export type Review = {
   openedAt?: string;
   /**
    * The developer wrote to the session in its terminal while it waited on this round, after opening it
-   * on the desk, and did not send it: taken as their answer (probable), so the round leaves To review;
+   * on the desk, and did not send it: taken as their answer (probable), so the round leaves the desk;
    * a next round brings the review back. Written only once that round was opened (`openedAt`),
    * and never on a page that counts its marks (`progress`).
    */
   answered?: { at: string; round: number };
-  /** Left To review; the store keeps it. */
+  /** Left the desk; the store keeps it. */
   closedAt?: string;
   /** Why it was closed, when whoever closed it said (one line). */
   closedReason?: string;

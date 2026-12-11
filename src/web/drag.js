@@ -31,7 +31,7 @@ export function watchDrags() {
 
 /** @param {PointerEvent} e */
 function pressed(e) {
-  if (e.button !== 0 || e.pointerType === "touch" || ui.view !== "projects" || moving.held !== null) return;
+  if (e.button !== 0 || e.pointerType === "touch" || moving.held !== null) return;
   const target = e.target instanceof Element ? e.target : null;
   // A card open to answer is read and typed in, not dragged: its ⋯ moves it.
   const card = target?.closest(".pv-board .pv-card[data-title]:not(.next)");
