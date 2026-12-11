@@ -396,7 +396,7 @@ export const TEXT = {
     temperature: (c, limit) => `Temperature: ${c} °C, at or above ${limit} °C`,
   },
   /** @param {string} where @param {number} c */
-  contextWarn: (where, c) => `${where}: ${contextAt(c)}`,
+  contextWarn: (where, c) => `${contextAt(c)} · ${where}`,
   limitForecast: {
     pace: { recent: "at this pace", window: "at its pace so far", usual: "at your usual pace" },
     /** @param {string} label @param {string} pace @param {string} out @param {string} reset clock times */

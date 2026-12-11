@@ -86,6 +86,8 @@ button.chip:hover { border-color: var(--border-strong); }
 .linkish.faint { color: var(--faint); }
 /* A warning informs, it needs no answer: an orange mark on a plain chip, not a coloured fill */
 .chip.warn { background: var(--surface); }
+/* A warning that opens something is cut at the strip's width on a phone, its whole a tap away (header.js titles it when cut). */
+.strip > button.chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip.warn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--doing); flex: none; }
 .scard > .chip { margin-left: 21px; }
 
@@ -1320,7 +1322,10 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   /* Offline is read whole: it takes its own lines, and what follows wraps under it. */
   .strip:has(.status-line) { flex-wrap: wrap; }
   .strip .status-line { order: -2; flex: 1 1 100%; white-space: normal; }
-  .strip > .chip { max-width: none; } /* it scrolls sideways: a chip is as wide as its text, never spilling out of its border */
+  /* It scrolls sideways: a chip that only informs is as wide as its text, read whole by scrolling; one that opens
+     something is cut at the strip's width, its whole a tap away. */
+  .strip > .chip { max-width: none; }
+  .strip > button.chip { max-width: 100%; }
   /* The chips keep one height, the buttons among them a finger's 44 px in an invisible margin filling the strip's
      padding, which its sideways scroll would otherwise clip and scroll by (7 px: it starts inside the chip's border).
      In two columns the strip wraps instead, and a margin of one row would cover the next. */

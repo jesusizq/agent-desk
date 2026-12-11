@@ -172,7 +172,17 @@ function warnings() {
 /** @param {Warning} w */
 function warningChip(w) {
   const attrs = { class: ["chip", w.warn ? "warn" : "", w.cls ?? ""].filter(Boolean).join(" "), title: w.title };
-  return w.open ? h("button", { ...attrs, onclick: w.open }, w.text) : h("span", attrs, w.text);
+  if (!w.open) return h("span", attrs, h("span", {}, w.text));
+  // On a phone the strip cuts a chip that opens something: a pointer over it reads the whole in its title, only when cut.
+  const whole = w.title ? null : (/** @type {Event} */ e) => titleIfCut(/** @type {HTMLElement} */ (e.currentTarget), w.text);
+  return h("button", { ...attrs, onclick: w.open, onpointerenter: whole }, h("span", {}, w.text));
+}
+
+/** Titles a chip with its whole text while its text is cut, else leaves it untitled. @param {HTMLElement} chip @param {string} text */
+function titleIfCut(chip, text) {
+  const shown = chip.firstElementChild;
+  if (shown && shown.scrollWidth > shown.clientWidth) chip.title = text;
+  else chip.removeAttribute("title");
 }
 
 export function renderStrip() {

@@ -102,7 +102,7 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
         assert.equal(shown.length, 4, shown.join(" | "));
         assert.equal(shown[0], "5 alerts", "the unreadable file, load, memory, the handoff and the worktrees, counted, first so it is in sight");
         assert.equal(shown[1], "Disk: 12.0 GB free (web-shop)");
-        assert.equal(shown[2], "invoices-api › VAT rounding: Context 86%");
+        assert.equal(shown[2], "Context 86% · invoices-api › VAT rounding", "the fact first, in sight however long the name");
         assert.match(shown[3] ?? "", /^5 h limit: at this pace, out around /, "a window running out before its reset");
         assert.equal(await page.eval<boolean>("document.querySelector('#strip .alerts-chip').classList.contains('warn')"), true, "loud: warnings among them");
         assert.doesNotMatch(await page.eval<string>(strip), /7 d limit/, "how full a window gets by its reset only informs: not on a phone");
