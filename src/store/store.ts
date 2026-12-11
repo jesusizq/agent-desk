@@ -1012,6 +1012,62 @@ export class Store {
     }
   }
 
+  /**
+   * A write renamed `from` to `to` on `project`'s board: each session's pending notice of that card follows it
+   * to its new title, so it still refuses that session's next write to the card once (and names the card as
+   * the board does) and still gives it back (boardKeeper). Each is claimed while it moves and moved by one
+   * rename, so a taker gets it once, under one title or the other (after a crash between the two steps, under
+   * the old key, so it no longer refuses the next write). A notice already kept under the new title
+   * is of a card of that title gone from the board since: it can no longer refuse a write or give a card
+   * back, so the moving one, of the card on the board, replaces it, what it said kept in `problems`; that, and
+   * a notice that cannot be read or moved (left where it was), are said there. Called under the board's
+   * lock, as noteBoardLock is.
+   */
+  renameBoardNotices(project: string, from: string, to: string, problems: string[]): void {
+    const was = noticeKey(project, from);
+    const now = noticeKey(project, to);
+    if (was === now) return;
+    for (const sid of this.noticeSessions()) {
+      const file = this.paths.notice(sid, was);
+      const claim = this.claim(file, HELD);
+      if (claim === undefined) continue; // none, or a taker has it: told under the old title
+      const target = this.paths.notice(sid, now);
+      let notice: BoardNotice | undefined;
+      try {
+        notice = readBoardNotice(readJson(claim), file);
+        const replaced = fs.existsSync(target) ? this.noticeSaid(target) : undefined;
+        writeJson(claim, { ...notice, card: to });
+        fs.renameSync(claim, target);
+        if (replaced !== undefined) problems.push(`board notice ${target}, of a card titled ${JSON.stringify(to)} no longer on the board, ${replaced}, was replaced by session ${sid}'s notice of ${JSON.stringify(from)}, renamed so: it no longer reaches the session`);
+      } catch (error) {
+        const stays = notice === undefined ? "it could not be read, so it is set aside when taken" : `it still reaches session ${sid}, but no longer refuses its next write to the card`;
+        problems.push(`board notice ${file} could not follow its card renamed from ${JSON.stringify(from)} to ${JSON.stringify(to)}, so it stays under the old title: ${stays}: ${reasonOf(error)}`);
+        if (notice !== undefined && fs.existsSync(claim)) this.restoreNotice(claim, notice, problems);
+      } finally {
+        if (fs.existsSync(claim)) putBackClaim(claim, file);
+      }
+    }
+  }
+
+  /** What a kept notice told its session, for a problem that says it is replaced; how it could not be read, if so. */
+  private noticeSaid(file: string): string {
+    try {
+      const n = readBoardNotice(readJson(file), file);
+      return `which told it the developer moved that card from ${n.from} to ${n.to}`;
+    } catch (error) {
+      return `unreadable (${reasonOf(error)})`;
+    }
+  }
+
+  /** Writes a claimed notice back as it was read, after its move failed partway; a failure is said in `problems`. */
+  private restoreNotice(claim: string, notice: BoardNotice, problems: string[]): void {
+    try {
+      writeJson(claim, notice);
+    } catch (error) {
+      problems.push(`board notice ${claim} could not be written back as it was, so it is put back under ${JSON.stringify(notice.card)} naming the new title: ${reasonOf(error)}`);
+    }
+  }
+
   /** The session's notices not taken yet, read without taking them (a sub-agent's `board show` must not swallow one). */
   pendingNotices(sessionId: string, problems?: string[]): BoardNotice[] {
     return this.readAll(this.paths.sessionNotices(sessionId), readBoardNotice, problems).sort((a, b) => a.at.localeCompare(b.at));

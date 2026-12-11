@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, emptyBoard, findCard, freeCards, lockCard, moveCard, moveSeen, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing } from "../src/board/board.ts";
+import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, editCard, emptyBoard, findCard, freeCards, lockCard, moveCard, moveSeen, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../src/board/board.ts";
 import { FREE_CARDS_SHOWN, leftCardsText, noCardText } from "../src/board/notice.ts";
 import { BOARDS_ROOT_MARK, changeBoard, type HistoryEntry, loadBoard } from "../src/board/file.ts";
 import { BoardMoves } from "../src/server/board-moves.ts";
@@ -241,6 +241,38 @@ describe("board format", () => {
       '- Waiting: "Logo", waits: "the SVG files"',
       'If this session continues one of them, take it: agent-desk board move "<card>" Doing (locked for you, taking an ended session\'s lock); for one in Waiting, agent-desk board lock "<card>" while it still waits (it stays in Waiting), and agent-desk board move "<card>" Doing once the wait is over. If one is finished: agent-desk board move "<card>" Done. If one no longer applies: agent-desk board move "<card>" Todo. Otherwise leave them as they are.',
     ].join("\n"));
+  });
+
+  it("edits a card's title and its waits line in place, keeping its lock, bullet and other lines", () => {
+    const board = "## Doing\n* Pay button [lock] s1\n  - [ ] wire\n\n## Waiting\n- Logo\n    waits: the designer\n  The SVG files.\n- Banner\n\n## Todo\n- Coupons\n";
+    const p = parseBoard(board);
+    const renamed = editCard(p, "pay", { title: "Pay button on mobile" });
+    assert.ok(renamed.changed);
+    assert.equal(renamed.text, board.replace("* Pay button [lock] s1", "* Pay button on mobile [lock] s1"));
+    assert.deepEqual([renamed.what, renamed.card, renamed.was], ['rename "Pay button" to "Pay button on mobile"', "Pay button on mobile", "Pay button"]);
+    const rewaited = editCard(p, "logo", { waits: "the owner's pick" });
+    assert.ok(rewaited.changed);
+    assert.equal(rewaited.text, board.replace("    waits: the designer", "    waits: the owner's pick"), "in its own indentation");
+    assert.deepEqual([rewaited.what, rewaited.was], ['set what "Logo" waits for', undefined]);
+    const both = editCard(p, "banner", { title: "Hero banner", waits: "copy" });
+    assert.ok(both.changed);
+    assert.equal(both.text, board.replace("- Banner\n", "- Hero banner\n  waits: copy\n"), "a waits line added under the title");
+    assert.equal(both.what, 'rename "Banner" to "Hero banner", set what "Hero banner" waits for');
+    assert.equal(changed(editCard(p, "coupons", { title: "COUPONS" })), board.replace("- Coupons", "- COUPONS"), "its own title in another case");
+    assert.deepEqual(editCard(p, "logo", { title: "Logo", waits: "the designer" }), { changed: false, why: '"Logo" already has that title and that waits line; nothing changed' });
+  });
+
+  it("refuses an edit to a title another card has or the board cannot read, a waits line outside Waiting, and a card a running other session holds", () => {
+    const p = parseBoard("## Doing\n- Pay [lock] s2\n\n## Waiting\n- Logo\n  waits: x\n\n## Todo\n- Coupons\n");
+    assert.throws(() => editCard(p, "coupons", { title: "logo" }), /a card titled "Logo" is already in Waiting; a title names one card/);
+    assert.throws(() => editCard(p, "coupons", { title: "Fix [lock] parsing" }), /ends in "\[lock\]"/);
+    assert.throws(() => editCard(p, "coupons", { title: "a\nb" }), /one line/);
+    assert.throws(() => editCard(p, "coupons", { title: "x".repeat(301) }), /longer than 300 characters/);
+    assert.throws(() => editCard(p, "coupons", { waits: "later" }), (e: unknown) => e instanceof WaitsOutsideWaiting && /"Coupons" is in Todo, and only a card in Waiting has a waits line/.test(e.message));
+    assert.throws(() => editCard(p, "coupons", {}), /name what changes/);
+    const writer = (live: string[]) => ({ session: "s1", live: new Set(["s1", ...live]) });
+    assert.throws(() => editCard(p, "pay", { title: "Pay now" }, writer(["s2"])), (e: unknown) => e instanceof CardLocked && e.holder === "s2");
+    assert.match(changed(editCard(p, "pay", { title: "Pay now" }, writer([]))), /^- Pay now \[lock\] s2$/m, "an ended holder's card is edited, its lock left for a move to take");
   });
 
   it("refuses to lock a card another session holds, unless forced", () => {
@@ -678,6 +710,68 @@ describe("board CLI", () => {
     assert.match(fs.readFileSync(file(), "utf8"), /^## Waiting\n- Mine \[lock\] s1\n  waits: the owner\n/m);
   });
 
+  it("edits a card's title or waits line, one history line each, refusing what add and move refuse and a running other session's card", async () => {
+    const { env, file, boards } = deskEnv({ AGENT_DESK_SESSION: "s1" });
+    const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
+    assert.equal((await run("add", "Pay button", "--column", "Doing")).code, 0);
+    assert.equal((await run("add", "Logo", "--column", "Waiting", "--waits", "the designer")).code, 0);
+    assert.equal((await run("add", "Coupons")).code, 0);
+    const dir = path.join(boards, "shop");
+    const writes = history(dir).length;
+    assert.equal((await run("edit", "pay", "--title", "Pay button on mobile")).stdout, 'board(shop): rename "Pay button" to "Pay button on mobile"\n');
+    assert.equal((await run("edit", "logo", "--waits", "the owner's pick")).stdout, 'board(shop): set what "Logo" waits for\n');
+    assert.equal((await run("edit", "logo", "--title", "New logo", "--waits", "the SVG files")).stdout, 'board(shop): rename "Logo" to "New logo", set what "New logo" waits for\n');
+    assert.match(fs.readFileSync(file(), "utf8"), /^## Doing\n- Pay button on mobile \[lock\] s1\n\n## Waiting\n- New logo\n  waits: the SVG files\n/m);
+    assert.deepEqual(whats(dir).slice(writes), ['rename "Pay button" to "Pay button on mobile"', 'set what "Logo" waits for', 'rename "Logo" to "New logo", set what "New logo" waits for']);
+    assert.deepEqual(whos(dir).slice(writes), ["s1", "s1", "s1"]);
+    const before = fs.readFileSync(file(), "utf8");
+    const refusals: [string[], RegExp][] = [
+      [["edit", "coupons"], /board edit: pass --title "<new title>", --waits "<what it waits for>", or both/],
+      [["edit", "coupons", "--title", "new LOGO"], /a card titled "New logo" is already in Waiting; a title names one card/],
+      [["edit", "coupons", "--waits", "later"], /"Coupons" is in Todo, and only a card in Waiting has a waits line: agent-desk board move "<card>" Waiting --waits "<what it waits for>" puts it there with its waits line/],
+      [["edit", "pay", "--title", "Pay", "--session", "s2"], /"Pay button on mobile" is locked by session s1, which is still running; only that session changes it/],
+    ];
+    for (const [args, message] of refusals) {
+      const out = await run(...args);
+      assert.deepEqual([out.code, out.stdout], [2, ""], args.join(" "));
+      assert.match(out.stderr, message, args.join(" "));
+    }
+    assert.equal(fs.readFileSync(file(), "utf8"), before, "nothing written");
+    assert.equal(history(dir).length, writes + 3);
+    assert.equal((await run("edit", "coupons", "--title", "Coupons")).stdout, '"Coupons" already has that title; nothing changed\n');
+  });
+
+  it("moves the pending notices of a renamed card to its new title: still told, still refusing once, still given back", async () => {
+    const { env, file, store, boards } = deskEnv();
+    const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
+    assert.equal((await run("add", "Pay", "--column", "Doing", "--subtask", "wire", "--session", "s1")).code, 0);
+    const saved = process.env.AGENT_DESK_BOARDS;
+    process.env.AGENT_DESK_BOARDS = boards;
+    try {
+      const moves = new BoardMoves(store);
+      moves.move("shop", { card: "Pay", from: "Doing", to: "Todo" });
+      assert.deepEqual(store.pendingNotices("s1").map((n) => [n.card, n.to, n.yours]), [["Pay", "Todo", true]]);
+      // Renamed by another session: s1's notice follows the card, still saying the card is s1's to get back.
+      assert.equal((await run("edit", "pay", "--title", "Pay on mobile", "--session", "s2")).code, 0);
+      assert.deepEqual(store.pendingNotices("s1").map((n) => [n.card, n.to, n.yours]), [["Pay on mobile", "Todo", true]], "under the new title, still the keeper's");
+      assert.equal(store.pendingNotices("s2").length, 0);
+      moves.move("shop", { card: "Pay on mobile", from: "Todo", to: "Doing" });
+      assert.match(fs.readFileSync(file(), "utf8"), /^- Pay on mobile \[lock\] s1$/m, "given back to s1: a notice left under the old title would have given it to no one");
+      assert.deepEqual(store.pendingNotices("s1"), [], "back where s1 knew it, locked by it: nothing to tell");
+      // Moved away from s1 again, then renamed by the developer: s1's next write to it is refused once, naming the card as the board does.
+      moves.move("shop", { card: "Pay on mobile", from: "Doing", to: "Todo" });
+      assert.equal((await run("edit", "pay", "--title", "Pay everywhere")).code, 0, "the developer's own rename");
+      const refused = await run("tick", "pay", "wire", "--session", "s1");
+      assert.equal(refused.code, 2);
+      assert.match(refused.stderr, /moved your card "Pay everywhere" on the board of shop from Doing to Todo/);
+      assert.deepEqual(store.pendingNotices("s1"), [], "the refusal took it");
+      assert.equal((await run("tick", "pay", "wire", "--session", "s1")).code, 0);
+    } finally {
+      if (saved === undefined) delete process.env.AGENT_DESK_BOARDS;
+      else process.env.AGENT_DESK_BOARDS = saved;
+    }
+  });
+
   it("refuses to write a board it cannot read whole, leaving it as it was", async () => {
     const { env, file, folder } = deskEnv();
     folder();
@@ -992,12 +1086,12 @@ describe("board CLI", () => {
     const help = await cli(env, ["--help"]);
     assert.equal(help.code, 0);
     for (const text of [all, help.stdout]) {
-      for (const sub of ["show", "add", "move", "tick", "lock"]) assert.match(text, new RegExp(`^  agent-desk board ${sub} `, "m"));
+      for (const sub of ["show", "add", "move", "tick", "lock", "edit"]) assert.match(text, new RegExp(`^  agent-desk board ${sub} `, "m"));
       assert.match(text, /AGENT_DESK_BOARDS/);
     }
     const wrong = await cli(env, ["shuffle"]);
     assert.equal(wrong.code, 2);
-    assert.match(wrong.stderr, /board: expected one of show, add, move, tick, lock, got "shuffle"/);
+    assert.match(wrong.stderr, /board: expected one of show, add, move, edit, tick, lock, got "shuffle"/);
   });
 });
 

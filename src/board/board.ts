@@ -10,6 +10,9 @@ export type { Board, BoardView, Card, Column, ColumnName, Subtask } from "../cor
 export const BOARD_MAX_CHARS = 1024 * 1024;
 /** A card title, a subtask or a waits text written through the CLI: one line of at most this. */
 export const LINE_MAX = 300;
+/** The board commands that change the board: the CLI has these and `show`; a provider's guard keeps sub-agents off them. */
+export const BOARD_WRITES = ["add", "move", "tick", "lock", "edit"] as const;
+export type BoardWriteCommand = (typeof BOARD_WRITES)[number];
 
 /** A project's board as `board show --json` and the desk's state give it (`BoardView`). */
 export function boardView(project: string, exists: boolean, board: Board): BoardView {
@@ -42,9 +45,9 @@ export type ParsedBoard = {
 /**
  * The card an operation changed (its title) and, for one it put in a column, from which and to which;
  * for a move, the session that held the card before it (`held`), the one that holds it after (`lock`) and,
- * in Waiting, what it waits for then.
+ * in Waiting, what it waits for then; for a rename, the title the card had before (`was`).
  */
-export type ChangeFacts = { card?: string; from?: ColumnName; to?: ColumnName; held?: string; lock?: string; waits?: string };
+export type ChangeFacts = { card?: string; from?: ColumnName; to?: ColumnName; held?: string; lock?: string; waits?: string; was?: string };
 /** What an operation did: the board's new text, what it did (its history line) and its facts; or why nothing changed. */
 export type Change = ({ changed: true; text: string; what: string } & ChangeFacts) | { changed: false; why: string };
 
@@ -88,6 +91,11 @@ export class BoardChanged extends InputError {
 /** A card put in Waiting, added or moved, refused because it would not say what it waits for. */
 export class WaitsMissing extends InputError {
   override name = "WaitsMissing";
+}
+
+/** A waits line set on a card outside Waiting, refused: only a card in Waiting waits for something. */
+export class WaitsOutsideWaiting extends InputError {
+  override name = "WaitsOutsideWaiting";
 }
 
 /**
@@ -276,12 +284,7 @@ export function boardLine(value: string, where: string): string {
  * one added to Waiting needs its waits line (WaitsMissing). Added to Doing by a `writer`, it is locked for that session.
  */
 export function addCard(parsed: ParsedBoard, card: { title: string; column: ColumnName; waits?: string; subtasks?: readonly string[] }, writer?: BoardWriter): Change {
-  const title = boardLine(card.title, "title");
-  if (LOCK.test(title)) throw new InputError(`title: ends in "[lock]" (and a word), which the board reads as the session working the card; reword it`);
-  if (CHECKBOX.test(`- ${title}`)) throw new InputError(`title: begins like a subtask ("[ ]"); reword it`);
-  if (THEMATIC.test(`- ${title}`)) throw new InputError(`title: only dashes, so its line reads as a Markdown thematic break, not a card; reword it`);
-  const twin = parsed.cards.find((c) => c.card.title.toLowerCase() === title.toLowerCase());
-  if (twin) throw new InputError(`a card titled ${JSON.stringify(twin.card.title)} is already in ${twin.column}; a title names one card`);
+  const title = cardTitle(parsed, card.title);
   const subtasks: string[] = [];
   for (const s of card.subtasks ?? []) {
     const text = boardLine(s, "subtask");
@@ -297,6 +300,52 @@ export function addCard(parsed: ParsedBoard, card: { title: string; column: Colu
   ].map(fresh);
   const what = `add ${JSON.stringify(title)} to ${card.column}${lock === undefined ? "" : `, locked for session ${lock}`}`;
   return changed(insertCard(parsed, card.column, rows, what), what, { card: title, to: card.column });
+}
+
+/**
+ * `value` as a card's title: one board line that reads back as a title (no trailing "[lock] <word>", no
+ * subtask box, not only dashes), naming no card but `self` in any case.
+ */
+function cardTitle(parsed: ParsedBoard, value: string, self?: CardAt): string {
+  const title = boardLine(value, "title");
+  if (LOCK.test(title)) throw new InputError(`title: ends in "[lock]" (and a word), which the board reads as the session working the card; reword it`);
+  if (CHECKBOX.test(`- ${title}`)) throw new InputError(`title: begins like a subtask ("[ ]"); reword it`);
+  if (THEMATIC.test(`- ${title}`)) throw new InputError(`title: only dashes, so its line reads as a Markdown thematic break, not a card; reword it`);
+  const twin = parsed.cards.find((c) => c !== self && c.card.title.toLowerCase() === title.toLowerCase());
+  if (twin) throw new InputError(`a card titled ${JSON.stringify(twin.card.title)} is already in ${twin.column}; a title names one card`);
+  return title;
+}
+
+/** What `editCard` changes: the card's title, its waits line. */
+export type CardEdit = { title?: string; waits?: string };
+
+/**
+ * Renames a card (its title validated as `addCard`'s, naming no other card) and sets its waits line, only
+ * for a card in Waiting (WaitsOutsideWaiting), each line rewritten in place, its lock kept; a card a running
+ * other session holds is refused (`refuseHeld`). The facts give the title before a rename (`was`).
+ */
+export function editCard(parsed: ParsedBoard, ref: string, edit: CardEdit, writer?: BoardWriter): Change {
+  if (edit.title === undefined && edit.waits === undefined) throw new InputError("name what changes: a new title, a new waits line, or both");
+  const at = findCard(parsed, ref);
+  refuseHeld(at, writer);
+  const old = JSON.stringify(at.card.title);
+  const title = edit.title === undefined ? at.card.title : cardTitle(parsed, edit.title, at);
+  const why = edit.waits === undefined ? undefined : boardLine(edit.waits, "waits");
+  if (why !== undefined && at.column !== "Waiting") throw new WaitsOutsideWaiting(`${old} is in ${at.column}, and only a card in Waiting has a waits line`);
+  const renamed = title !== at.card.title;
+  const rewaited = why !== undefined && why !== at.card.waits;
+  if (!renamed && !rewaited) return { changed: false, why: `${old} already has ${[edit.title === undefined ? [] : ["that title"], why === undefined ? [] : ["that waits line"]].flat().join(" and ")}; nothing changed` };
+  const rows = rowsOf(parsed);
+  if (renamed) rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", title, at.card.lock) };
+  if (rewaited) setWaits(rows, parsed, at, why);
+  const what = [...(renamed ? [`rename ${old} to ${JSON.stringify(title)}`] : []), ...(rewaited ? [`set what ${JSON.stringify(title)} waits for`] : [])].join(", ");
+  return changed(textOf(parsed, rows), what, compact({ card: title, was: renamed ? at.card.title : undefined }));
+}
+
+/** Sets the card's waits line in `rows`: rewritten in its indentation, or added under its title line. */
+function setWaits(rows: Row[], parsed: ParsedBoard, at: CardAt, why: string): void {
+  if (at.waitsLine === undefined) rows.splice(at.start + 1, 0, fresh(`${at.indent ?? "  "}waits: ${why}`));
+  else rows[at.waitsLine] = { ...rows[at.waitsLine], text: `${leadOf(parsed.lines[at.waitsLine] ?? "")}waits: ${why}` };
 }
 
 /** A card no running session works: its column and title, its waits line, and the ended session whose lock it still carries (`ended`). */
@@ -371,10 +420,8 @@ export function moveCard(parsed: ParsedBoard, ref: string, column: ColumnName, {
   if (release || lock !== undefined) rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", at.card.title, lock) };
   // Any holder left is not the writer, and not running: refuseHeld let the change through.
   const taken = at.card.lock === undefined ? "" : ` (was ${at.card.lock}, which has ended)`;
-  if (why !== undefined) {
-    if (at.waitsLine === undefined) rows.splice(at.start + 1, 0, fresh(`${at.indent ?? "  "}waits: ${why}`));
-    else rows[at.waitsLine] = { ...rows[at.waitsLine], text: `${leadOf(parsed.lines[at.waitsLine] ?? "")}waits: ${why}` };
-  } else if (at.column === "Waiting" && column !== "Waiting" && at.waitsLine !== undefined) rows.splice(at.waitsLine, 1);
+  if (why !== undefined) setWaits(rows, parsed, at, why);
+  else if (at.column === "Waiting" && column !== "Waiting" && at.waitsLine !== undefined) rows.splice(at.waitsLine, 1);
   const waitsThen = column === "Waiting" ? (why ?? at.card.waits) : undefined;
   const facts = compact({ card: at.card.title, from: at.column, to: column, held: at.card.lock, lock: release ? undefined : (lock ?? at.card.lock), waits: waitsThen });
   const rewaited = why !== undefined && why !== at.card.waits ? [`set what ${title} waits for`] : [];

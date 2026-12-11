@@ -2787,6 +2787,36 @@ describe("board notices", () => {
     assert.deepEqual(store.pendingNotices("s1").map((n) => n.card), ["Search"], "left for the next taker");
   });
 
+  it("moves a renamed card's notice in one step: never under both titles, left under the old one when the move fails, replacing a gone card's notice said", () => {
+    const store = testStore();
+    addSession(store, "s1");
+    const listed = () => store.pendingNotices("s1").map((n) => [n.card, n.from, n.to]);
+    const claims = () => fs.readdirSync(path.dirname(store.paths.notice("s1", noticeKey("shop", "Pay")))).filter((f) => f.startsWith("."));
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    // Removing a file fails throughout: the move needs no removal, so the notice is under the new title only.
+    const problems: string[] = [];
+    withFsMock("rmSync", () => () => {
+      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    }, () => store.renameBoardNotices("shop", "Pay", "Pay on mobile", problems));
+    assert.deepEqual(listed(), [["Pay on mobile", "Doing", "Todo"]], "one notice, never one under each title");
+    assert.deepEqual([problems, claims()], [[], []]);
+    // The move's rename fails: the notice is put back as it was, under the old title, said.
+    const target = store.paths.notice("s1", noticeKey("shop", "Pay everywhere"));
+    withFsMock("renameSync", (real) => (from, to) => {
+      if (to === target) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      real(from, to);
+    }, () => store.renameBoardNotices("shop", "Pay on mobile", "Pay everywhere", problems));
+    assert.deepEqual(listed(), [["Pay on mobile", "Doing", "Todo"]]);
+    assert.deepEqual(claims(), []);
+    assert.match(problems.join("\n"), /could not follow its card renamed from "Pay on mobile" to "Pay everywhere", so it stays under the old title.*EACCES/);
+    // A notice kept under the new title, of a card of that title gone from the board: replaced, what it told said.
+    problems.length = 0;
+    store.noteBoardMove(move("Logo", "Doing", "Done"), "s1");
+    store.renameBoardNotices("shop", "Pay on mobile", "Logo", problems);
+    assert.deepEqual(listed(), [["Logo", "Doing", "Todo"]], "the notice of the card on the board now");
+    assert.match(problems.join("\n"), /of a card titled "Logo" no longer on the board, which told it the developer moved that card from Doing to Done, was replaced by session s1's notice of "Pay on mobile"/);
+  });
+
   it("tells a move to a session whose notice a taker has claimed but not yet removed, from where that notice left it", () => {
     const store = testStore();
     addSession(store, "s1");

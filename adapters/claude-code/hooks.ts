@@ -15,7 +15,7 @@ import { failureText, reasonOf } from "../../src/store/error-log.ts";
 import { isCode, withLock } from "../../src/store/fsx.ts";
 import type { ColumnName, InboxEntry } from "../../src/core/protocol.ts";
 import { leftCardsText, NO_CARD_OPENING, noCardText, noticeLine, noticeText } from "../../src/board/notice.ts";
-import { type Board, freeCards, heldBy } from "../../src/board/board.ts";
+import { type Board, BOARD_WRITES, freeCards, heldBy } from "../../src/board/board.ts";
 import { boardsRoot, isBoardProject, projectBoard } from "../../src/board/file.ts";
 import { type AgentFields, plainWaiting, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
 import { publishOpenedPages } from "./pages.ts";
@@ -2350,12 +2350,8 @@ export function deliverWhileWorking(input: Common, store: Store): HookOutput {
   return withFailures({ code: 0, stdout: JSON.stringify({ systemMessage, hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } }) }, problems);
 }
 
-
-/** The board commands that change the board (docs/board.md). */
-const BOARD_WRITES = new Set(["add", "move", "tick", "lock"]);
-
 /** Whether a shell command line runs a board command that changes the board, as one of its simple commands: not a mention in a grep's pattern or a quoted text. */
-const writesBoard = (command: string): boolean => simpleCommands(command).some((c) => c.program === "agent-desk" && c.argv[1] === "board" && BOARD_WRITES.has(c.argv[2] ?? ""));
+const writesBoard = (command: string): boolean => simpleCommands(command).some((c) => c.program === "agent-desk" && c.argv[1] === "board" && (BOARD_WRITES as readonly string[]).includes(c.argv[2] ?? ""));
 
 /** Why a sub-agent's board write is denied, and what it does instead. */
 const SUB_AGENT_KEEPS_OFF = "a sub-agent does not change the board; the session that launched you keeps it. Say in your result what should change on it (a card done, a subtask ticked), and that session will write it. agent-desk board show still reads it.";

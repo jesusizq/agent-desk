@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import * as path from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { compact, InputError, int, localUrl, nonEmpty, oneOf } from "../core/check.ts";
-import { addCard, addSubtask, AmbiguousName, type Board, type BoardWriter, boardView, type Card, CardLocked, type Change, columnName, findCard, lockCard, moveCard, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing } from "../board/board.ts";
+import { addCard, addSubtask, AmbiguousName, type Board, type BoardWriteCommand, type BoardWriter, boardView, type Card, CardLocked, type Change, columnName, editCard, findCard, lockCard, moveCard, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../board/board.ts";
 import { noticeText } from "../board/notice.ts";
 import { BOARD_FILE, boardFile, boardProject, boardsRoot, changeBoard, loadBoard, onBoard, projectOfDir } from "../board/file.ts";
 import { ID_PATTERN, id } from "../core/ids.ts";
@@ -99,12 +99,15 @@ Board (one per project, outside every repository; works without the desk):
                     within its own column); --waits sets what it waits for, which a card reaching
                     Waiting must have (leaving Waiting without it drops the waits line); moved to Doing
                     by a session, it is locked for that session; reaching Todo or Done releases its lock
+  agent-desk board edit "<card>" [--title "<new title>"] [--waits "<why>"]
+                    renames the card (its new title names no other card) and/or sets what a card in
+                    Waiting waits for, instead of editing board.md by hand
   agent-desk board tick "<card>" "<subtask>" [--undo]
                     ticks the subtask (--undo opens it again)
   agent-desk board lock "<card>" [--release] [--force]
                     marks the card as worked by the calling session (or --session ID); --release unmarks
-                    it. A card a running other session holds is not locked, moved, ticked or given a
-                    subtask by another session (lock --force takes it over); an ended session's lock is
+                    it. A card a running other session holds is not locked, moved, ticked, edited or
+                    given a subtask by another session (lock --force takes it over); an ended session's lock is
                     taken without --force
                     Where: ~/boards/<project>/board.md (or AGENT_DESK_BOARDS), <project> being --project
                     <name>, else the calling session's project, else the current folder's (a worktree's,
@@ -379,7 +382,7 @@ const COMMANDS: Record<string, Command> = {
 
   board(args, store) {
     const [name, ...rest] = args;
-    const sub = name !== undefined && Object.hasOwn(BOARD_COMMANDS, name) ? BOARD_COMMANDS[name] : undefined;
+    const sub = name !== undefined && Object.hasOwn(BOARD_COMMANDS, name) ? BOARD_COMMANDS[name as keyof typeof BOARD_COMMANDS] : undefined;
     if (!sub) throw new InputError(`board: expected one of ${Object.keys(BOARD_COMMANDS).join(", ")}, got ${JSON.stringify(name ?? "nothing")}; agent-desk board --help shows how`);
     return sub(rest, store);
   },
@@ -395,7 +398,7 @@ const COMMANDS: Record<string, Command> = {
 
 const PROJECT_OPTION = { project: { type: "string" } } as const;
 
-const BOARD_COMMANDS: Record<string, Command> = {
+const BOARD_COMMANDS: Record<"show" | BoardWriteCommand, Command> = {
   show(args, store) {
     const { values } = parse(args, { ...PROJECT_OPTION, json: { type: "boolean" } }, 0);
     // Resolved before --project is read, as writeBoard does, so a session the command names is checked even with it.
@@ -427,6 +430,13 @@ const BOARD_COMMANDS: Record<string, Command> = {
     const card = nonEmpty(positionals[0], "card", 4096);
     const column = columnName(nonEmpty(positionals[1], "column"), "column");
     writeBoard(store, values, (p, writer) => moveCard(p, card, column, compact({ waits: values.waits, before: values.before }), writer), { card });
+  },
+
+  edit(args, store) {
+    const { values, positionals } = parse(args, { ...PROJECT_OPTION, title: { type: "string" }, waits: { type: "string" } }, 1);
+    const card = nonEmpty(positionals[0], "card", 4096);
+    if (values.title === undefined && values.waits === undefined) throw new InputError(`board edit: pass --title "<new title>", --waits "<what it waits for>", or both`);
+    writeBoard(store, values, (p, writer) => editCard(p, card, compact({ title: values.title, waits: values.waits }), writer), { card });
   },
 
   tick(args, store) {
@@ -492,22 +502,23 @@ function writeBoard(store: Store, flags: BoardFlags, operation: (parsed: ParsedB
       // Under the board's lock, as the desk writes a move and its notice: none can slip in between.
       if (caller !== undefined && card !== undefined) refuseUntold(store, caller, project, parsed, card);
       return hinted(() => operation(parsed, writer), takeOver);
-    }, { by: caller === undefined ? { cli: true } : { session: caller }, written: (done) => noteLock(store, project, done) }),
+    }, { by: caller === undefined ? { cli: true } : { session: caller }, written: (done) => noteWrite(store, project, done) }),
   );
   if (!change.changed) return print(change.why);
   print(`board(${project}): ${change.what}`);
 }
 
 /**
- * A write that leaves its card locked by a session: the desk's later moves give that card back to no other
- * session (Store.noteBoardLock). Run under the board's lock, as the desk writes its notices.
+ * What the desk's store keeps of a write, under the board's lock as the desk writes its notices: a rename
+ * moves the sessions' notices of the card to its new title (Store.renameBoardNotices); a card left locked by a
+ * session is given back by the desk's later moves to no other session (Store.noteBoardLock).
  */
-function noteLock(store: Store, project: string, change: Change & { changed: true }): void {
+function noteWrite(store: Store, project: string, change: Change & { changed: true }): void {
   if (change.card === undefined) return;
-  const lock = parseBoard(change.text, BOARD_FILE).cards.find((c) => c.card.title === change.card)?.card.lock;
-  if (lock === undefined) return;
   const problems: string[] = [];
-  store.noteBoardLock(project, change.card, lock, problems);
+  if (change.was !== undefined) store.renameBoardNotices(project, change.was, change.card, problems);
+  const lock = parseBoard(change.text, BOARD_FILE).cards.find((c) => c.card.title === change.card)?.card.lock;
+  if (lock !== undefined) store.noteBoardLock(project, change.card, lock, problems);
   for (const p of problems) warn("board", p);
 }
 
@@ -551,6 +562,7 @@ function hinted(operation: () => Change, takeOver: string): Change {
   } catch (error) {
     if (error instanceof CardLocked) throw new InputError(`${error.message}; ${takeOver}, only when that session no longer works it`, { cause: error });
     if (error instanceof WaitsMissing) throw new InputError(`${error.message}: pass --waits "<what it waits for>"`, { cause: error });
+    if (error instanceof WaitsOutsideWaiting) throw new InputError(`${error.message}: agent-desk board move "<card>" Waiting --waits "<what it waits for>" puts it there with its waits line`, { cause: error });
     throw error;
   }
 }

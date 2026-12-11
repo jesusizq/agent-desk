@@ -101,6 +101,7 @@ in git: remove the `.git`), reading and writing nothing and exiting 2.
 | `board add "<title>" [--column C] [--waits "<why>"] [--subtask "<text>"]...` | a card at the end of its column (default Todo), after a blank line when the column's last two cards are parted by one; refused when its title (any case) names another card, or a subtask is given twice, and in Waiting without `--waits` (as `move`); added to Doing by a session, locked for it (Locks) |
 | `board add "<subtask>" --to "<card>"` | an open subtask after the card's last least-indented subtask and the lines nested under it, in that subtask's indentation (a card without subtasks: at its end, in its lines' indentation); refused when the card has that subtask (any case) |
 | `board move "<card>" <column> [--before "<card>"] [--waits "<why>"]` | the card, with all its lines, to the end of the column (parted as `add` does), or just before the card `--before` names in that column (also within the card's own column: a reorder; parted from it when the cards around it are); `--waits` sets its waits line (also without moving it), which a card reaching Waiting must have, given or already on the card; leaving Waiting without `--waits` drops the waits line, and reaching Todo or Done releases its lock (nobody works a card waiting to be started, or finished); moved to Doing by a session, locked for it (Locks) |
+| `board edit "<card>" [--title "<new title>"] [--waits "<why>"]` | renames the card, its title validated as `add`'s (naming no other card in any case; its own in another case is a rename), and sets the waits line of a card in Waiting (outside Waiting refused, pointing at `move "<card>" Waiting --waits`), each line rewritten in place with its bullet, lock and indentation; at least one of the two. The pending notices of a renamed card (Moves made on the desk) follow it to its new title |
 | `board tick "<card>" "<subtask>" [--undo]` | ticks the subtask (`--undo`: opens it again) |
 | `board lock "<card>" [--release] [--force] [--session ID]` | locks the card for the calling session, or `--release`s it; a card a running other session holds is refused unless `--force` (Locks) |
 
@@ -120,7 +121,7 @@ process runs the command. When a command finds one:
   does not know counts as ended) is changed as if free, and `lock` or a move to Doing takes its lock
   without `--force`, the output naming whose it was: `lock "Pay button" for session s1 (was s0, which
   has ended)`;
-- `move`, `tick`, `add --to` and `lock` on a card a running other session holds are refused, exit 2,
+- `move`, `tick`, `add --to`, `edit` and `lock` on a card a running other session holds are refused, exit 2,
   writing nothing: `"Pay button" is locked by session s2, which is still running; …`. `lock --force`
   takes it over.
 
@@ -139,7 +140,7 @@ and never makes a root, a folder or a board. The session that held the card is t
 in the desk's store, not on the board. A card the desk released (to Todo or Done) and then moves to Doing
 or Waiting while that notice is still untold, and no other session has locked it since, is locked for
 that session again, so the card stays where the session knew it. Until it has taken it, that session's write to that card
-(`move`, `tick`, `add --to`, `lock`) is refused once, exit 2, nothing written, with the notice on stderr:
+(`move`, `tick`, `add --to`, `edit`, `lock`) is refused once, exit 2, nothing written, with the notice on stderr:
 
 ```
 agent-desk board: refused once, nothing written, as the developer moved this card on the desk since you last changed it:

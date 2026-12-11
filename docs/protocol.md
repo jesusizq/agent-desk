@@ -338,10 +338,12 @@ its next tool call while it works and with the next prompt (Claude Code: `PostTo
 `UserPromptSubmit`, adapters/claude-code/README.md); the working-session hook runs while the calling
 session's own `notices/<session>/` holds a notice, so a notice another session has not taken never
 starts it. The CLI keeps it too: a write by that session to that card (`board move`,
-`tick`, `add --to`, `lock`) before it took the notice is refused once, exit 2, the notice on stderr,
+`tick`, `add --to`, `edit`, `lock`) before it took the notice is refused once, exit 2, the notice on stderr,
 nothing written; the refusal takes it, and the same command then goes through. `board show` prints the
 calling session's pending notices on stderr without taking them, so a sub-agent's `board show` cannot
-swallow one, and `board show --json` keeps one JSON document on stdout. A notice is dropped when its
+swallow one, and `board show --json` keeps one JSON document on stdout. A card renamed with `board edit`
+takes its pending notices to its new title (`Store.renameBoardNotices`, under the board's lock), so they
+still refuse once and still give the card back. A notice is dropped when its
 session ends or is forgotten.
 
 The Projects tab (`src/web/projects-tab.js`, columns from `projectStatusOf`) draws every project's
