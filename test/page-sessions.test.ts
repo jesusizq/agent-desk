@@ -595,12 +595,12 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("a tapped notification shows what needs the developer, whatever was open", async () => {
     const page = await open(390, 800);
     const on = (tab: string) => `document.querySelector('.tabbar button[aria-pressed="true"]')?.textContent.includes(${JSON.stringify(tab)})`;
-    await page.click(".tabbar button", "History");
-    await page.waitFor(on("History"));
+    await page.click(".tabbar button", "Projects");
+    await page.waitFor(on("Projects"));
     await page.eval(`navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { show: "needs" } }))`);
     await page.waitFor(on("Needs you"));
-    await page.click(".tabbar button", "History");
-    await page.waitFor(on("History"));
+    await page.click(".tabbar button", "Projects");
+    await page.waitFor(on("Projects"));
     await page.eval(`location.hash = "#needs"`);
     await page.waitFor(on("Needs you"));
     await page.eval(`location.hash = ""`);

@@ -30,7 +30,6 @@ interface Allowed {
 
 const ALLOWED: readonly Allowed[] = [
   { file: "style.css", line: ".seg button + button { border-left: 1px solid var(--border); }", reason: "hairline between segments" },
-  { file: "style.css", line: ".hitem.open { width: 100%; border-width: 0 0 1px; text-align: left; font: inherit; }", reason: "a bottom rule, not a side" },
   {
     file: "style.css",
     line: ".spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; }",

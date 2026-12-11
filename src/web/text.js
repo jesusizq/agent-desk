@@ -34,7 +34,7 @@ const clearRest = (resultsToo, reviews = 0) =>
 export const TEXT = {
   appName: "Agent Desk",
   locale: "en-GB",
-  views: { desk: "Desk", projects: "Projects", history: "History" },
+  views: { desk: "Desk", projects: "Projects" },
   viewsLabel: "View",
   projectsLabel: "Project",
   allProjects: "All",
@@ -43,7 +43,6 @@ export const TEXT = {
   nothingWaitsHere: "Nothing waits on you in the projects shown.",
   /** @param {number} n */
   needsPill: (n) => (n ? `${n} need${n === 1 ? "s" : ""} you` : "Nothing pending"),
-  search: "Search history",
   theme: { auto: "Auto", light: "Light", dark: "Dark" },
   display: {
     title: "Display",
@@ -53,7 +52,7 @@ export const TEXT = {
     sizes: (size) => `${size[0]?.toUpperCase()}${size.slice(1)} text`,
   },
   cols: COLS,
-  tabbar: { inbox: COLS.needs, sessions: COLS.sessions, review: COLS.review, projects: "Projects", history: "History" },
+  tabbar: { inbox: COLS.needs, sessions: COLS.sessions, review: COLS.review, projects: "Projects" },
   /** @param {number} n */
   nOptions: (n) => plural(n, "option", "options"),
 
@@ -101,7 +100,7 @@ export const TEXT = {
   },
   /** @param {string} label @param {number} v @param {string} at when it resets, as a clock time */
   planChip: (label, v, at) => `${label} limit ${Math.round(v)}%${at ? ` · resets ${at}` : ""}`,
-  kinds: { question: "Question", permission: "Permission", waiting: "Your turn", check: "Check failing", decision: "Decision", dismissed: "Dismissed", result: "Result", failed: "Failed", review: "Review" },
+  kinds: { question: "Question", permission: "Permission", waiting: "Your turn", check: "Check failing", dismissed: "Dismissed", result: "Result", failed: "Failed", review: "Review" },
   /** @param {string} t */
   askedAt: (t) => `Asked at ${t}`,
   goTo: "Go to session",
@@ -123,8 +122,7 @@ export const TEXT = {
     sessionsAside: (working, agents) => [working && `${working} working`, agents && `${plural(agents, "agent", "agents")} at work`].filter(Boolean).join(" · "),
   },
   emptyResults: "Nothing new to review.",
-  seeHistory: "Earlier results",
-  dismissResult: "Seen, move it to the history",
+  dismissResult: "Seen, take it off the desk",
   emptyRunning: "No sessions running.",
   now: NOW,
   go: "Go",
@@ -187,7 +185,7 @@ export const TEXT = {
     deniedLine: "Denied",
   },
   dismiss: "Dismiss",
-  dismissTitle: "Remove from the list without answering (it goes to the history)",
+  dismissTitle: "Remove from the list without answering",
   answered: "Answered",
   /** @param {string} where */
   newQuestion: (where) => `New question in ${where}`,
@@ -355,7 +353,7 @@ export const TEXT = {
     ending: "Asked to end",
     forget: "Forget",
     forgetConfirm: "Forget it?",
-    forgetHint: "Takes it off the desk now: what it still asks is dismissed; its results and decisions stay in History",
+    forgetHint: "Takes it off the desk now: what it still asks is dismissed",
   },
   /** @param {string} type */
   agentType: (type) => `${type} agent`,
@@ -804,32 +802,11 @@ export const TEXT = {
   svcMore: (n) => `+${n} more`,
   svcFewer: "Show fewer",
   unnamed: "session",
-  history: {
-    title: "History",
-    search: "Search history",
-    all: "All",
-    decisions: "Decisions",
-    results: "Results",
-    /** @param {number} n */
-    entries: (n) => plural(n, "entry", "entries"),
-    answer: "Answer: ",
-    answers: "Answers sent: ",
-    reviewCopied: "Answers the review page copied: ",
-    reviewNote: "Your note: ",
-    viaDesk: " (from the desk)",
-    /** @param {string | null} by who closed it, when a session did @param {string | undefined} reason */
-    reviewClosed: (by, reason) => `Closed${by ? ` by ${by}` : ""}${reason ? `: ${reason}` : ""}`,
-    /** @param {number} round */
-    reviewAnswered: (round) => `Round ${round} answered in the terminal`,
-    theSession: "the session",
-    understood: "Understood as: ",
-    /** @param {string} q */
-    none: (q) => (q ? `Nothing matches "${q}".` : "Nothing in the history yet."),
-    /** @param {number} n */
-    more: (n) => `Show ${n} older`,
+  days: {
     today: "Today",
     yesterday: "Yesterday",
   },
+
   unlock: {
     title: "Enter your PIN",
     label: "PIN",
@@ -890,7 +867,7 @@ export const TEXT = {
     closeTitle: "Close the review",
     closeConfirm: "Close review?",
     closeShort: "Close?",
-    closeHint: "Takes it out of To review without sending it; it stays in History",
+    closeHint: "Takes it out of To review without sending it",
     sheet: {
       title: "Send the review",
       /** @param {number} total */

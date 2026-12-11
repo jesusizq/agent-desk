@@ -542,7 +542,7 @@ describe("cli reviews", () => {
     assert.ok(read);
     const closed = await cli(store.paths.home, "review", review.id, "--close", "--reason", "  replaced by round 3  ");
     assert.equal(closed.code, 0, closed.stderr);
-    assert.equal(closed.stdout, `Closed review "Variants" (${review.id}): it left To review and stays in History with its answers. Publishing the same title again starts a new review.\n`);
+    assert.equal(closed.stdout, `Closed review "Variants" (${review.id}): it left To review, kept in the store with its answers. Publishing the same title again starts a new review.\n`);
     const after = store.getReview(review.id);
     assert.ok(after?.closedAt);
     assert.deepEqual([after.closedReason, after.closedBy], ["replaced by round 3", "me"]);

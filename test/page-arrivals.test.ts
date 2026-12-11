@@ -109,16 +109,16 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
 
     it("Go selects it in Needs you, with the window over the desk closed; one bubble counts the others", async () => {
       const page = await open();
-      await page.click("#views button", "History");
-      const first = store.ask({ sessionId: "demo-pagos", kind: "question", text: "First while in History?" });
-      await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('First while in History?')`);
-      const second = store.ask({ sessionId: "demo-iva", kind: "question", text: "Second while in History?" });
+      await page.click("#views button", "Projects");
+      const first = store.ask({ sessionId: "demo-pagos", kind: "question", text: "First while in Projects?" });
+      await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('First while in Projects?')`);
+      const second = store.ask({ sessionId: "demo-iva", kind: "question", text: "Second while in Projects?" });
       try {
-        await page.waitFor(`${bubble}.textContent.includes('Second while in History?')`);
+        await page.waitFor(`${bubble}.textContent.includes('Second while in Projects?')`);
         assert.match(await page.eval<string>(`${bubble}.querySelector('.arr-more').textContent`), /^\+1 more$/);
         assert.equal(await page.eval<number>("document.querySelectorAll('#arrival').length"), 1, "one bubble, never a wall");
         await page.click("#arrival .arr-go");
-        await page.waitFor(`!${bubble}.matches(':popover-open') && document.querySelector('.next:not([data-leaving])')?.textContent.includes('Second while in History?')`);
+        await page.waitFor(`!${bubble}.matches(':popover-open') && document.querySelector('.next:not([data-leaving])')?.textContent.includes('Second while in Projects?')`);
         assert.equal(await page.eval<boolean>("document.querySelector('#views button[aria-pressed=true]').textContent.includes('Desk')"), true);
       } finally {
         store.dismiss(first.id);
@@ -128,7 +128,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
 
     it("goes back into the needs pill by itself, never while expanded or under the pointer; Escape folds it, then hides it", async () => {
       const page = await openWith(heldRetreat);
-      await page.click("#views button", "History");
+      await page.click("#views button", "Projects");
       await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 400 });
       const first = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Left alone, where does it go?" });
       try {
@@ -154,7 +154,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
           assert.equal(await page.eval<boolean>("!document.querySelector('#arrival .arr-body') && document.activeElement.matches('#arrival .arr-expand')"), true, "Escape folds it");
           await page.press("Escape");
           await page.waitFor(`!${bubble}.matches(':popover-open')`);
-          assert.equal(await page.eval<string>("document.querySelector('#views button[aria-pressed=true]').textContent"), "History", "and then hides it, nothing else");
+          assert.equal(await page.eval<string>("document.querySelector('#views button[aria-pressed=true]').textContent"), "Projects", "and then hides it, nothing else");
         } finally {
           store.dismiss(second.id);
         }
@@ -165,7 +165,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
 
     it("leaves when its question is answered elsewhere", async () => {
       const page = await open();
-      await page.click("#views button", "History");
+      await page.click("#views button", "Projects");
       const asked = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Answered in the terminal instead?" });
       await page.waitFor(bubbleUp);
       store.dismiss(asked.id);
@@ -265,11 +265,8 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       // Its card leaving the desk is what says it was forgotten: nothing else is said.
       await page.waitFor(`!${card}`);
       assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0);
-      assert.ok(store.listResults().find((r) => r.id === result.id)?.seenAt, "its result went to History");
+      assert.ok(store.listResults().find((r) => r.id === result.id)?.seenAt, "its result was marked seen");
       assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.rtile')].some((t) => t.textContent.includes('Left behind'))"), false);
-      await page.click("#views button", "History");
-      await page.waitFor("[...document.querySelectorAll('.hitem')].some((h) => h.textContent.includes('Left behind by the ended session') && h.textContent.includes('ended and forgotten'))");
-      await page.click("#views button", "Desk");
     });
 
     it("keeps a session whose process is gone on the desk while it asks, and forgets it from its panel", async () => {

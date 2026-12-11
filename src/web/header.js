@@ -21,7 +21,7 @@ export function renderHeader() {
   views.setAttribute("aria-label", TEXT.viewsLabel);
   patch(
     views,
-    ...(/** @type {const} */ ([["desk", "board"], ["projects", "folder"], ["history", "clock"]])).map(([v, ic]) =>
+    ...(/** @type {const} */ ([["desk", "board"], ["projects", "folder"]])).map(([v, ic]) =>
       h("button", { "aria-pressed": String(ui.view === v), "aria-label": TEXT.views[v], title: TEXT.views[v], onclick: () => ((ui.view = v), page.render()) }, icon(ic), h("span", { class: "lbl" }, TEXT.views[v])),
     ),
   );
@@ -57,13 +57,6 @@ export function renderHeader() {
   else patch(pill, n ? h("span", { class: "beacon on-accent", "aria-hidden": "true" }) : null, TEXT.needsPill(n));
   // Shown beside the columns only: in one column the Inbox tab counts.
   pill.onclick = showWhatWaits;
-  const q = /** @type {HTMLInputElement} */ (byId("q"));
-  q.placeholder = TEXT.search;
-  q.setAttribute("aria-label", TEXT.search);
-  // History has its own search box; the header's only leads there. Before the first data, nothing to search,
-  // and on a phone it would take the projects' place until they arrive.
-  const headerSearch = q.closest(".search");
-  if (headerSearch instanceof HTMLElement) headerSearch.hidden = !ui.loaded || ui.view === "history";
   document.title = n ? `(${n}) ${TEXT.appName}` : TEXT.appName;
   appBadge(n);
   renderTabbar(n);
@@ -97,16 +90,15 @@ function appBadge(n) {
   (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); // refused outside an installed app or without notification permission; the title still counts
 }
 
-/** On a phone, the parts of the desk and the history sit in a bar at the bottom, under the thumb. @param {number} needs */
+/** On a phone, the parts of the desk and the projects sit in a bar at the bottom, under the thumb. @param {number} needs */
 function renderTabbar(needs) {
   const review = toReview().length + openReviews().length;
-  /** @type {[typeof ui.tab | "projects" | "history", import("./dom.js").IconName, number, string][]} */
+  /** @type {[typeof ui.tab | "projects", import("./dom.js").IconName, number, string][]} */
   const tabs = [
     ["inbox", "inbox", needs, "accent"],
     ["sessions", "terminal", 0, ""],
     ["review", "image", review, "review"],
     ["projects", "folder", 0, ""],
-    ["history", "clock", 0, ""],
   ];
   const current = ui.view === "desk" ? ui.tab : ui.view;
   patch(
@@ -120,7 +112,7 @@ function renderTabbar(needs) {
           onclick: () => {
             if (key === current) return window.scrollTo({ top: 0, behavior: reducedMotion() ? "auto" : "smooth" });
             ui.tabScroll.set(current, window.scrollY);
-            if (key === "history" || key === "projects") ui.view = key;
+            if (key === "projects") ui.view = key;
             else ((ui.view = "desk"), (ui.tab = key));
             page.render();
             window.scrollTo(0, ui.tabScroll.get(key) ?? 0);

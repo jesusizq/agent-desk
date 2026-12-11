@@ -363,7 +363,7 @@ export function outgoingView(sid) {
  * (a day after the session it was sent to ended) as a placeholder of the thumbnail's height.
  * @param {string[]} ids
  */
-export function attachedImages(ids) {
+function attachedImages(ids) {
   const kept = ids.filter((id) => !ui.deletedImages.has(id));
   const gallery = kept.map((id) => ({ src: imageUrl(id), caption: "" }));
   return h(

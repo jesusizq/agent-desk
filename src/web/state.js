@@ -78,11 +78,8 @@ export function putBoard(project, board) {
 export const projectColor = (name) => projectColors.get(name) ?? color(name);
 
 export const ui = {
-  view: /** @type {"desk" | "projects" | "history"} */ ("desk"),
+  view: /** @type {"desk" | "projects"} */ ("desk"),
   /** @type {Set<string>} the projects every tab shows, chosen in the filter (chooseProjects); empty, all of them */ projects: new Set(),
-  hq: "",
-  hfilter: /** @type {"all" | "decision" | "result"} */ ("all"),
-  /** how many history entries are drawn; more are drawn on demand */ hshown: 0,
   /** @type {string | null} the item shown large (itemKey) */ sel: null,
   /** @type {Map<string, string>} */ drafts: new Map(),
   /** @type {Map<string, string[]>} ids of the images attached to each draft */ draftImages: new Map(),
@@ -126,7 +123,7 @@ export const ui = {
   /** @type {{ project: string, title: string } | { project: string, sessionId: string } | null} the board card (or a session's dotted one) whose detail is open beside the board (card-detail.js) */ card: null,
   /** @type {string | null} the item the session panel shows, when its session asks several things */ panelAsk: null,
   /** @type {Set<string>} items the session panel shows folded to one line, by item key: still open, answered later */ askFolded: new Set(),
-  /** which part of the desk a phone shows; History is the history view */ tab: /** @type {"inbox" | "sessions" | "review"} */ ("inbox"),
+  /** which part of the desk a phone shows */ tab: /** @type {"inbox" | "sessions" | "review"} */ ("inbox"),
   /** @type {Map<string, number>} where each tab of the phone's tab bar was scrolled when left */ tabScroll: new Map(),
   /** @type {Set<string>} questions whose earlier conversation is unfolded */ unfolded: new Set(),
   /** @type {Map<string, ConversationEntry[]>} */ conversations: new Map(),

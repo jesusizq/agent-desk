@@ -507,7 +507,7 @@ export function openAsk(item, head, { attrs = {}, cls = "", foot = null } = {}) 
   );
 }
 
-/** Takes what an item asks off Needs you without answering it: it goes to the history. @param {Item} item */
+/** Takes what an item asks off Needs you without answering it. @param {Item} item */
 export function dismissItem(item) {
   return h("button", { class: "linkish faint", title: TEXT.dismissTitle, onclick: (/** @type {Event} */ e) => run(Promise.all(item.open.map((q) => post(`/api/questions/${q.id}/dismiss`))), undefined, /** @type {Element} */ (e.currentTarget)) }, TEXT.dismiss);
 }

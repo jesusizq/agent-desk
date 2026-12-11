@@ -604,7 +604,7 @@ export type Review = {
    * and never on a page that counts its marks (`progress`).
    */
   answered?: { at: string; round: number };
-  /** Left To review; it stays in History. */
+  /** Left To review; the store keeps it. */
   closedAt?: string;
   /** Why it was closed, when whoever closed it said (one line). */
   closedReason?: string;

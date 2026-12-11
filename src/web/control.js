@@ -294,7 +294,7 @@ function fire(key, act, redraw, at) {
 
 /**
  * Forgetting a session that ended or whose process is gone: it leaves the desk at once, what it
- * asked dismissed, its results and decisions kept in History. Never offered for a live session.
+ * asked dismissed, its results and decisions kept in the store. Never offered for a live session.
  * @param {Session} s @param {() => void} redraw @param {string} cls
  */
 export function forgetButton(s, redraw, cls) {

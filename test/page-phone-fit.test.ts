@@ -226,7 +226,6 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
     { name: "Sessions", show: tab("Sessions") },
     { name: "To review", show: tab("To review") },
     { name: "Projects", show: async (page) => (await tab("Projects")(page), await page.waitFor("document.querySelector('.pv-board')")) },
-    { name: "History", show: tab("History") },
     { name: "the display menu", show: menu("theme", "display-menu") },
     { name: "the alerts menu", show: menu("alerts", "alerts-menu") },
     { name: "a session's status", show: session(LONG.title) },
@@ -299,7 +298,7 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
       const labels = "[...document.querySelectorAll('.tabbar button > span:not(.tcount)')]";
       const widths = new Map<string, Set<number>>();
       const wrapped: string[] = [];
-      for (const label of ["Needs you", "Sessions", "To review", "Projects", "History"]) {
+      for (const label of ["Needs you", "Sessions", "To review", "Projects"]) {
         await tab(label)(page);
         const shown = await page.eval<{ text: string; width: number; lines: number }[]>(`${labels}.map((s) => {
           const range = document.createRange(); range.selectNodeContents(s);

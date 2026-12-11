@@ -259,10 +259,10 @@ paint();
       assert.equal(await page.eval<boolean>("document.getElementById('review').open"), true, "kept: the review stays open to go on");
       await page.click(".rv-back");
       await page.waitFor(`${tile("Error messages")}?.querySelector('.rv-sent')?.textContent.includes('Sent to the session')`);
-      // Kept as a decision in History, never in Needs you.
+      // Kept as a decision, never in Needs you.
       assert.equal(await page.eval<boolean>("document.querySelector('.col-needs').textContent.includes('Error messages')"), false);
-      await page.click("#views button", "History");
-      await page.waitFor("[...document.querySelectorAll('.hitem')].some((h) => h.querySelector('.k-review') && h.textContent.includes('Error messages') && h.textContent.includes('Answers the review page copied: kept: 0'))");
+      const kept = store.listQuestions().find((q) => q.review?.id === r.id);
+      assert.deepEqual([kept?.answer?.text, kept?.answer?.via], ["kept: 0", "review"], "what the page copied, as its answer");
       store.closeReview(r.id);
     });
 
@@ -303,8 +303,6 @@ paint();
       assert.equal(await page.eval<string>("document.querySelector('.rv-note textarea').value"), "", "sent: the box is empty again");
       await page.click("#review-send button", "Cancel");
       await page.click(".rv-back");
-      await page.click("#views button", "History");
-      await page.waitFor(`[...document.querySelectorAll('.hitem')].some((h) => h.querySelector('.k-review') && h.querySelector('.rv-ha')?.textContent === ${JSON.stringify(`Your note: ${note}`)})`);
       store.closeReview(r.id);
     });
 
@@ -613,16 +611,13 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await page.waitFor(`!${tile("Autocorrect test")} && ${tile("Old autocorrect test")} && ${tile("Cards to mark")}`);
       assert.equal(store.getReview(counted.id)?.answered, undefined, "its marks are its answer, not the prompt");
       assert.equal(store.getReview(r.id)?.answered?.round, 1);
-      await page.click("#views button", "History");
-      const answered = (title: string) => `[...document.querySelectorAll('.hitem')].some((h) => h.textContent.includes(${JSON.stringify(title)}) && h.textContent.includes('Round 1 answered in the terminal'))`;
-      await page.waitFor(answered("Autocorrect test"));
-      assert.equal(await page.eval<boolean>(answered("Old autocorrect test")), false, "a mark on a round never opened answers nothing");
+      assert.equal(store.getReview(old.id)?.answered, undefined, "a mark on a round never opened answers nothing");
       store.closeReview(r.id);
       store.closeReview(counted.id);
       store.closeReview(old.id);
     });
 
-    it("closes a review from its tile without opening it, only on a second click, and shows it closed in History", async () => {
+    it("closes a review from its tile without opening it, only on a second click", async () => {
       const r = publish("rv-tile-close", "Unwanted variants");
       const page = await open();
       await page.waitFor(tile("Unwanted variants"));
@@ -642,11 +637,9 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       assert.equal(store.getReview(r.id)?.sends.length, 0, "never sent");
       assert.equal(store.getReview(r.id)?.openedAt, undefined, "never opened");
       assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0, "its tile leaving says it; nothing else does");
-      await page.click("#views button", "History");
-      await page.waitFor("[...document.querySelectorAll('.hitem')].some((h) => h.querySelector('.k-review') && h.textContent.includes('Unwanted variants') && h.querySelector('.rv-hclosed')?.textContent === 'Closed')");
     });
 
-    it("closes the review open from its bar, saving what the page changed first, and shows the session's reason in History", async () => {
+    it("closes the review open from its bar, saving what the page changed first; opened again by its link, a closed review offers no Close", async () => {
       const r = publish("rv-bar-close", "Superseded copy");
       const page = await openReview("Superseded copy");
       await keepInFrame(page, 2);
@@ -659,13 +652,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await page.waitFor(`!${tile("Superseded copy")}`);
       assert.ok(store.getReview(r.id)?.closedAt);
       assert.deepEqual(store.reviewState(r.id).data, { answers: '{"2":"yes"}' }, "what was marked last is saved");
-      // A review a session closed with a reason says who and why.
-      const other = publish("rv-cli-close", "Old proposals");
-      store.closeReview(other.id, { reason: "replaced by the new proposals", by: "rv-cli-close" });
-      await page.click("#views button", "History");
-      await page.waitFor("[...document.querySelectorAll('.hitem')].some((h) => h.textContent.includes('Old proposals') && h.querySelector('.rv-hclosed')?.textContent === 'Closed by the session: replaced by the new proposals')");
-      // Opened again from History, a closed review offers no Close.
-      await page.click(".hitem", "Superseded copy");
+      await page.eval(`location.hash = "#rv=${r.id}"`);
       await page.waitFor(`${arrived("review")} && document.querySelector('.rv-bar')`);
       assert.equal(await page.eval<boolean>("!!document.querySelector('.rv-close-bar')"), false);
       await page.click(".rv-back");

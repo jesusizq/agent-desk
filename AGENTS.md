@@ -35,7 +35,7 @@ agent updates, and answering means finding the right terminal and scrolling back
   the developer, as a question does, until it is opened; then it waits at their pace.
 - **Work in progress.** Per session: the agents running, what each one does, its branch and commit,
   how long it has run, what it waits for, and when it stopped or failed.
-- **History.** Past decisions with their answers, past results, searchable.
+- **Past decisions and results** stay in the conversation of the session they belong to, searchable there.
 - **Every project in one place,** with the session that needs the user most at the top.
 
 ### Principles

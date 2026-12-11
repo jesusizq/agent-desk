@@ -688,8 +688,7 @@ function submit(r, line) {
       }
       choice.note = "";
       d.close();
-      // Kept open, its Send button says it went; closed, its tile in History says when and where, and the status
-      // line where the copied line goes.
+      // Kept open, its Send button says it went; closed, the status line says where the copied line goes.
       const button = dialog("review").querySelector(".rv-send");
       if (choice.keep && button) sayIn(button, copied ? TEXT.said.copied : t.sentShort);
       if (!choice.keep) {
@@ -713,8 +712,8 @@ function submit(r, line) {
 // ---------- Closing ----------
 
 /**
- * Closes the review without sending it, after a confirming click: it leaves To review and stays in
- * History. What the page changed last is saved first.
+ * Closes the review without sending it, after a confirming click: it leaves To review. What the page
+ * changed last is saved first.
  * @param {Review} r @param {string} cls @param {import("./dom.js").Child} idle @param {string} ask @param {() => void} redraw
  */
 function closeButton(r, cls, idle, ask, redraw) {
@@ -723,7 +722,7 @@ function closeButton(r, cls, idle, ask, redraw) {
     flushNow(r.id)
       .then(() => post(`/api/reviews/${encodeURIComponent(r.id)}/close`))
       .then(() => {
-        // Closed, it leaves To review for History, and its window closes.
+        // Closed, it leaves To review, and its window closes.
         if (current?.id === r.id) dialog("review").close();
       });
   return armedButton({ key: `${r.id} close`, id: "rv-close", text: t.closeTitle, ask, act, redraw, cls: `${cls} arm-swap`, title: t.closeHint, idle });

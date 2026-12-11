@@ -1,5 +1,5 @@
 // The page in a real headless Chrome, over the demo store and the boards of the Projects mock: the
-// Projects tab's kanban, and the project filter it shares with Desk and History.
+// Projects tab's kanban, and the project filter it shares with Desk.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import assert from "node:assert/strict";
@@ -128,7 +128,7 @@ describe("page: the Projects tab", SKIP, () => {
     assert.match(off[1] ?? "", /^infra\s*its board can't be read: board\.md line 3: unknown column "Blocked"/);
   });
 
-  it("shares one multi-select filter across Desk, Projects and History, kept on this device until All clears it", async () => {
+  it("shares one multi-select filter across Desk and Projects, kept on this device until All clears it", async () => {
     const page = await openProjects();
     assert.deepEqual(await page.eval<string[]>(texts("#projects button")), ["All", "data-pipeline", "docs-site", "infra", "invoices-api", "web-shop"], "every project with a board or a session, the same in every tab");
     await toggle(page, "invoices-api");
@@ -138,9 +138,6 @@ describe("page: the Projects tab", SKIP, () => {
     await page.click("#views button", "Desk");
     await page.waitFor("document.querySelector('.col-sessions')");
     assert.deepEqual((await page.eval<string[]>(texts(".scard .sname b"))).sort(), ["VAT rounding", "nightly import retries"], "the desk shows the same projects");
-    await page.click("#views button", "History");
-    await page.waitFor("document.querySelector('.hitem')");
-    assert.ok((await page.eval<string[]>(texts(".hitem .meta"))).every((t) => t.includes("invoices-api") || t.includes("data-pipeline")), "and History too");
     // Kept on this device: a reload shows the same choice.
     assert.deepEqual(JSON.parse(await page.eval<string>(`localStorage.getItem('${KEY}')`)), ["invoices-api", "data-pipeline"]);
     await page.goto(base + "/");

@@ -74,7 +74,7 @@ Posting (from a session; the session is found from the calling process, or --ses
                     what the developer answered in a review, with its saved state (any session may read it);
                     the page's parts are cut at 16 KB, --out writes the whole as JSON
   agent-desk review <id> --close [--reason "<text>"]
-                    discard a review: it leaves To review and stays in History with its answers and the reason
+                    discard a review: it leaves To review, kept in the store with its answers and the reason
                     (one line); already closed, nothing changes. Reading a review never closes it
   agent-desk reviews         this project's reviews: open, sent and not read yet, read, closed
   agent-desk status [--json] where the session's work stands now: each agent's branch and checkout against the
@@ -730,14 +730,14 @@ function readReview(store: Store, reviewId: string, sessionId: string | undefine
 }
 
 /**
- * Closes a review for good: it leaves To review and stays in History with its answers. Closing one
+ * Closes a review for good: it leaves To review, kept in the store with its answers. Closing one
  * already closed changes nothing and says so. Never reads it, so it is not recorded as read.
  */
 function closeReview(store: Store, reviewId: string, reason: string | undefined, sessionId: string | undefined): void {
   if (!store.getReview(reviewId)) throw new InputError(`no review ${reviewId} on the desk; agent-desk reviews lists this project's`);
   const { review, already } = store.closeReview(reviewId, compact({ reason, by: sessionId }));
   if (already) return print(`Review ${JSON.stringify(review.title)} (${review.id}) was already ${closedText(review)}; nothing changed.`);
-  print(`Closed review ${JSON.stringify(review.title)} (${review.id}): it left To review and stays in History with its answers. Publishing the same title again starts a new review.`);
+  print(`Closed review ${JSON.stringify(review.title)} (${review.id}): it left To review, kept in the store with its answers. Publishing the same title again starts a new review.`);
 }
 
 /** When a review was closed, by which session, and why, as the CLI prints it. */

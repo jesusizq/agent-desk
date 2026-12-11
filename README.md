@@ -186,7 +186,7 @@ agent-desk review "Pay button variant" --options choice.json        # the desk d
 agent-desk review "Checkout copy proposals" --page proposals.html   # the same title again: its next round
 agent-desk review rv-…                                              # what you answered, read by any later session
 agent-desk reviews                                                  # this project's reviews and where each stands
-agent-desk review rv-… --close --reason "replaced by round 3"       # discard it: out of To review, kept in History
+agent-desk review rv-… --close --reason "replaced by round 3"       # discard it: out of To review, kept in the store
 ```
 
 A page the session simply opens in your browser (`xdg-open proposals.html`) is published the same
@@ -207,7 +207,7 @@ that line to paste into another conversation, followed word for word by your not
 (drop some options, iterate one: a note alone is enough to send); your answers are also kept as a decision, so
 `agent-desk decisions --search` finds them. A new session in the project is told about reviews sent
 and not read yet. A review you no longer want is closed without sending it: the × on its tile, or
-Close review in its bar, each asking for a second click; History keeps it, with the reason when a
+Close review in its bar, each asking for a second click; the store keeps it, with the reason when a
 session closed it with `--close`. A link you click in a review page opens in a new tab when it is a
 local preview (`localhost`), so a session can offer live prototypes that screenshots cannot show (an
 option's `url` in `--options` becomes "Open live ↗"); on the phone it says it runs on the computer,

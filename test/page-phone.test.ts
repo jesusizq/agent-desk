@@ -477,27 +477,6 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
     }
   });
 
-  it("on a phone, shows no header search before the desk's first data", async () => {
-    const page = await browser.newPage(390, 844);
-    pages.push(page);
-    // The first state waits for the test, as over a slow network.
-    await page.send("Page.addScriptToEvaluateOnNewDocument", {
-      source: `(() => {
-        const realFetch = window.fetch;
-        let release;
-        const gate = new Promise((resolve) => (release = resolve));
-        window.releaseState = () => release();
-        window.fetch = (url, init) => String(url) === "/api/state" ? gate.then(() => realFetch(url, init)) : realFetch(url, init);
-      })()`,
-    });
-    await page.goto(base + "/");
-    await page.waitFor("document.querySelector('.board[aria-busy]')");
-    assert.equal(await page.eval<string>("getComputedStyle(document.querySelector('header .search')).display"), "none", "nothing to search yet, and the projects' place stays free");
-    await page.eval("releaseState()");
-    await page.waitFor("document.querySelector('.next') && !document.getElementById('projects').hidden");
-    assert.equal(await page.eval<string>("getComputedStyle(document.querySelector('header .search')).display"), "none", "the projects take the row");
-  });
-
   it("keeps a result's window and the button under the pointer still when its comparison changes mode", async () => {
     const page = await open(1400, 900);
     await openResultOf(page, "Checkout: before and after");
@@ -528,12 +507,10 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
     await page.waitFor("scrollY === 0");
   });
 
-  it("shows keyboard focus on a session card and the search box, and no grey flash on a tap", async () => {
+  it("shows keyboard focus on a session card, and no grey flash on a tap", async () => {
     const page = await open();
     await page.eval("document.querySelector('.scard').focus({ focusVisible: true })");
     assert.equal(await page.eval<string>("getComputedStyle(document.querySelector('.scard')).outlineOffset"), "-2px", "a ring inside the card, which the list's rounded box would clip");
-    await page.eval("document.getElementById('q').focus()");
-    assert.notEqual(await page.eval<string>("getComputedStyle(document.querySelector('header .search')).boxShadow"), "none", "the search box shows it has the focus");
     assert.equal(await page.eval<string>("getComputedStyle(document.querySelector('.scard')).webkitTapHighlightColor"), "rgba(0, 0, 0, 0)");
   });
 
@@ -555,15 +532,14 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
       await page.waitFor("document.querySelectorAll('#projects button').length === 4");
       for (const width of [900, 1024, 1180, 1280, 1450]) {
         await page.resize(width, 768);
-        const m = await page.eval<{ over: number; right: number; search: number; pill: boolean }>(`(() => {
+        const m = await page.eval<{ over: number; right: number; pill: boolean }>(`(() => {
           const hd = document.querySelector('header.top'), pill = document.getElementById('needs-pill');
-          return { over: hd.scrollWidth - hd.clientWidth, right: document.getElementById('theme').getBoundingClientRect().right, search: document.querySelector('header .search').getBoundingClientRect().width, pill: pill.scrollWidth <= pill.clientWidth };
+          return { over: hd.scrollWidth - hd.clientWidth, right: document.getElementById('theme').getBoundingClientRect().right, pill: pill.scrollWidth <= pill.clientWidth };
         })()`);
         assert.equal(m.over, 0, `the header does not overflow at ${width} px`);
         assert.ok(m.right <= width, `Display stays on screen at ${width} px`);
-        assert.ok(m.search >= 150, `the search keeps a usable width at ${width} px (${m.search})`);
         assert.ok(m.pill, `the needs pill is whole at ${width} px`);
-        if (width === 1024) assert.ok(await page.eval<boolean>("document.getElementById('projects').scrollWidth > document.getElementById('projects').clientWidth"), "the projects scroll instead");
+        if (width === 900) assert.ok(await page.eval<boolean>("document.getElementById('projects').scrollWidth > document.getElementById('projects').clientWidth"), "the projects scroll instead");
       }
     });
 
@@ -572,8 +548,8 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
       const at = () => page.eval<number[]>("['#alerts', '#needs-pill', '#projects button:last-child'].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().right))");
       const before = await at();
       await page.click("#projects button", "invoices-api");
-      await page.click("#views button", "History");
-      await page.waitFor("document.querySelector('.wrap')");
+      await page.click("#views button", "Projects");
+      await page.waitFor("document.querySelector('.pv-board')");
       const [alerts, , lastProject] = await at();
       assert.deepEqual([alerts, lastProject], [before[0], before[2]], "nothing moves sideways");
       assert.equal(Math.round(await page.eval<number>(`${rect("#needs-pill")}.right`)), before[1], "the needs pill stays where it was");

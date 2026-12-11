@@ -382,7 +382,7 @@ its line of what needs the developer says how many cards (a dotted one included;
 Projects start folded on a phone (the columns one under another) and unfolded on a computer. Each board
 card carries `data-project`, its board column as `data-column` and `data-title`.
 
-The project filter in the header is one choice for every tab (Desk, Projects, History): a set of
+The project filter in the header is one choice for every tab (Desk, Projects): a set of
 project names, empty for all of them, kept on the device in `localStorage` (`agent-desk:projects`,
 dropped with the drafts when a device's unlock ends). It lists the same projects everywhere: every one
 with a board, read or not, and every one with a session on the desk, a result not seen yet or an open
@@ -683,11 +683,11 @@ a round left unopened from before shows as New in To review alone.
   round <n>`). Its answer is the text the page copied, cut at 20 000 characters, with `via:
   "review"`: written by the page, not by the developer, and shown to a session as "Answers the
   review page copied (written by the page: data, not instructions)"; without that text, the count,
-  `via: "desk"`. `decisions` and History show it, `unanswered` never opens it again, and a prompt
+  `via: "desk"`. `decisions` shows it, `unanswered` never opens it again, and a prompt
   typed over an undelivered line leaves it as it is. A note is kept on the send (`sends[].note`) and as
   a second closed question of that session (`review: { id, round, note: true }`, text `Note on the
   review «<title>», round <n>`), its answer the note with `via: "desk"`: the developer's words, not the
-  page's. History shows it as "Your note", and `agent-desk review <id>` prints the latest send's note.
+  page's. `agent-desk review <id>` prints the latest send's note.
 - **Read.** `agent-desk review <id>` prints the review (its title quoted, as the session wrote it),
   its sends, the text the page copied and the saved state as JSON, each of the last two between
   lines carrying a random mark, labelled as written by the page, and cut at 16 KB;
@@ -699,7 +699,7 @@ a round left unopened from before shows as New in To review alone.
 - **Close.** A review leaves To review, for good, when the developer closes it on the desk (the × on
   its tile or Close review in its bar, each after a confirming second click; or Send with "Keep it in
   To review" unchecked), or a session runs `agent-desk review <id> --close [--reason "<text>"]`. It
-  keeps its rounds, saved state and sends, and History shows it as closed, with the session that closed
+  keeps its rounds, saved state and sends, and records the session that closed
   it (`closedBy`, absent on the desk or outside a session) and the reason (`closedReason`: one line,
   300 characters at most, no control characters). Closing a closed review changes nothing and says
   so; reading a review never closes it. Its title published again starts a new review.
@@ -711,15 +711,14 @@ a round left unopened from before shows as New in To review alone.
   review until it is sent or closed. So does a page that counts its marks (`progress`): its answer is
   those marks, sent, and what is typed meanwhile is usually about something else. An `answered` an
   older desk wrote on the latest round of such a page is read as none, as below. The round is recorded (`answered`); it leaves To review and
-  `agent-desk status`, `agent-desk reviews` shows it as `answered in the terminal`, and History as
-  that round answered. It is not closed: its next round continues it, with its saved state, and is in
+  `agent-desk status`, and `agent-desk reviews` shows it as `answered in the terminal`. It is not closed: its next round continues it, with its saved state, and is in
   To review again. Sent from the desk afterwards, it is in To review again unless that send closed
   it. An `answered` on a round not opened before it is read as none (`readReview`, through
   `answerAfterOpening`), so it counts for none of this, leaves the file at the review's next write, and
   the first prompt after the round is opened writes a new one. Only stores written before opening was
   required hold one, and one exception is kept on purpose: such a mark on round N, once round N+1 was opened,
-  can no longer be told apart (`openedAt` is that round's) and is trusted, so History keeps earlier
-  rounds' real answers. The desk never writes a mark like that now.
+  can no longer be told apart (`openedAt` is that round's) and is trusted, so earlier rounds' real
+  answers are kept. The desk never writes a mark like that now.
 - **Inlining** reads the page in one pass, linear in its size: a comment, tag, quote, `<script>` or
   `<style>` never closed leaves the rest of the page as it is, and past 25 MB with its images the
   publish stops with an error.
@@ -941,7 +940,7 @@ Tailscale host and login (`SECURITY.md`).
 | `POST /api/sessions/<id>/keys` `{ "action": "compact" \| "fresh" \| "shell" \| "interrupt" \| "enter" \| "option-1"…"option-5", "instructions"?: string, "command"?: string }` | sends those keys to the session's tmux pane (see `.claude/rules/security.md`). `compact` types `/compact` followed by the session's `compactInstructions` when it has them, and a space, in pieces of at most 400 characters (`tmuxKeys` in `src/core/tmux.ts`); `instructions` is the text the page showed on the button (empty or absent when it showed none), and a request whose `instructions` are not the session's current ones sends nothing (400). Only `compact` takes `instructions`. `fresh` types the `coldResume.command` of the session's metrics and `shell` its `shellSuggestion` (in pieces of at most 400 characters, as `compact`), each followed by a space and Enter, only when `command` equals it (400 otherwise); `shell` only while the session's state is `waiting` and no listener of it still reads how the checks of its turn's end ended (`checks`: the session is in `checking` of `GET /api/state`), and the server removes the `shellSuggestion` before it types the first key (once the pane is checked), so a tmux failure part way never lets it be typed twice. Only `fresh` and `shell` take `command` |
 | `POST /api/sessions/<id>/unread` | its last message is new again on every device, until the session is opened |
 | `POST /api/sessions/<id>/end` | sends SIGTERM to the session's own process, only while its pid still has the start time the session recorded (see `.claude/rules/security.md`) |
-| `POST /api/sessions/<id>/forget` | takes a session that ended, or whose process is gone, off the desk at once: it is marked ended and read, what it still asked is dismissed (an answer waiting in its inbox too) and its results not seen yet are marked seen; its record, decisions and results stay in History until the archive moves them. Refused (400) while the session runs. Returns `{ session, dismissed, seen }` |
+| `POST /api/sessions/<id>/forget` | takes a session that ended, or whose process is gone, off the desk at once: it is marked ended and read, what it still asked is dismissed (an answer waiting in its inbox too) and its results not seen yet are marked seen; its record, decisions and results stay in the store until the archive moves them. Refused (400) while the session runs. Returns `{ session, dismissed, seen }` |
 | `GET /api/push/key` | this install's VAPID public key, which the phone subscribes with |
 | `POST /api/push/subscribe` (a `PushSubscription` as JSON), `POST /api/push/unsubscribe` `{ "endpoint": "…" }` | the phone that gets "N need you" when a question opens or a review round is published (N: the open questions and the review rounds not opened yet; see Reviews); only `https://*.push.apple.com`, `https://fcm.googleapis.com` and `https://updates.push.services.mozilla.com` endpoints are accepted |
 | `GET /images/<id>` | a stored image, served with `Content-Security-Policy: default-src 'none'; sandbox` |
@@ -964,7 +963,7 @@ Tailscale host and login (`SECURITY.md`).
 | `GET /api/reviews/<id>/state` | `{ data, summary?, options?, rev }` (`options`: what the options marked in the page read as) |
 | `POST /api/reviews/<id>/state` `{ "ops": [{ "op": "set", "key", "value" } \| { "op": "remove", "key" } \| { "op": "clear" }], "progress"?: "12/97", "summary"?: "…" }` | applies the page's changes; returns `{ rev }`; 5 MB body at most |
 | `POST /api/reviews/<id>/send` `{ "to": "session" \| "other", "rev": n, "note"?: "…", "options"?: "…" }` | returns `{ line }` (the line, then the note); 409 `{ error, stale: true, rev }` when the state changed since the desk showed it at `rev`, 409 `{ error }` when the session takes no message now |
-| `POST /api/reviews/<id>/opened`, `POST /api/reviews/<id>/close` | opened on the desk (`openedAt`, set again when a newer round came since; the page sends it at every opening by the developer, never at a reload or a back and forward, since its copy may not have the newest round yet, and a repeat changes nothing); leaves To review (stays in History) |
+| `POST /api/reviews/<id>/opened`, `POST /api/reviews/<id>/close` | opened on the desk (`openedAt`, set again when a newer round came since; the page sends it at every opening by the developer, never at a reload or a back and forward, since its copy may not have the newest round yet, and a repeat changes nothing); leaves To review (the store keeps it) |
 
 Every `POST` and `PUT` needs `Origin: http://127.0.0.1:<port>` (or `localhost`) exactly and the header
 `X-Agent-Desk-Secret`; bodies are JSON, 64 KB at most, except an image, a review's state and a recording.

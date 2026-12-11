@@ -9,7 +9,6 @@ import { pickOption } from "./answer.js";
 import { renderArrival } from "./arrivals.js";
 import { board, skeleton } from "./desk.js";
 import { renderDisplay, renderHeader, renderStrip } from "./header.js";
-import { focusHistorySearch, historyView } from "./history.js";
 import { projectsView } from "./projects-tab.js";
 import { closeCardOf } from "./card-detail.js";
 import { renderMoveBar } from "./moves.js";
@@ -41,7 +40,7 @@ const TICK_MS = 30_000;
  * @param {{ instant?: boolean }} [how]
  */
 function renderView({ instant = false } = {}) {
-  // style.css shows a phone's strip by both: on the desk's Inbox and To review tabs, not in History.
+  // style.css shows a phone's strip by both: on the desk's Inbox and To review tabs only.
   Object.assign(document.body.dataset, { view: ui.view, tab: ui.tab });
   const view = byId("view");
   const placeholder = view.querySelector(".board[aria-busy]") !== null;
@@ -51,7 +50,7 @@ function renderView({ instant = false } = {}) {
   const pageScroll = window.scrollY;
   // The scrolls come back as part of the redraw: the motion then starts from them, and may move them on.
   const draw = () => {
-    patch(view, !ui.loaded ? skeleton() : ui.view === "history" ? historyView() : ui.view === "projects" ? projectsView() : board());
+    patch(view, !ui.loaded ? skeleton() : ui.view === "projects" ? projectsView() : board());
     fitNewBoxes(view);
     for (const el of view.querySelectorAll("[data-scroll]")) {
       const top = el instanceof HTMLElement && el.dataset.scroll ? scrolls.get(el.dataset.scroll) : undefined;
@@ -133,24 +132,10 @@ renderAlerts();
 
 headerMenu("theme", "display-menu", renderDisplay);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderDisplay);
-byId("q").addEventListener("input", (e) => {
-  ui.hq = /** @type {HTMLInputElement} */ (e.target).value;
-  ui.hshown = 0;
-  ui.view = "history";
-  render();
-  focusHistorySearch();
-});
 
 document.addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;
-  const typing = inTextField(document.activeElement);
-  if (e.key === "/" && !typing) {
-    e.preventDefault();
-    if (ui.view === "history") focusHistorySearch();
-    else byId("q").focus();
-    return;
-  }
-  if (typing || ui.view === "history") return;
+  if (inTextField(document.activeElement)) return;
   if (/^[1-9]$/.test(e.key)) {
     // 1–9 pick an option of the large card's first open question (on the board, the card open in Waiting on you), never send it: its box takes the focus, and Enter sends.
     const box = document.querySelector(".next .answer:has(> .opts) > .compose > textarea");
@@ -252,7 +237,7 @@ function edgeSwipe(d) {
   d.addEventListener("touchcancel", end);
 }
 /**
- * Links into the page: #history, #needs, #s=<session id>, #r=<result id>, #rv=<review id>. `atLoad`: the
+ * Links into the page: #needs, #s=<session id>, #r=<result id>, #rv=<review id>. `atLoad`: the
  * document just loaded, maybe reloaded or restored at an entry the page made (its state names the review).
  */
 export function route(atLoad = false) {
@@ -260,10 +245,6 @@ export function route(atLoad = false) {
   if (k === "needs") {
     ui.sel = null;
     showNeedsYou();
-  }
-  if (k === "history") {
-    ui.view = "history";
-    render();
   }
   const s = k === "s" && v ? S(v) : undefined;
   if (s) openSession(s.id);

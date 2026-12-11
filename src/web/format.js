@@ -85,6 +85,6 @@ export function dayLabel(iso) {
   const day = new Date(d);
   day.setHours(0, 0, 0, 0);
   const days = Math.round((today.getTime() - day.getTime()) / 864e5);
-  const t = TEXT.history;
+  const t = TEXT.days;
   return days <= 0 ? `${t.today} ${hm(iso)}` : days === 1 ? `${t.yesterday} ${hm(iso)}` : `${d.toLocaleDateString(TEXT.locale, { day: "numeric", month: "short" })} ${hm(iso)}`;
 }

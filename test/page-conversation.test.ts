@@ -187,6 +187,36 @@ describe("page: the session panel's conversation", SKIP, () => {
     }, longTalk);
   });
 
+  it("finds a past answer given on the desk in its session's conversation, the place decisions are looked up", async () => {
+    await ownDesk(
+      async (page) => {
+        await page.eval("location.hash = '#s=decided'");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
+        await page.waitFor(`${BODY}?.dataset.fetched === 'yes' && ${STILL}`);
+        await page.click("#session .dhead .find-open");
+        await page.waitFor("document.activeElement?.matches('#session .find-bar input')");
+        await page.type("per line");
+        await page.waitFor("document.querySelector('#session .find-count').textContent === '1 of 1'");
+        const found = await page.eval<{ text: string; mine: boolean; who: string }>(`(() => {
+          const [r] = [...CSS.highlights.get('find-now')];
+          const msg = r.startContainer.parentElement.closest('.msg');
+          return { text: r.toString(), mine: msg.classList.contains('from-developer'), who: msg.textContent };
+        })()`);
+        assert.equal(found.text, "Per line", "the answer's words, marked");
+        assert.ok(found.mine && found.who.includes("You, from the desk"), `in the developer's own message, sent from the desk: ${found.who}`);
+      },
+      (own) => {
+        own.upsertSession({ id: "decided", provider: "Test", project: { name: "invoices-api", dir: "/home/demo/Projects/invoices-api" }, title: "decided earlier", state: "waiting" });
+        const stop = own.listen("decided");
+        own.answerFromDesk(own.ask({ sessionId: "decided", kind: "question", text: "Round VAT per line or on the total?", options: ["Per line", "On the total"] }).id, "Per line");
+        own.takeInbox("decided");
+        stop();
+        own.addMessage({ sessionId: "decided", from: "session", text: "Done: VAT is now rounded on each line." });
+      },
+    );
+  });
+
   it("shows a compaction under way as work in the session's row and conversation, then a line across the conversation where it ended", async () => {
     const card = `[...document.querySelectorAll('.scard')].find((c) => c.textContent.includes('compacting its context'))`;
     await ownDesk(
@@ -222,7 +252,7 @@ describe("page: the session panel's conversation", SKIP, () => {
     );
   });
 
-  it("shows an attached image the desk deleted as «Image deleted», in the conversation and the history, the size of a thumbnail", async () => {
+  it("shows an attached image the desk deleted as «Image deleted» in the conversation, the size of a thumbnail", async () => {
     const gone: string[] = [];
     await ownDesk(
       async (page) => {
@@ -244,10 +274,6 @@ describe("page: the session panel's conversation", SKIP, () => {
         await page.eval("document.documentElement.dataset.theme = 'dark'");
         assert.equal(await colour(), "rgb(129, 138, 155)", "and of the dark one");
         await page.eval("document.documentElement.dataset.theme = 'light'");
-        await page.press("Escape");
-        await page.click("#views button", "History");
-        await page.waitFor("[...document.querySelectorAll('.hitem')].some((h) => h.textContent.includes('Which mock?') && h.querySelector('.msg-imgs .img-gone'))");
-        assert.deepEqual(await placeholders(".hitem"), ["Image deleted"]);
         const origin = await page.eval<string>("location.origin");
         const failed = page.errors.splice(0);
         assert.ok(failed.length > 0 && failed.every((e) => gone.some((id) => e === `Failed to load resource: the server responded with a status of 404 (Not Found) ${origin}/images/${id}`)), failed.join("\n"));

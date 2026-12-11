@@ -107,7 +107,7 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       const vat = cardOf("VAT rounding");
       assert.match(await page.eval<string>(`${vat}.querySelector('.s-work .chip').textContent`), /^Context 86% · \/compact$/, "the command its context calls for stands for its context");
       assert.match(await page.eval<string>("document.querySelector('.col-sessions .col-head').textContent"), /Sessions3.*2 working · 4 agents at work/);
-      assert.equal(await page.eval<string>("document.querySelector('.col-review .col-body').textContent"), "Nothing new to review.Earlier results", "To review keeps only what is new: the results already seen are in History");
+      assert.equal(await page.eval<string>("document.querySelector('.col-review .col-body').textContent"), "Nothing new to review.", "To review keeps only what is new");
     });
 
     it("leaves off a rich card what does not help at a glance: finished agents, tool calls, the project's own branch", async () => {
@@ -215,17 +215,11 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.scard .s-work')].some((w) => w.textContent.includes('limit'))"), false, "no card repeats the plan windows");
       assert.match(await page.eval<string>("document.querySelector('.col-sessions .col-head .head-aside').textContent"), /^5 h limit 42% · resets \d\d:\d\d$/, "they stand once over the cards, as on the quiet desk");
       await page.click(".tabbar button", "To review");
-      assert.equal(await page.eval<string>("document.querySelector('.col-review .col-body').textContent"), "Nothing new to review.Earlier results", "To review as on the quiet desk: nothing new, and the way to earlier results");
+      assert.equal(await page.eval<string>("document.querySelector('.col-review .col-body').textContent"), "Nothing new to review.", "To review as on the quiet desk: nothing new");
       await page.resize(1440, 900);
       await page.waitFor("document.querySelector('.board.quiet')");
     });
 
-    it("opens the results already seen in History from To review's calm empty state", async () => {
-      const page = await openQuiet();
-      assert.equal(await page.eval<number>("document.querySelectorAll('.col-review .rtile, .col-review .rrow').length"), 0, "no result already seen in To review");
-      await page.click(".col-review .empty button", "Earlier results");
-      await page.waitFor("document.body.dataset.view === 'history' && document.querySelector('#view').textContent.includes('Migration 0041 applied locally')");
-    });
   });
 
   describe("redraws change only what changed, and lists move on their own cards", () => {

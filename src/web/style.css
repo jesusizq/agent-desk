@@ -50,7 +50,6 @@ svg.i { width: 16px; height: 16px; flex: none; }
 header.top { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--surface);
   border-bottom: 1px solid var(--border); flex: none; }
 .brand { display: flex; align-items: center; gap: 8px; font: 650 0.9375rem var(--sans); margin-right: 6px; white-space: nowrap; }
-.search[hidden] { display: none; }
 .logo { width: 26px; height: 26px; display: block; }
 .seg { display: flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; background: var(--surface); flex: none; }
 .seg button { border: 0; background: none; padding: 5px 12px; font-size: 0.8125rem; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
@@ -67,9 +66,6 @@ header.top { display: flex; align-items: center; gap: 10px; padding: 8px 14px; b
 .needs-pill { display: flex; align-items: center; gap: 6px; white-space: nowrap; border: 0; border-radius: 999px; padding: 4px 11px;
   background: var(--accent); color: var(--accent-text); font: 650 0.8125rem var(--sans); }
 .needs-pill.zero { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
-.search { display: flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 7px;
-  padding: 0 8px; height: 30px; width: 220px; background: var(--surface-2); color: var(--muted); }
-.search input { border: 0; outline: 0; background: transparent; font: inherit; color: var(--text); width: 100%; }
 kbd { font: 0.6875rem var(--mono); border: 1px solid var(--border-strong); border-radius: 4px; padding: 0 4px; color: var(--muted); }
 .icon-btn { border: 1px solid var(--border); background: var(--surface); border-radius: 7px; height: 30px;
   padding: 0 9px; display: flex; align-items: center; gap: 6px; font-size: 0.8125rem; color: var(--muted); }
@@ -171,7 +167,7 @@ body.resizing { cursor: col-resize; user-select: none; }
   background: color-mix(in srgb, var(--c) 16%, transparent); white-space: nowrap; }
 .k-question { --c: var(--accent); } .k-permission { --c: var(--doing); } .k-approval { --c: var(--proposed); }
 .k-new { --c: var(--accent); } .k-seen { --c: var(--faint); }
-.k-failed { --c: var(--danger); } .k-result { --c: var(--review); } .k-decision { --c: var(--accent); }
+.k-failed { --c: var(--danger); } .k-result { --c: var(--review); }
 .age { font: 650 0.7812rem var(--sans); font-variant-numeric: tabular-nums; color: var(--text); margin-left: auto; white-space: nowrap; }
 :is(button, a).primary { border: 0; border-radius: 7px; padding: 5px 11px; background: var(--accent); color: var(--accent-text);
   font: 600 0.8125rem var(--sans); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
@@ -342,10 +338,6 @@ dialog.zoom { width: 100vw; height: 100vh; max-width: none; max-height: none; bo
 
 /* History */
 .page { flex: 1; overflow: auto; }
-.wrap { max-width: 1000px; margin: 0 auto; padding: 18px 24px 60px; }
-.hsearch { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
-.hsearch .search { width: auto; flex: 1; height: 36px; background: var(--surface); }
-.hcount { margin-top: 10px; }
 .page .empty { margin-top: 12px; }
 
 /* Projects: one kanban of every project, its cards grouped by project in each column. */
@@ -534,18 +526,7 @@ dialog.mv-dlg { width: min(430px, calc(100vw - 32px)); margin-top: 14vh; padding
 .mv-dlg-f input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); border-color: var(--accent); }
 .mv-dlg-n { margin: 0; font-size: 0.7188rem; color: var(--faint); }
 .mv-do { display: flex; gap: 6px; justify-content: flex-end; }
-.hmore { display: block; margin: 14px auto 0; }
-.hlist { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-top: 12px; }
-.hitem { display: grid; grid-template-columns: 105px 1fr; gap: 14px; padding: 11px 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
-.hlist .hitem:last-child { border-bottom: 0; }
-.hitem.open { width: 100%; border-width: 0 0 1px; text-align: left; font: inherit; }
-.hitem.open:hover { background: var(--surface-2); }
-.hwhen { font-size: 0.7812rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-.hq { font-weight: 600; margin-top: 2px; }
-.ha b { font-weight: 650; }
-.hi { font-size: 0.8125rem; color: var(--muted); }
 mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: inherit; border-radius: 2px; }
-h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 
 .boot-failed { position: fixed; inset: 50% 16px auto; transform: translateY(-50%); z-index: 20; max-width: 30rem; margin: 0 auto; padding: 18px 20px; display: grid; gap: 12px; justify-items: start;
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); }
@@ -617,8 +598,8 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 .next .qtext { font: 650 1.125rem/1.35 var(--sans); }
 .next .qtext.long { font: 500 1rem/1.5 var(--sans); }
 /* Headings balance their lines; paragraphs avoid leaving one word alone on the last. */
-.qtext, .dhead h3, .hq, .rtile .rt, h1.title, .empty p { text-wrap: balance; }
-.md p, .md li, .qctx, .lead, .hi, .resolved-line { text-wrap: pretty; }
+.qtext, .dhead h3, .rtile .rt, .empty p { text-wrap: balance; }
+.md p, .md li, .qctx, .lead, .resolved-line { text-wrap: pretty; }
 .next .meta .qkind { font-weight: 650; color: color-mix(in srgb, var(--c) 80%, var(--text)); }
 .next .answer .opts { flex-direction: column; }
 .next .answer .opts button { text-align: left; padding: 9px 12px; background: var(--surface-2); border-radius: 8px; }
@@ -731,8 +712,6 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 .bgone { margin-top: 6px; font-size: 0.75rem; }
 
 @media (min-width: 701px) and (min-height: 501px) {
-  /* On History the page has its own search: the header's keeps its room, so the needs pill does not move. */
-  header.top .search[hidden] { display: flex; visibility: hidden; }
   /* As tall as a line holding a warning chip, so the board does not move when one comes or goes. */
   .strip { min-height: calc(0.7812rem * 1.45 + 19px); }
   /* A wide window does not stretch the inbox past a reading width: its content stays centred in its column. */
@@ -760,10 +739,6 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 /* Below this the header's labelled buttons leave the projects too little room: views and Display keep their icons. */
 @media (max-width: 1180px) {
   #views .lbl, #theme .lbl { display: none; }
-  .search { width: 180px; }
-}
-@media (max-width: 900px) {
-  .search { width: 150px; }
 }
 
 @media (max-width: 700px) { .brow .adoing { white-space: normal; } }
@@ -777,7 +752,6 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
   .board.review-empty .col-review { display: none; }
   .split { display: none; }
   .col-body { overflow: visible; }
-  .search { width: 150px; }
 }
 
 /* ---------- Real page additions ---------- */
@@ -901,7 +875,7 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
 .next .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 a.primary, a.secondary, a.row-go { text-decoration: none; }
 .problems { color: var(--danger); }
-.k-waiting { --c: var(--todo); } .k-check { --c: var(--danger); } .k-dismissed { --c: var(--blocked); }
+.k-waiting { --c: var(--todo); } .k-check { --c: var(--danger); }
 /* Offline is calm: nothing is wrong with the work, and the desk shown is the last one known. */
 .offline { color: var(--muted); }
 .offline b { color: var(--text); font-weight: 600; }
@@ -973,7 +947,7 @@ dialog::backdrop { background: transparent; backdrop-filter: blur(0); transition
 dialog[open]::backdrop { background: rgb(10 12 18 / .38); backdrop-filter: blur(2px); }
 @starting-style { dialog[open]::backdrop { background: transparent; backdrop-filter: blur(0); } }
 
-.rrow, .qrow, .hitem.open { transition: transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out), border-color var(--dur-2), background-color var(--dur-2); }
+.rrow, .qrow { transition: transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out), border-color var(--dur-2), background-color var(--dur-2); }
 .scard { transition: background-color var(--dur-2); }
 /* The sessions' box fades in or out as their cards land in or leave the column that draws one. */
 .slist { transition: background-color var(--dur-3) var(--ease-out), border-color var(--dur-3) var(--ease-out); }
@@ -1006,7 +980,7 @@ dialog[open]::backdrop { background: rgb(10 12 18 / .38); backdrop-filter: blur(
 }
 .seg button, .tabbar .i, .menu label { transition: background-color var(--dur-2), color var(--dur-2), border-color var(--dur-2), box-shadow var(--dur-2), transform var(--dur-1) var(--ease-out); }
 .linkish:active { opacity: .65; }
-.scard:active, .hitem.open:active, .menu label:not(.off):active { background: color-mix(in srgb, var(--text) 6%, var(--surface)); }
+.scard:active, .menu label:not(.off):active { background: color-mix(in srgb, var(--text) 6%, var(--surface)); }
 .scard.needs:active { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
 /* A press on a row's own button (Go, dismiss) presses that button, not the row under it. */
 :is(.qrow, .rrow):active:not(:has(button:active, a:active)) { box-shadow: none; background: color-mix(in srgb, var(--text) 4%, var(--surface)); }
@@ -1018,10 +992,8 @@ dialog[open]::backdrop { background: rgb(10 12 18 / .38); backdrop-filter: blur(
   .rtile:active:not(:has(button:active)) { transform: scale(.98); }
 }
 
-/* Keyboard focus: a ring inside what a rounded box clips, and on the search box around its field. */
-:is(.slist > .scard, .hlist > .hitem, .seg button):focus-visible { outline-offset: -2px; }
-.search { transition: border-color var(--dur-2), box-shadow var(--dur-2); }
-.search:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+/* Keyboard focus: a ring inside what a rounded box clips. */
+:is(.slist > .scard, .seg button):focus-visible { outline-offset: -2px; }
 
 /* First load: the shape of the desk while the data arrives. */
 .skel { border-radius: 10px; flex: none; background: linear-gradient(90deg, var(--border) 25%, color-mix(in srgb, var(--border) 45%, var(--surface)) 50%, var(--border) 75%);
@@ -1380,10 +1352,6 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   #theme .lbl { display: none; }
   #projects { overflow-x: auto; scrollbar-width: none; min-width: 0; max-width: 100%; }
   #projects button { white-space: nowrap; flex: none; }
-  .search { min-width: 0; }
-  /* History has its own search box: the header's gives its room to the projects, unless there are none. */
-  header.top .search { display: none; }
-  header.top:has(#projects[hidden]) .search:not([hidden]) { display: flex; }
   /* The strip is one line that scrolls sideways, so the work starts higher on the screen. */
   .strip { padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
     flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
@@ -1420,7 +1388,7 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   .qrow .row-go { display: none; } /* the whole row opens the question; Go to session is on the large card */
   .qrow { grid-template-columns: 16px minmax(0, 1fr) auto auto; } /* so no room is kept for it */
   .rrow .rt { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-  .md, .qtext, .msg, .hq, .ha, .hi, table.crit td, .links a, .mono { overflow-wrap: anywhere; }
+  .md, .qtext, .msg, table.crit td, .links a, .mono { overflow-wrap: anywhere; }
   /* break-word, unlike anywhere, keeps a word's width as the cell's minimum: the table scrolls instead of splitting words */
   .md :is(th, td) { overflow-wrap: break-word; }
   .qcode { max-height: min(220px, 40dvh); }
@@ -1526,11 +1494,6 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   .pvd-back { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; font-weight: 650; text-decoration: none; }
   .pvd-close { display: none; }
   .pvd-head { padding-right: 0; }
-
-  /* History */
-  .wrap { padding: 14px max(12px, env(safe-area-inset-right)) max(40px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
-  .hsearch { flex-wrap: wrap; }
-  .hsearch .search { flex: 1 1 200px; }
 }
 
 /* Phones: the desk shows one part at a time, chosen in a tab bar at the bottom, under the thumb. */
@@ -1582,7 +1545,6 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   header.top::before { order: 3; }
   header.top #views { order: 4; }
   /* Views and projects share the second row. */
-  header.top .search { order: 5; flex: 1 1 0; width: auto; }
   header.top::after { display: none; }
   header.top #projects { order: 7; flex: 1 1 0; max-width: fit-content; }
   header.top .spacer { display: none; }
@@ -1600,7 +1562,6 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   /* The session panel keeps one head line: Go to session shrinks to its arrow beside Close. */
   dialog.sess .dhead > div:first-child { flex-basis: 0; }
   dialog.sess .dhead > :is(a, button):not(.icon-btn) { order: 0; width: 44px; height: 30px; padding: 0; justify-content: center; flex: none; }
-  .hitem { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1613,7 +1574,6 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   .brand { font-size: 0; gap: 0; }
   #views .lbl { display: none; }
   #projects { flex: 0 1 auto; }
-  header.top .search { width: 180px; flex: 0 1 180px; min-width: 96px; }
   .dhead { flex-wrap: nowrap; padding-block: max(6px, env(safe-area-inset-top)) 6px; }
   .dhead h3 { font-size: 0.9375rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   dialog.sess .dhead > :is(a, button):not(.icon-btn) { width: 44px; padding: 0; justify-content: center; }
@@ -1657,16 +1617,14 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   .seg button, .icon-btn, .needs-pill, :is(button, a).primary, :is(button, a).secondary, .answer .opts button, .zbar button, .row-go, button.chip { min-height: 44px; }
   .icon-btn, .zbar button { min-width: 44px; justify-content: center; }
   .seg button { justify-content: center; min-width: 44px; }
-  .search, .hsearch .search { height: 44px; }
-  .search input { align-self: stretch; }
   /* A failure line's cross stays in the padding kept for it; a finger gets 44 px around it (its padding box, 24, + 20). */
   .pv-need.failed .rdismiss { min-height: 26px; min-width: 26px; }
   .pv-need.failed .rdismiss::after { content: ""; position: absolute; inset: -10px; }
   .linkish { padding-block: 13px; margin-block: -13px; }
   /* Below 16px, iOS zooms the page into a field on focus, whatever text size is chosen. */
-  input, textarea, select, .search input, .answer textarea { font-size: max(1rem, 16px); }
+  input, textarea, select, .answer textarea { font-size: max(1rem, 16px); }
   .compare .handle { width: 44px; height: 44px; }
-  .keys-only, .mouse-only, .search kbd, .answer .opts button kbd, .go kbd, .go-link kbd, .zbar .zfine { display: none; }
+  .keys-only, .mouse-only, .answer .opts button kbd, .go kbd, .go-link kbd, .zbar .zfine { display: none; }
   .touch-only { display: inline; }
   .links a { display: inline-block; padding-block: 12px; margin-block: -10px; }
   .col-foot:has(> .keys-only:only-child) { display: none; }
@@ -1797,7 +1755,6 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
 @media (pointer: coarse) { .rv-x .icon-btn { margin-block: -14px; } }
 .rv-sent { font-size: 0.8125rem; color: var(--done); display: flex; align-items: flex-start; gap: 6px; }
 .rv-sent svg.i { width: 14px; height: 14px; margin-top: 2px; }
-.rv-earlier { text-align: center; padding-top: 6px; }
 
 /* Its line on the session's card */
 .rv-sline { display: flex; align-items: center; gap: 8px; margin: 2px 0; padding: 8px 10px; border-radius: 8px; cursor: pointer;
@@ -1908,7 +1865,6 @@ button.alert-row:active { background: color-mix(in srgb, var(--text) 6%, transpa
 @media (prefers-reduced-motion: no-preference) { .sheet-error { animation: rv-rise var(--dur-3) var(--ease-out); } }
 .rv-status, .over-status { padding: 6px 14px; font-size: 0.8125rem; border-bottom: 1px solid var(--border); background: var(--surface); }
 .rv-row button { height: 38px; padding: 0 18px; border-radius: 8px; font: 600 0.875rem var(--sans); justify-content: center; gap: 8px; }
-.ha.rv-ha > span { display: block; max-height: 9.5em; overflow: auto; white-space: pre-wrap; font: 0.75rem/1.5 var(--mono); margin-top: 4px; }
 
 @media (max-width: 700px), (max-height: 500px) {
   .rv-bar { gap: 8px; padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left)); min-height: 56px; }

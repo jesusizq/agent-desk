@@ -118,7 +118,7 @@ function reviewRow(r) {
   });
 }
 
-/** A failure not looked at yet: opening it, or its ×, moves it to the history. @param {Result} r */
+/** A failure not looked at yet: opening it, or its ×, takes it off the desk. @param {Result} r */
 function failureRow(r) {
   return inboxRow({
     key: `r-${r.id}`,
@@ -165,21 +165,14 @@ function allClearLine() {
   );
 }
 
-function showEarlierResults() {
-  ui.view = "history";
-  ui.hfilter = "result";
-  page.render();
-}
-
 /**
  * The reviews sessions published, at the developer's pace, then finished work not looked at yet;
- * failures wait in the inbox instead, and what was seen is in History.
+ * failures wait in the inbox instead, and what was seen stays in its session's panel.
  */
 function reviewColumn() {
   const list = toReview();
   const reviews = openReviews();
-  const earlier = h("button", { class: "linkish", onclick: showEarlierResults }, TEXT.seeHistory);
-  if (!list.length && !reviews.length) return column("review", null, emptyState("no-results", TEXT.emptyResults, { action: earlier }), { quiet: true });
+  if (!list.length && !reviews.length) return column("review", null, emptyState("no-results", TEXT.emptyResults), { quiet: true });
   const results = list.length ? h("div", { class: "rtiles", "data-list": true, "data-key": "results" }, list.map((r) => resultTile(r, { dismiss: true }))) : null;
   // On a phone the strip leaves what is new to this tab, which marks seen what it lists: not failures, not other projects.
   const aside = list.length && ONE_COLUMN.matches ? h("button", { class: "linkish", onclick: (/** @type {Event} */ e) => run(markResultsSeen(list), undefined, e.currentTarget instanceof Element ? e.currentTarget.closest(".col-head") : null) }, TEXT.markSeen) : null;
@@ -192,7 +185,7 @@ function reviewColumn() {
       { class: "rv-list", "data-key": "reviews" },
       h("div", { class: "rv-group" }, TEXT.review.group),
       h("div", { class: "rv-tiles", "data-list": true }, reviews.map(reviewTile)),
-      results ? [h("div", { class: "rv-group" }, TEXT.review.results), results] : h("div", { class: "rv-earlier" }, earlier),
+      results ? [h("div", { class: "rv-group" }, TEXT.review.results), results] : null,
     ),
     { aside },
   );

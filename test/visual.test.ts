@@ -388,14 +388,6 @@ describe("what the page looks like", { skip: skipped() }, () => {
         await page.waitFor(`${arrived("result")} && document.querySelector('#result .compare img')?.complete`);
       },
     }),
-    ...desktop("history-search", {
-      show: async (page) => {
-        await page.click("#views button", "History");
-        await page.click('[data-key="history-search"]');
-        await page.type("VAT");
-        await page.waitFor("document.querySelectorAll('.hlist mark').length");
-      },
-    }),
     { name: "phone-needs-you", device: "phone", theme: "light" },
     {
       name: "phone-needs-you-review",
