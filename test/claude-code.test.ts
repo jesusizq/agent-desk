@@ -545,8 +545,11 @@ describe("Claude Code hooks", () => {
     // An unquoted here-document's body runs its substitutions: markdown backticks in a commit message run the command.
     assert.equal(guard("git commit -m \"$(cat <<EOF\nRun `agent-desk board tick pay wire` when done\nEOF\n)\"")?.permissionDecision, "deny");
     for (const command of ["git commit -m \"$(cat <<'EOF'\nRun `agent-desk board tick pay wire` when it's done\nEOF\n)\"", "git commit -m \"$(cat <<'EOF'\nRun agent-desk board tick pay wire when it's done\nEOF\n)\"", "cat <<-EOF\n\tagent-desk board add x ) it's\n\tEOF", 'echo "$(echo hi # agent-desk board add x\n)"']) assert.equal(guard(command), undefined, `a mention: ${command}`);
+    // A shell's -c forms the sub-agents and Claude Code itself use are read, so a board read is let through; a shell not read is denied.
+    for (const command of ["bash -lc 'agent-desk board show'", "/bin/bash -c -l \"source /tmp/x && eval 'agent-desk board show' \\< /dev/null && pwd -P >| /tmp/y\""]) assert.equal(guard(command), undefined, command);
+    assert.equal(guard("mksh -c 'agent-desk board add x'")?.permissionDecision, "deny");
     // A command it cannot read may write the board: denied, not let through by a failing hook (exit 1 does not block).
-    for (const command of [`${"$(".repeat(33)}a${")".repeat(33)}; agent-desk board move pay Done`, `${"env ".repeat(20000)}agent-desk board add x`, "$(".repeat(20000), `${"env ".repeat(200000)}agent-desk board`, "x=$(cat <<EOF\nhi\nEOF)\nagent-desk board add x\nEOF\n)"]) {
+    for (const command of [`${"$(".repeat(33)}a${")".repeat(33)}; agent-desk board move pay Done`, `${"env ".repeat(20000)}agent-desk board add x`, "$(".repeat(20000), `${"env ".repeat(200000)}agent-desk board`, "x=$(cat <<EOF\nhi\nEOF)\nagent-desk board add x\nEOF\n)", "bash -noprofile -c 'agent-desk board add x'"]) {
       const out = guard(command);
       assert.equal(out?.permissionDecision, "deny", command.slice(0, 40));
       assert.match(out?.permissionDecisionReason ?? "", /^agent-desk: this command could not be read to tell whether it changes the board \(shell command line .+\), so it is denied\. Run its commands as separate, simpler Bash calls\./);

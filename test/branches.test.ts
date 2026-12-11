@@ -273,6 +273,24 @@ describe("git state of a project's checkouts", () => {
     for (const args of work) assert.equal(deskHelper(args), false, args.join(" "));
   });
 
+  it("reads a command line for the desk's helpers as a shell reads it: through option clusters, assignments and wrappers, never into quoted text", () => {
+    const helpers = [
+      ["bash", "-lc", "agent-desk-claude hook"],
+      ["bash", "-eo", "pipefail", "-c", "agent-desk-claude hook"],
+      ["sh", "-c", "AGENT_DESK_HOME=/tmp/d agent-desk-claude hook"],
+      ["sh", "-c", "cd /tmp && nohup agent-desk-claude wait"],
+      ["timeout", "600", "agent-desk-claude", "wait"],
+    ];
+    const work = [
+      ["bash", "-c", "echo 'done; agent-desk-claude hook'"],
+      ["bash", "-c", `git commit -m "Fix the hook (agent-desk-claude)"`],
+      ["sh", "-c", "cat <<'EOF'\nx; agent-desk-claude hook\nEOF"],
+    ];
+    for (const args of helpers) assert.equal(deskHelper(args), true, args.join(" "));
+    for (const args of work) assert.equal(deskHelper(args), false, args.join(" "));
+    assert.equal(deskHelper(["agent-desk", "result", "x".repeat(1_000_001)]), true, "a desk command whose line is too long to read");
+  });
+
   it("tells every command the package installs as the desk's own, run alone or from a hook's shell", () => {
     const pkg: unknown = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "..", "package.json"), "utf8"));
     assert.ok(typeof pkg === "object" && pkg !== null && "bin" in pkg && typeof pkg.bin === "object" && pkg.bin !== null, "package.json has a bin map");
@@ -291,13 +309,19 @@ describe("git state of a project's checkouts", () => {
       ["sh", "load-gate.sh"],
       ["bash", "-x", "./scripts/load-gate.sh"],
       ["bash", "-o", "pipefail", "./scripts/load-gate.sh"],
+      ["bash", "-eo", "pipefail", "-x", "--", "scripts/load-gate.sh", "--max", "8"],
+      ["zsh", "-o", "errexit", "-C", "load-gate.sh"],
+    ];
+    // Options outside the forms every shell reads alike (zsh's +O is a flag, dash has no --rcfile, ksh documents a lone - only
+    // as the first word), and shells not read: not known to wait, so their work is shown.
+    const unread = [
       ["bash", "-eo", "pipefail", "+O", "extglob", "load-gate.sh"],
       ["bash", "--rcfile", "/home/u/.bashrc", "--norc", "load-gate.sh"],
       ["bash", "--init-file", "x", "--", "scripts/load-gate.sh", "--max", "8"],
       ["bash", "-", "load-gate.sh"],
       ["sh", "-e", "-", "./load-gate.sh", "--max", "8"],
       ["bash", "--rcfile=/home/u/.bashrc", "load-gate.sh"],
-      ["zsh", "-o", "errexit", "-C", "load-gate.sh"],
+      ["fish", "load-gate.sh"],
     ];
     const other = [
       ["bash", "-c", "load-gate.sh && npm test"],
@@ -323,6 +347,7 @@ describe("git state of a project's checkouts", () => {
     ];
     for (const args of gate) assert.equal(runsLoadGate(args), true, args.join(" "));
     for (const args of other) assert.equal(runsLoadGate(args), false, args.join(" "));
+    for (const args of unread) assert.equal(runsLoadGate(args), false, args.join(" "));
   });
 
   it("stops a git command that does not answer, saying which and where, and goes on with the other checkouts", async () => {

@@ -70,8 +70,26 @@ describe("simple commands of a shell command line", () => {
     assert.deepEqual(argvs("sh -ec 'cd x && a'"), [["sh", "-ec", "cd x && a"], ["cd", "x"], ["a"]]);
     assert.deepEqual(argvs("/bin/bash -o pipefail -lc 'a | b'"), [["/bin/bash", "-o", "pipefail", "-lc", "a | b"], ["a"], ["b"]]);
     assert.deepEqual(argvs("zsh -c -- a"), [["zsh", "-c", "--", "a"], ["a"]]);
+    assert.deepEqual(argvs("bash -eo pipefail -c 'a'"), [["bash", "-eo", "pipefail", "-c", "a"], ["a"]], "an option cluster ending in one that takes a value");
     assert.deepEqual(argvs("bash script.sh -c x"), [["bash", "script.sh", "-c", "x"]], "a script file, not a -c script");
     assert.deepEqual(argvs("eval 'a; b'"), [["eval", "a; b"], ["a"], ["b"]]);
+  });
+
+  it("reads a shell's options only in the forms sh, bash, zsh, dash and ksh all read alike, and refuses any other", () => {
+    const desk = ["agent-desk", "board", "add", "x"];
+    for (const line of ["sh -c 'agent-desk board add x'", "bash -c 'agent-desk board add x'", "bash -lc 'agent-desk board add x'", "bash -ec 'agent-desk board add x'", "bash -eo pipefail -c 'agent-desk board add x'", "bash -e -o pipefail -c 'agent-desk board add x'", "bash -euxo pipefail -c 'agent-desk board add x'", "bash -c -e 'agent-desk board add x'", "bash -co errexit 'agent-desk board add x'", "zsh -c 'agent-desk board add x'", "dash -c 'agent-desk board add x'", "ksh -fC -c 'agent-desk board add x'", "sh -c -- 'agent-desk board add x'", "env bash -c 'agent-desk board add x'"]) {
+      assert.deepEqual(argvs(line).at(-1), desk, line);
+    }
+    // As Claude Code's Bash tool runs a command.
+    const tool = `/bin/bash -c -l "source /home/u/.claude/shell-snapshots/snapshot-bash-1.sh && eval 'agent-desk board add x' \\< /dev/null && pwd -P >| /tmp/claude-1-cwd"`;
+    assert.deepEqual(programs(tool), ["bash", "source", "eval", "agent-desk", "pwd"], tool);
+    for (const line of ["bash -noprofile -c 'agent-desk board add x'", "sh -login -c 'agent-desk board add x'", "bash -rcfile /dev/null -c 'agent-desk board add x'", "bash --norc -c 'agent-desk board add x'", "bash -c + 'agent-desk board add x'", "bash + -c 'agent-desk board add x'", "bash - -c 'agent-desk board add x'", "ksh -oerrexit -c 'agent-desk board add x'", "zsh -bc '-x; agent-desk board add x'", "zsh -c- 'agent-desk board add x'", "zsh -cO 'agent-desk board add x'", "zsh -Oc 'agent-desk board add x'", "zsh -O -c 'agent-desk board add x'", "bash +c 'agent-desk board add x'", "bash -oc errexit 'agent-desk board add x'", "bash -o -c 'agent-desk board add x'", "bash -sc 'agent-desk board add x'", "env bash -noprofile -c 'agent-desk board add x'"]) {
+      assert.throws(() => simpleCommands(line), (error) => error instanceof UnreadableCommandLine && /^shell command line runs (ba|z|k)?sh with .+, which sh, bash, zsh, dash and ksh do not all read alike: it is not read/.test(error.message), line);
+    }
+    for (const line of ["dash -o stdin -c 'a'", "dash -o shinstdin -c 'a'", "dash -c -o stdin 'a'"]) assert.throws(() => simpleCommands(line), { message: /both -c and an option that reads its input/ }, line);
+    // A shell whose options are not read: its command line is refused, not read as one command.
+    for (const line of ["mksh -c 'agent-desk board add x'", "fish -c 'agent-desk board add x'", "busybox sh -c 'agent-desk board add x'", "env mksh -c 'a'"]) assert.throws(() => simpleCommands(line), { message: /^shell command line runs \w+, a shell whose arguments are not read/ }, line);
+    assert.throws(() => simpleCommands("bash -noprofile -c x"), { message: /^shell command line runs bash with the option word "-noprofile",/ });
   });
 
   it("leaves out redirections, here-documents and comments", () => {

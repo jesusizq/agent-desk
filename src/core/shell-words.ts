@@ -1,6 +1,8 @@
 // Reads a shell command line as the simple commands it would run, for checks on what a session runs (a board
 // write, a commit); a reading without running anything, so a command built at run time ($cmd, a function) is not seen.
 
+import { SHELLS } from "./proc.ts";
+
 /** A simple command of a command line: `program`, the basename of its first word, and its words unquoted (`argv[0]` as written). */
 export type SimpleCommand = { program: string; argv: string[] };
 
@@ -432,9 +434,18 @@ const WRAPPERS: Record<string, Wrapper> = {
   stdbuf: { options: ["-i", "--input", "-o", "--output", "-e", "--error"] },
   npx: { options: ["-p", "--package"] },
 };
-const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
-/** A shell's options that take the next word as their value (`bash -o pipefail -c …`). */
-const SHELL_OPTIONS = ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"];
+
+/** The shells whose arguments shellOperand reads, and so whose `-c` scripts are read as commands. */
+export const READ_SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
+/** The shells whose options are not read: proc.ts's SHELLS but the read ones and `env`, and others that run `-c` alike. */
+const OTHER_SHELLS: ReadonlySet<string> = new Set([...SHELLS].filter((s) => !READ_SHELLS.has(s) && s !== "env").concat(["mksh", "ksh93", "rbash", "yash", "busybox"]));
+/**
+ * An option word every one of READ_SHELLS reads alike: letters each a flag that takes no value, and an `o` last that
+ * takes the next word as an option's name. Each shell reads other forms its own way (bash's `-noprofile`, zsh's `-b`
+ * and `-c-`, ksh's `-oerrexit`, a lone `+`), so a line with one is refused rather than read as one shell would.
+ */
+const OPTION_WORD = /^-([cefilsuvxC]*)(o?)$/;
+const OPTION_NAME = /^[a-z][a-z_]*$/;
 
 /** The simple command of `words` and those it runs in turn (a wrapper's, a shell's `-c` script, `eval`'s), into `out`. */
 function commandsOf(words: readonly Word[], depth: number, reading: Reading, out: SimpleCommand[], keywords = true): void {
@@ -452,9 +463,11 @@ function commandsOf(words: readonly Word[], depth: number, reading: Reading, out
   if (wrapper !== undefined) {
     const at = wrapped(args, wrapper);
     if (at !== undefined) commandsOf(rest.slice(1 + at), depth + 1, reading, out, false);
-  } else if (SHELLS.has(program)) {
-    const script = shellScript(args);
-    if (script !== undefined) for (const inner of splitLine(script, depth + 1, reading)) commandsOf(inner, depth + 1, reading, out);
+  } else if (READ_SHELLS.has(program)) {
+    const { runs, operand: script } = shellOperand(program, args);
+    if (runs === "command" && script !== undefined) for (const inner of splitLine(script, depth + 1, reading)) commandsOf(inner, depth + 1, reading, out);
+  } else if (OTHER_SHELLS.has(program)) {
+    throw new UnreadableCommandLine(`shell command line runs ${program}, a shell whose arguments are not read: it is not read`);
   } else if (program === "eval" && args.length > 0) {
     for (const inner of splitLine(args.join(" "), depth + 1, reading)) commandsOf(inner, depth + 1, reading, out);
   }
@@ -486,16 +499,36 @@ function takesValue(a: string, options: readonly string[]): boolean {
   return false;
 }
 
-/** The script a shell runs with `-c` (also bundled, `-lc`): its first word after the options; undefined without `-c`. */
-function shellScript(args: readonly string[]): string | undefined {
-  let runsScript = false;
-  for (let j = 0; j < args.length; j++) {
-    const a = args[j] as string;
-    if (a === "--" || a === "-") return runsScript ? args[j + 1] : undefined;
-    if (SHELL_OPTIONS.includes(a)) j++;
-    else if (a.startsWith("--")) continue;
-    else if (/^[-+][A-Za-z]+$/.test(a)) runsScript ||= a.startsWith("-") && a.includes("c");
-    else return runsScript ? a : undefined;
+/** What a shell does with its first operand: runs it as a command string, takes it as a word of its input's commands, or runs it as a script file. */
+type ShellRuns = "command" | "input" | "file";
+
+/**
+ * The arguments of `shell`, one of READ_SHELLS, read past its options: whether it runs a command string (`-c`), reads its
+ * commands from its input (`-s`) or runs a script file, and its first operand, that command string or script file
+ * (with `-s`, only a word of its input's commands). Options are read only in the forms all those shells read alike
+ * (OPTION_WORD, `--`); any other throws UnreadableCommandLine, as does `-c` with `-s` or `-o stdin`/`-o shinstdin` (dash runs its input after the string).
+ */
+export function shellOperand(shell: string, args: readonly string[]): { runs: ShellRuns; operand: string | undefined } {
+  const unreadable = (what: string) => new UnreadableCommandLine(`shell command line runs ${shell} with ${what}, which sh, bash, zsh, dash and ksh do not all read alike: it is not read; give the shell only options such as -c, -e, -x, -o NAME`);
+  let flags = "";
+  let stdinOption = false;
+  let i = 0;
+  for (; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === "--") {
+      i++;
+      break;
+    }
+    if (!/^[-+]/.test(arg)) break;
+    const word = OPTION_WORD.exec(arg);
+    if (word === null || arg === "-") throw unreadable(`the option word ${JSON.stringify(arg)}`);
+    flags += word[1];
+    if (word[2] === "o") {
+      const name = args[++i];
+      if (name === undefined || !OPTION_NAME.test(name)) throw unreadable(`-o followed by ${name === undefined ? "nothing" : JSON.stringify(name)}, not an option's name`);
+      if (name === "stdin" || name === "shinstdin") stdinOption = true;
+    }
   }
-  return undefined;
+  if (flags.includes("c") && (flags.includes("s") || stdinOption)) throw unreadable("both -c and an option that reads its input (-s, -o stdin)");
+  return { runs: flags.includes("c") ? "command" : flags.includes("s") ? "input" : "file", operand: args[i] };
 }

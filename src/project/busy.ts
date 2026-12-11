@@ -6,28 +6,30 @@ import * as path from "node:path";
 import type { BranchRow } from "../core/protocol.ts";
 import { commandLine, processName, startedThroughShell } from "../core/ports.ts";
 import { procInfo, type ProcInfo, SHELLS } from "../core/proc.ts";
+import { READ_SHELLS, shellOperand, simpleCommands, UnreadableCommandLine } from "../core/shell-words.ts";
 import { isCode } from "../store/fsx.ts";
 
 /** This install of the desk: a process running one of its scripts is the desk's own helper. */
 const DESK_ROOT = path.resolve(import.meta.dirname, "..", "..");
 const DESK_PARTS = ["src", "adapters", "bin"].map((p) => `${path.join(DESK_ROOT, p)}${path.sep}`);
 /** The desk's commands: its CLI `agent-desk` and each adapter's `agent-desk-<adapter>`, whichever adapters are installed. */
-const DESK_COMMAND = String.raw`agent-desk(?:-[a-z\d]+)*`;
-const DESK_PROGRAM = new RegExp(`^${DESK_COMMAND}$`);
-/** `agent-desk-<adapter> hook` as a command of a shell script: at its start, after a separator or `exec`, maybe with a path. */
-const DESK_IN_SCRIPT = new RegExp(String.raw`(?:^|[;&|(\n]|\$\(|\b(?:then|do|else)\b)\s*(?:exec\s+)?(?:\S*\/)?${DESK_COMMAND}(?=\s|$|[;&|)])`);
+const DESK_PROGRAM = /^agent-desk(?:-[a-z\d]+)*$/;
 
 /**
  * Whether a command line is one of the desk's own helpers: its CLI, its adapter (hooks, the waiter,
- * the scan) or a hook's shell that runs them, so that neither they nor what they start is counted as work.
+ * the scan), or a hook's shell or a wrapper that runs them, so that neither they nor what they start is counted as work.
  */
 export function deskHelper(args: readonly string[]): boolean {
-  const [program, ...rest] = args;
-  if (program === undefined) return false;
-  if (DESK_PROGRAM.test(path.basename(program))) return true;
+  if (DESK_PROGRAM.test(path.basename(args[0] ?? ""))) return true;
   if (args.some((a) => path.isAbsolute(a) && DESK_PARTS.some((part) => path.resolve(a).startsWith(part)))) return true;
-  const script = SHELLS.has(path.basename(program)) ? rest[rest.indexOf("-c") + 1] : undefined;
-  return rest.includes("-c") && script !== undefined && DESK_IN_SCRIPT.test(script);
+  // The words quoted back into the line that runs them: a shell's -c script and a wrapper's command are read as commands.
+  const line = args.map((a) => `'${a.replaceAll("'", String.raw`'\''`)}'`).join(" ");
+  try {
+    return simpleCommands(line).some((c) => DESK_PROGRAM.test(c.program));
+  } catch (error) {
+    if (!(error instanceof UnreadableCommandLine)) throw error;
+    return false; // a line simpleCommands does not read is not known to run the desk: its work is shown rather than hidden
+  }
 }
 
 /**
@@ -56,38 +58,16 @@ export const LOAD_GATE = "load-gate.sh";
 export function runsLoadGate(args: readonly string[]): boolean {
   const [program, ...rest] = args;
   if (program === undefined) return false;
-  if (path.basename(program) === LOAD_GATE) return true;
-  if (!SHELLS.has(path.basename(program)) || path.basename(program) === "env") return false; // env execs what it runs: /proc then shows that
-  const script = scriptOf(rest);
-  return script !== undefined && path.basename(script) === LOAD_GATE;
-}
-
-/** Long options of the shells that take the next argument as their value. */
-const LONG_WITH_VALUE = new Set(["--rcfile", "--init-file", "--init-command", "--config", "--env-config"]);
-/** Short options that take the next argument as their value, in a cluster too (`-o pipefail`, `-eo pipefail`, `+O extglob`). */
-const SHORT_WITH_VALUE = new Set(["o", "O"]);
-
-/**
- * The script file a shell's arguments give it, past its options and their values; undefined when it has
- * none, or when it runs a command string (`-c`, in any option cluster) or reads its commands from its input (`-s`):
- * then its other arguments are only words of that command.
- */
-function scriptOf(args: readonly string[]): string | undefined {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i] ?? "";
-    if (arg === "--" || arg === "-") return args[i + 1];
-    if (arg.startsWith("--")) {
-      const name = arg.split("=", 1)[0] ?? arg;
-      if (name === "--command" || name === "--commands") return undefined;
-      if (LONG_WITH_VALUE.has(name) && !arg.includes("=")) i++;
-      continue;
-    }
-    if (!/^[-+]./.test(arg)) return arg;
-    const flags = arg.slice(1);
-    if (flags.includes("c") || flags.includes("s")) return undefined;
-    i += [...flags].filter((f) => SHORT_WITH_VALUE.has(f)).length;
+  const name = path.basename(program);
+  if (name === LOAD_GATE) return true;
+  if (!READ_SHELLS.has(name)) return false; // env execs what it runs (/proc then shows that); fish, csh, nu are not read
+  try {
+    const { runs, operand } = shellOperand(name, rest);
+    return runs === "file" && operand !== undefined && path.basename(operand) === LOAD_GATE;
+  } catch (error) {
+    if (!(error instanceof UnreadableCommandLine)) throw error;
+    return false; // options the shells read differently: not known to wait at the gate, so its work is shown
   }
-  return undefined;
 }
 
 /**
