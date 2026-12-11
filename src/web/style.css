@@ -622,7 +622,9 @@ mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: in
 @media (max-width: 700px) { .brow .adoing { white-space: normal; } }
 @media (max-width: 700px), (max-height: 500px) {
   /* One column (a phone): the document scrolls (iOS collapses its bars and scrolls to top on a tap of the clock). */
-  html, body { height: auto; min-height: 100%; }
+  html, body { height: auto; }
+  html { min-height: 100%; }
+  body { min-height: 100svh; } /* a percentage of html's auto height is none: the credit sits at the foot of a short page */
   body { overflow: visible; }
   html:has(dialog[open]) { overflow: hidden; }
 }
@@ -1301,7 +1303,6 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   .mv-bar { flex-wrap: wrap; row-gap: 6px; }
   .mv-bt { flex: 1 1 100%; }
   .mv-close { margin-left: auto; }
-  body:has(#move-bar .mv-bar) .pv { padding-bottom: 130px; }
   .pv-detail { position: fixed; inset: var(--viewport-top, 0px) 0 var(--keyboard, 0px); max-height: none; width: auto; z-index: 8; border: 0; border-radius: 0; box-shadow: none;
     padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
   .pvd-top { position: static; display: flex; align-items: center; margin: -2px 0 -4px; }
@@ -1310,12 +1311,15 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   .pvd-head { padding-right: 0; }
 }
 
-/* Phones: one column; the credit moves to the display menu. The page only grows to scroll its foot above a
+/* Phones: one column, the credit at the end of the page. The page only grows to scroll its foot above a
    keyboard that covers it (layout.js measures it, whatever the pointer). */
 @media (max-width: 700px), (max-height: 500px) {
   body { padding-bottom: max(env(safe-area-inset-bottom), calc(var(--keyboard, 0px) + 16px)); }
-  .credits { display: none; }
-  .menu .menu-credit { display: block; } /* outranks .menu-credit, written further down */
+  /* The room for the move bar under the credit, which the bar would cover at the page's end. */
+  body:has(#move-bar .mv-bar) { padding-bottom: max(calc(env(safe-area-inset-bottom) + 130px), calc(var(--keyboard, 0px) + 16px)); }
+  body:has(#move-bar .mv-bar) .pv { padding-bottom: 16px; }
+  .credits { justify-content: center; padding: 4px max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); border-top: 0; background: none; }
+  .credits a { min-height: 44px; }
   /* The large card: kind and age on the first line, where it comes from on its own line below. */
   .next > .meta { flex-wrap: wrap; }
   .next > .meta > .where { order: 1; flex-basis: 100%; }
@@ -1478,11 +1482,6 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
 .menu-row { display: grid; gap: 6px; padding: 7px 8px; font-size: 0.8125rem; color: var(--muted); }
 .menu-row .seg { display: flex; } .menu-row .seg button { flex: 1; justify-content: center; }
 .menu-row .row-i { display: inline-flex; align-items: center; gap: 5px; }
-/* The credit, on a phone where the tab bar takes the footer's place. */
-.menu-credit { display: none; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--border); }
-.menu-credit a { display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 8px; border-radius: 7px; font-size: 0.8125rem; color: var(--muted); text-decoration: none; }
-.menu-credit a:hover { background: var(--surface-2); color: var(--text); }
-.menu-credit .i { width: 15px; height: 15px; }
 .sizes .a0 { font-size: 0.75rem; } .sizes .a1 { font-size: 0.875rem; } .sizes .a2 { font-size: 1rem; } .sizes .a3 { font-size: 1.125rem; }
 .ppart .back { align-self: flex-start; }
 

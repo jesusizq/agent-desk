@@ -122,7 +122,7 @@ export function renderStatus() {
 }
 
 const THEMES = /** @type {const} */ (["auto", "light", "dark"]);
-/** The display menu: theme and text size, each kept in this browser; on a phone, the credit too. */
+/** The display menu: theme and text size, each kept in this browser. */
 export function renderDisplay() {
   const root = document.documentElement;
   const shown = root.dataset.theme;
@@ -149,8 +149,6 @@ export function renderDisplay() {
     menu.replaceChildren(
       h("div", { class: "menu-row" }, h("span", {}, TEXT.display.theme), h("div", { class: "seg" }, THEMES.map((t) => choice(THEME_KEY, t, h("span", { class: "row-i" }, icon(t === "auto" ? "auto" : t === "light" ? "sun" : "moon"), TEXT.theme[t]))))),
       h("div", { class: "menu-row" }, h("span", {}, TEXT.display.text), h("div", { class: "seg sizes" }, sizes.map((k, i) => choice(TEXT_KEY, k, h("span", { class: `a${i}` }, "A"), TEXT.display.sizes(k))))),
-      // The fixed link written in index.html, copied: a phone hides the footer.
-      h("div", { class: "menu-credit" }, document.querySelector(".credits a")?.cloneNode(true) ?? null),
     );
   }
   /** @type {Record<string, string>} */

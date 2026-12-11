@@ -211,6 +211,12 @@ describe("page: moving cards on the board", SKIP, () => {
     await page.tap("#board-move .mv-row", "To do");
     await page.waitFor(`${barText}.includes('To do')`);
     assert.deepEqual((await moves(page)).at(-1)?.body, { card: "Stripe webhooks", from: "Doing", to: "Todo" });
+    // At the page's end, the credit right under the board and above the bar, never under it.
+    await page.eval("scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })");
+    const [gap, credit, bar] = await page.eval<[number, number, number]>(
+      "(() => { const c = document.querySelector('.credits').getBoundingClientRect(); return [c.top - document.querySelector('.pv-board').getBoundingClientRect().bottom, c.bottom, document.querySelector('#move-bar .mv-bar').getBoundingClientRect().top]; })()",
+    );
+    assert.ok(gap <= 32 && credit <= bar, `the credit ${gap}px under the board, its foot at ${credit}, the bar's top at ${bar}`);
   });
 
   it("with All, a drop on Done goes to its end, the latest done, wherever it lands", async () => {

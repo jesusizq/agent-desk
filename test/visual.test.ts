@@ -304,6 +304,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
     { name: "phone-projects-two", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, ["invoices-api", "web-shop"]) },
     // The project of the oldest question unfolded: its cards, the question open in its session's.
     { name: "phone-board", device: "phone", theme: "light", boards: true, show: (page) => unfold(page, "invoices-api") },
+    // Its end: the columns stacked, each project folded to a line, and the credit last.
+    { name: "phone-board-end", device: "phone", theme: "light", boards: true, show: (page) => page.eval("scrollTo(0, document.documentElement.scrollHeight)") },
     // Moving cards: the bar after a drop, the Waiting window, «Move to…» by a card from the keyboard, and on a phone its sheet and bar.
     { name: "projects-move-bar-light", device: "desktop", theme: "light", boards: true, desk: "moving", show: (page) => moveCard(page, "todo", "Todo") },
     { name: "projects-move-waits-light", device: "desktop", theme: "light", boards: true, desk: "moving", show: (page) => moveCard(page, "waiting", "Doing") },

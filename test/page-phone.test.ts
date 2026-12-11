@@ -461,25 +461,39 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
     });
   });
 
-  it("on a phone, hides the credits band and puts the credit in the display menu", async () => {
-    const page = await open(390, 844);
-    assert.equal(await page.eval<number>("document.querySelector('.credits').getClientRects().length"), 0, "no credits band");
-    await page.click("#theme");
-    const link = "document.querySelector('#display-menu .menu-credit a')";
-    await page.waitFor(`${link}?.getClientRects().length && ${STILL}`); // measured once the menu has opened
-    assert.equal(await page.eval<string>(`${link}.href`), "https://github.com/jesusizq");
-    assert.match(await page.eval<string>(`${link}.textContent`), /© 2026 Jesús Izquierdo/);
-    assert.ok((await page.eval<number>(`${link}.getBoundingClientRect().height`)) >= 44, "a finger's target");
-    await page.press("Escape");
-  });
+  for (const [width, height] of [[390, 844], [844, 390]] as const) {
+    it(`at ${width} × ${height}, puts the credit at the end of the page, under the Done column, a finger's target, and nowhere else`, async () => {
+      const page = await open(width, height);
+      await page.eval("scrollTo(0, document.documentElement.scrollHeight)");
+      const at = await page.eval<{ href: string; text: string; links: number; height: number; below: number; after: number; last: boolean }>(`(() => {
+        const a = document.querySelector('.credits a');
+        const r = a.getBoundingClientRect();
+        const done = document.querySelector('.pv-done').getBoundingClientRect();
+        const pad = parseFloat(getComputedStyle(document.body).paddingBottom);
+        const below = [...document.body.querySelectorAll('*')].filter((e) => e.checkVisibility() && getComputedStyle(e).position !== 'fixed' && !e.closest('.credits') && e.getBoundingClientRect().bottom > r.top + 0.5 && e.getBoundingClientRect().height > 0 && !e.contains(a)).length;
+        return { href: a.href, text: a.textContent, links: document.querySelectorAll('a[href="https://github.com/jesusizq"]').length, height: r.height, below, after: r.top - done.bottom,
+          last: Math.abs(document.documentElement.scrollHeight - (document.querySelector('.credits').getBoundingClientRect().bottom + scrollY + pad)) <= 1 };
+      })()`);
+      assert.equal(at.href, "https://github.com/jesusizq");
+      assert.match(at.text, /© 2026 Jesús Izquierdo/);
+      assert.equal(at.links, 1, "one place only: the display menu holds no copy");
+      assert.ok(at.height >= 44, "a finger's target");
+      assert.ok(at.after >= 0, "under the Done column");
+      assert.equal(at.below, 0, "nothing of the page under it");
+      assert.equal(at.last, true, "the page ends with it");
+      if (width > height) return;
+      // Every project folded, the page is shorter than the screen: the credit sits at the screen's foot.
+      await page.eval("for (const b of document.querySelectorAll('.pv-g:not(.folded) > .pv-gl')) b.click()");
+      await page.waitFor("!document.querySelector('.pv-g:not(.folded)') && document.documentElement.scrollHeight === innerHeight");
+      const foot = await page.eval<number>("innerHeight - document.querySelector('.credits').getBoundingClientRect().bottom - parseFloat(getComputedStyle(document.body).paddingBottom)");
+      assert.ok(Math.abs(foot) <= 1, `${foot} px between the credit and the screen's foot, past the page's own padding`);
+    });
+  }
 
-  it("keeps the credit in the footer beside the columns, not in the display menu", async () => {
+  it("keeps the credit in the band at the foot of the screen on a computer", async () => {
     const page = await open();
-    assert.equal(await page.eval<number>("document.querySelector('.credits a').getClientRects().length"), 1);
-    await page.click("#theme");
-    await page.waitFor("!document.getElementById('display-menu').hidden");
-    assert.equal(await page.eval<number>("document.querySelector('#display-menu .menu-credit').getClientRects().length"), 0);
-    await page.press("Escape");
+    const band = await page.eval<number[]>("(() => { const r = document.querySelector('.credits').getBoundingClientRect(); return [r.bottom, innerHeight, document.querySelector('.credits a').getClientRects().length]; })()");
+    assert.deepEqual(band, [900, 900, 1]);
   });
 
   it("on a portrait phone, puts the projects on the first header row when they fit there whole", async () => {
