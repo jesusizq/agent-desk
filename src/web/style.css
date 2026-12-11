@@ -153,8 +153,9 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 /* Where a card comes from: the session's name gives way first, then the project's, never the age beside it. */
 .where { display: inline-flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; overflow: hidden; }
-.where > .pname { flex: 0 0.2 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; }
-.where > .wname { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Shrink factors of 1 and more: under 1 in all, a flex row leaves part of its overflow unshrunk (CSS Flexbox 9.7). */
+.where > .pname { flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; }
+.where > .wname { flex: 0 5 auto; min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; }
 .meta > :not(.where) { flex: none; }
 .dhead > div:first-child { min-width: 0; }
 .ctx { white-space: nowrap; }
@@ -1335,6 +1336,10 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   .strip > button.chip { position: relative; }
   .strip > button.chip::after { content: ""; position: absolute; inset: -7px 0; }
   .chip { max-width: 100%; min-width: 0; }
+  /* A narrow card's project and title share its line: each whole when it fits, else cut to an even share, so a long
+     project name no longer leaves the title, which says which session, the smaller part. Auto tracks grow evenly. */
+  .sname { display: grid; grid-auto-flow: column; justify-content: start; }
+  .sname :is(.sproj, b) { max-width: none; min-width: 0; }
   .board { padding: 10px max(10px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); gap: 10px; }
   .col-body { padding: 8px; }
   .col-head { padding: 9px 12px; }
