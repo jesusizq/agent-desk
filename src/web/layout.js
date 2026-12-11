@@ -125,6 +125,8 @@ export function watchCuts() {
     requestAnimationFrame(() => ((queued = false), markCuts()));
   };
   new MutationObserver(soon).observe(document.body, { childList: true, characterData: true, subtree: true });
+  // An image that loads after its row was measured widens the row without any mutation; load does not bubble.
+  document.addEventListener("load", (e) => e.target instanceof HTMLImageElement && soon(), { capture: true, passive: true });
   new MutationObserver(soon).observe(document.documentElement, { attributes: true, attributeFilter: ["data-compact", "data-keyboard"] });
 }
 

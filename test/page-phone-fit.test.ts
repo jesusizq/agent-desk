@@ -359,4 +359,25 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
     })`);
     assert.equal(redrawn, "end", "the redraw keeps what layout.js measured");
   });
+
+  it("marks a row's faded end when an image loads after the row was measured", async () => {
+    const page = await longPhone(390, 844);
+    // A narrow row measured while its image has no size yet; the image then loads with no DOM mutation.
+    const cut = await page.eval<string | null>(`(async () => {
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      const row = document.createElement('div');
+      row.dataset.fade = 'x';
+      Object.assign(row.style, { width: '100px', overflowX: 'auto', whiteSpace: 'nowrap' });
+      const img = document.createElement('img');
+      row.append(img);
+      document.body.append(row);
+      for (let i = 0; i < 2; i++) await frame();
+      const loaded = new Promise((r) => img.addEventListener('load', r, { once: true }));
+      img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="10"/>');
+      await loaded;
+      for (let i = 0; i < 2; i++) await frame();
+      return row.dataset.cut ?? null;
+    })()`);
+    assert.equal(cut, "end", "the image that widened the row re-measures it");
+  });
 });
