@@ -98,6 +98,18 @@ export class WaitsOutsideWaiting extends InputError {
   override name = "WaitsOutsideWaiting";
 }
 
+/** A session's move (or, `added`, its add) of a card to Done refused because some of its subtasks are still open (`open`, their texts). */
+export class OpenSubtasks extends InputError {
+  override name = "OpenSubtasks";
+  readonly open: readonly string[];
+  readonly added: boolean;
+  constructor(message: string, open: readonly string[], added = false) {
+    super(message);
+    this.open = open;
+    this.added = added;
+  }
+}
+
 /**
  * The session a command was identified as, writing, and the sessions still running: a lock whose holder
  * is not among them has ended. Absent (the desk, or a command no session runs), no lock is taken or kept.
@@ -265,9 +277,13 @@ function pick<T>(items: readonly T[], ref: string, name: (item: T) => string, wh
   const exact = items.filter((item) => name(item).toLowerCase() === want);
   const found = exact.length > 0 ? exact : items.filter((item) => name(item).toLowerCase().startsWith(want));
   if (found.length === 1 && found[0] !== undefined) return found[0];
-  const list = (xs: readonly T[]) => `${xs.slice(0, LISTED).map(label).join(", ")}${xs.length > LISTED ? ` and ${xs.length - LISTED} more` : ""}`;
-  if (found.length > 1) throw new AmbiguousName(`${JSON.stringify(ref)} names more than one ${what}: ${list(found)}; give more of the title`);
-  throw new UnknownName(`no ${what} titled or beginning ${JSON.stringify(ref)}; ${items.length === 0 ? "there is none" : `there are: ${list(items)}`}`);
+  if (found.length > 1) throw new AmbiguousName(`${JSON.stringify(ref)} names more than one ${what}: ${listed(found, label)}; give more of the title`);
+  throw new UnknownName(`no ${what} titled or beginning ${JSON.stringify(ref)}; ${items.length === 0 ? "there is none" : `there are: ${listed(items, label)}`}`);
+}
+
+/** The first LISTED of `items`, each as `label` gives it, and how many more. */
+function listed<T>(items: readonly T[], label: (item: T) => string): string {
+  return `${items.slice(0, LISTED).map(label).join(", ")}${items.length > LISTED ? ` and ${items.length - LISTED} more` : ""}`;
 }
 
 /** One line of text for the board: a card title, a subtask, a waits text. */
@@ -282,8 +298,9 @@ export function boardLine(value: string, where: string): string {
 /**
  * Adds a card at the end of `column`, with its waits line and subtasks. Its title must name no other card;
  * one added to Waiting needs its waits line (WaitsMissing). Added to Doing by a `writer`, it is locked for that session.
+ * A writer's add to Done with subtasks, every one added open, is refused unless `leaveOpen` (OpenSubtasks), as its move there.
  */
-export function addCard(parsed: ParsedBoard, card: { title: string; column: ColumnName; waits?: string; subtasks?: readonly string[] }, writer?: BoardWriter): Change {
+export function addCard(parsed: ParsedBoard, card: { title: string; column: ColumnName; waits?: string; subtasks?: readonly string[]; leaveOpen?: boolean }, writer?: BoardWriter): Change {
   const title = cardTitle(parsed, card.title);
   const subtasks: string[] = [];
   for (const s of card.subtasks ?? []) {
@@ -292,13 +309,15 @@ export function addCard(parsed: ParsedBoard, card: { title: string; column: Colu
     subtasks.push(text);
   }
   if (card.column === "Waiting" && card.waits === undefined) throw new WaitsMissing(`${JSON.stringify(title)} would be added to Waiting without a waits line, and a card in Waiting says what it waits for`);
+  const open = card.column === "Done" ? subtasks : [];
+  if (open.length > 0 && writer !== undefined && !card.leaveOpen) throw new OpenSubtasks(`${JSON.stringify(title)} would be added to Done with ${open.length === 1 ? "its subtask" : `its ${open.length} subtasks`} open: ${listed(open, (s) => JSON.stringify(s))}`, open, true);
   const lock = card.column === "Doing" && writer !== undefined ? sessionId(writer.session) : undefined;
   const rows = [
     `- ${title}${lock === undefined ? "" : ` [lock] ${lock}`}`,
     ...(card.waits === undefined ? [] : [`  waits: ${boardLine(card.waits, "waits")}`]),
     ...subtasks.map((s) => `  - [ ] ${s}`),
   ].map(fresh);
-  const what = `add ${JSON.stringify(title)} to ${card.column}${lock === undefined ? "" : `, locked for session ${lock}`}`;
+  const what = `add ${JSON.stringify(title)} to ${card.column}${card.leaveOpen && open.length > 0 ? `, ${open.length} of its subtasks left open` : ""}${lock === undefined ? "" : `, locked for session ${lock}`}`;
   return changed(insertCard(parsed, card.column, rows, what), what, { card: title, to: card.column });
 }
 
@@ -391,21 +410,25 @@ export function addSubtask(parsed: ParsedBoard, ref: string, subtask: string, wr
 
 /**
  * Where a move puts the card: before the card `before` names in the column, else at its end (within its
- * own column, only with `toEnd`: else it stays where it is); `waits`, its waits line.
+ * own column, only with `toEnd`: else it stays where it is); `waits`, its waits line; `leaveOpen`, a writer's
+ * move to Done goes through with subtasks still open (dropped, or moved to another card).
  */
-export type MovePlace = { waits?: string; before?: string; toEnd?: boolean };
+export type MovePlace = { waits?: string; before?: string; toEnd?: boolean; leaveOpen?: boolean };
 
 /**
  * Moves a card before the card `before` names in `column`, or to its end (MovePlace); `waits` sets its
  * waits line, which a card reaching Waiting must have. A card already there changes nothing. Leaving Waiting drops the waits line (unless `waits` sets one), and reaching Todo
  * or Done releases its lock: nobody works a card waiting to be started or finished. Moved to Doing by a
  * `writer`, it is locked for that session, taking an ended session's lock; a card a running other session
- * holds is refused (`refuseHeld`).
+ * holds is refused (`refuseHeld`), and so is a writer's move to Done of a card with open subtasks, unless
+ * `leaveOpen` (OpenSubtasks). Without a writer (the developer's own move) neither is refused.
  */
-export function moveCard(parsed: ParsedBoard, ref: string, column: ColumnName, { waits, before, toEnd = false }: MovePlace = {}, writer?: BoardWriter): Change {
+export function moveCard(parsed: ParsedBoard, ref: string, column: ColumnName, { waits, before, toEnd = false, leaveOpen = false }: MovePlace = {}, writer?: BoardWriter): Change {
   const at = findCard(parsed, ref);
   refuseHeld(at, writer);
   const title = JSON.stringify(at.card.title);
+  const open = column === "Done" && at.column !== "Done" ? at.card.subtasks.filter((s) => !s.done) : [];
+  if (open.length > 0 && writer !== undefined && !leaveOpen) throw new OpenSubtasks(`${title} would go to Done with ${open.length} of its ${at.card.subtasks.length} subtasks open: ${listed(open, (s) => JSON.stringify(s.text))}`, open.map((s) => s.text));
   const why = waits === undefined ? undefined : boardLine(waits, "waits");
   if (column === "Waiting" && why === undefined && at.card.waits === undefined) throw new WaitsMissing(`${title} has no waits line, and a card in Waiting says what it waits for`);
   const next = before === undefined ? undefined : findCard(parsed, before);
@@ -431,6 +454,7 @@ export function moveCard(parsed: ParsedBoard, ref: string, column: ColumnName, {
   const what = [
     at.column === column ? `move ${title}${place || ` to the end of ${column}`}` : `move ${title} to ${column}${place}`,
     ...(dropped ? [`its waits line ${JSON.stringify(at.card.waits)} dropped`] : []),
+    ...(leaveOpen && open.length > 0 ? [`${open.length} of its subtasks left open`] : []),
     ...(release ? [`released from session ${at.card.lock}`] : []),
     ...(lock === undefined ? [] : [`locked for session ${lock}${taken}`]),
   ].join(", ");

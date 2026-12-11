@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, editCard, emptyBoard, findCard, freeCards, lockCard, moveCard, moveSeen, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../src/board/board.ts";
+import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, editCard, emptyBoard, findCard, freeCards, lockCard, moveCard, moveSeen, OpenSubtasks, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../src/board/board.ts";
 import { FREE_CARDS_SHOWN, leftCardsText, noCardText } from "../src/board/notice.ts";
 import { BOARDS_ROOT_MARK, changeBoard, type HistoryEntry, loadBoard } from "../src/board/file.ts";
 import { BoardMoves } from "../src/server/board-moves.ts";
@@ -273,6 +273,32 @@ describe("board format", () => {
     const writer = (live: string[]) => ({ session: "s1", live: new Set(["s1", ...live]) });
     assert.throws(() => editCard(p, "pay", { title: "Pay now" }, writer(["s2"])), (e: unknown) => e instanceof CardLocked && e.holder === "s2");
     assert.match(changed(editCard(p, "pay", { title: "Pay now" }, writer([]))), /^- Pay now \[lock\] s2$/m, "an ended holder's card is edited, its lock left for a move to take");
+  });
+
+  it("refuses a session's move to Done of a card with open subtasks unless it leaves them open; the developer's moves never", () => {
+    const board = "## Doing\n- Pay [lock] s1\n  - [x] wire\n  - [ ] test\n  - [ ] docs\n\n## Todo\n- Coupons\n  - [x] field\n\n## Done\n";
+    const p = parseBoard(board);
+    const writer = { session: "s1", live: new Set(["s1"]) };
+    assert.throws(() => moveCard(p, "pay", "Done", {}, writer), (e: unknown) => e instanceof OpenSubtasks && e.message === '"Pay" would go to Done with 2 of its 3 subtasks open: "test", "docs"' && e.open.join() === "test,docs");
+    const left = moveCard(p, "pay", "Done", { leaveOpen: true }, writer);
+    assert.ok(left.changed);
+    assert.equal(left.what, 'move "Pay" to Done, 2 of its subtasks left open, released from session s1');
+    assert.ok(moveCard(p, "coupons", "Done", {}, writer).changed, "every subtask done");
+    assert.ok(moveCard(p, "pay", "Todo", {}, writer).changed, "only Done asks for it");
+    const desk = moveCard(p, "pay", "Done");
+    assert.ok(desk.changed);
+    assert.equal(desk.what, 'move "Pay" to Done, released from session s1', "no writer: the developer's move");
+    assert.ok(moveSeen(p, { card: "Pay", from: "Doing", to: "Done" }).changed, "a move from the desk's page");
+    // Added to Done with subtasks, each added open: refused as the move is, unless left open; without subtasks, or the developer's add, through.
+    assert.throws(() => addCard(p, { title: "Logo", column: "Done", subtasks: ["svg", "png"] }, writer), (e: unknown) => e instanceof OpenSubtasks && e.added && e.message === '"Logo" would be added to Done with its 2 subtasks open: "svg", "png"' && e.open.join() === "svg,png");
+    const added = addCard(p, { title: "Logo", column: "Done", subtasks: ["svg"], leaveOpen: true }, writer);
+    assert.ok(added.changed);
+    assert.equal(added.what, 'add "Logo" to Done, 1 of its subtasks left open');
+    assert.ok(addCard(p, { title: "Logo", column: "Done" }, writer).changed, "no subtasks");
+    assert.ok(addCard(p, { title: "Logo", column: "Todo", subtasks: ["svg"] }, writer).changed, "only Done asks for it");
+    const developer = addCard(p, { title: "Logo", column: "Done", subtasks: ["svg"] });
+    assert.ok(developer.changed);
+    assert.equal(developer.what, 'add "Logo" to Done', "no writer: the developer's add");
   });
 
   it("refuses to lock a card another session holds, unless forced", () => {
@@ -770,6 +796,35 @@ describe("board CLI", () => {
       if (saved === undefined) delete process.env.AGENT_DESK_BOARDS;
       else process.env.AGENT_DESK_BOARDS = saved;
     }
+  });
+
+  it("refuses a session's move to Done with open subtasks, naming them, unless --leave-open; the developer's own command goes through", async () => {
+    const { env, file, boards } = deskEnv({ AGENT_DESK_SESSION: "s1" });
+    const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
+    assert.equal((await run("add", "Pay", "--column", "Doing", "--subtask", "wire", "--subtask", "test", "--subtask", "docs")).code, 0);
+    assert.equal((await run("tick", "pay", "wire")).code, 0);
+    const before = fs.readFileSync(file(), "utf8");
+    const refused = await run("move", "pay", "Done");
+    assert.deepEqual([refused.code, refused.stdout], [2, ""]);
+    assert.match(refused.stderr, /"Pay" would go to Done with 2 of its 3 subtasks open: "test", "docs"; tick each one done \(agent-desk board tick "<card>" "<subtask>"\), or, when they were dropped or moved to another card, run the move again with --leave-open/);
+    assert.equal(fs.readFileSync(file(), "utf8"), before, "nothing written");
+    const wrong = await run("move", "pay", "Todo", "--leave-open");
+    assert.equal(wrong.code, 2);
+    assert.match(wrong.stderr, /--leave-open goes only with a move to Done/);
+    assert.equal((await run("move", "pay", "Done", "--leave-open")).stdout, 'board(shop): move "Pay" to Done, 2 of its subtasks left open, released from session s1\n');
+    assert.equal(whats(path.join(boards, "shop")).at(-1), 'move "Pay" to Done, 2 of its subtasks left open, released from session s1');
+    assert.equal((await run("move", "pay", "Doing")).code, 0);
+    const developer = await cli({ ...env, AGENT_DESK_SESSION: "" }, ["move", "pay", "Done", "--project", "shop"]);
+    assert.deepEqual([developer.code, developer.stdout], [0, 'board(shop): move "Pay" to Done, released from session s1\n'], "no session runs it: the developer's own move");
+    // An add to Done with subtasks goes around no rule: refused the same way, its own way out said.
+    const unchanged = fs.readFileSync(file(), "utf8");
+    const addRefused = await run("add", "Logo", "--column", "Done", "--subtask", "svg");
+    assert.deepEqual([addRefused.code, addRefused.stdout], [2, ""]);
+    assert.match(addRefused.stderr, /"Logo" would be added to Done with its subtask open: "svg"; leave out the --subtask of what is done, or add it to Doing and tick them there; for subtasks left undone on purpose, run the add again with --leave-open/);
+    assert.equal(fs.readFileSync(file(), "utf8"), unchanged, "nothing written");
+    assert.match((await run("add", "Logo", "--column", "Todo", "--leave-open")).stderr, /--leave-open goes only with an add to Done/);
+    assert.match((await run("add", "wire", "--to", "Pay", "--leave-open")).stderr, /without --column, --waits, --subtask or --leave-open/);
+    assert.equal((await run("add", "Logo", "--column", "Done", "--subtask", "svg", "--leave-open")).stdout, 'board(shop): add "Logo" to Done, 1 of its subtasks left open\n');
   });
 
   it("refuses to write a board it cannot read whole, leaving it as it was", async () => {

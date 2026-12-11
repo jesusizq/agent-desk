@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import * as path from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { compact, InputError, int, localUrl, nonEmpty, oneOf } from "../core/check.ts";
-import { addCard, addSubtask, AmbiguousName, type Board, type BoardWriteCommand, type BoardWriter, boardView, type Card, CardLocked, type Change, columnName, editCard, findCard, lockCard, moveCard, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../board/board.ts";
+import { addCard, addSubtask, AmbiguousName, type Board, type BoardWriteCommand, type BoardWriter, boardView, type Card, CardLocked, type Change, columnName, editCard, findCard, lockCard, moveCard, OpenSubtasks, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../board/board.ts";
 import { noticeText } from "../board/notice.ts";
 import { BOARD_FILE, boardFile, boardProject, boardsRoot, changeBoard, loadBoard, onBoard, projectOfDir } from "../board/file.ts";
 import { ID_PATTERN, id } from "../core/ids.ts";
@@ -89,16 +89,19 @@ Posting (from a session; the session is found from the calling process, or --ses
 Board (one per project, outside every repository; works without the desk):
   agent-desk board show [--json]
                     the board: Doing, Waiting, Todo, Done; --json, the parsed cards
-  agent-desk board add "<title>" [--column Doing|Waiting|Todo|Done] [--waits "<why>"] [--subtask "<text>"]...
+  agent-desk board add "<title>" [--column Doing|Waiting|Todo|Done] [--waits "<why>"] [--subtask "<text>"]... [--leave-open]
                     a card at the end of its column (default Todo); its title names no other card; added
-                    to Waiting, it needs --waits; added to Doing by a session, it is locked for that session
+                    to Waiting, it needs --waits; added to Doing by a session, it is locked for that session;
+                    added to Done by a session with subtasks (open), refused without --leave-open, as move
   agent-desk board add "<subtask>" --to "<card>"
                     an open subtask on a card
-  agent-desk board move "<card>" <column> [--before "<card>"] [--waits "<why>"]
+  agent-desk board move "<card>" <column> [--before "<card>"] [--waits "<why>"] [--leave-open]
                     the card to the end of that column, or before the card --before names there (also
                     within its own column); --waits sets what it waits for, which a card reaching
                     Waiting must have (leaving Waiting without it drops the waits line); moved to Doing
-                    by a session, it is locked for that session; reaching Todo or Done releases its lock
+                    by a session, it is locked for that session; reaching Todo or Done releases its lock.
+                    A session's move to Done of a card with open subtasks is refused: tick them, or
+                    pass --leave-open when they were dropped or moved to another card
   agent-desk board edit "<card>" [--title "<new title>"] [--waits "<why>"]
                     renames the card (its new title names no other card) and/or sets what a card in
                     Waiting waits for, instead of editing board.md by hand
@@ -414,22 +417,26 @@ const BOARD_COMMANDS: Record<"show" | BoardWriteCommand, Command> = {
   },
 
   add(args, store) {
-    const { values, positionals } = parse(args, { ...PROJECT_OPTION, column: { type: "string" }, waits: { type: "string" }, subtask: { type: "string", multiple: true }, to: { type: "string" } }, 1);
+    const { values, positionals } = parse(args, { ...PROJECT_OPTION, column: { type: "string" }, waits: { type: "string" }, subtask: { type: "string", multiple: true }, to: { type: "string" }, "leave-open": { type: "boolean" } }, 1);
     const text = nonEmpty(positionals[0], values.to === undefined ? "title" : "subtask", 4096);
     if (values.to !== undefined) {
-      if (values.column !== undefined || values.waits !== undefined || values.subtask !== undefined) throw new InputError("--to adds one subtask to a card: agent-desk board add \"<subtask>\" --to \"<card>\", without --column, --waits or --subtask");
+      if (values.column !== undefined || values.waits !== undefined || values.subtask !== undefined || values["leave-open"] !== undefined) throw new InputError("--to adds one subtask to a card: agent-desk board add \"<subtask>\" --to \"<card>\", without --column, --waits, --subtask or --leave-open");
       const card = values.to;
       return writeBoard(store, values, (p, writer) => addSubtask(p, card, text, writer), { card });
     }
     const column = values.column === undefined ? "Todo" : columnName(values.column, "--column");
-    writeBoard(store, values, (p, writer) => addCard(p, compact({ title: text, column, waits: values.waits, subtasks: values.subtask }), writer));
+    const leaveOpen = values["leave-open"];
+    if (leaveOpen && column !== "Done") throw new InputError(`--leave-open goes only with an add to Done, which it lets through with open subtasks; got --column ${column}`);
+    writeBoard(store, values, (p, writer) => addCard(p, compact({ title: text, column, waits: values.waits, subtasks: values.subtask, leaveOpen }), writer));
   },
 
   move(args, store) {
-    const { values, positionals } = parse(args, { ...PROJECT_OPTION, waits: { type: "string" }, before: { type: "string" } }, 2);
+    const { values, positionals } = parse(args, { ...PROJECT_OPTION, waits: { type: "string" }, before: { type: "string" }, "leave-open": { type: "boolean" } }, 2);
     const card = nonEmpty(positionals[0], "card", 4096);
     const column = columnName(nonEmpty(positionals[1], "column"), "column");
-    writeBoard(store, values, (p, writer) => moveCard(p, card, column, compact({ waits: values.waits, before: values.before }), writer), { card });
+    const leaveOpen = values["leave-open"];
+    if (leaveOpen && column !== "Done") throw new InputError(`--leave-open goes only with a move to Done, which it lets through with open subtasks; got a move to ${column}`);
+    writeBoard(store, values, (p, writer) => moveCard(p, card, column, compact({ waits: values.waits, before: values.before, leaveOpen }), writer), { card });
   },
 
   edit(args, store) {
@@ -563,6 +570,8 @@ function hinted(operation: () => Change, takeOver: string): Change {
     if (error instanceof CardLocked) throw new InputError(`${error.message}; ${takeOver}, only when that session no longer works it`, { cause: error });
     if (error instanceof WaitsMissing) throw new InputError(`${error.message}: pass --waits "<what it waits for>"`, { cause: error });
     if (error instanceof WaitsOutsideWaiting) throw new InputError(`${error.message}: agent-desk board move "<card>" Waiting --waits "<what it waits for>" puts it there with its waits line`, { cause: error });
+    if (error instanceof OpenSubtasks && error.added) throw new InputError(`${error.message}; leave out the --subtask of what is done, or add it to Doing and tick them there; for subtasks left undone on purpose, run the add again with --leave-open`, { cause: error });
+    if (error instanceof OpenSubtasks) throw new InputError(`${error.message}; tick each one done (agent-desk board tick "<card>" "<subtask>"), or, when they were dropped or moved to another card, run the move again with --leave-open`, { cause: error });
     throw error;
   }
 }

@@ -36,7 +36,8 @@ only for what hooks cannot know, one call each:
   - Waiting on something that outlasts this turn and is not your own work (a decision the developer
     put off, an open review, an outside dependency): `agent-desk board move "<card>" Waiting --waits "<what>"`,
     and back to Doing when it goes on. A question you end your turn with needs no move.
-  - Finished: `agent-desk board move "<card>" Done`; what is left for later goes to Todo with
+  - Finished: tick its subtasks, then `agent-desk board move "<card>" Done` (`--leave-open` only for
+    subtasks dropped or moved to another card); what is left for later goes to Todo with
     `agent-desk board add "<title>"`.
 - `agent-desk agent "<its description>"` only for what a sub-agent's launch cannot say: `--after "<other
   agent>"` when it waits for another, `--state blocked --activity "<why>"` when it is stuck.
