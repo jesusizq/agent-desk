@@ -351,7 +351,7 @@ dialog.zoom { width: 100vw; height: 100vh; max-width: none; max-height: none; bo
 .pv-off { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin: 0 0 10px; padding: 5px 10px; font-size: 0.7812rem; color: var(--muted);
   background: var(--surface); border: 1px dashed var(--border-strong); border-radius: 9px; }
 .pv-off b { color: var(--text); font-weight: 650; }
-.pv-off-p { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.pv-off-p { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; max-width: 100%; }
 .pv-off-p .tag, .pv-ph .tag { align-self: center; }
 .pv .bad { color: var(--danger); }
 .pv-heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; margin: 0 0 12px; }
@@ -362,9 +362,9 @@ dialog.zoom { width: 100vw; height: 100vh; max-width: none; max-height: none; bo
 .pv-ph-2 { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 0.7812rem; color: var(--muted); min-width: 0; }
 .pv-ph-2 code { font: 0.75rem var(--mono); color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pv-sessions { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.8125rem; }
-.pv-ses { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; font: inherit; color: var(--text); white-space: nowrap; cursor: pointer; }
+.pv-ses { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; border: 0; background: none; padding: 0; font: inherit; color: var(--text); white-space: nowrap; cursor: pointer; }
 .pv-ses .dot { width: 11px; height: 11px; }
-.pv-ses b { font-weight: 650; }
+.pv-ses b { font-weight: 650; min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* its title holds the whole name */
 .pv-ses small { font-size: 0.75rem; color: var(--muted); }
 .pv-ses:hover b { text-decoration: underline; text-underline-offset: 2px; }
 .pv-board { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.45fr) minmax(0, .8fr) minmax(0, .8fr); gap: 10px; align-items: start; }
@@ -375,6 +375,8 @@ dialog.zoom { width: 100vw; height: 100vh; max-width: none; max-height: none; bo
 .pv-gl { justify-self: start; }
 .pv-g .tag { width: 11px; height: 11px; }
 .pv-fold { padding: 5px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; }
+/* A long project name gives way too: its folded cards' titles keep a readable share of the row. */
+.pv-fold .pname { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pv-fold-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-weight: 550; }
 .pv-fold-t::before { content: "· "; }
 .pv-fold:hover { border-color: var(--border-strong); }
