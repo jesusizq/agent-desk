@@ -51,10 +51,9 @@ function markedOf(reply) {
   return failed;
 }
 
-/** The × that marks a result seen without opening it, beside what opens it (style.css shows it on hover, always on touch). @param {Result} r */
+/** Dismiss, which marks a result seen without opening it, beside what opens it. @param {Result} r */
 export function dismissResult(r) {
-  const label = TEXT.dismissResult;
-  return h("button", { class: "rdismiss icon-btn", "aria-label": label, title: label, onclick: (/** @type {Event} */ e) => (e.stopPropagation(), run(markResultsSeen([r]), undefined, e.currentTarget instanceof Element ? e.currentTarget.parentElement : null)) }, icon("x"));
+  return h("button", { class: "linkish faint rdismiss", title: TEXT.dismissResult, onclick: (/** @type {Event} */ e) => (e.stopPropagation(), run(markResultsSeen([r]), undefined, e.currentTarget instanceof Element ? e.currentTarget.parentElement : null)) }, TEXT.dismiss);
 }
 
 /**

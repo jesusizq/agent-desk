@@ -97,6 +97,8 @@ export const TEXT = {
   workingPlaceholder: "Write to it while it works…",
   sendHintWorking: "It reaches this session at its next step, exactly as written, as if typed in its terminal.",
   send: "Send to the session",
+  /** Its word on the button beside its icon; the button's name stays `send`. */
+  sendWord: "Send",
   sending: "Sending…",
   sendKeys: "Enter sends, Shift+Enter adds a line.",
   optionKeys: "1–9 picks, Enter sends.",
@@ -153,7 +155,6 @@ export const TEXT = {
     /** @param {number} n */
     more: (n) => `+${n} more`,
   },
-  newBadge: "New message",
   markUnread: "Mark unread",
   markUnreadHint: "Keep it as a new message until you open it again",
   /** @param {string} names */
@@ -304,6 +305,8 @@ export const TEXT = {
   agentType: (type) => `${type} agent`,
   /** @param {string} what */
   now_: (what) => `now: ${what}`,
+  /** @param {string} state @param {string} doing */
+  stateLine: (state, doing) => (state && doing ? `${state}: ${doing}` : state || doing),
   /** @param {string} t */
   tookFor: (t) => `took ${t}`,
   timeline: {
@@ -691,7 +694,7 @@ export const TEXT = {
     pushInstall: "Add the desk to the Home Screen first (Share → Add to Home Screen), then open it from there",
     pushDenied: "Notifications are not allowed for the desk: allow them in Settings → Notifications",
   },
-  newResult: "New",
+  newLabel: "New",
   copy: "Copy",
   suggest: {
     /** @param {Metrics} m */
@@ -758,8 +761,8 @@ export const TEXT = {
     /** @param {number} done @param {number} total */
     count: (done, total) => `${done} of ${total}`,
     notStarted: "Not started",
-    open: "Open",
-    continue: "Continue",
+    open: "Open ›",
+    continue: "Continue ›",
     /** @param {string} where @param {string} t */
     lastChange: (where, t) => `Last change on ${where} · ${t}`,
     /** @param {string} day */

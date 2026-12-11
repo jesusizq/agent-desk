@@ -102,8 +102,13 @@ function renderWarnings() {
   const all = warnings();
   const loud = all.filter((w) => w.warn).length;
   const bell = byId("alerts");
-  if (loud) bell.dataset.warnings = String(loud);
-  else delete bell.dataset.warnings;
+  if (loud) {
+    bell.dataset.warnings = TEXT.warnings.count(loud);
+    bell.dataset.count = String(loud);
+  } else {
+    delete bell.dataset.warnings;
+    delete bell.dataset.count;
+  }
   const t = TEXT.warnings;
   /** @param {Warning} w */
   const row = (w) => {

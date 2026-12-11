@@ -5,7 +5,7 @@ import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD } from "./board-fixtures.ts";
-import { arrived, base, browser, DRAWN, elsewhere, open, openPhone, openResultOf, ownPhone, pages, pickQuestion, sessionChipOf, setFolded, setupPage, SKIP, STILL, store, toConversation, withBoards } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, elsewhere, QUIET_OUT_OF_REACH, open, openPhone, openResultOf, ownPhone, pages, pickQuestion, sessionChipOf, setFolded, setupPage, SKIP, STILL, store, toConversation, withBoards } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 describe("page: arrivals, forgetting and the question's card", SKIP, () => {
@@ -47,14 +47,14 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
         await page.waitFor(arrived("session"));
         await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .session-body')?.dataset.fetched === 'yes'`);
-        await page.eval("document.querySelector('#session .dhead .icon-btn').focus()");
+        await page.eval("document.querySelector('#session .dhead .dclose').focus()");
         await page.eval("window.rose = 0; const a = Element.prototype.animate; Element.prototype.animate = function (f, o) { if (this.matches('.panel-question') && f[0]?.opacity === 0) rose++; return a.call(this, f, o); }");
         store.ask({ sessionId: "arrive-panel", kind: "question", text: "Asked while its panel is open?", options: ["Yes", "No"] });
         await page.waitFor("document.querySelector('#session .panel-question')?.textContent.includes('Asked while its panel is open?')");
         assert.equal(await page.eval<number>("rose"), 1, "it comes into the panel's foot with a motion");
         await new Promise((r) => setTimeout(r, 400));
         assert.deepEqual(
-          await page.eval(`[${bubble}.matches(':popover-open'), document.querySelectorAll('.said-note, .status-line[data-key^=said]').length, document.activeElement === document.querySelector('#session .dhead .icon-btn')]`),
+          await page.eval(`[${bubble}.matches(':popover-open'), document.querySelectorAll('.said-note, .status-line[data-key^=said]').length, document.activeElement === document.querySelector('#session .dhead .dclose')]`),
           [false, 0, true],
         );
         await page.press("Escape");
@@ -304,6 +304,28 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
         }
       }),
     );
+
+    it("on a touch screen, gives the bubble's × and the status line's × a finger's reach", async () => {
+      const done = listening("arrive-reach", "asks for a finger");
+      try {
+        const page = await openPhone();
+        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
+        await page.click(".pv-ses", "checkout redesign");
+        await page.waitFor(arrived("session"));
+        store.ask({ sessionId: "arrive-reach", kind: "question", text: "Reached by a finger?" });
+        await page.waitFor(`${bubbleUp} && !${bubble}.getAnimations().length`);
+        await page.eval(`import("/pieces.js").then((m) => m.report("Said for a finger to dismiss"))`);
+        await page.waitFor("document.querySelector('#status .status-x')?.checkVisibility() || document.querySelector('.status-over .status-x')?.checkVisibility()");
+        assert.deepEqual(
+          await page.eval<string[]>("['.arr-x', '.status-x'].filter((x) => ![...document.querySelectorAll(x)].some((b) => b.checkVisibility()))"),
+          [],
+          "both crosses on the screen",
+        );
+        assert.deepEqual(await page.eval<string[]>(QUIET_OUT_OF_REACH), [], "a finger lands on each 21 px from its centre every way");
+      } finally {
+        done();
+      }
+    });
 
     it("on a phone with iOS's keyboard up, reads in sight by what the screen shows, the visual viewport offset in the page", () =>
       withBoards({ "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD, infra: INFRA_BOARD }, async () => {

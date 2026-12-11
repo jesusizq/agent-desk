@@ -241,8 +241,8 @@ export function findBar(sid, draw) {
       },
     }),
     h("span", { class: "find-count faint num", role: "status" }, count),
-    h("button", { class: "icon-btn", "aria-label": t.older, title: t.older, disabled: !find.hits.length, onclick: () => go(sid, -1) }, icon("chevUp")),
-    h("button", { class: "icon-btn", "aria-label": t.newer, title: t.newer, disabled: !find.hits.length, onclick: () => go(sid, 1) }, icon("chevDown")),
-    h("button", { class: "icon-btn", "aria-label": t.close, title: t.close, onclick: close }, icon("x")),
+    h("button", { class: "secondary", "aria-label": t.older, title: t.older, disabled: !find.hits.length, onclick: () => go(sid, -1) }, icon("chevUp")),
+    h("button", { class: "secondary", "aria-label": t.newer, title: t.newer, disabled: !find.hits.length, onclick: () => go(sid, 1) }, icon("chevDown")),
+    h("button", { class: "secondary", "aria-label": t.close, title: t.close, onclick: close }, icon("x")),
   );
 }

@@ -2,10 +2,8 @@
 // Formatting: times, durations, sizes, colours and the lines read out of session text.
 import { TEXT } from "./text.js";
 
-const WARM_AFTER = 30;
-const HOT_AFTER = 120;
-
-const PALETTE = ["#6366f1", "#14b8a6", "#f59e0b", "#ec4899", "#0ea5e9", "#84cc16", "#a855f7", "#d946ef"];
+/** Projects' and providers' colours: none near a state's (indigo, blue, orange, red, green, grey), so a square never reads as one. */
+const PALETTE = /** @type {const} */ (["#14b8a6", "#c98a1a", "#ec4899", "#84cc16", "#a855f7"]);
 
 /** The first line of a message, without Markdown markers. @param {string} text */
 export const firstLine = (text) => (text.split("\n").map((l) => l.trim()).find(Boolean) ?? "").replace(/^(?:#+|[-*>]|\d+[.)])\s+/, "").replace(/\*\*|`/g, "");
@@ -13,7 +11,7 @@ export const firstLine = (text) => (text.split("\n").map((l) => l.trim()).find(B
 /** Where a text's colour falls in the palette, the same on every device. @param {string} text */
 const slotOf = (text) => [...text].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % PALETTE.length;
 /** @param {string} text */
-export const color = (text) => PALETTE[slotOf(text)] ?? "#6366f1";
+export const color = (text) => PALETTE[slotOf(text)] ?? PALETTE[0];
 /**
  * Distinct colours for names seen in this order: each keeps its own slot, or takes the next one free, so
  * two projects share a colour only once the palette runs out. @param {string[]} names oldest first
@@ -26,7 +24,7 @@ export function distinctColors(names) {
     let slot = slotOf(name);
     for (let tries = 0; taken.has(slot) && tries < PALETTE.length; tries++) slot = (slot + 1) % PALETTE.length;
     taken.add(slot);
-    colors.set(name, PALETTE[slot] ?? "#6366f1");
+    colors.set(name, PALETTE[slot] ?? PALETTE[0]);
   }
   return colors;
 }
@@ -51,11 +49,6 @@ export function clockAt(iso) {
 }
 /** @param {string} iso @param {string} [until] */
 export const ago = (iso, until) => duration(minutes(iso, until ? Date.parse(until) : Date.now()));
-/** @param {string} iso */
-export const heat = (iso) => {
-  const m = minutes(iso);
-  return m >= HOT_AFTER ? " hot" : m >= WARM_AFTER ? " warm" : "";
-};
 /** @param {number} bytes */
 export const gb = (bytes) => (bytes > 0 && bytes < 0.05e9 ? "< 0.1 GB" : `${(bytes / 1e9).toFixed(1)} GB`);
 

@@ -9,7 +9,7 @@ import { outgoingView } from "./conversation.js";
 import { correctionOf } from "./sent.js";
 import { takingInto } from "./dictate.js";
 import { ago, firstLine } from "./format.js";
-import { dot, kindOf } from "./pieces.js";
+import { badge, dot, kindOf } from "./pieces.js";
 import { projectOf } from "./projects.js";
 import { openReview } from "./review.js";
 import { inToReview } from "./review-rules.js";
@@ -95,7 +95,7 @@ export function statusTab(s, st, list, panel) {
       "div",
       { class: "st-col st-qs" },
       items.length
-        ? h("section", { class: "st-needs", "aria-label": TEXT.work.needsYou }, h("h3", { class: "st-h" }, TEXT.work.needsYou, h("span", { class: "count" }, items.length)), items.map((item, i) => askCard(item, { oldest: i === 0 && items.length > 1, list, shown, task: st.task })))
+        ? h("section", { class: "st-needs", "aria-label": TEXT.work.needsYou }, h("h3", { class: "st-h" }, TEXT.work.counted(TEXT.work.needsYou, items.length)), items.map((item, i) => askCard(item, { oldest: i === 0 && items.length > 1, list, shown, task: st.task })))
         : null,
       // Sent from this tab and not in the conversation yet: how its delivery goes, a failure with Retry and Edit.
       out.length ? h("div", { class: "conversation chat st-out" }, out) : null,
@@ -126,7 +126,7 @@ function askCard(item, { oldest, list, shown, task }) {
     h(
       "div",
       { class: "st-q-meta" },
-      h("span", { class: `qkind k-${kind}` }, TEXT.kinds[kind]),
+      badge(kind),
       after > 0 ? h("span", { class: oldest ? "st-old" : "" }, TEXT.work.repliesAgo(after)) : null,
       task ? h("span", { class: "st-q-task" }, `· ${task}`) : null,
     ),
@@ -245,7 +245,7 @@ function rowView(s, g, r, i, list, panel) {
         { class: "st-t-b" },
         h("div", { class: "st-t-n" }, r.title),
         r.progress ? h("div", { class: "st-t-s" }, TEXT.work.reviewed(r.progress.done, r.progress.total)) : null,
-        h("div", { class: "st-t-tags" }, h("button", { class: "st-tag you", onclick: () => openReview(r.id) }, TEXT.work.openReview)),
+        h("div", { class: "st-t-tags" }, h("button", { class: "chip you", onclick: () => openReview(r.id) }, TEXT.work.openReview)),
       ),
     );
   }
@@ -270,7 +270,7 @@ function rowView(s, g, r, i, list, panel) {
 
 /** A card's tags: who holds it, its links (plain text: the desk opens no paths), and its session's open question. @param {TaskRow} r @param {Pick<Group, "name">} g @param {Pick<Panel, "openSession" | "openConversation">} panel */
 export function tagsOf(r, g, panel) {
-  const tags = [r.lock ? lockTag(r.lock, panel) : null, r.links.map((l) => h("span", { class: "st-tag link" }, l)), g.name === "Doing" && r.asks ? h("span", { class: "st-tag you" }, TEXT.work.asksTag) : null].flat().filter(Boolean);
+  const tags = [r.lock ? lockTag(r.lock, panel) : null, r.links.map((l) => h("span", { class: "chip link" }, l)), g.name === "Doing" && r.asks ? h("span", { class: "chip you" }, TEXT.work.asksTag) : null].flat().filter(Boolean);
   return tags.length ? h("div", { class: "st-t-tags" }, tags) : null;
 }
 
@@ -280,16 +280,16 @@ export function tagsOf(r, g, panel) {
  * @param {Lock} lock @param {Pick<Panel, "openSession" | "openConversation">} panel
  */
 export function lockTag(lock, panel) {
-  if (lock.kind === "own") return h("span", { class: "st-tag own" }, TEXT.work.thisSession);
+  if (lock.kind === "own") return h("span", { class: "chip own" }, TEXT.work.thisSession);
   if (lock.kind === "ended") {
     const ended = S(lock.sessionId);
-    if (!ended) return h("span", { class: "st-tag ended" }, TEXT.work.sessionEnded);
-    return h("button", { class: "st-tag ended", title: TEXT.work.seeWhatItDid(sessionName(ended)), onclick: () => panel.openConversation(ended.id) }, TEXT.work.sessionEnded);
+    if (!ended) return h("span", { class: "chip ended" }, TEXT.work.sessionEnded);
+    return h("button", { class: "chip ended", title: TEXT.work.seeWhatItDid(sessionName(ended)), onclick: () => panel.openConversation(ended.id) }, TEXT.work.sessionEnded);
   }
   // "other" only while the desk knows that session running (deskSessions.live), so S finds it.
   const other = /** @type {Session} */ (S(lock.sessionId));
   const title = sessionName(other);
-  return h("button", { class: "st-tag other", title: TEXT.work.openSession(title), onclick: () => panel.openSession(other.id) }, title);
+  return h("button", { class: "chip other", title: TEXT.work.openSession(title), onclick: () => panel.openSession(other.id) }, title);
 }
 
 /** Whether Done is drawn, whose head then says what is not pushed; else How the work stands' head says it. @param {Status} st */
@@ -304,13 +304,13 @@ function pushTags(s) {
   const w = projectOf(s)?.worktrees.find((x) => x.path === at);
   if (!w?.branch) return null;
   const state = pushState(w);
-  return state ? [h("span", { class: "st-tag" }, w.branch), state] : null;
+  return state ? [h("span", { class: "chip" }, w.branch), state] : null;
 }
 
 /** What of a checkout is not pushed, as its last scan read it: none once all of it is. @param {Worktree} w */
 export function pushState(w) {
   const state = w.noUpstream ? TEXT.work.noUpstream : w.unpushed ? TEXT.work.notPushed(w.unpushed) : null;
-  return state ? h("span", { class: "st-tag warn" }, state) : null;
+  return state ? h("span", { class: "chip warn" }, state) : null;
 }
 
 /**

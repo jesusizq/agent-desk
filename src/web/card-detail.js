@@ -144,14 +144,14 @@ export function cardDetail(projects, lead) {
       "div",
       { class: "pvd-top" },
       h("button", { class: "linkish pvd-back", onclick: closeCard }, "‹ ", projectMark(p.name)),
-      h("button", { class: "icon-btn pvd-close", title: TEXT.detail.close, "aria-label": TEXT.detail.close, onclick: closeCard }, icon("x")),
+      h("button", { class: "secondary pvd-close", title: TEXT.detail.close, "aria-label": TEXT.detail.close, onclick: closeCard }, icon("x")),
     ),
     h(
       "div",
       { class: "pvd-head" },
       h("div", { class: "pvd-t" }, mark(asks.length ? "you" : !card ? "none" : column === "Doing" ? "doing" : column === "Done" ? "done" : column === "Todo" ? "todo" : "wait"), h("h2", { tabindex: "-1" }, title, r.kind === "task" ? count(r) : null)),
       h("div", { class: "pvd-sub" }, projectMark(p.name), [where, asks.length ? TEXT.detail.waitsAnswer : "", since ? ago(since) : ""].filter(Boolean).map((x) => [h("span", { class: "sep" }, "·"), x])),
-      card && (card.notes.length || card.links.length) ? h("div", { class: "pvd-note" }, card.notes.join(" "), card.links.map((l) => h("span", { class: "st-tag link" }, l))) : null,
+      card && (card.notes.length || card.links.length) ? h("div", { class: "pvd-note" }, card.notes.join(" "), card.links.map((l) => h("span", { class: "chip link" }, l))) : null,
     ),
     asks.length ? part(TEXT.detail.waitsAnswer, asks.map((item) => askIn(item)), "asks") : null,
     card?.waits !== undefined ? part(TEXT.detail.waitsFor, [h("div", { class: "pvd-box" }, card.waits)], "waits") : null,
@@ -166,7 +166,7 @@ export function cardDetail(projects, lead) {
 function askIn(item) {
   const q = item.open[0] ?? item.questions[0];
   if (!q) return null;
-  return openAsk(item, h("div", { class: "meta" }, askKind(q), askAge(q)), { attrs: { "data-key": `ask-${item.key}` }, cls: " pvd-ask" });
+  return openAsk(item, h("div", { class: "meta" }, askKind(q), askAge(q)), { attrs: { "data-key": `ask-${item.key}` } });
 }
 
 /**

@@ -722,9 +722,9 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
           store.mergeMetrics({ sessionId: "cold", contextTokens: 180_000, contextPercent: 18 });
           await page.waitFor(`${detail}?.querySelector('.chip.warn')`);
           store.updateSession("cold", (s) => ({ ...s, state: "ended", endedAsking: true, lastMessage: { text: "Shall I go on?", at: new Date().toISOString() } }));
-          await page.waitFor(`${detail}?.querySelector('.pvd-ses .st-tag.ended') && !${detail}.querySelector('.chip.warn')`);
+          await page.waitFor(`${detail}?.querySelector('.pvd-ses .chip.ended') && !${detail}.querySelector('.chip.warn')`);
           // Nor does its panel.
-          await page.click(".pv-detail .pvd-ses .st-tag.ended");
+          await page.click(".pv-detail .pvd-ses .chip.ended");
           await page.waitFor("document.getElementById('session').open && document.querySelector('#session .pchips')?.textContent.includes('agents')");
           assert.equal(await page.eval<number>("document.querySelectorAll('#session .pchips .chip.warn').length"), 0);
           await page.press("Escape");

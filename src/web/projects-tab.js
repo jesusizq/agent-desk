@@ -180,7 +180,7 @@ function header(p) {
     "section",
     { class: "pv-ph", "data-key": `ph-${p.name}`, "aria-label": p.name },
     h("div", { class: "pv-ph-1" }, projectMark(p.name), h("em", {}, boardWhen(p.board))),
-    scan && main ? h("div", { class: "pv-ph-2" }, main.branch ? h("span", { class: "st-tag" }, main.branch) : null, h("code", { title: main.path }, main.path), pushState(main)) : null,
+    scan && main ? h("div", { class: "pv-ph-2" }, main.branch ? h("span", { class: "chip" }, main.branch) : null, h("code", { title: main.path }, main.path), pushState(main)) : null,
     h("div", { class: "pv-sessions" }, p.sessions.length ? p.sessions.map(sessionChip) : h("span", { class: "faint" }, TEXT.projects.noSession)),
   );
 }
@@ -272,7 +272,7 @@ function cardKey(tasks, i) {
 /** On a folded project's line of what needs the developer, how many cards: small, there only when some do. @param {number} n */
 function waitingCount(n) {
   if (!n) return null;
-  return h("span", { class: "pv-wait-n", title: TEXT.projects.waitingOnYou(n) }, h("span", { "aria-hidden": "true" }, String(n)), h("span", { class: "sr-only" }, TEXT.projects.waitingOnYou(n)));
+  return h("span", { class: "chip you pv-wait-n", title: TEXT.projects.waitingOnYou(n) }, h("span", { "aria-hidden": "true" }, String(n)), h("span", { class: "sr-only" }, TEXT.projects.waitingOnYou(n)));
 }
 
 /**
@@ -336,10 +336,10 @@ function taskCard(project, drawnIn, r, key, lead) {
     h("span", {}, title, count(r)),
     since ? waitAge(since) : null,
     // A click with no presses counted (detail 0) came from Enter or Space on the ⋯: the keyboard's.
-    h("button", { class: "mv-more", title: TEXT.moves.more(title), "aria-label": TEXT.moves.more(title), "aria-haspopup": "dialog", onclick: (/** @type {Event} */ e) => (e.stopPropagation(), openMoves(project, column, title, /** @type {Element} */ (e.currentTarget).closest(".pv-card"), e instanceof MouseEvent && e.detail === 0)) }),
+    h("button", { class: "secondary mv-more", title: TEXT.moves.more(title), "aria-label": TEXT.moves.more(title), "aria-haspopup": "dialog", onclick: (/** @type {Event} */ e) => (e.stopPropagation(), openMoves(project, column, title, /** @type {Element} */ (e.currentTarget).closest(".pv-card"), e instanceof MouseEvent && e.detail === 0)) }),
   );
   if (r.rose !== null && holder !== undefined) {
-    const foot = h("div", { class: "pv-foot" }, sessionWords(holder), r.lock?.kind === "ended" ? lockTag(r.lock, PANEL) : null, h("span", { class: "st-tag col" }, TEXT.projects.columns[column]));
+    const foot = h("div", { class: "pv-foot" }, sessionWords(holder), r.lock?.kind === "ended" ? lockTag(r.lock, PANEL) : null, h("span", { class: "chip col" }, TEXT.projects.columns[column]));
     const open = ownLead(lead, holder);
     const asked = open?.open[0] ?? open?.questions[0];
     const rest = [needLines(held, open), newResults(held.results)];

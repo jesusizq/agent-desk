@@ -79,7 +79,7 @@ export function repliesRow({ disabled, send, insert }) {
 /** The button that opens the saved replies' editor, among the reply box's buttons: an icon, named by its title. */
 export function editRepliesButton() {
   const name = saved.length ? TEXT.replies.edit : TEXT.replies.add;
-  return h("button", { class: "icon-btn reply-edit", type: "button", "data-key": "edit-replies", "aria-haspopup": "dialog", title: name, "aria-label": name, onclick: openEditor }, icon("pencil"));
+  return h("button", { class: "linkish faint reply-edit", type: "button", "data-key": "edit-replies", "aria-haspopup": "dialog", title: name, "aria-label": name, onclick: openEditor }, icon("pencil"));
 }
 
 /** @typedef {{ text: string, rev: number, error: string | null, saving: boolean }} Editor */

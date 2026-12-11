@@ -71,7 +71,7 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
         assert.match(rows[4] ?? "", /^5 h limit: at this pace, out around /, "a window running out before its reset");
         assert.match(rows[5] ?? "", /^7 d limit: at its pace so far, about 90% by its reset/, "how full a window gets by its reset, which only informs");
         assert.deepEqual(rows.slice(6), ["web-shop: 1 handoff to resume", "a-checkout-project-with-a-long-name: 9.0 GB in worktrees · 2 merged (8.0 GB)"]);
-        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "6", "the bell counts the warnings, not the handoff nor the 7 d window, which only inform");
+        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "6 warnings", "the bell counts the warnings, not the handoff nor the 7 d window, which only inform");
         assert.equal(await page.eval<string>("document.querySelector('#warnings .menu-h').textContent"), "6 warnings");
         assert.doesNotMatch(rows.join(" "), /Context|Not reviewed|Mark all as seen/, "the menu holds warnings only");
         const buttons = "[...document.querySelectorAll('#warnings button.alert-row')]";
@@ -102,11 +102,11 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
         await fetchNow(page);
         await page.waitFor(`${ROWS}.length === 3`);
         assert.deepEqual((await page.eval<string[]>(ROWS)).map((r) => r.slice(0, 9)), ["5 h limit", "7 d limit", "web-shop:"]);
-        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "1", "only the 5 h window warns");
+        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "1 warning", "only the 5 h window warns");
         own.putResumes({ ...resumes, notes: [] });
         await fetchNow(page);
         await page.waitFor(`${ROWS}.length === 2`);
-        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "1", "a handoff gone takes nothing off the count: it never warned");
+        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "1 warning", "a handoff gone takes nothing off the count: it never warned");
       },
       (own) => {
         worktrees(own);
@@ -118,6 +118,41 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
     );
   });
 
+  it("on a 320 px phone with warnings, and a 390 px one at the larger text, keeps the product's name, the bell and Display on the header's first row, the bell down to its count", () =>
+    ownPhone(
+      async (page) => {
+        // The bell keeps its words while they fit, measured in the header's own text: at 390 px they do at the normal size.
+        for (const [width, size, said] of [[320, "normal", "2"], [390, "normal", "2 warnings"], [390, "larger", "2"]] as const) {
+          if (size === "larger") {
+            await page.tap("#theme");
+            await page.tap("#display-menu .sizes button:last-child");
+            await page.waitFor(`getComputedStyle(document.documentElement).fontSize === "20px"`);
+            await page.press("Escape");
+            await page.waitFor("document.getElementById('display-menu').hidden");
+          }
+          await page.resize(width, width === 320 ? 640 : 844);
+          await page.waitFor(`document.getElementById('alerts').dataset.count === '2' && getComputedStyle(document.getElementById('alerts'), '::after').content === '"${said}"'`);
+          const at = `${width} px, ${size} text`;
+          const row = await page.eval<{ centres: number[]; name: string }>(`(() => ({
+            centres: ['.brand', '#alerts', '#theme'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return Math.round(r.top + r.height / 2); }),
+            name: document.getElementById('warnings-said').textContent,
+          }))()`);
+          assert.ok(Math.max(...row.centres) - Math.min(...row.centres) <= 2, `one row at ${at}: ${row.centres.join(", ")}`);
+          assert.equal(row.name, "2 warnings", `the bell's words stay its description at ${at}`);
+          for (const [button, menu] of [["alerts", "alerts-menu"], ["theme", "display-menu"]] as const) {
+            await page.tap(`#${button}`);
+            await page.waitFor(`!document.getElementById('${menu}').hidden && !document.getElementById('${menu}').getAnimations().length`);
+            const [left, right] = await page.eval<[number, number]>(`(() => { const r = document.getElementById('${menu}').getBoundingClientRect(); return [r.left, r.right]; })()`);
+            assert.ok(left >= 0 && right <= width, `${menu} on the screen at ${at}: ${left} to ${right}`);
+            await page.press("Escape");
+            await page.waitFor(`document.getElementById('${menu}').hidden`);
+          }
+        }
+      },
+      undefined,
+      sickMachine(),
+    ));
+
   it("on a phone, follows the bell menu's warnings while open, and closes it on Escape or a tap elsewhere", async () => {
     const machine = sickMachine();
     await ownPhone(
@@ -127,7 +162,7 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
           await page.tap("#alerts");
           await page.waitFor(MENU_OPEN);
         };
-        await page.waitFor("document.getElementById('alerts').dataset.warnings === '2'");
+        await page.waitFor("document.getElementById('alerts').dataset.warnings === '2 warnings'");
         await openAlerts();
         await page.press("Escape");
         await page.waitFor(`${menu}.hidden`);
@@ -140,7 +175,7 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
         await fetchNow(page);
         await page.waitFor(`!${menu}.hidden && ${ROWS}.length === 1`);
         assert.match(await page.eval<string>("document.querySelector('#warnings .alert-row').textContent"), /^Load: 21\.4/);
-        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "1");
+        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "1 warning");
         fs.writeFileSync(path.join(machine.proc, "loadavg"), "0.50 0.50 0.50 1/900 1234\n");
         await fetchNow(page);
         await page.waitFor("!document.getElementById('warnings').childElementCount && !('warnings' in document.getElementById('alerts').dataset)");
@@ -244,7 +279,7 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
     const page = await open();
     const scheme = "getComputedStyle(document.documentElement).colorScheme";
     assert.equal(await page.eval<string>(scheme), "light");
-    assert.equal(await page.eval<string>("getComputedStyle(document.querySelector('#alerts-menu')).accentColor"), "rgb(81, 70, 220)", "checkboxes take the desk's accent");
+    assert.equal(await page.eval<string>("getComputedStyle(document.querySelector('#alerts-menu')).accentColor"), "rgb(79, 70, 229)", "checkboxes take the desk's accent");
     await page.click("#theme");
     await page.waitFor(STILL);
     await page.click("#display-menu button", "Dark");
@@ -497,7 +532,8 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
   });
 
   it("on a portrait phone, puts the projects on the first header row when they fit there whole", async () => {
-    const page = await open(520, 900);
+    // Wide enough for the product's name, the menus and every project on one row.
+    const page = await open(690, 900);
     const up = "(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const p = document.getElementById('projects'); return r('#projects').top < r('#theme').bottom && p.scrollWidth <= p.clientWidth; })()";
     await page.waitFor(up);
     await page.resize(390, 844);

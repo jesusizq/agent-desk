@@ -96,7 +96,7 @@ export function renderArrival() {
         h("div", { class: "meta" }, lead.kind !== "question" ? badge(kindOf(lead)) : null, where(S(lead.sessionId)), more > 0 ? h("span", { class: "arr-more" }, TEXT.arrival.more(more)) : null),
         h("div", { class: "arr-q", hidden: open }, md(asks)),
       ),
-      h("button", { class: "icon-btn arr-x", "aria-label": TEXT.arrival.dismiss, title: TEXT.arrival.dismiss, onclick: dismissArrival }, icon("x")),
+      h("button", { class: "linkish faint arr-x", "aria-label": TEXT.arrival.dismiss, title: TEXT.arrival.dismiss, onclick: dismissArrival }, icon("x")),
     ),
     open ? h("div", { class: "arr-body", id: "arrival-body", "data-key": `body-${item.key}` }, askBody(item, { panel: true })) : null,
     h(

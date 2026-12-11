@@ -6,7 +6,7 @@ import { TEXT } from "./text.js";
 import { sessionAgents, spoken, standWord } from "./agents.js";
 import { decisionOf } from "./answer.js";
 import { firstLine, headline, stamp } from "./format.js";
-import { badge, dot, kindOf } from "./pieces.js";
+import { badge, dot, kindOf, newChip } from "./pieces.js";
 import { dismissResult, openResult } from "./result.js";
 import { reviewCardLine } from "./review.js";
 import { imageUrl } from "./server.js";
@@ -39,7 +39,7 @@ export function questionLine(item) {
   const q = item.open[0];
   if (!q) return null;
   const text = q.kind === "permission" ? h("code", {}, q.text) : item.open.map((x) => headline(x.text)).join(" · ");
-  const options = item.open.length === 1 && q.options.length && !decisionOf(q) ? h("span", { class: "pv-opts" }, TEXT.nOptions(q.options.length)) : null;
+  const options = item.open.length === 1 && q.options.length && !decisionOf(q) ? h("span", { class: "chip" }, TEXT.nOptions(q.options.length)) : null;
   return h("div", { class: "pv-need", "data-key": `q-${item.key}` }, badge(kindOf(q)), " ", h("span", {}, text), options ? [" ", options] : null);
 }
 
@@ -78,7 +78,7 @@ export function newResults(results) {
         { class: "pv-r", "data-key": `r-${r.id}`, title: `${r.title}\n${stamp(r.at)}`, onclick: (/** @type {Event} */ e) => (e.stopPropagation(), openResult(r)) },
         r.images[0] ? h("img", { src: imageUrl(r.images[0].id), alt: "" }) : h("span", { class: "ph" }, dot("done")),
         h("span", { class: "pv-r-t" }, r.title),
-        h("span", { class: "badge k-new" }, TEXT.newResult),
+        newChip(),
       ),
     ),
   );
@@ -88,7 +88,7 @@ export function newResults(results) {
 export function newMessage(s) {
   if (!s.lastMessage || !unread(s) || (s.state !== "waiting" && !endedUnseen(s))) return null;
   const line = firstLine(s.lastMessage.text);
-  return h("div", { class: "pv-msg", title: line }, h("span", { class: "badge k-new" }, TEXT.newBadge), " ", line);
+  return h("div", { class: "pv-msg", title: line }, newChip(), " ", line);
 }
 
 /** A session in a few words: its name (nameOf) and how many of its agents work. @param {string} sid */
@@ -98,4 +98,4 @@ export function sessionWords(sid) {
 }
 
 /** How a session stands, as a tag: Needs you, Working, or Waiting for you; Ended once it ended. @param {Session} s */
-export const standTag = (s) => h("span", { class: "st-tag stand" }, standWord(s));
+export const standTag = (s) => h("span", { class: "chip stand" }, standWord(s));

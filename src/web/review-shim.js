@@ -187,22 +187,23 @@
     });
 
   const LOOK = `
-:host { all: initial; display: block; margin: 12px 0 0; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", Arial, sans-serif;
-  --surface: #fff; --surface-2: #f8f9fb; --border: #e2e5eb; --border-strong: #c9ced8; --text: #161b26; --muted: #586274;
-  --accent: #5146dc; --accent-text: #fff; --done: #1f9d4f; --danger: #d63030; color: var(--text); text-align: left; }
+:host { all: initial; display: block; margin: 12px 0 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", Arial, sans-serif;
+  --surface: #fff; --surface-2: #f3f4f7; --border: #e2e5eb; --border-strong: #c9ced8; --text: #161b26; --muted: #586274;
+  --accent: #4f46e5; --accent-text: #fff; --done: #1f9d4f; --danger: #cc2b2b;
+  --shadow: 0 1px 2px rgb(16 24 40 / .05), 0 1px 3px rgb(16 24 40 / .07); color: var(--text); text-align: left; }
 @media (prefers-color-scheme: dark) {
-  :host { --surface: #171a21; --surface-2: #1d2129; --border: #2a2f3a; --border-strong: #3c4352; --text: #e4e7ec; --muted: #9fa7b5;
-    --accent: #8a90fb; --accent-text: #0e1016; --done: #42c977; --danger: #f04a43; }
+  :host { --surface: #13161c; --surface-2: #1f232c; --border: #2a2f3a; --border-strong: #3c4352; --text: #e6e8ec; --muted: #9fa7b5;
+    --accent: #8a90fb; --accent-text: #0e1016; --done: #42c977; --danger: #ff5c55; --shadow: 0 1px 2px rgb(0 0 0 / .45); }
 }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .lead { color: var(--muted); font-weight: 600; margin-right: 2px; }
-button { font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1; min-height: 32px; padding: 0 12px; border-radius: 8px; cursor: pointer;
+button { font-family: inherit; font-size: 14px; font-weight: 600; line-height: 1; min-height: 32px; padding: 0 12px; border-radius: 8px; cursor: pointer;
   border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); }
 button:hover { border-color: var(--muted); }
 button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-button[aria-pressed="true"] { color: #fff; }
+button[aria-pressed="true"] { color: var(--accent-text); }
 button.choose[aria-pressed="true"] { background: var(--done); border-color: var(--done); }
-button.iterate[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button.iterate[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
 button.discard[aria-pressed="true"], button.none[aria-pressed="true"] { background: var(--danger); border-color: var(--danger); }
 label { display: block; margin-top: 8px; }
 label span { display: block; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
@@ -343,7 +344,7 @@ textarea { box-sizing: border-box; display: block; width: 100%; min-height: 3.2e
   const NARROW = matchMedia("(max-width: 720px)");
   const SWITCH_LOOK = `
 :host { position: sticky; top: 4px; z-index: 2147483647; margin: 0 0 8px; }
-.switch { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); }
+.switch { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
 .switch button { flex: 1 1 0; min-width: 0; border: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .switch button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
 .mark { margin-left: 6px; }

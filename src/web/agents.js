@@ -59,6 +59,12 @@ export function agentDoing(a) {
 }
 /** Its activity as words someone wrote; of a tool call, only how far it has got ("9/14"). @param {Agent | Session} x */
 export const spoken = (x) => (x.activityIsCall ? (progressOf(x.activity) ?? undefined) : x.activity);
+/** What an agent's row says it does, a stopped or waiting one's state first, so its mark's colour is not all that says it. @param {Agent} a */
+const doingLine = (a) =>
+  TEXT.stateLine(
+    a.state === "failed" || a.state === "blocked" || a.state === "waiting" ? TEXT.state[a.state] : "",
+    a.state === "working" && a.activity && !onTheMachine(a) ? TEXT.now_(agentDoing(a)) : agentDoing(a),
+  );
 /** How long it has run, or how long it took. @param {Agent} a */
 const agentAge = (a) => (a.endedAt ? TEXT.tookFor(ago(a.startedAt, a.endedAt)) : ago(a.startedAt));
 // An agent or session at work with no tool call for this long, and no job of its own to wait on, may be stuck.
@@ -210,8 +216,9 @@ export function agentRows(rows, axis) {
     "div",
     { class: `alist${axis ? " atimeline" : ""}` },
     axis ? axisRow(axis) : null,
-    rows.map((a) =>
-      h(
+    rows.map((a) => {
+      const doing = doingLine(a);
+      return h(
         "div",
         { class: `arow${a.state === "failed" ? " failed" : ""}`, title: tip(a), "data-key": `agent-${a.name}` },
         h(
@@ -219,13 +226,13 @@ export function agentRows(rows, axis) {
           { class: "awhat" },
           h("span", { class: "aname" }, agentDot(a), h("span", { class: "agoal" }, a.goal ?? a.name)),
           a.summary ? h("span", { class: "asummary" }, a.summary) : null,
-          agentDoing(a) ? h("span", { class: "adoing" }, a.state === "working" && a.activity && !onTheMachine(a) ? TEXT.now_(agentDoing(a)) : agentDoing(a)) : null,
+          doing ? h("span", { class: "adoing" }, doing) : null,
           stuck(a),
         ),
         axis ? agentBar(a, axis) : null,
         h("span", { class: "num faint", title: TEXT.state[a.state] }, agentAge(a)),
-      ),
-    ),
+      );
+    }),
   );
 }
 
@@ -329,12 +336,12 @@ function branchRow(s, r, base) {
   const found = r.status === "found" && !r.error;
   const tags = found
     ? [
-        r.dirty !== undefined ? h("span", { class: `btag${r.dirty ? " dirty" : ""}` }, r.dirty ? t.changed(r.dirty) : t.clean) : null,
-        r.merged ? h("span", { class: "btag", title: r.cherryPicked ? t.pickedNote : null }, r.cherryPicked ? t.picked : t.merged) : null,
+        r.dirty !== undefined ? h("span", { class: `chip${r.dirty ? " warn" : ""}` }, r.dirty ? t.changed(r.dirty) : t.clean) : null,
+        r.merged ? h("span", { class: "chip", title: r.cherryPicked ? t.pickedNote : null }, r.cherryPicked ? t.picked : t.merged) : null,
         pushTag(r),
-        r.busy?.length ? h("span", { class: "btag busy", title: t.inUse(r.busy.join(", ")) }, h("span", { class: "up" }), r.busy.join(", ")) : null,
+        r.busy?.length ? h("span", { class: "chip busy", title: t.inUse(r.busy.join(", ")) }, h("span", { class: "up" }), r.busy.join(", ")) : null,
       ]
-    : [h("span", { class: `btag${r.status === "unread" ? "" : " bad"}` }, r.error ? t.error(r.error) : r.status === "missing" ? (r.branch ? t.missing : t.gone) : t.unread)];
+    : [h("span", { class: `chip${r.status === "unread" ? "" : " bad"}` }, r.error ? t.error(r.error) : r.status === "missing" ? (r.branch ? t.missing : t.gone) : t.unread)];
   const last = found && r.subject !== undefined && r.committedAt ? t.last(r.subject, ago(r.committedAt)) : "";
   const counts = found && r.ahead !== undefined ? h("span", { class: "num bcounts", title: t.counts(r.ahead, r.behind ?? 0, base ?? "") }, h("span", { class: r.ahead ? "" : "faint" }, `+${r.ahead}`), " ", h("span", { class: "faint" }, `−${r.behind ?? 0}`)) : h("span", { class: "num faint" });
   return h(
@@ -348,9 +355,9 @@ function branchRow(s, r, base) {
 /** Where a checkout stands against its upstream, only when it says something; agents' branches never have one. @param {BranchRow} r */
 function pushTag(r) {
   const t = TEXT.branches;
-  if (r.unpushed !== undefined) return r.unpushed > 0 ? h("span", { class: "btag", title: t.unpushedTo(r.unpushed, r.upstream ?? "") }, t.unpushed(r.unpushed)) : null;
-  if (r.upstream !== undefined) return h("span", { class: "btag" }, t.upstreamGone(r.upstream));
-  return r.noUpstream && r.main ? h("span", { class: "btag" }, t.noUpstream) : null;
+  if (r.unpushed !== undefined) return r.unpushed > 0 ? h("span", { class: "chip", title: t.unpushedTo(r.unpushed, r.upstream ?? "") }, t.unpushed(r.unpushed)) : null;
+  if (r.upstream !== undefined) return h("span", { class: "chip" }, t.upstreamGone(r.upstream));
+  return r.noUpstream && r.main ? h("span", { class: "chip" }, t.noUpstream) : null;
 }
 
 /** A checkout's folder by its last two parts: worktrees sit in deep folders whose start is the project's. @param {string} p */

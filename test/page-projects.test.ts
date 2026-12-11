@@ -95,12 +95,12 @@ describe("page: the board", SKIP, () => {
     assert.deepEqual(await page.eval<string[]>(texts(".pv-done .pv-card")), ["Migration 0041: each line stores its VAT rate", "Price formatting per locale", "Move to the new static site builder"], "of Done, only each project's latest: its list's end");
     assert.equal(await page.eval<number>("document.querySelectorAll('.pv-ph').length"), 0, "no headers");
     // A session at work is shown in the card it holds, with how it stands and its agents, with every project in view.
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Stripe webhooks'] .st-tag")), ["payment webhooks", "Working"]);
+    assert.deepEqual(await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Stripe webhooks'] .st-t-tags .chip")), ["payment webhooks", "Working"]);
     assert.ok((await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Stripe webhooks'] .pv-agents .agoal"))).includes("Partial refunds"));
     // A lock whose session is not running (one the desk does not know counts as ended) says so, in Waiting too: any session may take the card.
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Search over the guides'] .st-tag")), ["Its session ended"]);
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-card[data-title='Credit notes rounding'] .st-tag")), ["Its session ended"]);
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-card[data-title='Try the new checkout on staging'] .st-tag")), [], "an unlocked Waiting card names no one");
+    assert.deepEqual(await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Search over the guides'] .chip")), ["Its session ended"]);
+    assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-card[data-title='Credit notes rounding'] .chip")), ["Its session ended"]);
+    assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-card[data-title='Try the new checkout on staging'] .chip")), [], "an unlocked Waiting card names no one");
     // Each card carries what a later move needs: its project, its board column and its exact title.
     assert.deepEqual(await page.eval(`(() => { const c = document.querySelector('.pv-todo .pv-card[data-project="web-shop"]'); return [c.dataset.project, c.dataset.column, c.dataset.title]; })()`), ["web-shop", "Todo", "Coupon field"]);
     assert.equal(await page.eval<string>(`document.querySelector('.pv-waiting .pv-card[data-title="Order summary beside the cart"]').dataset.column`), "Doing", "a card risen keeps its board column");
@@ -111,7 +111,7 @@ describe("page: the board", SKIP, () => {
     await page.eval("document.querySelector('.pv-card[data-title*=onerror] .pv-t > span').click()");
     await page.waitFor("document.querySelector('.pv-detail h2')");
     assert.equal(await page.eval<string>("document.querySelector('.pv-detail h2').textContent"), '<img src=x onerror="window.pwned=1"> & <b>bold</b>');
-    assert.equal(await page.eval<string>("document.querySelector('.pv-detail .pvd-note .st-tag.link').textContent"), "<script>alert(1)</script>.md");
+    assert.equal(await page.eval<string>("document.querySelector('.pv-detail .pvd-note .chip.link').textContent"), "<script>alert(1)</script>.md");
     assert.deepEqual(await page.eval("[document.querySelectorAll('.pv-detail :is(img, b, script)').length, window.pwned ?? null]"), [0, null]);
     await page.press("Escape");
     await page.waitFor("!document.querySelector('.pv-detail')");
@@ -496,7 +496,7 @@ describe("page: the board as the page's one screen", SKIP, () => {
         const shown = await page.eval<string[]>(rows);
         assert.ok(shown.includes(load) && shown.includes(memory), shown.join(" | "));
         assert.equal(await page.eval<boolean>("[...document.querySelectorAll('#warnings .alert-row')].every((r) => r.getClientRects().length > 0)"), true, "in sight once open");
-        assert.equal(await page.eval<string | undefined>("document.getElementById('alerts').dataset.warnings"), String(shown.length), "the bell counts those that warn");
+        assert.equal(await page.eval<string | undefined>("document.getElementById('alerts').dataset.warnings"), `${shown.length} warning${shown.length === 1 ? "" : "s"}`, "the bell counts those that warn");
         assert.equal(await page.eval<number>(`document.body.textContent.split(${JSON.stringify(load)}).length - 1`), 1, "once on the page");
       },
       undefined,

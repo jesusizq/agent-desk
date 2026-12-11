@@ -180,6 +180,53 @@ export const ownPhone = (test: (page: Page, own: Store) => Promise<void>, prepar
 /** Whether a finger lands on the element at its centre, or at the height `y` gives from its box `r`: in the viewport, and nothing else on top. */
 export const underFinger = (el: string, y = "r.y + r.height / 2") =>
   `(() => { const el = ${el}; const r = el.getBoundingClientRect(); const x = r.x + r.width / 2, y = ${y}; const top = x >= 0 && x < innerWidth && y >= 0 && y < innerHeight ? document.elementFromPoint(x, y) : null; return !!top && el.contains(top); })()`;
+/**
+ * What the screen draws off the identity's scale (style.css :root, at the default text size), as lines naming it: a word
+ * (text, a field's, a pseudo-element's, in open shadow roots too) not in 12, 14, 16 or 20 px or not weighing 400 or
+ * 600, and a chip not drawn as the one label: a chip that opens something is a label that opens, not a fourth button.
+ */
+export const OFF_SCALE = `(() => {
+  const off = new Set();
+  const name = (e) => e.tagName.toLowerCase() + [...e.classList].map((c) => '.' + c).join('');
+  const check = (e, pseudo, text) => {
+    const s = getComputedStyle(e, pseudo);
+    if (!['12px', '14px', '16px', '20px'].includes(s.fontSize) || !['400', '600'].includes(s.fontWeight)) off.add(name(e) + (pseudo ?? '') + ' ' + s.fontSize + ' ' + s.fontWeight + ' "' + text.trim().slice(0, 30) + '"');
+  };
+  const seen = (e) => e.checkVisibility({ visibilityProperty: true });
+  const sweep = (root) => {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.textContent.trim() && n.parentElement && !n.parentElement.closest('style, script') && seen(n.parentElement)) check(n.parentElement, null, n.textContent);
+    for (const e of root.querySelectorAll('*')) {
+      if (e.shadowRoot) sweep(e.shadowRoot);
+      if (!seen(e)) continue;
+      for (const pseudo of ['::before', '::after']) { const c = getComputedStyle(e, pseudo).content; if (/^"[^"]|^attr\\(/.test(c)) check(e, pseudo, c); }
+      if (e.matches('input:not([type=checkbox], [type=radio], [type=range], [type=hidden]), textarea, select')) check(e, null, e.value || e.placeholder || '');
+      if (e.matches('.chip')) { const s = getComputedStyle(e); if (s.fontSize !== '12px' || s.fontWeight !== '400' || s.borderTopLeftRadius !== '999px') off.add('a chip not drawn as the label: ' + name(e) + ' "' + e.textContent.trim().slice(0, 30) + '"'); }
+    }
+  };
+  sweep(document.body);
+  return [...off];
+})()`;
+/**
+ * The quiet buttons (.linkish) a finger misses: a word under 44 px high (its padding, laid over the lines around it,
+ * is what a finger takes), or an icon alone under 44 × 44 or not taken 21 px from its centre up, right, down and left
+ * (a round one too). Each is brought into sight to be measured, and every box it scrolled is put back; one whose
+ * centre is under something else (a window, a detail over the board) is not on the screen to be tapped, and is left out.
+ */
+export const QUIET_OUT_OF_REACH = `(() =>
+  [...document.querySelectorAll(':is(button, a).linkish')].filter((b) => b.checkVisibility()).flatMap((b) => {
+    const boxes = [];
+    for (let e = b.parentElement; e; e = e.parentElement) boxes.push([e, e.scrollLeft, e.scrollTop]);
+    b.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    const r = b.getBoundingClientRect();
+    const [cx, cy] = [r.x + r.width / 2, r.y + r.height / 2];
+    const icon = !b.textContent.trim();
+    const shown = b.contains(document.elementFromPoint(cx, cy));
+    const missed = icon ? [[0, -21], [21, 0], [0, 21], [-21, 0]].filter(([dx, dy]) => !b.contains(document.elementFromPoint(cx + dx, cy + dy))) : [];
+    for (const [e, left, top] of boxes) e.scrollTo({ left, top, behavior: 'instant' });
+    const short = r.height < 43.5 || (icon && r.width < 43.5);
+    return shown && (short || missed.length) ? [b.tagName.toLowerCase() + [...b.classList].map((c) => '.' + c).join('') + ' "' + b.textContent.trim().slice(0, 20) + '" ' + r.width.toFixed(1) + ' × ' + r.height.toFixed(1) + (missed.length ? ', missed at ' + JSON.stringify(missed) : '')] : [];
+  }))()`;
 /** A machine past its cores' load and short of memory: two warnings, its files the test may change. */
 export function sickMachine(): { proc: string; sys: string; cores: number } {
   const sick = tempHome();

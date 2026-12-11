@@ -107,31 +107,32 @@ const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;"
 /** The session's text as text: never markup, in an element or an attribute. */
 const esc = (value: string) => value.replace(/[&<>"']/g, (c) => ESCAPES[c] ?? c);
 
-// The desk's own colours (src/web/style.css), light and dark: a test keeps them the same.
+// The desk's own colours (src/web/style.css), light and dark: a test keeps them the same. Its sizes, weights and
+// corners are the desk's tokens' values at its default text size (style-rules.test.ts).
 const LOOK = `
-:root { --bg: #f4f5f8; --surface: #fff; --surface-2: #f8f9fb; --border: #e2e5eb; --border-strong: #c9ced8; --text: #161b26; --muted: #586274;
-  --accent: #5146dc; --done: #1f9d4f; color-scheme: light; }
+:root { --bg: #fff; --surface: #fff; --surface-2: #f3f4f7; --border: #e2e5eb; --border-strong: #c9ced8; --text: #161b26; --muted: #586274;
+  --accent: #4f46e5; --done: #1f9d4f; --stage: rgb(8 10 14 / .94); color-scheme: light; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0e1016; --surface: #171a21; --surface-2: #1d2129; --border: #2a2f3a; --border-strong: #3c4352; --text: #e4e7ec; --muted: #9fa7b5;
+  :root { --bg: #0f1115; --surface: #13161c; --surface-2: #1f232c; --border: #2a2f3a; --border-strong: #3c4352; --text: #e6e8ec; --muted: #9fa7b5;
     --accent: #8a90fb; --done: #42c977; color-scheme: dark; }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", Arial, sans-serif;
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased; }
 main { max-width: 860px; margin: 0 auto; padding: 20px 16px 48px; display: flex; flex-direction: column; gap: 28px; }
 .said { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .intro { color: var(--muted); }
-h1 { font-size: 22px; line-height: 1.25; margin: 0; }
+h1 { font-size: 20px; font-weight: 600; line-height: 1.25; margin: 0; }
 .q { display: flex; flex-direction: column; gap: 12px; }
-.q > h2 { font-size: 18px; line-height: 1.3; margin: 0; }
+.q > h2 { font-size: 16px; font-weight: 600; line-height: 1.3; margin: 0; }
 .q > .said { color: var(--muted); }
-.opt { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.opt { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .opt.rec { border-color: color-mix(in srgb, var(--done) 55%, var(--border)); }
 .opt header { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.opt h3 { font-size: 16px; line-height: 1.35; margin: 0; flex: 1; min-width: 12em; }
-.label { flex: none; min-width: 28px; padding: 2px 8px; border-radius: 6px; text-align: center; font-weight: 700; font-size: 13px;
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent); }
-.rec-badge { flex: none; font-size: 12px; font-weight: 700; color: var(--done); }
+.opt h3 { font-size: 14px; font-weight: 600; line-height: 1.35; margin: 0; flex: 1; min-width: 12em; }
+.label { flex: none; min-width: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; text-align: center; font-size: 12px; line-height: 1.5;
+  background: var(--surface); color: var(--muted); }
+.rec-badge { flex: none; font-size: 12px; font-weight: 600; color: var(--done); }
 .live { margin: 0; }
 .live a { color: var(--accent); font-weight: 600; text-decoration: none; }
 .live a:hover { text-decoration: underline; text-underline-offset: 2px; }
@@ -142,7 +143,7 @@ h1 { font-size: 22px; line-height: 1.25; margin: 0; }
 .shot img { display: block; max-width: 100%; max-height: 420px; height: auto; border-radius: 4px; }
 /* Tapped, an image fills the screen; tapped again, it goes back. No script: a checkbox holds the state. */
 .shot input:checked + img { position: fixed; inset: 0; z-index: 10; width: 100vw; height: 100vh; max-height: none; border: 0; border-radius: 0; padding: 12px;
-  object-fit: contain; background: rgb(0 0 0 / .88); cursor: zoom-out; }
+  object-fit: contain; background: var(--stage); cursor: zoom-out; }
 .shot input:focus-visible + img { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 600px) { main { padding: 16px 12px 40px; gap: 24px; } .shots { grid-template-columns: 1fr; } }`;
 

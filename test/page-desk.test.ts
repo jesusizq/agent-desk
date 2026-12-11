@@ -9,8 +9,9 @@ import { type Page } from "./browser.ts";
 import { Store } from "../src/store/store.ts";
 import { pushWhatNeedsYou } from "../src/server/server.ts";
 import { type Push } from "../src/server/push.ts";
-import { arrived, base, browser, DRAWN, fetchNow, open, pages, pickQuestion, sessionChipOf, setupPage, SKIP, STILL, store, toConversation, withBoards } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, fetchNow, OFF_SCALE, open, openDetail, ownDesk, pages, pickQuestion, sessionChipOf, setupPage, sickMachine, SKIP, STILL, store, toConversation, withBoards } from "./page-harness.ts";
 import { gitIn, landedRepo, runScript, serve, tempHome, waitingScript } from "./helpers.ts";
+import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD } from "./board-fixtures.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { projectId, scanProject } from "../src/project/scan.ts";
 
@@ -448,7 +449,7 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
       const page = await open();
       await page.click(".pv-ses", "landed work");
       await page.click("#session .pchips button.chip", "1 agent");
-      const tags = (branch: string) => `[...document.querySelectorAll('#session .brow')].find((r) => r.querySelector('.bname').textContent === ${JSON.stringify(branch)})?.querySelectorAll('.btag')`;
+      const tags = (branch: string) => `[...document.querySelectorAll('#session .brow')].find((r) => r.querySelector('.bname').textContent === ${JSON.stringify(branch)})?.querySelectorAll('.chip')`;
       await page.waitFor(`${tags("agent/picked")}?.length`);
       assert.deepEqual(await page.eval<string[]>(`[...${tags("agent/picked")}].map((t) => t.textContent)`), ["clean", "landed by cherry-pick"]);
       assert.deepEqual(await page.eval<string[]>(`[...${tags("main")}].map((t) => t.textContent)`), ["clean", "no upstream"]);
@@ -635,4 +636,42 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
     }
   });
 
+  it("draws the board, a card's detail, a session's panel, a review and the menus in the identity's four sizes and two weights", () =>
+    withBoards({ "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD }, () => ownDesk(
+      async (page) => {
+        const off: string[] = [];
+        const sweep = async (view: string) => {
+          await page.waitFor(STILL);
+          for (const line of await page.eval<string[]>(OFF_SCALE)) off.push(`${view}: ${line}`);
+        };
+        await page.waitFor("document.getElementById('alerts').dataset.warnings");
+        await sweep("the board");
+        for (const [button, menu] of [["theme", "display-menu"], ["alerts", "alerts-menu"]] as const) {
+          await page.click(`#${button}`);
+          await page.waitFor(`!document.getElementById('${menu}').hidden`);
+          await sweep(menu);
+          await page.press("Escape");
+          await page.waitFor(`document.getElementById('${menu}').hidden`);
+        }
+        await openDetail(page, "Order summary beside the cart");
+        await sweep("a card's detail");
+        await page.click(".pv-detail .pvd-name", "checkout redesign");
+        await page.waitFor(arrived("session"));
+        await sweep("a session's status");
+        await toConversation(page);
+        await sweep("a session's conversation");
+        await page.press("Escape");
+        await page.waitFor("!document.getElementById('session').open");
+        if (await page.eval<boolean>("!!document.querySelector('.pv-detail')")) await page.click(".pv-detail .pvd-close");
+        await page.click(".rv-sline", "Checkout copy proposals");
+        await page.waitFor(`${arrived("review")} && document.querySelector('#review iframe') && document.querySelector('.rv-saved')`);
+        await sweep("a review");
+        await page.click(".rv-send");
+        await page.waitFor(`${arrived("review-send")} && document.querySelector('.rv-answers pre')`);
+        await sweep("a review's send sheet");
+        assert.deepEqual([...new Set(off)], [], [...new Set(off)].join("\n"));
+      },
+      undefined,
+      { machine: sickMachine() },
+    )));
 });

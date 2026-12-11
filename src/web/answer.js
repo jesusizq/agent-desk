@@ -4,9 +4,9 @@ import { boxesOf, h, icon, md, mdBlocks, onKept } from "./dom.js";
 import { TEXT } from "./text.js";
 import { conversationView, deliver, landed, leftTheBox, loadConversation, markSending } from "./conversation.js";
 import { correctionOf, dropCorrection } from "./sent.js";
-import { ago, headline, heat, hm } from "./format.js";
+import { ago, headline, hm } from "./format.js";
 import { COARSE, composing, enterAction, fitBox } from "./layout.js";
-import { composerOf, dot, goLink, kindOf, sayUnderBox } from "./pieces.js";
+import { badge, composerOf, dot, goLink, kindOf, sayUnderBox } from "./pieces.js";
 import { imageUrl, post, routeOf, run, saveDrafts, uploadImage } from "./server.js";
 import { editRepliesButton, repliesRow, shownReplies } from "./replies.js";
 import { micButton, recordingRow } from "./dictate.js";
@@ -347,7 +347,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
     images
       ? [
           h("input", { type: "file", accept: KEPT_TYPES.join(","), multiple: true, hidden: true, onchange: (e) => e.currentTarget instanceof HTMLInputElement && attach([...(e.currentTarget.files ?? [])], e.currentTarget) }),
-          h("button", { class: "icon-btn add-image", title: TEXT.attachImage, "aria-label": TEXT.attachImage, disabled: off !== null, onclick: pickFiles }, icon("plus")),
+          h("button", { class: "secondary add-image", title: TEXT.attachImage, "aria-label": TEXT.attachImage, disabled: off !== null, onclick: pickFiles }, icon("plus")),
         ]
       : null,
     savesReplies ? editRepliesButton() : null,
@@ -366,6 +366,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
         onclick: send,
       },
       h("span", { class: "send-i" }, icon("send"), h("span", { class: "spin", "aria-hidden": "true" })),
+      TEXT.sendWord,
     ),
   ];
   /** The buttons under the box's text: while it records, the recording's (cancel, how it goes, finish). */
@@ -393,7 +394,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
                 "span",
                 { class: "thumb", "data-key": id },
                 h("img", { src: imageUrl(id), alt: TEXT.attachedImage }),
-                h("button", { class: "icon-btn", title: TEXT.removeImage, "aria-label": TEXT.removeImage, onclick: () => (ui.draftImages.set(key, attached.filter((x) => x !== id)), saveDrafts(), page.render()) }, icon("x")),
+                h("button", { class: "secondary", title: TEXT.removeImage, "aria-label": TEXT.removeImage, onclick: () => (ui.draftImages.set(key, attached.filter((x) => x !== id)), saveDrafts(), page.render()) }, icon("x")),
               ),
             ),
             // Each image on its way holds its place with a thumbnail a light sweeps; the words shine as if thinking.
@@ -426,7 +427,7 @@ function correctionView(key) {
     { class: "correction", "data-key": "correction" },
     h("div", { class: "corr-text" }, h("b", {}, t.correctionTo), " ", t.quoted(c.original)),
     c.why ? h("div", { class: "corr-why", role: "status" }, c.why) : null,
-    h("button", { type: "button", class: "corr-x", title: t.dropCorrection, "aria-label": t.dropCorrection, onclick: () => (dropCorrection(key), page.render()) }, icon("x")),
+    h("button", { type: "button", class: "linkish faint corr-x", title: t.dropCorrection, "aria-label": t.dropCorrection, onclick: () => (dropCorrection(key), page.render()) }, icon("x")),
   );
 }
 
@@ -479,11 +480,11 @@ export function askedIn(q) {
 }
 
 /** How long something has waited on the developer, warmer as it ages. @param {string} since @param {string} [title] */
-export const waitAge = (since, title) => h("span", { class: `age${heat(since)}`, title }, ago(since));
+export const waitAge = (since, title) => h("span", { class: "age", title }, ago(since));
 /** How long a question has waited (waitAge), the time it was asked in its title. @param {Question} q */
 export const askAge = (q) => waitAge(q.askedAt, TEXT.askedAt(hm(q.askedAt)));
 /** What a question is, named as its badge names it. @param {Question} q */
-export const askKind = (q) => h("span", { class: `qkind k-${kindOf(q)}` }, TEXT.kinds[kindOf(q)]);
+export const askKind = (q) => badge(kindOf(q));
 
 /**
  * An item open and answerable in one step, as the oldest wait is shown: `head`, then what it asks and the
@@ -499,7 +500,7 @@ export function openAsk(item, head, { attrs = {}, cls = "", foot = null } = {}) 
   const canAnswer = answersNow(lead) !== null;
   return h(
     "article",
-    { ...named, class: `next${heat(lead.askedAt)}${cls}` },
+    { ...named, class: `next${cls}` },
     head,
     askBody(item),
     h("div", { class: "actions" }, goLink(S(lead.sessionId), "linkish go-link", icon("go"), TEXT.goTo, canAnswer ? null : h("kbd", {}, "⏎")), h("span", { class: "spacer" }), dismissItem(item)),

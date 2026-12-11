@@ -9,7 +9,7 @@ import { ago, dayLabel } from "./format.js";
 import { armedButton } from "./control.js";
 import { badge, inform, localLink, projectMark, report, sayIn, sheetError, shortUrl } from "./pieces.js";
 import { DeskError, getJson, OfflineError, post, postJson, refresh, run, statusLine, unlockEnded } from "./server.js";
-import { data, ID, isLive, label, ON_THIS_MACHINE, page, projectColor, S, takesMessages, ui } from "./state.js";
+import { data, ID, isLive, label, ON_THIS_MACHINE, page, S, takesMessages, ui } from "./state.js";
 import { LOCAL_URL, LOCAL_URL_MAX } from "./input-rules.js";
 import { parseProgress, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, latestRoundAt, reviewLine, roundUnopened } from "./review-rules.js";
 
@@ -319,7 +319,7 @@ function drawView() {
     h(
       "header",
       { class: "rv-bar" },
-      h("button", { class: "rv-back", "aria-label": t.backTitle, title: t.backTitle, onclick: () => d.close() }, icon("back"), h("span", { class: "lbl" }, t.back)),
+      h("button", { class: "secondary rv-back", "aria-label": t.backTitle, title: t.backTitle, onclick: () => d.close() }, icon("back"), h("span", { class: "lbl" }, t.back)),
       h(
         "div",
         { class: "rv-name" },
@@ -339,10 +339,10 @@ function drawView() {
             "span",
             { class: "rv-sync", "data-key": "sync" },
             h("span", {}, t.sync(r.updatedFrom === "remote" && ON_THIS_MACHINE ? "phone" : r.updatedFrom === "local" && !ON_THIS_MACHINE ? "computer" : null)),
-            h("button", { onclick: reloadPage }, t.update),
+            h("button", { class: "primary", onclick: reloadPage }, t.update),
           )
         : null,
-      current.link ? h("span", { class: "rv-link", "data-key": "link", title: t.linkTitle }, localLink(current.link, [h("span", {}, t.openLink(shortUrl(current.link))), icon("go")], { cls: "chip" })) : null,
+      current.link ? h("span", { class: "rv-link", "data-key": "link", title: t.linkTitle }, localLink(current.link, [h("span", {}, t.openLink(shortUrl(current.link))), icon("go")], { cls: "secondary" })) : null,
       r.closedAt ? null : closeButton(r, "secondary danger rv-close-bar", [icon("archive"), h("span", { class: "lbl" }, t.close)], t.closeConfirm, drawView),
       h(
         "button",
@@ -750,7 +750,7 @@ export function reviewFacts(r) {
     return h("div", { class: "rv-sent", "data-key": `rvf-${r.id}` }, icon("check"), h("span", {}, last.to ? t.sentSession(ago(last.at), read) : t.sentOther(ago(last.at), read)));
   }
   const text = untouched(r) ? t.untouched(dayLabel(touchedAt(r))) : r.updatedAt ? t.lastChange(changedOn(r), ago(r.updatedAt)) : null;
-  return text === null ? null : h("div", { class: "rv-facts faint", "data-key": `rvf-${r.id}` }, text);
+  return text === null ? null : h("div", { class: "faint", "data-key": `rvf-${r.id}` }, text);
 }
 
 /**
@@ -773,8 +773,7 @@ export function reviewCardLine(r) {
     },
     badge("review"),
     h("span", { class: "rv-sl-t" }, what),
-    h("span", { class: "rv-sl-go" }, fresh ? t.open : t.continue, " ›"),
+    h("span", { class: "linkish rv-sl-go" }, fresh ? t.open : t.continue),
   );
-  line.style.setProperty("--g", projectColor(r.project.name));
   return line;
 }

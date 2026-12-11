@@ -93,7 +93,7 @@ describe("page: a session's Status tab", SKIP, () => {
     assert.equal(await page.eval<number>(`document.querySelectorAll('${status} .st-sub').length`), 2, "only the two In progress cards with subtasks list them");
     assert.equal(await page.eval<number>(`document.querySelectorAll('${group("Todo")} .st-sub, ${group("Waiting")} .st-sub, ${group("Done")} .st-sub').length`), 0);
     // A link is plain text: the desk opens no paths.
-    assert.equal(await page.eval<string>(`document.querySelector('${group("Doing")} .st-tag.link').textContent`), "src/checkout/OrderSummary.tsx");
+    assert.equal(await page.eval<string>(`document.querySelector('${group("Doing")} .chip.link').textContent`), "src/checkout/OrderSummary.tsx");
     assert.equal(await page.eval<number>(`document.querySelectorAll('${status} .st-board a').length`), 0, "the board has no links out");
   });
 
@@ -103,9 +103,9 @@ describe("page: a session's Status tab", SKIP, () => {
     const waiting = await page.eval<string[]>(`[...document.querySelectorAll('${group("Waiting")} .st-t')].map((t) => t.textContent)`);
     assert.match(waiting[0] ?? "", /^Order summary beside the cart2\/3Waits for your answer above\.$/, "its copy names no holder: its In progress row does");
     assert.equal(await page.eval<string>(`document.querySelector('${group("Waiting")} .st-t .st-m').className`), "st-m you");
-    assert.ok((await page.eval<string[]>(texts(`.st-task[data-key="grp-Doing"] .st-tag.you`))).includes("Waits for your answer"), "its In progress card says it waits too");
+    assert.ok((await page.eval<string[]>(texts(`.st-task[data-key="grp-Doing"] .chip.you`))).includes("Waits for your answer"), "its In progress card says it waits too");
     assert.deepEqual(await page.eval<string[]>(texts(".st-needs .st-q-meta > span")), ["Question", "2 replies ago", "· Order summary beside the cart"]);
-    assert.equal(await page.eval<string>(`document.querySelector('${status} .st-needs .st-h').textContent`), "Needs you1");
+    assert.equal(await page.eval<string>(`document.querySelector('${status} .st-needs .st-h').textContent`), "Needs you · 1");
   });
 
   it("keeps the box for other words behind Write something else, which unfolds and focuses it", async () => {
@@ -234,9 +234,9 @@ describe("page: a session's Status tab", SKIP, () => {
   it("tags each card with who holds it: this session, another one running (opening it), or that its session ended", async () => {
     const page = await open();
     await openStatus(page, "checkout redesign");
-    const tags = await page.eval<string[]>(`[...document.querySelectorAll('${group("Doing")} .st-t')].map((t) => [...t.querySelectorAll(':scope > .st-t-b > .st-t-tags > .st-tag:not(.link):not(.you)')].map((x) => x.tagName + ' ' + x.textContent).join())`);
+    const tags = await page.eval<string[]>(`[...document.querySelectorAll('${group("Doing")} .st-t')].map((t) => [...t.querySelectorAll(':scope > .st-t-b > .st-t-tags > .chip:not(.link):not(.you)')].map((x) => x.tagName + ' ' + x.textContent).join())`);
     assert.deepEqual(tags, ["SPAN This session", "BUTTON payment webhooks", "SPAN Its session ended"]);
-    await page.click(`${group("Doing")} button.st-tag.other`, "payment webhooks");
+    await page.click(`${group("Doing")} button.chip.other`, "payment webhooks");
     await page.waitFor(`document.querySelector('#session .dhead')?.textContent.includes('payment webhooks') && document.querySelector('${status} .st-grid')`);
   });
 
@@ -277,8 +277,8 @@ describe("page: a session's Status tab", SKIP, () => {
   it("says on the Done group what of the checkout is not pushed: the count, no upstream, or nothing once all is pushed", async () => {
     const page = await open();
     await openStatus(page, "checkout redesign");
-    const push = `[...document.querySelectorAll('${group("Done")} .st-gh .st-tag')].map((t) => t.className + ' ' + t.textContent)`;
-    assert.deepEqual(await page.eval<string[]>(push), ["st-tag main", "st-tag warn 3 not pushed"]);
+    const push = `[...document.querySelectorAll('${group("Done")} .st-gh .chip')].map((t) => t.className + ' ' + t.textContent)`;
+    assert.deepEqual(await page.eval<string[]>(push), ["chip main", "chip warn 3 not pushed"]);
     const scan = store.listProjectScans().find((p) => p.name === "web-shop");
     assert.ok(scan);
     const main = (more: Partial<Worktree>) =>
@@ -286,7 +286,7 @@ describe("page: a session's Status tab", SKIP, () => {
     try {
       main({ noUpstream: true });
       await fetchNow(page);
-      await page.waitFor(`${push}.join() === 'st-tag main,st-tag warn no upstream'`);
+      await page.waitFor(`${push}.join() === 'chip main,chip warn no upstream'`);
       main({ upstream: "origin/main", unpushed: 0 });
       await fetchNow(page);
       await page.waitFor(`${push}.length === 0 && document.querySelector('${group("Done")} .st-gh').textContent === 'Done · 2'`);
@@ -298,16 +298,16 @@ describe("page: a session's Status tab", SKIP, () => {
   it("says what of the checkout is not pushed on How the work stands' head when no Done group shows it", async () => {
     const page = await open();
     const board = path.join(root, "web-shop", "board.md");
-    const stands = `[...document.querySelectorAll('${status} .st-board > .st-h .st-tag')].map((t) => t.className + ' ' + t.textContent)`;
+    const stands = `[...document.querySelectorAll('${status} .st-board > .st-h .chip')].map((t) => t.className + ' ' + t.textContent)`;
     await openStatus(page, "checkout redesign");
     assert.deepEqual(await page.eval<string[]>(stands), [], "Done says it: not twice");
     try {
       fs.writeFileSync(board, SHOP_BOARD.slice(0, SHOP_BOARD.indexOf("## Done")), { mode: 0o600 });
       await fetchNow(page);
-      await page.waitFor(`!document.querySelector('${group("Done")}') && ${stands}.join() === 'st-tag main,st-tag warn 3 not pushed'`);
+      await page.waitFor(`!document.querySelector('${group("Done")}') && ${stands}.join() === 'chip main,chip warn 3 not pushed'`);
       fs.rmSync(board);
       await fetchNow(page);
-      await page.waitFor(`document.querySelector('${status} .st-note')?.textContent === 'No board for this project yet.' && ${stands}.join() === 'st-tag main,st-tag warn 3 not pushed'`);
+      await page.waitFor(`document.querySelector('${status} .st-note')?.textContent === 'No board for this project yet.' && ${stands}.join() === 'chip main,chip warn 3 not pushed'`);
     } finally {
       fs.writeFileSync(board, SHOP_BOARD, { mode: 0o600 });
     }
@@ -318,7 +318,7 @@ describe("page: a session's Status tab", SKIP, () => {
     await openStatus(page, "checkout redesign");
     const review = `[...document.querySelectorAll('${group("Waiting")} .st-t')].find((t) => t.textContent.includes('Checkout copy proposals'))`;
     assert.match(await page.eval<string>(`${review}.textContent`), /^Checkout copy proposals(\d+ of \d+ reviewed)?Open review ›$/);
-    await page.eval(`${review}.querySelector('button.st-tag').click()`);
+    await page.eval(`${review}.querySelector('button.chip').click()`);
     await page.waitFor(`${arrived("review")} && document.querySelector('#review iframe')`);
   });
 

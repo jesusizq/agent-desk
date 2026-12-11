@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { renderOptionsPage } from "../src/cli/review-options.ts";
 import { filesUnder } from "./sources.ts";
 
 // CLAUDE.md › Code quality: no coloured side stripes on cards. Rather than parse CSS, every line of the
@@ -40,7 +41,7 @@ const ALLOWED: readonly Allowed[] = [
     line: '.answer .opts button[aria-pressed="true"] .tick::after { content: ""; width: 7px; height: 4px; border: solid var(--accent-text); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }',
     reason: "the tick drawn by two borders",
   },
-  { file: "style.css", line: ".msg:is(.from-peer, .from-agent) { padding-left: 12px; border-left: 2px solid var(--border); font-size: 0.8125rem; }", reason: "grey quote bar" },
+  { file: "style.css", line: ".msg:is(.from-peer, .from-agent) { padding-left: 12px; border-left: 2px solid var(--border); }", reason: "grey quote bar" },
   { file: "style.css", line: ".msg.out.failed { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 55%, transparent); }", reason: "a full ring, not a side" },
   {
     file: "motion.js",
@@ -143,5 +144,226 @@ describe("style rules", () => {
       [],
       "remove the stale allowlist entry",
     );
+  });
+});
+
+// The identity's scale (style.css :root): four font sizes, two weights, colours only in the tokens, corners only from
+// the radius tokens. Read declaration by declaration, with comments, url(…) images and strings blanked. The looks the
+// desk draws outside its page (the review shim, inside a session's page whose rem is that page's, and the options page)
+// copy the tokens' values in px; the page test (page-harness OFF_SCALE) checks what is drawn, the browser's bold included.
+const STYLE = fs.readFileSync(path.join(WEB, "style.css"), "utf8");
+const SHIM = fs.readFileSync(path.join(WEB, "review-shim.js"), "utf8");
+
+/** Every declaration of a stylesheet, with the selector of the rule (or at-rule) it sits in. */
+function declarations(css: string): { selector: string; property: string; value: string }[] {
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/url\((?:"[^"]*"|'[^']*'|[^)]*)\)/g, "url()");
+  const out: { selector: string; property: string; value: string }[] = [];
+  for (const rule of bare.matchAll(/([^{};]*)\{([^{}]*)\}/g)) {
+    const selector = (rule[1] ?? "").trim();
+    for (const decl of (rule[2] ?? "").split(";")) {
+      const at = decl.indexOf(":");
+      if (at > 0) out.push({ selector, property: decl.slice(0, at).trim().toLowerCase(), value: decl.slice(at + 1).trim().replace(/"[^"]*"|'[^']*'/g, '""') });
+    }
+  }
+  return out;
+}
+
+const ROOT = new Map(declarations(STYLE).filter((d) => d.selector === ":root").map((d) => [d.property, d.value]));
+const token = (name: string) => {
+  const value = ROOT.get(name);
+  assert.ok(value, `style.css :root declares ${name}`);
+  return value;
+};
+const RADII = ["card", "btn", "label", "s"];
+/** In a look outside the page: the four sizes in px at the desk's default text size (16 px a rem), and the corners' values. */
+const COPY = { sizes: new Set(["1", "2", "3", "4"].map((n) => `${parseFloat(token(`--fs-${n}`)) * 16}px`)), corners: new Set(RADII.map((n) => token(`--r-${n}`))) };
+
+const SIZE = /^var\(--fs-[1-4]\)$/;
+/** A size that may stand for one of the four: the parent's, or the third with iOS's floor under it (below 16 px, iOS zooms into a field). */
+const SIZE_ALSO = new Set(["inherit", "max(var(--fs-3), 16px)"]);
+const LENGTH = /^\d*\.?\d+(?:px|r?em|pt|%|vw|vh|ch|ex)$/;
+/** Every colour CSS can name: hex, the colour functions, the named colours and the system colours (CSS Color 4). */
+const HEX = "#[0-9a-f]{3,8}\\b";
+const FUNCTIONS = "rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|light-dark";
+const NAMED =
+  "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral " +
+  "cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange " +
+  "darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey " +
+  "dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo " +
+  "ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink " +
+  "lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine " +
+  "mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose " +
+  "moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru " +
+  "pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue " +
+  "slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen";
+const SYSTEM =
+  "accentcolor accentcolortext activetext buttonborder buttonface buttontext canvas canvastext field fieldtext graytext highlight highlighttext linktext " +
+  "mark marktext selecteditem selecteditemtext visitedtext";
+const COLOUR = new RegExp(`${HEX}|\\b(?:${FUNCTIONS})\\(|(?<![\\w-])(?:${`${NAMED} ${SYSTEM}`.split(" ").join("|")})(?![\\w(-])`, "i");
+/**
+ * The same in a script, where `color(` takes a colour space (a call of a function named color does not) and a named
+ * colour is a word of a string; the system colours, also the names of elements (mark, canvas), are left to the CSS.
+ */
+const SCRIPT_COLOUR = new RegExp(
+  `${HEX}|\\b(?:${FUNCTIONS.replace("|color|", "|")})\\(|\\bcolor\\(\\s*(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)\\b|(["'\`])(?:[^"'\`]*\\s)?(?:${NAMED.split(" ").join("|")})(?:\\s[^"'\`]*)?\\1`,
+  "i",
+);
+/** Where colours are declared: the desk's tokens, and the copies of them in the looks outside its page. */
+const TOKEN_BLOCK = /^(?::root|:host|\[data-theme="dark"\])$/;
+const RADIUS_PART = new RegExp(`^(?:0|50%|inherit|/|var\\(--r-(?:${RADII.join("|")})\\)|calc\\(var\\(--r-(?:${RADII.join("|")})\\) - [12]px\\))$`);
+/** Corners that cannot come from a token, each with its reason. */
+const RADIUS_ALLOWED: Record<string, string> = { "2px / calc(2px / var(--s))": "a dictation bar's round ends, divided by its own vertical scale" };
+
+/** What breaks the scale in a stylesheet: sizes, weights, colours and corners outside the tokens (`copy`: their values in px). */
+function offScale(css: string, copy = false): string[] {
+  const bad: string[] = [];
+  const isSize = (v: string) => (copy ? COPY.sizes.has(v) : SIZE.test(v));
+  for (const { selector, property, value } of declarations(css)) {
+    const v = value.replace(/\s*!important$/i, "");
+    const at = `${selector} { ${property}: ${value} }`;
+    if (property === "font-size" && !isSize(v) && !SIZE_ALSO.has(v)) bad.push(`a size off the four: ${at}`);
+    if (property === "font" && v !== "inherit") {
+      const [before = ""] = v.split("/");
+      const parts = before.trim().split(/\s+/);
+      if (!parts.some(isSize) || parts.some((p) => LENGTH.test(p) && !isSize(p))) bad.push(`a size off the four: ${at}`);
+    }
+    for (const w of property === "font-weight" ? [v] : property === "font" ? v.split(/\s+/).filter((p) => /^(?:\d{3}|bold|bolder|lighter)$/i.test(p)) : []) {
+      if (w !== "400" && w !== "600") bad.push(`a weight other than 400 and 600: ${at}`);
+    }
+    if (!TOKEN_BLOCK.test(selector) && COLOUR.test(v)) bad.push(`a colour outside the tokens: ${at}`);
+    if (property.includes("radius") && !RADIUS_ALLOWED[v] && !v.split(/\s+(?![^(]*\))/).every((p) => (copy ? COPY.corners.has(p) || /^(?:0|50%|inherit|\/)$/.test(p) : RADIUS_PART.test(p))))
+      bad.push(`a corner off the tokens: ${at}`);
+  }
+  return bad;
+}
+
+/** The looks the desk draws outside its page, each read whole. */
+const COPIES: { name: string; css: string }[] = [
+  ...[...SHIM.matchAll(/const (\w*LOOK) = `([^`]*)`/g)].map((m) => ({ name: `review-shim.js ${m[1] ?? ""}`, css: m[2] ?? "" })),
+  { name: "the options page (review-options.ts)", css: /<style>([\s\S]*?)<\/style>/.exec(renderOptionsPage("T", { questions: [] }, import.meta.dirname).html)?.[1] ?? "" },
+];
+
+/** Colours written outside a stylesheet, each with its reason: the rest come from the tokens. */
+const COLOURS_ALLOWED: readonly Allowed[] = [
+  { file: "format.js", line: 'const PALETTE = /** @type {const} */ (["#14b8a6", "#c98a1a", "#ec4899", "#84cc16", "#a855f7"]);', reason: "projects' colours: data, a square beside a name, none a state's hue" },
+  { file: "images.js", line: 'context.fillStyle = "#fff";', reason: "a JPEG's background for what was transparent: in the picture, not on the page" },
+  { file: "theme.js", line: 'const BAR_COLORS = { light: "#ffffff", dark: "#13161c" };', reason: "the browser's bar, given --surface before style.css loads" },
+  { file: "index.html", line: '<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">', reason: "the browser's bar, as theme.js" },
+  { file: "index.html", line: '<meta name="theme-color" content="#13161c" media="(prefers-color-scheme: dark)">', reason: "the browser's bar, as theme.js" },
+  { file: "unlock.html", line: '<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">', reason: "the browser's bar, as theme.js" },
+  { file: "unlock.html", line: '<meta name="theme-color" content="#13161c" media="(prefers-color-scheme: dark)">', reason: "the browser's bar, as theme.js" },
+];
+/** The lines of the page's scripts and HTML that write a colour, the looks outside the page aside (offScale reads them). */
+function colourLines(): { file: string; line: string }[] {
+  const looks = COPIES.map((c) => c.css);
+  return SOURCES.filter((f) => !f.endsWith(".css")).flatMap((file) => {
+    let text = fs.readFileSync(path.join(WEB, file), "utf8");
+    for (const look of looks) text = text.replace(look, "");
+    return text.split("\n").filter((l) => SCRIPT_COLOUR.test(l)).map((l) => ({ file, line: l.trim() }));
+  });
+}
+
+/** WCAG's relative luminance of a #rgb or #rrggbb colour. */
+function luminance(hex: string): number {
+  if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(hex)) throw new Error(`not a #rgb or #rrggbb colour: "${hex}"; the contrast check reads only hex tokens`);
+  const digits = hex.length === 4 ? [...hex.slice(1)].map((c) => c + c) : [hex.slice(1, 3), hex.slice(3, 5), hex.slice(5, 7)];
+  const [r = 0, g = 0, b = 0] = digits.map((d) => parseInt(d, 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+const contrast = (a: string, b: string) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
+};
+
+describe("the identity's scale", () => {
+  it("finds sizes, weights, colours and corners off the scale, and leaves the tokens alone", () => {
+    for (const off of [
+      ".a { font-size: 13px; }",
+      ".a { font-size: .9em; }",
+      ".a { font: 600 0.8125rem var(--sans); }",
+      ".a { font: 600 var(--fs-2)/1.4 var(--sans); font-weight: 700; }",
+      ".a { font: 650 var(--fs-2) var(--sans); }",
+      ".a { font: bold var(--fs-2) var(--sans); }",
+      ".a { font-weight: bolder; }",
+      ".a { color: #fff; }",
+      ".a { background: rgb(0 0 0 / .4); }",
+      ".a { border: 1px solid white; }",
+      ".a { color: indigo; }",
+      ".a { background: WhiteSmoke; }",
+      ".a { outline-color: rebeccapurple; }",
+      ".a { background: Canvas; }",
+      ".a { color: CanvasText; }",
+      ".a { accent-color: AccentColor; }",
+      ".a { box-shadow: 0 1px 2px hsl(0 0% 0%); }",
+      ".a { border-radius: 7px; }",
+      ".a { border-radius: var(--r-card) 3px; }",
+      ".a { border-top-left-radius: 7px; }",
+      ".a { border-start-end-radius: 3px; }",
+      ".a { border-radius: calc(var(--r-s) + 9px); }",
+    ]) assert.equal(offScale(off).length, 1, off);
+    for (const fine of [
+      ":root { --text: #161b26; --scrim: rgb(10 12 18 / .38); }",
+      '[data-theme="dark"] { --text: #e6e8ec; }',
+      ".a { font: 600 var(--fs-1)/1.3 var(--sans); white-space: nowrap; font-size: max(var(--fs-3), 16px); }",
+      ".a { font: inherit; font-size: inherit; font-weight: 400; }",
+      ".a { --mark: url(\"data:image/svg+xml,%3Csvg fill='white'%3E\"); color: color-mix(in srgb, var(--accent) 40%, transparent); }",
+      '.a { content: "red"; transition: background-color var(--dur-2); animation: mark-turn 1s; rotate: calc(tan(1) * 1rad); }',
+      "/* #fff in a comment */ .a { border-radius: 50%; } .b { border-radius: var(--r-card) var(--r-card) 0 0; } .c { border-radius: calc(var(--r-s) - 1px); }",
+      ".a { border-top-left-radius: var(--r-s); }",
+    ]) assert.deepEqual(offScale(fine), [], fine);
+    // A look outside the page: the tokens' values in px.
+    for (const off of [".a { font-size: 15px; }", ".a { font: 13px/1.4 system-ui; }", ".a { border-radius: 12px; }", ".a { color: #fff; }", ".a { font-weight: 700; }"]) assert.equal(offScale(off, true).length, 1, off);
+    for (const fine of [":host { --text: #161b26; font: 14px/1.4 system-ui; }", ".a { font-size: 12px; border-radius: 8px; } .b { border-radius: 999px; } .c { font: 600 20px/1.2 system-ui; }"]) assert.deepEqual(offScale(fine, true), [], fine);
+  });
+
+  it("style.css keeps to the scale", () => {
+    assert.deepEqual(offScale(STYLE), [], "use a token from style.css :root, or add one there when the identity gains it");
+  });
+
+  for (const { name, css } of COPIES) {
+    it(`${name} keeps to the scale in px`, () => {
+      assert.ok(css.length > 200, `${name} found`);
+      assert.deepEqual(offScale(css, true), [], "use the values of style.css :root's tokens, and colours only as copies of them in its :root or :host");
+    });
+  }
+
+  it("reads every look review-shim.js gives a page, one per style it writes", () => {
+    const looks = COPIES.filter((c) => c.name.startsWith("review-shim.js")).length;
+    assert.equal(looks, [...SHIM.matchAll(/\bstyle\.textContent = /g)].length, "name the look a style takes as a const ending in LOOK");
+    assert.equal(looks, 2, "the shim's two looks: its controls and its switch");
+  });
+
+  it("writes colours outside the stylesheets only where the allowlist says why", () => {
+    for (const off of ['x.style.color = "white";', 'b.style.border = "1px solid red";', 'c.fillStyle = "oklch(0.5 0.1 200)";', "c.fillStyle = `hwb(0 0% 0%)`;", 'c.fillStyle = "color(display-p3 1 0 0)";'])
+      assert.ok(SCRIPT_COLOUR.test(off), off);
+    for (const fine of ["return color(name);", 'h("mark", { class: "shell-cp" })', "a stopped one's mark's colour", 'document.createElement("canvas")']) assert.ok(!SCRIPT_COLOUR.test(fine), fine);
+    const lines = colourLines();
+    const bad = lines.filter((l) => !COLOURS_ALLOWED.some((a) => a.file === l.file && a.line === l.line));
+    assert.deepEqual(bad, [], "take the colour from a token, or add an allowlist entry with a reason");
+    const stale = COLOURS_ALLOWED.filter((a) => !lines.some((l) => l.file === a.file && l.line === a.line));
+    assert.deepEqual(stale, [], "remove the stale allowlist entry");
+  });
+
+  it("draws words in 4.5:1 on every surface and on a search hit, and a hover on what floats differs from it, in both themes", () => {
+    const dark = new Map(declarations(STYLE).filter((d) => d.selector === '[data-theme="dark"]').map((d) => [d.property, d.value]));
+    const low: string[] = [];
+    for (const [theme, tokens] of [["light", ROOT], ["dark", new Map([...ROOT, ...dark])]] as const) {
+      const of = (name: string) => tokens.get(name) ?? "";
+      // --done as text is 3.5:1 on white: today's state colour, kept by the owner; it stands beside a word or mark.
+      for (const fg of ["--text", "--muted", "--accent", "--danger"])
+        for (const bg of ["--bg", "--surface", "--surface-2", "--raise"]) {
+          const ratio = contrast(of(fg), of(bg));
+          if (ratio < 4.5) low.push(`${theme}: ${fg} ${of(fg)} on ${bg} ${of(bg)} is ${ratio.toFixed(2)}`);
+        }
+      // A search hit (mark, ::highlight(find)): its words in --text on a neutral wash.
+      const hit = contrast(of("--text"), of("--border-strong"));
+      if (hit < 4.5) low.push(`${theme}: a search hit, --text on --border-strong, is ${hit.toFixed(2)}`);
+      if (of("--raise") === of("--surface-2")) low.push(`${theme}: --raise is --surface-2, the hover of a menu's rows`);
+    }
+    assert.deepEqual(low, []);
+  });
+
+  it("style.css :root declares the four sizes", () => {
+    assert.deepEqual([...STYLE.matchAll(/--fs-(\d):/g)].map((m) => m[1]), ["1", "2", "3", "4"]);
   });
 });

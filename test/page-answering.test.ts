@@ -75,7 +75,7 @@ describe("page: answering what a session asks", SKIP, () => {
         // Its session's other prompt, one line in the card under the answered one.
         const line = "[...document.querySelectorAll('.next .pv-need')].find((r) => r.textContent.includes('make deploy'))";
         await page.waitFor(line);
-        assert.deepEqual(await page.eval(`[${line}.querySelector('code')?.textContent, !!${line}.querySelector('.pv-opts')]`), ["Bash: make deploy", false], "a permission line shows the command and counts no options");
+        assert.deepEqual(await page.eval(`[${line}.querySelector('code')?.textContent, !!${line}.querySelector('.chip')]`), ["Bash: make deploy", false], "a permission line shows the command and counts no options");
         await page.waitFor(answeredGone("rm -rf build"));
         await pickQuestion(page, "permission prompts", "make deploy");
         await page.click(".next textarea");

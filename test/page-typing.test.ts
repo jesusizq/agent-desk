@@ -324,7 +324,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       await page.waitFor(`document.querySelector('#session .chat-footer textarea') && ${STILL}`);
     };
 
-    it("one line when empty, round buttons, clear of the home indicator, with the conversation resting on it", async () => {
+    it("one line when empty, a finger's buttons, clear of the home indicator, with the conversation resting on it", async () => {
       store.upsertSession({ id: "composer", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "a phone's composer", takesMessagesWhileWorking: true });
       const page = await phone();
       await openPanel(page, "a phone's composer");
@@ -332,10 +332,10 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
         const box = document.querySelector('#session .chat-footer textarea'), send = document.querySelector('#session .chat-footer .send');
         const foot = document.querySelector('#session .chat-footer'), chat = document.querySelector('#session .conversation');
         return { rows: box.rows, oneLine: box.getBoundingClientRect().height <= 46, resize: getComputedStyle(box).resize,
-          send: [send.offsetWidth, send.offsetHeight], name: send.getAttribute('aria-label'), footPad: getComputedStyle(foot).paddingBottom,
+          send: [send.offsetWidth > send.offsetHeight, send.offsetHeight], name: send.getAttribute('aria-label'), footPad: getComputedStyle(foot).paddingBottom,
           resting: foot.getBoundingClientRect().top - chat.getBoundingClientRect().bottom <= 12 };
       })()`);
-      assert.deepEqual(shape, { rows: 1, oneLine: true, resize: "none", send: [44, 44], name: "Send to the session", footPad: "12px", resting: true });
+      assert.deepEqual(shape, { rows: 1, oneLine: true, resize: "none", send: [true, 44], name: "Send to the session", footPad: "12px", resting: true });
       await page.press("Escape");
     });
 
@@ -356,7 +356,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
             within: c.r <= innerWidth && document.documentElement.scrollWidth <= innerWidth,
             cross: img ? (() => {
               // The cross's 44 px for a finger, from its ::after: whole inside the row of pictures, which scrolls and so clips.
-              const row = document.querySelector('#session .chat-footer .attached'), x = row.querySelector('.thumb .icon-btn');
+              const row = document.querySelector('#session .chat-footer .attached'), x = row.querySelector('.thumb .secondary');
               const b = x.getBoundingClientRect(), a = getComputedStyle(x, '::after'), edge = parseFloat(getComputedStyle(x).borderTopWidth), o = row.getBoundingClientRect();
               const l = b.left + edge + parseFloat(a.left), t = b.top + edge + parseFloat(a.top), w = parseFloat(a.width), hh = parseFloat(a.height);
               const corners = [[l + 1, t + 1], [l + w - 1, t + 1], [l + 1, t + hh - 1], [l + w - 1, t + hh - 1]];
@@ -370,8 +370,8 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
         const compose = "document.querySelector('#session .chat-footer .compose')";
         assert.deepEqual(
           await page.eval(`(() => { const add = ${compose}.querySelector('.add-image'); return [getComputedStyle(${compose}).borderRadius, add.getAttribute('aria-label'), [...add.querySelectorAll('svg')].map((i) => getComputedStyle(i).display !== 'none'), ${compose}.querySelector('.send').disabled]; })()`),
-          ["22px", "Attach images", [true], false],
-          "round, a plus that keeps its name, and Send as clickable as ever with the box empty",
+          ["10px", "Attach images", [true], false],
+          "the card's corners, a plus that keeps its name, and Send as clickable as ever with the box empty",
         );
         await page.tap("#session .chat-footer textarea");
         await page.waitFor(`document.activeElement === ${compose}.querySelector('textarea')`);
@@ -399,7 +399,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
         })()`);
         await page.waitFor(`[...${compose}.querySelectorAll('.attached img')].filter((i) => i.complete).length === 2`);
         assert.deepEqual(
-          await page.eval(`[...${compose}.querySelectorAll('.attached .thumb .icon-btn')].map((x) => {
+          await page.eval(`[...${compose}.querySelectorAll('.attached .thumb .secondary')].map((x) => {
             const b = x.getBoundingClientRect();
             return [[b.left + 1, b.top + 1], [b.right - 1, b.top + 1], [b.left + 1, b.bottom - 1], [b.right - 1, b.bottom - 1]].every(([cx, cy]) => document.elementFromPoint(cx, cy) === x);
           })`),
@@ -603,7 +603,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     await page.waitFor(`matchMedia('(pointer: coarse)').matches && ${compose}.querySelector('.send').getBoundingClientRect().height === 44`);
     const sizes = await page.eval<[string, number, number][]>(`[...${compose}.querySelectorAll('.send-col > button')].map((b) => [b.className, b.getBoundingClientRect().width, b.getBoundingClientRect().height])`);
     assert.ok(sizes.some(([cls]) => cls.split(" ").includes("send")), JSON.stringify(sizes));
-    assert.deepEqual(sizes.filter(([, w, hh]) => w !== 44 || hh !== 44), [], "every button, Send among them: round, 44 px");
+    assert.deepEqual(sizes.filter(([cls, w, hh]) => hh !== 44 || (cls.split(" ").includes("send") ? w <= 44 : w !== 44)), [], "every button 44 px high, round but Send, wider for its word");
     await page.press("Escape");
   });
 

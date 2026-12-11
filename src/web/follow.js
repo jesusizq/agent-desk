@@ -46,7 +46,7 @@ export function toEndButton() {
   return h(
     "button",
     {
-      class: "to-end icon-btn",
+      class: "secondary to-end",
       "data-key": "to-end",
       "aria-label": TEXT.conversation.toEnd,
       title: TEXT.conversation.toEnd,

@@ -75,11 +75,11 @@ function barView(b) {
     { class: "mv-bar", "data-key": b.key },
     b.notice ? h("i", { class: "mv-dot", "aria-hidden": "true" }) : null,
     h("span", { class: "mv-bt" }, h("b", {}, b.head), " ", h("small", {}, b.detail)),
-    undo ? h("button", { class: "mv-act", onclick: once(() => run(undone(undo))) }, TEXT.moves.undo) : null,
+    undo ? h("button", { class: "secondary mv-act", onclick: once(() => run(undone(undo))) }, TEXT.moves.undo) : null,
     // Not read aloud: the bar is a live region, and a count each second would be said each second.
     undo ? h("em", { class: "mv-left num", title: TEXT.moves.leftLong(left), "aria-hidden": "true" }, TEXT.moves.left(left)) : null,
-    b.again ? h("button", { class: "mv-act", onclick: once(b.again) }, TEXT.moves.tryAgain) : null,
-    h("button", { class: "mv-close", "aria-label": TEXT.moves.dismiss, title: TEXT.moves.dismiss, onclick: () => showBar(null) }, icon("x")),
+    b.again ? h("button", { class: "secondary mv-act", onclick: once(b.again) }, TEXT.moves.tryAgain) : null,
+    h("button", { class: "linkish faint mv-close", "aria-label": TEXT.moves.dismiss, title: TEXT.moves.dismiss, onclick: () => showBar(null) }, icon("x")),
   );
 }
 

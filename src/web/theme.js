@@ -5,7 +5,7 @@ const TEXT_KEY = "agent-desk:text";
 /** The text sizes offered: the root font size, which every rem in style.css follows. @type {Record<string, string>} */
 const TEXT_SIZES = { small: "90%", normal: "100%", large: "112.5%", larger: "125%" };
 /** The header's colour per theme (style.css's --surface), which the browser's own bar takes. */
-const BAR_COLORS = { light: "#ffffff", dark: "#171a21" };
+const BAR_COLORS = { light: "#ffffff", dark: "#13161c" };
 /** Applies the theme and text size kept in this browser. */
 function applyDisplay() {
   const chosen = localStorage.getItem(THEME_KEY);

@@ -407,7 +407,7 @@ function startEdit() {
   const bar = h(
     "form",
     { class: "mf-edit", onsubmit: (e) => (e.preventDefault(), save(f, box)) },
-    h("div", { class: "mf-edit-head" }, h("span", {}, t.editTitle), h("button", { type: "button", class: "mf-plain", title: t.cancel, "aria-label": t.cancel, onclick: () => closeMenu() }, icon("x"))),
+    h("div", { class: "mf-edit-head" }, h("span", {}, t.editTitle), h("button", { type: "button", class: "linkish faint mf-plain", title: t.cancel, "aria-label": t.cancel, onclick: () => closeMenu() }, icon("x"))),
     h("div", { class: "mf-edit-row" }, box, h("button", { type: "submit", class: "primary mf-round", title: t.save, "aria-label": t.save }, icon("check"))),
     sheetError(""),
   );

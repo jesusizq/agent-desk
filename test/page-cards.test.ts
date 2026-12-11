@@ -45,9 +45,9 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
     assert.deepEqual(await page.eval<string[]>(`[...${order}.querySelectorAll('.pv-need, .rv-sline')].map((e) => e.textContent.trim())`), [
       "Question The e2e run failed: the disk is full. Shall I delete the 4 agent worktrees already merged (14 GB)? 2 options",
       "ReviewCheckout copy proposals · Round 2 · 3 of 6Continue ›",
-      "Failed Checkout e2e: failed, disk full · Ran out of space while writing the Playwright traces.",
+      "Failed Checkout e2e: failed, disk full · Ran out of space while writing the Playwright traces.Dismiss",
     ], "the e2e agent's failure once: its session told of it by that failed result");
-    assert.deepEqual(await page.eval<string[]>(`[...${order}.querySelectorAll('.pv-r')].map((e) => e.querySelector('.pv-r-t').textContent + ' ' + e.querySelector('.badge').textContent)`), ["Three pay button variants New", "Checkout: before and after New"], "newest first");
+    assert.deepEqual(await page.eval<string[]>(`[...${order}.querySelectorAll('.pv-r')].map((e) => e.querySelector('.pv-r-t').textContent + ' ' + e.querySelector('.chip').textContent)`), ["Three pay button variants New", "Checkout: before and after New"], "newest first");
     assert.deepEqual(await page.eval<string[]>(`[...${order}.querySelectorAll('.pv-foot > *')].map((e) => e.textContent)`), ["checkout redesign · 2 agents working", "In progress"], "who it is, and the column it stays in");
     assert.equal(await page.eval<string>(`${order}.dataset.column`), "Doing", "on the board it does not move");
     // Each thing once: not repeated as a card of its own, nor In progress.
@@ -56,7 +56,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
     // A card the board has Waiting rises too while its session's review waits, its column said.
     const landing = card("Landing hero headlines");
     assert.equal(await page.eval(drawnIn("Landing hero headlines")), "Waiting");
-    assert.deepEqual(await page.eval<string[]>(`[...${landing}.querySelectorAll('.pv-foot .st-tag')].map((e) => e.textContent)`), ["Its session ended", "Waiting"]);
+    assert.deepEqual(await page.eval<string[]>(`[...${landing}.querySelectorAll('.pv-foot .chip')].map((e) => e.textContent)`), ["Its session ended", "Waiting"]);
     assert.ok(await page.eval<boolean>(`${landing}.parentElement.dataset.key === 'n-web-shop'`), "above the board's Waiting cards");
   });
 
@@ -91,7 +91,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("leads from «Its session ended» to that session's conversation", async () => {
     const page = await open();
-    const tag = `${card("Landing hero headlines")}.querySelector('button.st-tag.ended')`;
+    const tag = `${card("Landing hero headlines")}.querySelector('button.chip.ended')`;
     await page.waitFor(tag);
     assert.equal(await page.eval<string>(`${tag}.title`), "See what «landing headlines» did: its conversation");
     await page.eval(`${tag}.click()`);
@@ -99,7 +99,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
     assert.equal(await page.eval<string>("document.querySelector('#session .ptab[aria-selected=\"true\"]').dataset.tab"), "conversation");
     assert.match(await page.eval<string>("document.querySelector('#session .dhead h3').textContent"), /landing headlines/);
     // A lock the desk knows no session for leads nowhere: no conversation to show.
-    assert.equal(await page.eval<string>(`${card("Credit notes rounding")}.querySelector('.st-tag.ended').tagName`), "SPAN");
+    assert.equal(await page.eval<string>(`${card("Credit notes rounding")}.querySelector('.chip.ended').tagName`), "SPAN");
   });
 
   it("draws a session holding no card dotted: In progress while it works without one, in Waiting on you while it asks", () =>
@@ -159,7 +159,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
       assert.deepEqual(await page.eval<string[]>(texts(".pv-detail .pvd-h")), ["Waits for", "Subtasks", "Session"]);
       assert.equal(await page.eval<string>(`${d}.querySelector('.pvd-box').textContent`), "your pick among the six headlines");
       assert.deepEqual(await page.eval<string[]>(texts(".pv-detail .pvd-ses button")), ["Its session ended"], "one way to what it did");
-      await page.click(".pv-detail .pvd-ses .st-tag.ended");
+      await page.click(".pv-detail .pvd-ses .chip.ended");
       await page.waitFor(arrived("session"));
       assert.equal(await page.eval<string>("document.querySelector('#session .ptab[aria-selected=\"true\"]').dataset.tab"), "conversation");
     }),
@@ -193,7 +193,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
       own.addResult({ sessionId: "demo-pagos", title: "Refund tests: failed, out of memory", status: "failed", summary: "The test runner ran out of memory." });
       const lines = `[...${card("Stripe webhooks")}.querySelectorAll('.pv-need.failed')].map((e) => e.textContent.trim())`;
       await page.waitFor(`${lines}.some((t) => t.includes('Refund tests'))`);
-      assert.deepEqual(await page.eval<string[]>(lines), ["Failed Refund tests: failed, out of memory · The test runner ran out of memory."], "the card");
+      assert.deepEqual(await page.eval<string[]>(lines), ["Failed Refund tests: failed, out of memory · The test runner ran out of memory.Dismiss"], "the card");
       await openDetail(page, "Stripe webhooks");
       assert.equal(await page.eval<number>("document.querySelectorAll('.pv-detail .pv-need.failed').length"), 1, "its detail");
       // A failure after the result is news again.
@@ -222,7 +222,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Waiting'`);
       // It ends with no turn end after the failure: still on the desk while its end is unread.
       own.updateSession("demo-pagos", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString(), endedAsking: true }));
-      await page.waitFor(`${card("Stripe webhooks")}?.querySelector('button.st-tag.ended')`);
+      await page.waitFor(`${card("Stripe webhooks")}?.querySelector('button.chip.ended')`);
       assert.equal(await page.eval(drawnIn("Stripe webhooks")), "Waiting");
       own.markSessionRead("demo-pagos");
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Doing'`);
@@ -240,7 +240,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Waiting'`);
       // It ends with no question open and no turn end after the failure: off the desk, its failure not seen yet.
       own.updateSession("demo-pagos", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
-      await page.waitFor(`${card("Stripe webhooks")}?.querySelector('button.st-tag.ended')`);
+      await page.waitFor(`${card("Stripe webhooks")}?.querySelector('button.chip.ended')`);
       assert.equal(await page.eval(drawnIn("Stripe webhooks")), "Waiting");
       // Its detail shows the failure: seen, the card goes back.
       await openDetail(page, "Stripe webhooks");
@@ -260,7 +260,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
       own.upsertAgent("demo-pagos", "refunds", { state: "failed", activity: "Tests crashed: out of memory" });
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Waiting'`);
       own.updateSession("demo-pagos", (s) => ({ ...s, process: { pid: 2 ** 31 - 3, ancestors: [] } }));
-      await page.waitFor(`${card("Stripe webhooks")}?.querySelector('button.st-tag.ended')`);
+      await page.waitFor(`${card("Stripe webhooks")}?.querySelector('button.chip.ended')`);
       assert.equal(await page.eval(drawnIn("Stripe webhooks")), "Waiting");
       await openDetail(page, "Stripe webhooks");
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Doing'`);
@@ -269,7 +269,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
       // Failed again: the session's panel, its agents chip marked, sees it too.
       own.upsertAgent("demo-pagos", "webhooks", { state: "failed", activity: "Signature check failed" });
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Waiting'`);
-      await page.click(`.pv-board .pv-card[data-title="Stripe webhooks"] button.st-tag.ended`);
+      await page.click(`.pv-board .pv-card[data-title="Stripe webhooks"] button.chip.ended`);
       await page.waitFor("document.getElementById('session').open");
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Doing'`);
       await page.waitFor("![...document.querySelectorAll('#session .pchips > .chip')].some((c) => c.classList.contains('bad'))");
@@ -301,7 +301,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
       own.upsertAgent("demo-pagos", "refunds", { state: "failed", activity: "Tests crashed: out of memory" });
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Waiting'`);
       own.updateSession("demo-pagos", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString(), endedAsking: true, lastMessage: { text: "Shall I retry with more memory?", at: new Date().toISOString() } }));
-      await page.waitFor(`${card("Stripe webhooks")}?.querySelector('button.st-tag.ended')`);
+      await page.waitFor(`${card("Stripe webhooks")}?.querySelector('button.chip.ended')`);
       assert.equal(await page.eval(drawnIn("Stripe webhooks")), "Waiting");
       await openDetail(page, "Stripe webhooks");
       assert.equal(await page.eval<string>("document.querySelector('.pv-detail .st-last-text')?.textContent ?? ''"), "Shall I retry with more memory?");
@@ -343,11 +343,11 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
       await page.waitFor(`${drawnIn("Stripe webhooks")} === 'Waiting'`);
       // Ended after the failure with a message not read: off the desk, the message newer than the failure.
       own.updateSession("demo-pagos", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString(), lastMessage: { text: "Stopped: out of memory.", at: new Date(Date.now() + 5).toISOString() } }));
-      await page.waitFor(`${card("Stripe webhooks")}?.querySelector('button.st-tag.ended')`);
+      await page.waitFor(`${card("Stripe webhooks")}?.querySelector('button.chip.ended')`);
       await page.eval(`(() => { window.reads = 0; const real = window.fetch; window.fetch = (url, init) => init?.method === 'POST' && String(url).endsWith('/read') ? (window.reads++, Promise.resolve(new Response(JSON.stringify({ error: 'the store is read-only' }), { status: 500, headers: { 'Content-Type': 'application/json' } }))) : real(url, init); })()`);
       await openDetail(page, "Stripe webhooks");
       await page.waitFor("window.reads === 1");
-      await page.click(".pv-detail .pvd-ses button.st-tag.ended");
+      await page.click(".pv-detail .pvd-ses button.chip.ended");
       await page.waitFor("document.getElementById('session').open");
       await page.eval("new Promise((done) => setTimeout(done, 800))");
       assert.equal(await page.eval<number>("window.reads"), 1);
@@ -421,7 +421,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
         await page.waitFor(`${dotted}?.closest('.pv-col').dataset.column === 'Done'`);
         assert.equal(await page.eval<string>(`${dotted}.querySelector('.pv-t').textContent`), "lint fixes holds no card");
         await page.eval(`${dotted}.querySelector('.pv-t > span').click()`);
-        await page.waitFor(`${d}?.querySelector('.pvd-ses .st-tag.ended') && !${dotted}.querySelector('.pv-r')`);
+        await page.waitFor(`${d}?.querySelector('.pvd-ses .chip.ended') && !${dotted}.querySelector('.pv-r')`);
         assert.deepEqual(own.listResults().filter((r) => r.sessionId === "demo-loose" && !r.seenAt), [], "its results seen");
         assert.ok(await page.eval<boolean>(`!!${dotted}`), "kept while its detail is open");
         await page.click(".pv-detail .pvd-close");
@@ -584,24 +584,28 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
     }),
   );
 
-  it("keeps a failure line's cross clear of its words on a touch screen, with a finger's reach around it", () =>
+  it("keeps a failure line's Dismiss clear of its words on a touch screen, with a finger's reach around it", () =>
     ownPhone(async (page) => {
       await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
       const line = `${card("Order summary beside the cart")}?.querySelector('.pv-need.failed[data-key^="f-"]')`;
       await page.waitFor(line);
-      const { words, cross, reach } = await page.eval<{ words: number; cross: number; reach: boolean }>(`(() => {
+      const { overlap, reach } = await page.eval<{ overlap: string[]; reach: boolean }>(`(() => {
         const line = ${line};
         line.scrollIntoView({ block: "center" }); // elementFromPoint finds nothing off screen
         const button = line.querySelector('.rdismiss');
         const x = button.getBoundingClientRect();
+        // Its word's own box: on a touch screen its padding reaches over the lines above and below, as a finger's reach does.
+        const said = document.createRange();
+        said.selectNodeContents(button);
+        const w = said.getBoundingClientRect();
         const range = document.createRange();
         range.selectNodeContents(line.querySelector(':scope > span:last-of-type'));
-        const words = Math.max(...[...range.getClientRects()].map((r) => r.right));
+        const overlap = [...range.getClientRects()].filter((r) => r.right > w.left && r.left < w.right && r.bottom > w.top && r.top < w.bottom).map((r) => JSON.stringify(r));
         const [cx, cy] = [x.x + x.width / 2, x.y + x.height / 2];
         const reach = [[-21, -21], [21, -21], [-21, 21], [21, 21]].every(([dx, dy]) => button.contains(document.elementFromPoint(cx + dx, cy + dy)));
-        return { words, cross: x.left, reach };
+        return { overlap, reach };
       })()`);
-      assert.ok(words <= cross, `its words end at ${words} px, its cross starts at ${cross} px`);
+      assert.deepEqual(overlap, [], "no line of its words runs under Dismiss");
       assert.equal(reach, true, "a finger lands on it 21 px from its centre every way");
     }),
   );

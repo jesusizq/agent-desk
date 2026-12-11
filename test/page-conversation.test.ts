@@ -270,9 +270,9 @@ describe("page: the session panel's conversation", SKIP, () => {
         assert.equal(sizes.kept[1], 72, "the image still kept shows as before");
         assert.deepEqual(sizes.gone, [96, 72], "the placeholder takes a thumbnail's room");
         const colour = () => page.eval<string>("getComputedStyle(document.querySelector('#session .img-gone')).color");
-        assert.equal(await colour(), "rgb(104, 112, 131)", "the faint text of the light theme");
+        assert.equal(await colour(), "rgb(88, 98, 116)", "the muted text of the light theme");
         await page.eval("document.documentElement.dataset.theme = 'dark'");
-        assert.equal(await colour(), "rgb(129, 138, 155)", "and of the dark one");
+        assert.equal(await colour(), "rgb(159, 167, 181)", "and of the dark one");
         await page.eval("document.documentElement.dataset.theme = 'light'");
         const origin = await page.eval<string>("location.origin");
         const failed = page.errors.splice(0);

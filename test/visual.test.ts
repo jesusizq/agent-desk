@@ -330,7 +330,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
       theme: "light",
       desk: "sick",
       show: async (page) => {
-        await page.waitFor("document.getElementById('alerts').dataset.warnings === '2'");
+        await page.waitFor("document.getElementById('alerts').dataset.warnings === '2 warnings'");
         await page.click("#alerts");
         await page.waitFor(`!document.getElementById('alerts-menu').hidden && ${STILL}`);
       },
@@ -549,8 +549,9 @@ describe("what the page looks like", { skip: skipped() }, () => {
     await page.waitFor(STILL);
     if (unfoldLine) {
       await page.tap("#session .act-line");
-      // Unfolded, the conversation goes back to its end, which leaves the timeline under the chips: brought back into sight.
-      await page.waitFor(`!document.querySelector('#session .act-tl').inert && ${atEnd} && ${STILL}`);
+      // Unfolded, it follows the end only if the line sat within NEAR_END of it (follow.js), which the store's heights decide:
+      // either way, once it rests, the line is brought back right under the chips.
+      await page.waitFor(`!document.querySelector('#session .act-tl').inert && ${STILL}`);
       await page.eval(underChips);
       await page.waitFor(STILL);
     }

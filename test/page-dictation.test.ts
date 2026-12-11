@@ -142,7 +142,7 @@ describe("page: dictation", SKIP, () => {
         // The box's buttons are the recording's now: ✕, the wave, the time and ✓, and the text stays as it was.
         assert.deepEqual(
           await page.eval<string[]>(`[...document.querySelector('#session .chat-footer ${LIVE_ROW}').children].map((c) => c.className + (c.getAttribute('aria-label') ? ': ' + c.getAttribute('aria-label') : ''))`),
-          ["icon-btn dict-x: Cancel dictation: nothing goes in the box", "dict-wave", "dict-time", "icon-btn dict-go: Stop and write it in the box"],
+          ["secondary dict-x: Cancel dictation: nothing goes in the box", "dict-wave", "dict-time", "primary dict-go: Stop and write it in the box"],
         );
         assert.equal(await page.eval<string>(`${box}.value`), "Primero luego");
         // The wave: one bar per tick, as many as fit under the box up to the 48 it keeps (the last 4.8 s), none clipped, the newest at the right.
@@ -360,7 +360,7 @@ describe("page: dictation", SKIP, () => {
           `(async () => { const s = await import("/state.js"); s.ui.panelDrawn = ""; ${inPanel(".dict-wave")}.remove(); s.page.render(); await Promise.resolve(); return [${fitOf(inView(".dict-wave"))}, ${fitOf(inPanel(".dict-wave"))}]; })()`,
         );
         assert.deepEqual(fits, [
-          { bars: 10, clipped: 0, roomForOneMore: false },
+          { bars: 12, clipped: 0, roomForOneMore: false },
           { bars: 48, clipped: 0, roomForOneMore: false },
         ]);
         await page.eval(`${inPanel(".dict-x")}.focus()`);

@@ -853,7 +853,7 @@ describe("the shim in a browser", { skip: chrome ? false : "no Chrome found (set
       await page.waitFor("document.querySelectorAll('agent-desk-control').length === 7");
       assert.equal(await page.eval("document.querySelector('[data-agent-desk-option=\"X\"]').nextElementSibling.tagName"), "AGENT-DESK-CONTROL", "an image gets them right after it");
       assert.deepEqual(await page.eval(`[...${control("A")}.querySelectorAll('button')].map((b) => b.textContent)`), ["Choose", "Iterate", "Discard"]);
-      assert.equal(await page.eval(`getComputedStyle(${control("A")}.querySelector('button')).fontSize`), "13px", "the page's styles do not reach them");
+      assert.equal(await page.eval(`getComputedStyle(${control("A")}.querySelector('button')).fontSize`), "14px", "the page's styles do not reach them");
       await page.eval(`${control("A")}.querySelector('button.choose').click()`);
       await page.waitFor("seen.some((m) => m.type === 'progress' && m.text === '1/2')");
       assert.equal(await page.eval("clicks"), 0, "the page never sees a click on them");

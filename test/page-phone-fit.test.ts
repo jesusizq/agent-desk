@@ -7,7 +7,7 @@ import { after, before, describe, it } from "node:test";
 import { type Page } from "./browser.ts";
 import { tempHome } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { arrived, base, browser, DRAWN, pages, planWindows, sessionChipOf, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, QUIET_OUT_OF_REACH, OFF_SCALE, pages, planWindows, sessionChipOf, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
 
 const LONG = {
   id: "fit-long",
@@ -15,6 +15,8 @@ const LONG = {
   title: "Redesign the mobile review experience so explorations are readable in landscape and portrait on small phones",
 };
 const OPTIONS = ["Scroll horizontally in one row", "Collapse into a select menu", "Hide on scroll down, show on scroll up", "Leave it as it is"];
+/** A session at work that already read a message from the desk, so the message's menu offers to send a correction. */
+const READ = { id: "fit-read", title: "Round the refunds of the long project", said: "Round every refund per line, as the customer's PDF does, and keep the invoice total as it is today" };
 /** A web-shop card the checkout session holds, which asks the developer: drawn in Waiting on you. */
 const CHECKOUT_CARD = "Order summary beside the cart";
 /** A notched phone on its side: the notch and the rounded corners take this much of each side. */
@@ -200,6 +202,9 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
   let saved: string | undefined;
   before(async () => {
     ids = seedLong();
+    store.upsertSession({ id: READ.id, provider: "Test", project: { name: LONG.project, dir: `/home/demo/Projects/${LONG.project}` }, title: READ.title, takesMessagesWhileWorking: true });
+    store.messageFromDesk(READ.id, READ.said);
+    store.takeInbox(READ.id);
     saved = process.env.AGENT_DESK_BOARDS;
     const boards = path.join(tempHome(), "boards");
     writeBoards(boards, { "web-shop": SHOP_BOARD.replace("waits: you decide whether it ships this week", "waits: you decide whether it ships this week, after the staging run with the real payment provider in test mode and the accountant's sign-off on the VAT lines"), "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD });
@@ -260,6 +265,19 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
     { name: "a session's agents", show: async (page) => (await session(LONG.title)(page), await page.click("#session .pchips button.chip", "agents"), await page.waitFor(`document.querySelector('#session .ppart') && ${STILL}`)) },
     { name: "a session's conversation", show: async (page) => (await session(LONG.title)(page), await toConversation(page), await page.waitFor(STILL)) },
     {
+      name: "a correction on its way",
+      show: async (page) => {
+        await session(READ.title)(page);
+        await toConversation(page);
+        const sent = `[...document.querySelectorAll('#session .msg.sent')].find((m) => m.textContent.includes(${JSON.stringify(READ.said)}))`;
+        await page.waitFor(`${sent}?.querySelector('.delivered.taken') && ${STILL}`);
+        await page.eval(`${sent}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+        await page.waitFor(`document.querySelector('#msg-focus.open .mf-menu button') && ${STILL}`);
+        await page.tap("#msg-focus .mf-menu button", "Send correction");
+        await page.waitFor(`!document.getElementById('msg-focus').open && document.querySelector('#session .correction') && ${STILL}`);
+      },
+    },
+    {
       name: "a session's tasks",
       show: async (page) => {
         await detail("web-shop", CHECKOUT_CARD)(page);
@@ -288,6 +306,18 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
       const [opens = 0, unfolded = 0, folded = 0] = ["the board as it opens", "the board, every project unfolded", "the board, every project folded"].map((name) => cards.get(name) ?? 0);
       assert.ok(opens > 0 && unfolded > opens && folded === 0, `cards drawn: ${JSON.stringify([...cards])}`);
       assert.deepEqual(misfits, [], misfits.join("\n"));
+    });
+
+    it(`at ${width} × ${height}, draws every view in the identity's four sizes and two weights, its quiet icons in a finger's reach`, async () => {
+      const page = await longPhone(width, height);
+      await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
+      const off: string[] = [];
+      for (const view of views) {
+        await view.show(page);
+        for (const line of await page.eval<string[]>(OFF_SCALE)) off.push(`${view.name}: ${line}`);
+        for (const line of await page.eval<string[]>(QUIET_OUT_OF_REACH)) off.push(`${view.name}: ${line}`);
+      }
+      assert.deepEqual([...new Set(off)], [], [...new Set(off)].join("\n"));
     });
 
     it(`at ${width} × ${height}, centres the glyph of every round mark within 0.75 px, and draws none as text`, async () => {
@@ -327,7 +357,7 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
           if (Math.abs(ink.dx) > 0.75 || Math.abs(ink.dy) > 0.75) off.push(`${view.name}: ${name} off by (${ink.dx}, ${ink.dy}) px`);
         }
       }
-      for (const kind of ["span.pv-wait-n", "i.st-m.you", "i.st-m.done", "i.st-m.wait"]) assert.ok([...measured].some((n) => n.startsWith(kind)), `a ${kind} measured, of ${[...found].join(", ")}`);
+      for (const kind of ["span.chip.you.pv-wait-n", "i.st-m.you", "i.st-m.done", "i.st-m.wait"]) assert.ok([...measured].some((n) => n.startsWith(kind)), `a ${kind} measured, of ${[...found].join(", ")}`);
       assert.deepEqual([...found].filter((n) => !measured.has(n)), [], "every kind of round mark measured somewhere");
       // A glyph drawn as text sits where its font puts it, which differs on iOS: an SVG mask sits where it is drawn.
       const problems = [...[...glyphs].map((g) => `${g}, as text`), ...new Set(off)];

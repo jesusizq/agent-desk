@@ -14,7 +14,7 @@ import { ago, duration, firstLine, gb, stamp } from "./format.js";
 import { closeFind, find, findBar, openFind, paintFind } from "./find.js";
 import { fromEnd as distanceToEnd, followPanel, NEAR_END, toEndButton } from "./follow.js";
 import { fitNewBoxes, showQuestion } from "./layout.js";
-import { badge, bar, dialogHead, dot, goLink, kindOf, planGauge, suggestionChip, where } from "./pieces.js";
+import { badge, bar, dialogHead, dot, goLink, kindOf, newChip, planGauge, suggestionChip, where } from "./pieces.js";
 import { serviceChip } from "./services.js";
 import { mergedOf, openProject, projectOf } from "./projects.js";
 import { openResult } from "./result.js";
@@ -63,7 +63,7 @@ function panelChips(s, m) {
       "div",
       { class: "pchips", "data-fade": "x" },
       suggestionChip(s, m, { bare: true }),
-      !isLive(s) ? [h("span", { class: "chip quiet" }, s.state === "ended" ? TEXT.ended : TEXT.gone), forgetButton(s, () => redrawPanel(s.id), "chip")] : null,
+      !isLive(s) ? [h("span", { class: "chip" }, s.state === "ended" ? TEXT.ended : TEXT.gone), forgetButton(s, () => redrawPanel(s.id), "chip")] : null,
       loud ? agents : null,
       m?.contextPercent !== undefined ? h("span", { class: "chip" }, bar(m.contextPercent), TEXT.context(m.contextPercent)) : null,
       (m?.planWindows ?? []).map((w) => planGauge(w, "chip")),
@@ -122,7 +122,7 @@ function resultRow(r, opened) {
   return h(
     "button",
     {
-      class: `rrow${isNew(r) ? " is-new" : ""}${r.status === "failed" ? " failed" : ""}`,
+      class: `rrow${isNew(r) ? " is-new" : ""}`,
       "data-key": r.id,
       onclick: () => {
         openResult(r);
@@ -130,7 +130,7 @@ function resultRow(r, opened) {
       },
     },
     thumb,
-    h("span", { class: "rbody" }, h("span", { class: "rt" }, r.title), h("span", { class: "rm" }, isNew(r) ? h("span", { class: "new", title: TEXT.newResult }) : null, `${label(S(r.sessionId))} · ${stamp(r.at)}`)),
+    h("span", { class: "rbody" }, h("span", { class: "rt" }, r.title), h("span", { class: "rm" }, r.status === "failed" ? badge("failed") : null, isNew(r) ? newChip() : null, `${label(S(r.sessionId))} · ${stamp(r.at)}`)),
   );
 }
 
@@ -461,7 +461,7 @@ export function chat(s) {
               h(
                 "button",
                 {
-                  class: "pq-fold",
+                  class: "linkish faint pq-fold",
                   type: "button",
                   "aria-expanded": String(!folded),
                   "aria-label": folded ? TEXT.conversation.unfoldAsk : TEXT.conversation.foldAsk,

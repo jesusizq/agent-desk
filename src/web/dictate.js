@@ -107,7 +107,7 @@ export function micButton(key, sid, off) {
   return h(
     "button",
     {
-      class: engine.slow ? "icon-btn mic slow" : "icon-btn mic",
+      class: engine.slow ? "linkish faint mic slow" : "linkish faint mic",
       "data-mic": key,
       "data-key": MIC_KEY,
       title: engine.slow ? TEXT.dictation.startOnCpu : TEXT.dictation.start,
@@ -146,12 +146,12 @@ function takeRow(t) {
     reading ? h("span", { class: "dict-label", "data-mic": mic }, transcribing) : h("span", { class: "dict-time", "data-mic": mic, "aria-hidden": "true" }, clockOf(t)),
   ];
   return [
-    h("button", { class: "icon-btn dict-x", "data-mic": mic, title: TEXT.dictation.cancel, "aria-label": TEXT.dictation.cancel, onmousedown: keepFocus, onclick: (e) => dropTake(t, e) }, icon("x")),
+    h("button", { class: "secondary dict-x", "data-mic": mic, title: TEXT.dictation.cancel, "aria-label": TEXT.dictation.cancel, onmousedown: keepFocus, onclick: (e) => dropTake(t, e) }, icon("x")),
     ...progress,
     h(
       "button",
       {
-        class: "icon-btn dict-go",
+        class: "primary dict-go",
         "data-mic": mic,
         "data-key": MIC_KEY,
         title: done,

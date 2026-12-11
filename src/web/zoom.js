@@ -275,17 +275,17 @@ export function zoom(gallery, start) {
     h(
       "div",
       { class: "zbar" },
-      many ? h("button", { onclick: () => go(-1), "aria-label": TEXT.zoom.previous }, "‹") : null,
+      many ? h("button", { class: "secondary", onclick: () => go(-1), "aria-label": TEXT.zoom.previous }, "‹") : null,
       many ? counter : null,
-      many ? h("button", { onclick: () => go(1), "aria-label": TEXT.zoom.next }, "›") : null,
+      many ? h("button", { class: "secondary", onclick: () => go(1), "aria-label": TEXT.zoom.next }, "›") : null,
       // A finger pinches instead: on touch screens the step buttons give their room to the caption.
-      h("button", { class: "zfine", onclick: () => zoomCentre(k / 1.25), "aria-label": TEXT.zoom.out }, "−"),
+      h("button", { class: "secondary zfine", onclick: () => zoomCentre(k / 1.25), "aria-label": TEXT.zoom.out }, "−"),
       pct,
-      h("button", { class: "zfine", onclick: () => zoomCentre(k * 1.25), "aria-label": TEXT.zoom.in }, "+"),
-      h("button", { onclick: () => settle(fitOf(cur), 0, 0) }, TEXT.zoom.fit),
-      h("button", { class: "zfine", onclick: () => settle(1, 0, 0) }, "100 %"),
+      h("button", { class: "secondary zfine", onclick: () => zoomCentre(k * 1.25), "aria-label": TEXT.zoom.in }, "+"),
+      h("button", { class: "secondary", onclick: () => settle(fitOf(cur), 0, 0) }, TEXT.zoom.fit),
+      h("button", { class: "secondary zfine", onclick: () => settle(1, 0, 0) }, "100 %"),
       caption,
-      h("button", { onclick: () => d.close(), "aria-label": TEXT.close }, icon("x")),
+      h("button", { class: "secondary", onclick: () => d.close(), "aria-label": TEXT.close }, icon("x")),
     ),
   );
   d.showModal();

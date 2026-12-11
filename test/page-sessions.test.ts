@@ -763,7 +763,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
   it("gives two projects whose names hash alike colours of their own", async () => {
     for (const [id, name] of [["hue-a", "psicolegalmente"], ["hue-b", "cooktops-ng"]] as const) store.upsertSession({ id, provider: "Test", project: { name, dir: `/home/demo/Projects/${name}` }, title: `colour of ${name}` });
     const page = await open();
-    const colours = await page.eval<string[]>(`["psicolegalmente", "cooktops-ng"].map((n) => getComputedStyle([...document.querySelectorAll('#projects .pname, .pv-off .pname')].find((e) => e.textContent === n)).color)`);
+    const colours = await page.eval<string[]>(`["psicolegalmente", "cooktops-ng"].map((n) => getComputedStyle([...document.querySelectorAll('#projects .pname, .pv-off .pname')].find((e) => e.textContent === n).previousElementSibling).backgroundColor)`);
     assert.notEqual(colours[0], colours[1], `${colours[0]} and ${colours[1]}`);
     for (const id of ["hue-a", "hue-b"]) store.updateSession(id, (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
   });
@@ -882,17 +882,17 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     await withBoards({ "web-shop": "# web-shop\n\n## Doing\n- Read the long report [lock] come-back\n" }, async () => {
       const page = await open();
       const card = "document.querySelector('.pv-board .pv-card[data-title=\"Read the long report\"]')";
-      const unread = `${card}?.querySelector('.pv-msg')?.textContent.includes('New message')`;
+      const unread = `${card}?.querySelector('.pv-msg .chip.you')?.textContent === 'New'`;
       const read = `${card}?.textContent.includes('Waiting for you') && !${card}.querySelector('.pv-msg')`;
       await page.waitFor(unread);
-      await page.click(".pv-card .st-tag.other", "come back later");
+      await page.click(".pv-card .chip.other", "come back later");
       await page.waitFor(`document.querySelector('#session .dhead')?.textContent.includes('Mark unread')`);
       await page.waitFor(read);
       assert.ok(store.getSession("come-back")?.readAt, "opened: read");
       await page.click("#session .dhead button", "Mark unread");
       await page.waitFor(`!document.getElementById('session').open && ${unread}`);
       assert.equal(store.getSession("come-back")?.readAt, undefined);
-      await page.click(".pv-card .st-tag.other", "come back later");
+      await page.click(".pv-card .chip.other", "come back later");
       await page.waitFor(read);
       await page.press("Escape");
     });

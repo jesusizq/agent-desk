@@ -26,18 +26,13 @@ export const dot = (st) => h("span", { class: `dot st-${st}`, title: TEXT.state[
 export const kindOf = (q) => (q.checkFailing ? "check" : q.kind);
 /** @param {keyof typeof TEXT.kinds} kind */
 export const badge = (kind) => h("span", { class: `badge k-${kind}` }, TEXT.kinds[kind]);
-/** @param {string} c */
-function tagIcon(c) {
-  const i = icon("tag", "tag");
-  i.style.setProperty("--g", c);
-  return i;
-}
-/** A project's tag and name, both in the project's colour. @param {string} name @param {string} [cls] */
+/** The label of what the developer has not seen yet: it waits on them, so it wears the accent. */
+export const newChip = () => h("span", { class: "chip you" }, TEXT.newLabel);
+/** A project's name beside a small square of its colour. @param {string} name @param {string} [cls] */
 export function projectMark(name, cls = "pname") {
-  const c = projectColor(name);
-  const n = h("span", { class: cls }, name);
-  n.style.setProperty("--g", c);
-  return [tagIcon(c), n];
+  const square = h("span", { class: "tag", "aria-hidden": "true" });
+  square.style.setProperty("--g", projectColor(name));
+  return [square, h("span", { class: cls }, name)];
 }
 /** @param {Session | undefined} s @param {string} [name] */
 export function where(s, name) {
@@ -255,7 +250,7 @@ export function saidLine(cls) {
       "div",
       { class: `status-line ${cls}${bad ? " bad" : ""}`, role: bad ? "alert" : "status", "data-key": slotKey(slot) },
       h("span", { class: "status-text" }, s.text, h("span", { class: "faint status-count" }, countText(s))),
-      h("button", { class: "icon-btn status-x", type: "button", title: t.dismiss, "aria-label": t.dismiss, onclick: dismiss }, icon("x")),
+      h("button", { class: "linkish faint status-x", type: "button", title: t.dismiss, "aria-label": t.dismiss, onclick: dismiss }, icon("x")),
     );
   });
 }
@@ -341,7 +336,7 @@ export function dialogHead(d, meta, title, ...actions) {
     h("div", {}, h("div", { class: "meta" }, meta), h("h3", { tabindex: "-1", autofocus: true }, title)),
     h("span", { class: "spacer" }),
     ...actions,
-    h("button", { class: "icon-btn", "aria-label": TEXT.close, onclick: () => d.close() }, icon("x")),
+    h("button", { class: "secondary dclose", "aria-label": TEXT.close, onclick: () => d.close() }, icon("x")),
   );
 }
 
