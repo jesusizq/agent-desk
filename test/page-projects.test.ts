@@ -94,7 +94,10 @@ describe("page: the Projects tab", SKIP, () => {
     assert.deepEqual(await page.eval<string[]>(texts(".pv-done .pv-card")), ["Migration 0041: each line stores its VAT rate", "Price formatting per locale", "Move to the new static site builder"], "of Done, only each project's latest: its list's end");
     assert.equal(await page.eval<number>("document.querySelectorAll('.pv-agents, .pv-ph').length"), 0, "no agents, no headers");
     assert.deepEqual(await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Order summary beside the cart'] .st-tag")), ["checkout redesign", "Waits for your answer"]);
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Search over the guides'] .st-tag")), ["Another session"]);
+    // A lock whose session is not running (one the desk does not know counts as ended) says so, in Waiting too: any session may take the card.
+    assert.deepEqual(await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Search over the guides'] .st-tag")), ["Its session ended"]);
+    assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-card[data-title='Credit notes rounding'] .st-tag")), ["Its session ended"]);
+    assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-card[data-title='Try the new checkout on staging'] .st-tag")), [], "an unlocked Waiting card names no one");
     // Each card carries what a later move needs: its project, its column and its exact title.
     assert.deepEqual(await page.eval(`(() => { const c = document.querySelector('.pv-todo .pv-card[data-project="web-shop"]'); return [c.dataset.project, c.dataset.column, c.dataset.title]; })()`), ["web-shop", "Todo", "Coupon field"]);
     // Board text is text: the markup in a card's title is shown, never run, and no link leaves the desk.

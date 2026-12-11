@@ -8,7 +8,11 @@
 /** @typedef {import("../core/protocol.ts").Subtask} Subtask */
 /** @typedef {import("../core/protocol.ts").ReviewProgress} ReviewProgress */
 
-/** Who works a card: this session, another the desk knows (by id), or one it does not know. @typedef {{ kind: "own" } | { kind: "other", sessionId: string } | { kind: "unknown" }} Lock */
+/**
+ * Who works a card: this session, another one still running (by id), or none: its lock names a session that
+ * ended, or one the desk does not know, which the lock rules count as ended (docs/board.md › Locks).
+ * @typedef {{ kind: "own" } | { kind: "other", sessionId: string } | { kind: "ended" }} Lock
+ */
 /** What a task's line under its title says: its first note, what it waits for, or that its session waits on a question (`own`: this one). @typedef {{ kind: "note" | "waits", text: string } | { kind: "asks", own: boolean }} Detail */
 /**
  * A card as its group shows it: its subtasks ticked of all (`count`), listed only In progress; `agents`, the
@@ -32,9 +36,9 @@ export const COLUMN_ORDER = /** @type {const} */ (["Waiting", "Doing", "Todo", "
  * What both views make of a board's cards: each column's cards, and a card as its row. `own`: the
  * session whose cards say This session (none in Projects); `atWork(id)`: that session's agents go under
  * the first card it holds In progress.
- * @param {{ board: DeskBoard | undefined, own: string | null, known: (id: string) => boolean, asking: (id: string) => boolean, atWork: (id: string) => boolean }} of
+ * @param {{ board: DeskBoard | undefined, own: string | null, live: (id: string) => boolean, asking: (id: string) => boolean, atWork: (id: string) => boolean }} of
  */
-function cardRows({ board, own, known, asking, atWork }) {
+function cardRows({ board, own, live, asking, atWork }) {
   const columns = board !== undefined && "columns" in board ? board.columns : [];
   /** @param {ColumnName} name */
   const cards = (name) => columns.find((c) => c.name === name)?.cards ?? [];
@@ -48,7 +52,7 @@ function cardRows({ board, own, known, asking, atWork }) {
     if (atWork(card.lock)) working.add(card);
   }
   /** @param {Card} card @returns {Lock | null} */
-  const lockOf = (card) => (card.lock === undefined ? null : card.lock === own ? { kind: "own" } : known(card.lock) ? { kind: "other", sessionId: card.lock } : { kind: "unknown" });
+  const lockOf = (card) => (card.lock === undefined ? null : card.lock === own ? { kind: "own" } : live(card.lock) ? { kind: "other", sessionId: card.lock } : { kind: "ended" });
   /** @param {Card} card @param {{ detail?: Detail | null, list?: boolean }} [how] @returns {TaskRow} */
   const task = (card, { detail = note(card), list = false } = {}) => ({
     kind: "task",
@@ -75,11 +79,11 @@ const inOrder = (rows) => COLUMN_ORDER.map((name) => ({ name, rows: rows[name] ?
  * session that waits on a question also under Waiting (its own copy without the lock tag: its In progress row has it), the
  * session's open reviews there too, and its running agents under the card it holds In progress (else on a
  * row of their own, first In progress: To do and Done draw no agents).
- * @param {{ board: DeskBoard | undefined, sessionId: string, known: (id: string) => boolean, asking: (id: string) => boolean, reviews: { id: string, title: string, progress?: ReviewProgress }[], running: boolean }} of
+ * @param {{ board: DeskBoard | undefined, sessionId: string, live: (id: string) => boolean, asking: (id: string) => boolean, reviews: { id: string, title: string, progress?: ReviewProgress }[], running: boolean }} of
  * @returns {Status}
  */
-export function statusOf({ board, sessionId, known, asking, reviews, running }) {
-  const { cards, task, waitRow, source } = cardRows({ board, own: sessionId, known, asking, atWork: (id) => running && id === sessionId });
+export function statusOf({ board, sessionId, live, asking, reviews, running }) {
+  const { cards, task, waitRow, source } = cardRows({ board, own: sessionId, live, asking, atWork: (id) => running && id === sessionId });
   const own = [...cards("Doing"), ...cards("Waiting"), ...cards("Todo"), ...cards("Done")].filter((c) => c.lock === sessionId);
   /** @type {Row[]} */
   const doing = cards("Doing").map((card) => task(card, { list: true }));
@@ -104,11 +108,11 @@ export function statusOf({ board, sessionId, known, asking, reviews, running }) 
  * its open reviews (its questions the page adds), In progress the agents of each session at work under
  * the first card it holds. `whole`: Done complete, latest first, and the agents; else only Done's latest
  * (its list's end: `board move` appends) and no agents.
- * @param {{ board: DeskBoard | undefined, known: (id: string) => boolean, asking: (id: string) => boolean, atWork: (id: string) => boolean, reviews: { id: string, title: string, progress?: ReviewProgress }[], whole: boolean }} of
+ * @param {{ board: DeskBoard | undefined, live: (id: string) => boolean, asking: (id: string) => boolean, atWork: (id: string) => boolean, reviews: { id: string, title: string, progress?: ReviewProgress }[], whole: boolean }} of
  * @returns {Omit<Status, "task">}
  */
-export function projectStatusOf({ board, known, asking, atWork, reviews, whole }) {
-  const { cards, task, waitRow, source } = cardRows({ board, own: null, known, asking, atWork: (id) => whole && atWork(id) });
+export function projectStatusOf({ board, live, asking, atWork, reviews, whole }) {
+  const { cards, task, waitRow, source } = cardRows({ board, own: null, live, asking, atWork: (id) => whole && atWork(id) });
   return {
     source,
     groups: inOrder({

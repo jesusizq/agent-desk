@@ -14,7 +14,7 @@ import { projectOf } from "./projects.js";
 import { openReview } from "./review.js";
 import { inToReview } from "./review-rules.js";
 import { statusOf } from "./board-status.js";
-import { asksOf, checksAgain, compactingNow, data, itemsOf, page, S, sessionName, turnAtWork, ui } from "./state.js";
+import { asksOf, checksAgain, compactingNow, data, isLive, itemsOf, page, S, sessionName, turnAtWork, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").ConversationEntry} ConversationEntry */
@@ -32,8 +32,11 @@ import { asksOf, checksAgain, compactingNow, data, itemsOf, page, S, sessionName
 
 /** What a board's rows ask of the desk about the session holding a card, by its id: the same for a session's tab and the Projects tab. */
 export const deskSessions = {
-  /** @param {string} id */
-  known: (id) => S(id) !== undefined,
+  /** A session the desk knows still running: a lock any other names has ended, as the lock rules count it. @param {string} id */
+  live: (id) => {
+    const s = S(id);
+    return s !== undefined && isLive(s);
+  },
   /** @param {string} id */
   asking: (id) => asksOf(id).length > 0,
   /** Its turn or its agents at work. @param {string} id */
@@ -48,7 +51,7 @@ export function sessionStatus(s) {
   return statusOf({
     board: data.boards.find((b) => b.project === s.project.name),
     sessionId: s.id,
-    known: deskSessions.known,
+    live: deskSessions.live,
     asking: deskSessions.asking,
     reviews: data.reviews.filter((r) => r.sessionId === s.id && inToReview(r)),
     running: deskSessions.atWork(s.id),
@@ -270,11 +273,12 @@ export function tagsOf(r, g, panel) {
   return tags.length ? h("div", { class: "st-t-tags" }, tags) : null;
 }
 
-/** This session, another one (its title, opening it), or one the desk does not know. @param {Lock} lock @param {Pick<Panel, "openSession">} panel */
-function lockTag(lock, panel) {
+/** This session, another one running (its title, opening it), or one that ended: the card is free to take. @param {Lock} lock @param {Pick<Panel, "openSession">} panel */
+export function lockTag(lock, panel) {
   if (lock.kind === "own") return h("span", { class: "st-tag own" }, TEXT.work.thisSession);
-  const other = lock.kind === "other" ? S(lock.sessionId) : undefined;
-  if (!other) return h("span", { class: "st-tag" }, TEXT.work.anotherSession);
+  if (lock.kind === "ended") return h("span", { class: "st-tag ended" }, TEXT.work.sessionEnded);
+  // "other" only while the desk knows that session running (deskSessions.live), so S finds it.
+  const other = /** @type {Session} */ (S(lock.sessionId));
   const title = sessionName(other);
   return h("button", { class: "st-tag other", title: TEXT.work.openSession(title), onclick: () => panel.openSession(other.id) }, title);
 }

@@ -225,11 +225,11 @@ describe("page: a session's Status tab", SKIP, () => {
     assert.equal(await page.eval<string>(`document.querySelector('${SESSION} .session-body').getAttribute('role')`), null);
   });
 
-  it("tags each card with who holds it: this session, another one (opening it), or one the desk does not know", async () => {
+  it("tags each card with who holds it: this session, another one running (opening it), or that its session ended", async () => {
     const page = await open();
     await openStatus(page, "checkout redesign");
     const tags = await page.eval<string[]>(`[...document.querySelectorAll('${group("Doing")} .st-t')].map((t) => [...t.querySelectorAll(':scope > .st-t-b > .st-t-tags > .st-tag:not(.link):not(.you)')].map((x) => x.tagName + ' ' + x.textContent).join())`);
-    assert.deepEqual(tags, ["SPAN This session", "BUTTON payment webhooks", "SPAN Another session"]);
+    assert.deepEqual(tags, ["SPAN This session", "BUTTON payment webhooks", "SPAN Its session ended"]);
     await page.click(`${group("Doing")} button.st-tag.other`, "payment webhooks");
     await page.waitFor(`document.querySelector('#session .dhead')?.textContent.includes('payment webhooks') && document.querySelector('${status} .st-grid')`);
   });

@@ -38,7 +38,7 @@ const SHOP = `# shop
 `;
 
 type Of = Parameters<typeof statusOf>[0];
-const of = (more: Partial<Of> = {}): Of => ({ board: board(SHOP), sessionId: "s1", known: (id) => id === "s1" || id === "s2", asking: () => false, reviews: [], running: false, ...more });
+const of = (more: Partial<Of> = {}): Of => ({ board: board(SHOP), sessionId: "s1", live: (id) => id === "s1" || id === "s2", asking: () => false, reviews: [], running: false, ...more });
 const titles = (st: ReturnType<typeof statusOf>) => st.groups.map((g) => [g.name, g.rows.map((r) => (r.kind === "task" ? r.card.title : r.kind === "review" ? `review ${r.title}` : "running"))]);
 /** The rows of a group, by its board column. */
 const rows = (st: Pick<ReturnType<typeof statusOf>, "groups">, group: string) => st.groups.find((g) => g.name === group)?.rows ?? [];
@@ -95,12 +95,14 @@ describe("the Status tab's groups from a project board", () => {
     assert.equal(row(st, "Todo", "Saved cards").count, null);
   });
 
-  it("tells this session's cards from another session's the desk knows and one it does not", () => {
+  it("tells this session's cards from another running session's and one whose session ended or the desk does not know", () => {
     const st = statusOf(of());
     assert.deepEqual(row(st, "Doing", "Pay button").lock, { kind: "own" });
     assert.deepEqual(row(st, "Doing", "Webhooks").lock, { kind: "other", sessionId: "s2" });
-    assert.deepEqual(row(st, "Doing", "Rebase").lock, { kind: "unknown" });
+    assert.deepEqual(row(st, "Doing", "Rebase").lock, { kind: "ended" });
     assert.equal(row(st, "Waiting", "Logo").lock, null);
+    // s2 known to the desk but no longer running: its lock is left by an ended session, as the lock rules count it.
+    assert.deepEqual(row(statusOf(of({ live: (id) => id === "s1" })), "Doing", "Webhooks").lock, { kind: "ended" });
   });
 
   it("puts the running agents under the card the session holds In progress, else on a row of their own first In progress", () => {
@@ -149,7 +151,7 @@ describe("the Status tab's groups from a project board", () => {
 describe("a project's columns in the Projects view", () => {
   const SHOP_DONE = SHOP.replace("- Old drawer removed", "- Older fix\n- Old drawer removed");
   type POf = Parameters<typeof projectStatusOf>[0];
-  const pof = (more: Partial<POf> = {}): POf => ({ board: board(SHOP_DONE), known: (id) => id === "s1" || id === "s2", asking: () => false, atWork: () => true, reviews: [], whole: false, ...more });
+  const pof = (more: Partial<POf> = {}): POf => ({ board: board(SHOP_DONE), live: (id) => id === "s1" || id === "s2", asking: () => false, atWork: () => true, reviews: [], whole: false, ...more });
 
   it("are the board's columns in the desk's order, Done cut to its latest with nothing selected and whole, latest first, with a selection", () => {
     assert.deepEqual(COLUMN_ORDER, ["Waiting", "Doing", "Todo", "Done"]);
@@ -165,7 +167,7 @@ describe("a project's columns in the Projects view", () => {
   it("names no session's own card, keeps who holds each, and copies no card under Waiting for a question: the page shows the question", () => {
     const st = projectStatusOf(pof({ asking: (id) => id === "s1" }));
     assert.deepEqual(row(st, "Doing", "Pay button").lock, { kind: "other", sessionId: "s1" });
-    assert.deepEqual(row(st, "Doing", "Rebase").lock, { kind: "unknown" });
+    assert.deepEqual(row(st, "Doing", "Rebase").lock, { kind: "ended" });
     assert.equal(row(st, "Doing", "Pay button").asks, true);
     assert.deepEqual(rows(st, "Waiting").map((r) => r.kind === "task" && r.card.title), ["Ship it this week", "Logo"]);
     assert.equal(row(st, "Doing", "Pay button").subtasks, null, "counted, not listed");

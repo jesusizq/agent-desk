@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { BOARDS_ROOT_MARK } from "../src/board/file.ts";
 
-/** The web shop's board: this session's card, another known session's, one of a session the desk does not know, and the rest. */
+/** The web shop's board: this session's card, another running session's, one of a session the desk does not know (so ended, as the lock rules count it), and the rest. */
 export const SHOP_BOARD = `# web-shop
 
 ## Doing
@@ -45,7 +45,7 @@ export const INVOICES_BOARD = `# invoices-api
   - [ ] Credit notes
 
 ## Waiting
-- Credit notes rounding
+- Credit notes rounding [lock] 5e1a2b3c
   waits: your answer on the VAT question, per line or on the total; the accountant wants credit notes to follow the same rule
 
 ## Todo

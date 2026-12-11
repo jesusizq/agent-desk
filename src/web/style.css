@@ -1238,6 +1238,7 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
 .st-tag.warn { background: color-mix(in srgb, var(--doing) 8%, var(--surface)); border-color: color-mix(in srgb, var(--doing) 35%, var(--surface)); color: color-mix(in srgb, var(--doing) 70%, var(--text)); }
 .st-tag.you { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 25%, var(--surface)); color: color-mix(in srgb, var(--accent) 80%, var(--text)); }
 .st-tag.link { font-family: var(--mono); font-weight: 500; }
+.st-tag.ended { border-style: dashed; }
 /* A task's mark says where it stands: at work (dashed), waiting (a clock), on the developer (?), next (dotted), done (a tick). */
 .st-m { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; font: 800 0.625rem/1 var(--sans); color: #fff; background: var(--c, var(--faint)); }
 .st-m.done { --c: var(--done); } .st-m.done::after { content: "✓"; }

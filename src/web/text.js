@@ -693,7 +693,8 @@ export const TEXT = {
     counted: (name, n) => `${name} · ${n}`,
     running: "Running",
     thisSession: "This session",
-    anotherSession: "Another session",
+    /** A card whose lock names a session no longer running: any session may take it. */
+    sessionEnded: "Its session ended",
     /** @param {string} title */
     openSession: (title) => `Open the session «${title}»`,
     asksHere: "Waits for your answer above.",

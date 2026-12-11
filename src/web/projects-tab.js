@@ -15,7 +15,7 @@ import { inToReview, latestRoundAt } from "./review-rules.js";
 import { moving } from "./moves.js";
 import { openMoves } from "./move-menu.js";
 import { openSession } from "./session.js";
-import { count, deskSessions, HEAD_MARK, mark, pushState, runView, tagsOf } from "./status.js";
+import { count, deskSessions, HEAD_MARK, lockTag, mark, pushState, runView, tagsOf } from "./status.js";
 import { data, inSelected, itemsOf, onDesk, page, projectNames, S, sessionName, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").DeskBoard} DeskBoard */
@@ -233,7 +233,8 @@ function reviewCard(r) {
 }
 
 /**
- * A board card: its title and subtasks done, what it waits for, who holds it and, with its project
+ * A board card: its title and subtasks done, what it waits for, who holds it (outside Doing, only that its
+ * session ended) and, with its project
  * chosen, the agents of the session at work that holds it. It carries its project, column and exact
  * title, which say which card it is, and moves: dragged, from its ⋯ (a phone) or from Enter or the
  * context-menu key. @param {string} project @param {ColumnName} name @param {TaskRow} r @param {string} key @param {boolean} whole
@@ -271,7 +272,8 @@ function taskCard(project, name, r, key, whole) {
       h("button", { class: "mv-more", title: TEXT.moves.more(title), "aria-label": TEXT.moves.more(title), "aria-haspopup": "dialog", onclick: (/** @type {Event} */ e) => openMoves(project, name, title, /** @type {Element} */ (e.currentTarget).closest(".pv-card"), e instanceof MouseEvent && e.detail === 0) }),
     ),
     waits ? h("div", { class: `pv-s${whole ? "" : " cut"}`, title: whole ? null : waits }, waits) : null,
-    name === "Doing" ? tagsOf(r, { name }, { openSession }) : null,
+    // Outside Doing only a lock left by an ended session is said: the card waits for whoever takes it.
+    name === "Doing" ? tagsOf(r, { name }, { openSession }) : r.lock?.kind === "ended" ? h("div", { class: "st-t-tags" }, lockTag(r.lock, { openSession })) : null,
     holder ? h("div", { class: "pv-agents" }, runView(holder, undefined)) : null,
   );
 }
