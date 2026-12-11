@@ -186,10 +186,10 @@ function move(parent, node, anchor) {
   if (field && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)) active.setSelectionRange(field.from, field.to);
 }
 
+// A scroll area's cut edges are measured by layout.js (markCut), not drawn: a redraw keeps them.
+const PAGE_OWN = new Set(["data-cut"]);
 // A text field's value is the developer's, and its height follows what is typed (layout.js fits it).
-const FIELD_OWN = new Set(["value", "style"]);
-/** @type {Set<string>} */
-const NONE = new Set();
+const FIELD_OWN = new Set(["value", "style", ...PAGE_OWN]);
 
 /** @param {ChildNode} live @param {ChildNode} fresh */
 function morph(live, fresh) {
@@ -197,7 +197,7 @@ function morph(live, fresh) {
     if (live.nodeValue !== fresh.nodeValue) live.nodeValue = fresh.nodeValue;
     return;
   }
-  copyAttributes(fresh, live, live instanceof HTMLInputElement || live instanceof HTMLTextAreaElement ? FIELD_OWN : NONE);
+  copyAttributes(fresh, live, live instanceof HTMLInputElement || live instanceof HTMLTextAreaElement ? FIELD_OWN : PAGE_OWN);
   const theirs = handlers.get(fresh);
   const mine = handlers.get(live);
   for (const type of new Set([...Object.keys(theirs ?? {}), ...Object.keys(mine ?? {})])) on(live, type, theirs?.[type]);
@@ -337,7 +337,7 @@ export function mdBlocks(text, { breaks = false } = {}) {
       i--;
       const [head, ...body] = rows;
       out.push(
-        h("div", { class: "md-table" }, h("table", {}, head ? h("thead", {}, h("tr", {}, head.map((c) => h("th", {}, tableCell(c))))) : null, h("tbody", {}, body.map((r) => h("tr", {}, r.map((c) => h("td", {}, tableCell(c)))))))),
+        h("div", { class: "md-table", "data-fade": "x" }, h("table", {}, head ? h("thead", {}, h("tr", {}, head.map((c) => h("th", {}, tableCell(c))))) : null, h("tbody", {}, body.map((r) => h("tr", {}, r.map((c) => h("td", {}, tableCell(c)))))))),
       );
       continue;
     }

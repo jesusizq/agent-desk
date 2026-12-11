@@ -103,7 +103,7 @@ function show(sid) {
   for (const a of el.closest(".act")?.getAnimations({ subtree: true }) ?? []) a.finish();
   const box = b.getBoundingClientRect();
   const foot = b.querySelector(".chat-footer")?.getBoundingClientRect().top ?? box.bottom;
-  const top = Math.max(box.top, b.querySelector(".pchips")?.getBoundingClientRect().bottom ?? box.top);
+  const top = Math.max(box.top, b.querySelector(".pchips-bar")?.getBoundingClientRect().bottom ?? box.top);
   // The match itself, not its message, which may be taller than the room: the words drawn, else the message.
   const md = el.querySelector(".md");
   const ranges = md && hit ? rangesOf(md, fold(find.query.trim())) : [];

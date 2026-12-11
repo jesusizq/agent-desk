@@ -96,12 +96,12 @@ export function fitNewBoxes(root) {
   for (const box of root.querySelectorAll("textarea[data-key]")) if (box instanceof HTMLTextAreaElement && !box.style.height) fitBox(box);
 }
 
-// Scroll areas whose edge hides more of their list; style.css fades that edge.
-const CUT = "#projects, #strip, .board .col-body";
+// Scroll areas whose edge hides more of what they hold: data-fade="x" scrolls sideways, "y" down; style.css fades that edge.
+const CUT = "[data-fade]";
 /** @param {Element} el */
 export function markCut(el) {
   if (!(el instanceof HTMLElement)) return;
-  const across = el.id === "projects" || el.id === "strip";
+  const across = el.dataset.fade === "x";
   const at = across ? el.scrollLeft : el.scrollTop;
   const rest = across ? el.scrollWidth - el.clientWidth - at : el.scrollHeight - el.clientHeight - at;
   const cut = [at > 1 ? "start" : "", rest > 1 ? "end" : ""].filter(Boolean).join(" ");
@@ -117,6 +117,15 @@ export function watchCuts() {
   // A draft growing its box, or a window or column resized, changes what fits without a redraw.
   document.addEventListener("input", markCuts, { capture: true, passive: true });
   addEventListener("resize", markCuts);
+  // A part drawn on its own (a dialog, a reply box) or the short-screen layout changes what fits too: measured once per frame.
+  let queued = false;
+  const soon = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => ((queued = false), markCuts()));
+  };
+  new MutationObserver(soon).observe(document.body, { childList: true, characterData: true, subtree: true });
+  new MutationObserver(soon).observe(document.documentElement, { attributes: true, attributeFilter: ["data-compact", "data-keyboard"] });
 }
 
 /**

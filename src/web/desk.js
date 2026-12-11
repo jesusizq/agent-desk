@@ -39,7 +39,7 @@ function column(key, count, body, { foot, quiet, aside, list, headless } = {}) {
     "section",
     { class: `col col-${key}`, "data-key": `col-${key}`, "aria-label": TEXT.cols[key] },
     headless ? null : h("div", { class: "col-head", "data-glide": true }, TEXT.cols[key], count !== null ? h("span", { class: `count${quiet ? " quiet" : ""}` }, count) : null, aside ? h("span", { class: "head-aside" }, aside) : null),
-    h("div", { class: "col-body", "data-scroll": `col-${key}`, "data-list": list }, body),
+    h("div", { class: "col-body", "data-scroll": `col-${key}`, "data-list": list, "data-fade": "y" }, body),
     foot ? h("div", { class: "col-foot", "data-glide": true }, foot) : null,
   );
 }

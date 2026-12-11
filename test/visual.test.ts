@@ -539,7 +539,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
     const atEnd = "(() => { const b = document.querySelector('#session .session-body'); return b.scrollHeight - b.scrollTop - b.clientHeight < 2; })()";
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .act-line') && ${atEnd} && ${STILL}`);
     // At the end, the tab bar above and the question in the foot leave the line under the sticky chips: brought right under them.
-    const underChips = "(() => { const b = document.querySelector('#session .session-body'); b.scrollTop -= b.querySelector('.pchips').getBoundingClientRect().bottom - b.querySelector('.act-line').getBoundingClientRect().top; })()";
+    const underChips = "(() => { const b = document.querySelector('#session .session-body'); b.scrollTop -= b.querySelector('.pchips-bar').getBoundingClientRect().bottom - b.querySelector('.act-line').getBoundingClientRect().top; })()";
     await page.eval(underChips);
     await page.waitFor(STILL);
     if (unfold) {

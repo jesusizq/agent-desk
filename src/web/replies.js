@@ -73,7 +73,7 @@ export function repliesRow({ disabled, send, insert }) {
       h("span", {}, reply),
     ),
   );
-  return h("div", { class: "replies", role: "group", "aria-label": TEXT.replies.row }, chips);
+  return h("div", { class: "replies", role: "group", "aria-label": TEXT.replies.row, "data-fade": "x" }, chips);
 }
 
 /** The button that opens the saved replies' editor, among the reply box's buttons: an icon, named by its title. */

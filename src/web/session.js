@@ -54,19 +54,24 @@ function panelChips(s, m) {
       part === "more" ? null : h("span", { class: "caret", "aria-hidden": "true" }, "▾"),
     );
   const agents = as.length ? unfold("agents", [loud ? dot("failed") : null, TEXT.chips.agents(as.length, failed, agentsCost(as))], loud ? "bad" : "") : null;
-  // What asks for action leads: on a phone the row scrolls sideways and its end starts off-screen.
+  // What asks for action leads: on a phone the row scrolls sideways and its end starts off-screen. The bar
+  // holds the background, so the row's fade does not show the conversation scrolling under it.
   return h(
     "div",
-    { class: "pchips" },
-    suggestionChip(s, m, { bare: true }),
-    !isLive(s) ? [h("span", { class: "chip quiet" }, s.state === "ended" ? TEXT.ended : TEXT.gone), forgetButton(s, () => redrawPanel(s.id), "chip")] : null,
-    loud ? agents : null,
-    m?.contextPercent !== undefined ? h("span", { class: "chip" }, bar(m.contextPercent), TEXT.context(m.contextPercent)) : null,
-    (m?.planWindows ?? []).map((w) => planGauge(w, "chip")),
-    loud ? null : agents,
-    results ? unfold("results", TEXT.chips.results(results)) : null,
-    services ? unfold("services", TEXT.chips.live(services)) : null,
-    unfold("more", TEXT.chips.more),
+    { class: "pchips-bar" },
+    h(
+      "div",
+      { class: "pchips", "data-fade": "x" },
+      suggestionChip(s, m, { bare: true }),
+      !isLive(s) ? [h("span", { class: "chip quiet" }, s.state === "ended" ? TEXT.ended : TEXT.gone), forgetButton(s, () => redrawPanel(s.id), "chip")] : null,
+      loud ? agents : null,
+      m?.contextPercent !== undefined ? h("span", { class: "chip" }, bar(m.contextPercent), TEXT.context(m.contextPercent)) : null,
+      (m?.planWindows ?? []).map((w) => planGauge(w, "chip")),
+      loud ? null : agents,
+      results ? unfold("results", TEXT.chips.results(results)) : null,
+      services ? unfold("services", TEXT.chips.live(services)) : null,
+      unfold("more", TEXT.chips.more),
+    ),
   );
 }
 

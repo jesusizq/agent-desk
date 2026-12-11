@@ -375,7 +375,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
     middle ? h("div", { class: "answer-middle" }, middle) : null,
     decision,
     opts.length && several ? h("div", { class: "opts-note faint" }, TEXT.pickSeveral) : null,
-    opts.length ? h("div", { class: `opts${several ? " several" : " sends"}`, role: several ? "group" : null, "aria-label": several ? TEXT.pickSeveral : null }, opts) : null,
+    opts.length ? h("div", { class: `opts${several ? " several" : " sends"}`, role: several ? "group" : null, "aria-label": several ? TEXT.pickSeveral : null, "data-fade": "x" }, opts) : null,
     replies,
     correctionView(key),
     // What is sent, in one rounded box: its images, its text and the buttons that add to it and send it.
@@ -385,7 +385,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
       attached.length || uploading
         ? h(
             "div",
-            { class: "attached" },
+            { class: "attached", "data-fade": "x" },
             attached.map((id) =>
               h(
                 "span",

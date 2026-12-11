@@ -732,7 +732,7 @@ describe("page: phones, the strip, pictures and desktop windows", SKIP, () => {
       range.selectNodeContents(document.querySelector('#session .ppart .back'));
       const back = range.getBoundingClientRect();
       const first = Math.min(...[...document.querySelectorAll('#session .ppart > .rsec')].map((s) => s.getBoundingClientRect().top));
-      return [back.top - document.querySelector('#session .pchips').getBoundingClientRect().bottom, first - back.bottom];
+      return [back.top - document.querySelector('#session .pchips-bar').getBoundingClientRect().bottom, first - back.bottom];
     })()`);
     assert.ok(above > 0, `the way back is in view, under the chips: ${above}`);
     assert.ok(Math.abs(above - below) <= 4, `as much room under the way back as above it: ${above} above, ${below} below`);

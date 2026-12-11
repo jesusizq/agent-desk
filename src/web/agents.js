@@ -315,7 +315,7 @@ function flowGraph(s) {
 /** Its agents: the flow when they depend on each other, then one row each on a time axis, then where their branches stand. @param {Session} s */
 export function agentsPart(s) {
   const flow = flowGraph(s);
-  return [flow ? h("div", { class: "rsec flow-sec" }, h("h4", {}, TEXT.flow), h("div", { class: "flow-wrap" }, flow)) : null, h("div", { class: "rsec atl-sec" }, agentList(s)), branchesPart(s)];
+  return [flow ? h("div", { class: "rsec flow-sec" }, h("h4", {}, TEXT.flow), h("div", { class: "flow-wrap", "data-fade": "x" }, flow)) : null, h("div", { class: "rsec atl-sec" }, agentList(s)), branchesPart(s)];
 }
 
 // Past this age the rows say they may have changed since: a scan runs at the end of each turn and as agents stop.

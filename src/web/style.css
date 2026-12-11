@@ -672,14 +672,15 @@ h1.title { font: 650 1.1875rem var(--sans); letter-spacing: -.01em; margin: 0; }
   /* The head and foot reserve the list's scrollbar gutter too, whatever its width here, so all three share one right edge. */
   :is(.col-head, .col-foot) { overflow: hidden; scrollbar-gutter: stable; }
 }
-/* A list cut by its scroll area fades at the edge that hides more (layout.js sets data-cut): a column's
-   list, or on a phone the projects and the strip, which scroll sideways. */
+/* A scroll area marked data-fade fades at the edge that hides more (layout.js sets data-cut): a column's
+   list down; sideways, a wide table or agents' flow, and on a phone the projects, the strip, a session's chips, the
+   options, the saved replies and a draft's images. */
 [data-cut] { --fade-dir: to bottom; --fade-a: 0px; --fade-b: 0px;
   --fade: linear-gradient(var(--fade-dir), transparent, #000 var(--fade-a), #000 calc(100% - var(--fade-b)), transparent);
   -webkit-mask-image: var(--fade); mask-image: var(--fade); }
 [data-cut~="start"] { --fade-a: 20px; }
 [data-cut~="end"] { --fade-b: 32px; }
-:is(#projects, #strip)[data-cut] { --fade-dir: to right; }
+[data-fade="x"][data-cut] { --fade-dir: to right; }
 /* The strip's bottom border stays whole under its fading line: a second mask layer keeps its last pixel row. */
 #strip[data-cut] { -webkit-mask-image: var(--fade), linear-gradient(#000 0 0); mask-image: var(--fade), linear-gradient(#000 0 0);
   -webkit-mask-size: 100% 100%, 100% 1px; mask-size: 100% 100%, 100% 1px; -webkit-mask-position: 0 0, bottom; mask-position: 0 0, bottom;
@@ -1134,8 +1135,8 @@ button.secondary.danger.arm.armed { background: var(--danger); border-color: var
 /* Session panel: one line of chips, the part one of them unfolds, then the chat with its answer box on the bottom edge. */
 .session-body { display: flex; flex-direction: column; gap: 12px; padding-bottom: 0; overflow-x: hidden; overscroll-behavior: contain; }
 .session-body > * { flex-shrink: 0; }
-.pchips { position: sticky; top: -16px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -16px -18px 0; padding: 10px 18px;
-  background: var(--surface); border-bottom: 1px solid var(--border); }
+.pchips-bar { position: sticky; top: -16px; z-index: 2; margin: -16px -18px 0; background: var(--surface); border-bottom: 1px solid var(--border); }
+.pchips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 18px; }
 .pchips .chip { padding: 3px 10px; white-space: nowrap; }
 .pchips .chip .i { width: 13px; height: 13px; }
 .pchips .chip .dot { width: 12px; height: 12px; }
@@ -1157,7 +1158,8 @@ button.secondary.danger.arm.armed { background: var(--danger); border-color: var
 .pq-body > div { display: grid; gap: var(--pq-gap); min-height: 0; overflow: hidden; padding: 0 4px 4px; margin: 0 -4px -4px; }
 .panel-question.folded .pq-body > div { padding-bottom: 0; margin-bottom: 0; }
 .pq-peek { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--mono); font-size: 0.75rem; }
-.pq-fold { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -6px -6px -6px auto; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+/* Its right margin no wider than the foot's 4 px padding: past it, the foot would scroll sideways under a finger. */
+.pq-fold { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -6px -4px -6px auto; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
 .pq-fold:hover { background: var(--surface-2); color: var(--text); }
 .pq-fold .i { transform: rotate(90deg); transition: transform var(--dur-3) var(--ease-out); }
 .panel-question.folded .pq-fold .i { transform: rotate(-90deg); }
@@ -1398,8 +1400,8 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   .status .mini { width: 40px; }
   /* Session panel: the chips stick flush to the head in one line that scrolls sideways; the reply box sits on the bottom edge. */
   dialog.sess .dbody.session-body { padding-bottom: 0; gap: 10px; }
-  dialog .session-body .pchips { top: -12px; margin: -12px calc(-1 * var(--pad-r)) 0 calc(-1 * var(--pad-l)); padding: 8px var(--pad-r) 8px var(--pad-l);
-    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  dialog .session-body .pchips-bar { top: -12px; margin: -12px calc(-1 * var(--pad-r)) 0 calc(-1 * var(--pad-l)); }
+  dialog .session-body .pchips { padding: 8px var(--pad-r) 8px var(--pad-l); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   dialog .session-body .pchips > * { flex: none; }
   /* The saved replies too: one line a finger scrolls sideways, which sends nothing. */
   .answer .replies { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
@@ -1543,7 +1545,7 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
 :root[data-compact] .chat-footer .answer .opts button { flex: none; }
 /* The box takes what the foot's cap leaves (layout.js measures the rest), so the foot never scrolls the Send button away. */
 :root[data-compact] .chat-footer .answer textarea { max-height: min(calc(var(--viewport-height, 100dvh) * .3), calc(var(--viewport-height, 100dvh) * .55 - var(--footer-rest, 0px))); }
-:root[data-keyboard] dialog.sess .pchips { display: none; }
+:root[data-keyboard] dialog.sess .pchips-bar { display: none; }
 /* The keyboard covers the home indicator: the box sits right on the keyboard. */
 :root[data-keyboard] .chat-footer { padding-bottom: 8px; }
 
