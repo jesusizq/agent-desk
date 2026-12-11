@@ -127,7 +127,7 @@ function renderTabbar(needs) {
           },
         },
         icon(ic),
-        h("span", {}, TEXT.tabbar[key]),
+        h("span", { class: "tlabel", "data-label": TEXT.tabbar[key] }, TEXT.tabbar[key]),
         count ? h("span", { class: `tcount ${tone}` }, count) : null,
       ),
     ),

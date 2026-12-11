@@ -1474,8 +1474,11 @@ button.st-tag:hover { border-color: var(--border-strong); color: var(--text); }
   /* While the keyboard is up (layout.js), the tab bar slides away under it. The page keeps its height, so what is under the finger stays. */
   :root[data-keyboard] .tabbar { transform: translateY(100%); visibility: hidden; }
   .tabbar button { flex: 1 1 0; position: relative; border: 0; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 2px; min-height: 50px; font: 500 0.6875rem var(--sans); color: var(--muted); }
+    gap: 2px; min-height: 50px; padding: 0 2px; font: 500 0.6875rem var(--sans); color: var(--muted); }
   .tabbar button[aria-pressed="true"] { color: var(--accent); font-weight: 650; }
+  /* One line, as wide chosen (bold) as not: a hidden bold copy under the label holds its width. */
+  .tabbar .tlabel { display: inline-grid; justify-items: center; white-space: nowrap; }
+  .tabbar .tlabel::after { content: attr(data-label) / ""; font-weight: 650; height: 0; overflow: hidden; visibility: hidden; }
   .tabbar .i { width: 22px; height: 22px; }
   .tcount { position: absolute; top: 3px; left: calc(50% + 5px); min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px; display: grid; place-items: center;
     font: 650 0.6562rem var(--sans); color: #fff; background: var(--accent); }
