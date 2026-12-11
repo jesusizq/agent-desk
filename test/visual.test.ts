@@ -302,8 +302,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
     ...desktop("projects-two", { boards: true, show: (page) => showProjects(page, ["invoices-api", "web-shop"]) }),
     { name: "phone-projects-all", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, []) },
     { name: "phone-projects-two", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, ["invoices-api", "web-shop"]) },
-    // The project of the oldest question unfolded: its cards, the question open in its session's.
-    { name: "phone-board", device: "phone", theme: "light", boards: true, show: (page) => unfold(page, "invoices-api") },
+    // As it opens: the cards that need the developer unfolded, the oldest question open in its session's; the rest folded.
+    { name: "phone-board", device: "phone", theme: "light", boards: true },
     // Its end: the columns stacked, each project folded to a line, and the credit last.
     { name: "phone-board-end", device: "phone", theme: "light", boards: true, show: (page) => page.eval("scrollTo(0, document.documentElement.scrollHeight)") },
     // Moving cards: the bar after a drop, the Waiting window, «Move to…» by a card from the keyboard, and on a phone its sheet and bar.
@@ -408,7 +408,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
       theme: "light",
       show: async (page) => {
         // On the card of its session, a review round not opened yet with its Open button, which a phone shows too.
-        await unfold(page, "web-shop");
+        await page.waitFor(reviewLine("Landing hero headlines"));
         await page.eval(`${reviewLine("Landing hero headlines")}.scrollIntoView({ block: 'center' })`);
         await page.waitFor(STILL);
       },
@@ -421,7 +421,9 @@ describe("what the page looks like", { skip: skipped() }, () => {
       boards: true,
       desk: "servers",
       show: async (page) => {
-        await unfold(page, "web-shop");
+        const title = "document.querySelector(\".pv-card[data-title='Order summary beside the cart'] .pv-t > span\")";
+        await page.waitFor(title);
+        await page.eval(`${title}.scrollIntoView({ block: 'center' })`);
         await page.tap(".pv-card[data-title='Order summary beside the cart'] .pv-t > span");
         await page.waitFor(`document.querySelector('.pv-detail .s-svcs .svc-more') && ${STILL}`);
         await page.eval("document.querySelector('.pv-detail .pvd-ses').scrollIntoView({ block: 'center' })");
@@ -521,16 +523,6 @@ describe("what the page looks like", { skip: skipped() }, () => {
     await page.waitFor(arrived("session"));
   }
 
-  /** A phone's board with `project` unfolded in every column by a tap on its first folded line, at rest. */
-  async function unfold(page: Page, project: string): Promise<void> {
-    const fold = `document.querySelector('.pv-g.folded[data-key$="-${project}"] .pv-fold')`;
-    await page.waitFor(fold);
-    await page.eval(`${fold}.scrollIntoView({ block: 'center' })`);
-    await page.waitFor(STILL);
-    await page.tapAt(...(await page.centre(fold)));
-    await page.waitFor(`!document.querySelector('.pv-g.folded[data-key$="-${project}"]') && ${STILL}`);
-  }
-
   /** A review's line on the card of its session. */
   const reviewLine = (title: string) => `[...document.querySelectorAll('.rv-sline')].find((l) => l.title === ${JSON.stringify(title)})`;
 
@@ -627,6 +619,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
     await showProjects(page, []);
     const card = `document.querySelector('.pv-card[data-title="Stripe webhooks"]')`;
     if (phone) {
+      await page.eval(`[...document.querySelectorAll('.pv-doing .pv-fold')].find((b) => b.textContent.includes('Stripe webhooks')).scrollIntoView({ block: "center" })`);
       await page.tap(".pv-doing .pv-fold", "Stripe webhooks");
       await page.waitFor(`${card} && ${STILL}`);
       await page.eval(`${card}.scrollIntoView({ block: "center" })`);
@@ -641,7 +634,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
   /** A demo review open, its page drawn in its frame. */
   async function openReview(page: Page, title: string, touch = false): Promise<void> {
     if (touch) {
-      await unfold(page, "web-shop");
+      // In the card of its session, which needs the developer: unfolded on a phone.
+      await page.waitFor(reviewLine(title));
       await page.eval(`${reviewLine(title)}.scrollIntoView({ block: 'center' })`);
       await page.waitFor(STILL);
       await page.tapAt(...(await page.centre(reviewLine(title))));

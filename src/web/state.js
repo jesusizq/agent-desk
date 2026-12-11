@@ -143,12 +143,16 @@ export const metricsOf = (sid) => data.metrics.find((m) => m.sessionId === sid);
 export const waitingOn = (a) => (a.state === "blocked" ? a.after.filter((n) => agentOf(a.sessionId, n)?.state !== "done") : []);
 /** When an agent ended: failed, the time it failed. @param {Agent} a */
 const failedAt = (a) => a.endedAt ?? a.updatedAt;
+/** toldByResults of each session of the data drawn, asked once per agent: no code changes a session, agent or result in place. @type {WeakMap<Session, Set<Agent>>} */
+const toldOf = new WeakMap();
 /**
  * The failed agents of session `s` a failed result of it stands for: each result, in time order, for the latest
  * failure before it since the last turn ended that no earlier result stood for, so one result tells of one failure.
  * @param {Session} s @returns {Set<Agent>}
  */
 function toldByResults(s) {
+  const known = toldOf.get(s);
+  if (known) return known;
   const since = s.turnEndedAt === undefined ? -Infinity : Date.parse(s.turnEndedAt);
   const failures = data.agents.filter((a) => a.sessionId === s.id && a.state === "failed" && Date.parse(failedAt(a)) > since).map((a) => ({ at: Date.parse(failedAt(a)), a }));
   const results = data.results.filter((r) => r.sessionId === s.id && r.status === "failed").map((r) => ({ at: Date.parse(r.at), a: undefined }));
@@ -165,6 +169,7 @@ function toldByResults(s) {
       if (latest) told.add(latest);
     }
   }
+  toldOf.set(s, told);
   return told;
 }
 /**

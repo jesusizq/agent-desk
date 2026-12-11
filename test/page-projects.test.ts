@@ -200,27 +200,48 @@ describe("page: the board", SKIP, () => {
     }
   });
 
-  it("folds every project on a phone, its columns one under another, each line in Waiting on you counting the cards that need the developer", async () => {
+  it("folds each project on a phone but for its cards that need the developer, its columns one under another, Waiting on you first", async () => {
     // Two questions asked together by a session of a project with no board: a dotted card of its own.
     const group = (index: number) => ({ id: "pipe-together", index, size: 2 });
     const asked = [0, 1].map((i) => store.ask({ sessionId: "demo-pipe", kind: "question", group: group(i), text: `Together ${i}?`, options: ["Yes", "No"] }));
     try {
       const page = await openPhone();
       await page.waitFor("document.querySelector('.pv-waiting .pv-g[data-key=\"n-data-pipeline\"]')");
-      const groups = await page.eval<number>("document.querySelectorAll('.pv-g').length");
-      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-g.folded').length"), groups, "folded by default on a phone");
-      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-card').length"), 0, "no card shown, what waits on the developer neither");
-      assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-g .pv-wait-n [aria-hidden]")), ["1", "2", "1"], "invoices-api (the oldest question's project), web-shop (its card and a dotted one) and data-pipeline count theirs; docs-site's Waiting card waits on something else");
-      assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-ch")), ["Waiting on you · 5"]);
-      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-doing .pv-wait-n, .pv-todo .pv-wait-n, .pv-done .pv-wait-n').length"), 0, "in Waiting on you only, once per project");
+      const keys = (folded: boolean) => page.eval<string[]>(`[...document.querySelectorAll('.pv-g${folded ? ".folded" : ":not(.folded)"}')].map((g) => g.closest('.pv-col').dataset.column + ' ' + g.dataset.key)`);
+      assert.deepEqual(await keys(false), ["Waiting n-invoices-api", "Waiting n-web-shop", "Waiting n-data-pipeline"], "what needs the developer now, seen without a tap, the oldest question's project first");
+      assert.ok((await keys(true)).length > 0 && (await keys(true)).every((k) => !k.includes(" n-")), "the rest folded to a line");
+      assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.pv-card')].map((c) => c.closest('.pv-g').dataset.key)"), ["n-invoices-api", "n-web-shop", "n-web-shop", "n-data-pipeline"], "invoices-api's card, web-shop's card and dotted card, data-pipeline's dotted card");
+      assert.equal(await page.eval<boolean>("document.querySelector('.pv-waiting .pv-card').matches('.next.pv-open') && !!document.querySelector('.pv-waiting .next .answer')"), true, "the oldest question first, open to answer there");
+      assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 5", "In progress · 3", "To do · 8", "Done · latest"], "the four columns in their order, Waiting on you first");
       const lefts = await page.eval<number[]>("[...document.querySelectorAll('.pv-col')].map((c) => Math.round(c.getBoundingClientRect().left))");
       assert.equal(new Set(lefts).size, 1, "the columns stacked");
+      // A tap on a folded line unfolds its project in every column; a tap on its name folds it everywhere, what needs the developer too.
       await page.eval("document.querySelector(\".pv-todo .pv-g[data-key='g-web-shop'] .pv-fold\").scrollIntoView({ block: 'center' })");
       await page.tap(".pv-todo .pv-g[data-key='g-web-shop'] .pv-fold");
       await page.waitFor("document.querySelectorAll('.pv-g[data-key$=\"-web-shop\"].folded').length === 0");
       assert.ok((await page.eval<string[]>(texts(".pv-todo .pv-g[data-key='g-web-shop'] .pv-card"))).includes("Saved cards"), "unfolded everywhere by one tap");
-      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-waiting .pv-g[data-key=\"n-web-shop\"] > .pv-card').length"), 2, "its cards that need the developer with it");
-      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-g[data-key$=\"-invoices-api\"].folded').length"), 4, "the others stay folded");
+      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-g[data-key$=\"-invoices-api\"].folded').length"), 3, "the others as they were");
+      // Its name in another column folds it back to the default: what needs the developer stays drawn.
+      await page.eval("document.querySelector(\".pv-doing .pv-g[data-key='g-web-shop'] > .pv-gl\").scrollIntoView({ block: 'center' })");
+      await page.tap(".pv-doing .pv-g[data-key='g-web-shop'] > .pv-gl");
+      await page.waitFor("document.querySelector(\".pv-doing .pv-g[data-key='g-web-shop']\").matches('.folded')");
+      assert.deepEqual(
+        await page.eval<string[]>("[...document.querySelectorAll('.pv-g[data-key$=\"-web-shop\"]:not(.folded)')].map((g) => g.dataset.key)"),
+        ["n-web-shop"],
+        "folded from In progress, back to the default: its cards that need the developer drawn, the rest folded",
+      );
+      await page.eval("document.querySelector(\".pv-waiting .pv-g[data-key='n-web-shop'] > .pv-gl\").scrollIntoView({ block: 'center' })");
+      await page.tap(".pv-waiting .pv-g[data-key='n-web-shop'] > .pv-gl");
+      await page.waitFor("document.querySelectorAll('.pv-g[data-key$=\"-web-shop\"]:not(.folded)').length === 0");
+      assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-g .pv-wait-n [aria-hidden]")), ["2"], "folded, its line in Waiting on you counts the cards that need the developer");
+      assert.equal(await page.eval<number>("document.querySelectorAll('.pv-doing .pv-wait-n, .pv-todo .pv-wait-n, .pv-done .pv-wait-n').length"), 0, "in Waiting on you only, once per project");
+      // Led to what waits (a notification, the arrival's Go): the fold of the open question's project gives way, the rest stays calm.
+      const lead = await page.eval<string>("document.querySelector('.next').closest('.pv-g').dataset.key.slice(2)");
+      await page.eval(`document.querySelector(".pv-waiting .pv-g[data-key='n-${lead}'] > .pv-gl")?.click()`);
+      await page.waitFor(`!document.querySelector('.next') && document.querySelector(".pv-waiting .pv-g[data-key='n-${lead}']").classList.contains('folded')`);
+      await page.eval("location.hash = 'needs'");
+      await page.waitFor(`document.querySelector(".pv-waiting .pv-g[data-key='n-${lead}'] .next")`);
+      assert.ok((await keys(true)).filter((k) => k.endsWith(`-${lead}`)).length > 0, "its other cards folded as by default");
     } finally {
       for (const q of asked) store.dismiss(q.id);
     }

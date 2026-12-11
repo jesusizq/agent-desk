@@ -246,6 +246,8 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
     await page.waitFor(`!document.getElementById('${id}').hidden && ${STILL}`);
   };
   const views: { name: string; show: (page: Page) => Promise<void> }[] = [
+    // First, as the page opens: what needs the developer unfolded, the rest folded.
+    { name: "the board as it opens", show: async (page) => (await page.waitFor(`document.querySelector('.pv-board .next.pv-open') && ${STILL}`), await page.eval("scrollTo(0, 0)")) },
     { name: "the board, every project folded", show: async (page) => (await board(page), await tapLines(page, ".pv-g:not(.folded) > .pv-gl"), await page.eval("scrollTo(0, 0)")) },
     {
       name: "the board, every project unfolded",
@@ -276,10 +278,15 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
       const page = await longPhone(width, height);
       const inset = width > height ? SIDE_INSETS : { left: 0, right: 0 };
       const misfits: string[] = [];
+      const cards = new Map<string, number>();
       for (const view of views) {
         await view.show(page);
+        cards.set(view.name, await page.eval<number>("[...document.querySelectorAll('.pv-board .pv-card')].filter((c) => c.checkVisibility()).length"));
         for (const m of await page.eval<string[]>(MISFITS(inset))) misfits.push(`${view.name}: ${m}`);
       }
+      // The checks above run on the cards themselves: a board view measured must draw them.
+      const [opens = 0, unfolded = 0, folded = 0] = ["the board as it opens", "the board, every project unfolded", "the board, every project folded"].map((name) => cards.get(name) ?? 0);
+      assert.ok(opens > 0 && unfolded > opens && folded === 0, `cards drawn: ${JSON.stringify([...cards])}`);
       assert.deepEqual(misfits, [], misfits.join("\n"));
     });
 

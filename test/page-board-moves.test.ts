@@ -187,6 +187,7 @@ describe("page: moving cards on the board", SKIP, () => {
 
   it("on a phone, the card's ⋯ opens a sheet: each destination says what the session does, Up and Down in its own column", async () => {
     const page = await openBoard(true);
+    await page.eval(`[...document.querySelectorAll(".pv-doing .pv-fold")].find((b) => b.textContent.includes("Stripe webhooks")).scrollIntoView({ block: "center" })`);
     await page.tap(`.pv-doing .pv-fold`, "Stripe webhooks");
     await page.waitFor(card("web-shop", "Stripe webhooks"));
     // In sight: a tap lands where the finger is.

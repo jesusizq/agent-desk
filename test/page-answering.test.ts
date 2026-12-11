@@ -181,10 +181,9 @@ describe("page: answering what a session asks", SKIP, () => {
         },
         { phone },
       );
-    /** A project chosen alone in the filter, unfolded on a phone, its cards at rest. */
-    async function showAlone(page: Page, project: string, phone: boolean) {
+    /** A project chosen alone in the filter, its cards at rest. */
+    async function showAlone(page: Page, project: string) {
       await page.click("#projects button", project);
-      if (phone) await page.click(".pv-fold", project);
       await page.waitFor(`document.querySelector('.pv-g[data-list]') && ${STILL}`);
     }
     /** The cards in Waiting on you, as an expression for page.eval. */
@@ -285,7 +284,6 @@ describe("page: answering what a session asks", SKIP, () => {
         ownAsking(
           async (page) => {
             await page.resize(width, height);
-            if (phone) await page.click(".pv-fold", "web-shop");
             const answer = "[...card.querySelectorAll('.opts button')].find((b) => b.textContent.includes('Yes')).click()";
             // Answered, the card shows its answer at once where its box was: only the cards below are followed.
             const acts = [["Answered while scrolled?", answer, ["row"]], ["Dismissed while scrolled?", DISMISS, ["box", "row"]]] as const;
@@ -321,7 +319,7 @@ describe("page: answering what a session asks", SKIP, () => {
     it("dismisses an open card scrolled past its top with little below it, on a desktop, nothing below jumping", () =>
       ownAsking(
         async (page) => {
-          await showAlone(page, "short-desk", false);
+          await showAlone(page, "short-desk");
           await page.waitFor(`document.querySelector('.next:not([data-leaving])')?.textContent.includes('Dismissed with little below?') && ${WAITING}.length === 3 && ${STILL}`);
           const frames = await recordFrames(page, false, DISMISS);
           const log = nothingJumps(frames);
@@ -402,7 +400,7 @@ describe("page: answering what a session asks", SKIP, () => {
     it("puts back the motions and the leaving cards it set aside to measure the board, also when the measure fails", () =>
       ownAsking(
         async (page) => {
-          await showAlone(page, "failing-shop", false);
+          await showAlone(page, "failing-shop");
           await page.waitFor(`document.querySelector('.next:not([data-leaving])')?.textContent.includes('Dismissed first?') && ${STILL}`);
           // Every failure is said and logged, through the action's promise or, uncaught, by the page's own handler: the log's entries count them.
           await page.eval(loggedErrors("measure failed"));
@@ -484,8 +482,6 @@ describe("page: answering what a session asks", SKIP, () => {
         const text = `Asked behind the panel at ${width}`;
         try {
           const page = await open(width, height);
-          // A phone folds each project to a line: unfolded, the session's card shows a line for each question it asks.
-          if (phone) await page.click(".pv-fold", "web-shop");
           await page.eval("location.hash = '#s=demo-checkout'");
           await page.waitFor(arrived("session"));
           await toConversation(page);
@@ -545,7 +541,6 @@ describe("page: answering what a session asks", SKIP, () => {
         ownAsking(
           async (page) => {
             await page.resize(390, 1000);
-            await page.click(".pv-fold", "web-shop");
             await page.waitFor(`document.querySelector('.next:not([data-leaving])')?.textContent.includes('First of two in a row?') && ${STILL}`);
             // 20 ms of work in every frame, as on a machine busy with other work.
             if (slow) await page.eval("(() => { const busy = () => { const end = performance.now() + 20; while (performance.now() < end); if (!window.rested) requestAnimationFrame(busy); }; requestAnimationFrame(busy); })()");
@@ -578,7 +573,7 @@ describe("page: answering what a session asks", SKIP, () => {
     it("a burst of redraws restarting a card's fold lets it leave within two lengths of its start", () =>
       ownAsking(
         async (page, own) => {
-          await showAlone(page, "burst-shop", false);
+          await showAlone(page, "burst-shop");
           await page.waitFor(`document.querySelector('.next:not([data-leaving])')?.textContent.includes('Folds during a burst?') && ${STILL}`);
           // Every change of height the card runs, when it started and ends on the document's timeline, and the
           // last frame it was seen running in.
@@ -641,7 +636,7 @@ describe("page: answering what a session asks", SKIP, () => {
       withBoards({ "paused-shop": "# paused-shop\n\n## Doing\n- Already under way\n\n## Waiting\n- Picked up and paused [lock] paused-picked\n  waits: what the session finds\n- Stays parked\n  waits: the designer's files\n\n## Todo\n\n## Done\n" }, () =>
         ownAsking(
           async (page, own) => {
-            await showAlone(page, "paused-shop", false);
+            await showAlone(page, "paused-shop");
             await page.waitFor(`document.querySelector('.next:not([data-leaving])')?.textContent.includes('Folds and is paused?') && document.querySelector('.pv-card[data-title="Picked up and paused"]') && ${STILL}`);
             // Every motion of the page is held once the card dismissed starts folding, then again some way into the growth of the card that rises.
             const held = page.eval(`new Promise((done, fail) => {
@@ -706,7 +701,7 @@ describe("page: answering what a session asks", SKIP, () => {
         async (page) => {
           await page.resize(390, 1000);
           // A project of its own, shown alone: the demo's cards would fill the window, and the page would not slide.
-          await showAlone(page, "instant-shop", true);
+          await showAlone(page, "instant-shop");
           await page.waitFor(`document.querySelector('.next:not([data-leaving])')?.textContent.includes('Dismissed, then all projects?') && ${STILL}`);
           // Dismissed 120 px past its top, the page slides down as it goes; 4 frames on, All projects redraws the view at once.
           const seen = await page.eval<{ top: number; moving: [string, number][]; left: [string, number, string][] } | null>(`new Promise((done) => {

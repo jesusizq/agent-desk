@@ -203,4 +203,11 @@ function goToArrival(item) {
   document.addEventListener("visibilitychange", scheduleRetreat);
   // A window opening or closing changes where the bubble lives, and what is in sight.
   onWindowChange(() => ui.arrivals.length && renderArrival());
+  // A scroll changes what is in sight too: brought onto the screen where it lives, the question needs no bubble.
+  let looking = 0;
+  const look = () => {
+    looking = 0;
+    renderArrival();
+  };
+  addEventListener("scroll", () => ui.arrivals.length && !looking && (looking = requestAnimationFrame(look)), { capture: true, passive: true });
 }

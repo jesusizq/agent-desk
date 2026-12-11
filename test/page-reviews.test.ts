@@ -741,13 +741,12 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
       await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
       await page.goto(base + "/");
-      // A finger taps what it scrolled to; on a phone each project's cards come folded, its line one tap away.
+      // A finger taps what it scrolled to; on a phone the card of a session with a round not opened comes unfolded.
       const tapInView = async (selector: string, text: string) => {
         await page.waitFor(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.textContent.includes(${JSON.stringify(text)})); e?.scrollIntoView({ block: "center" }); return !!e; })()`);
         await page.waitFor(STILL);
         await page.tap(selector, text);
       };
-      await tapInView(".pv-fold", "Phone copy session");
       await tapInView(".rv-sline", "Phone copy");
       await page.waitFor(arrived("review"));
       await page.inFrame("/review/", "true");

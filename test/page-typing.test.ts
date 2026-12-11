@@ -114,8 +114,6 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       await page.waitFor(DRAWN);
       const inView = (box: string) => page.eval<boolean>(`(() => { const r = ${box}.getBoundingClientRect(); return r.top >= 0 && r.bottom <= visualViewport.height; })()`);
 
-      // A phone folds each project to a line: unfolded, its sessions' cards show.
-      await page.click(".pv-fold", "web-shop");
       await pickQuestion(page, "covered by the keyboard", "Is the box still in view?");
       const onCard = "document.querySelector('.next textarea')";
       // Covers the box's last 20 px, wherever the board puts its card: below the first screen, it is brought into view first.
@@ -315,9 +313,8 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
         store.updateSession(id, (s) => ({ ...s, state: "ended" }));
       };
     }
-    /** The session's question open in its card in Waiting on you, its project unfolded first: a phone folds each to a line. */
+    /** The session's question open in its card in Waiting on you. */
     const openCard = async (page: Page, title: string) => {
-      await page.click(".pv-fold", "web-shop");
       await pickQuestion(page, title, `Which colour, ${title}?`);
     };
     const openPanel = async (page: Page, title: string) => {

@@ -4,6 +4,7 @@ import * as http from "node:http";
 import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
+import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD } from "./board-fixtures.ts";
 import { arrived, base, browser, DRAWN, elsewhere, open, openPhone, openResultOf, ownPhone, pages, pickQuestion, sessionChipOf, setFolded, setupPage, SKIP, STILL, store, toConversation, withBoards } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
@@ -62,13 +63,35 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       }
     });
 
+    /** Where the line of what demo-pagos asks lands on the board: its top, and the bottom of the board's scroll area. */
+    const landed = (text: string) =>
+      `(() => { const l = [...document.querySelectorAll('.pv-col[data-column=Waiting] .pv-need')].find((r) => r.textContent.includes(${JSON.stringify(text)})); return l ? [l.getBoundingClientRect().top, l.closest('.page').getBoundingClientRect().bottom] : null; })()`;
+
     it("in sight on the board, arrives in its session's card only", async () => {
-      const page = await open();
+      // A screen tall enough for the card the session's question raises into Waiting on you.
+      const page = await open(1400, 1400);
       const asked = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Arriving in plain sight?" });
       try {
-        await page.waitFor("[...document.querySelectorAll('.pv-col[data-column=Waiting] .pv-need')].some((r) => r.textContent.includes('Arriving in plain sight?'))");
+        await page.waitFor(`${landed("Arriving in plain sight?")} !== null`);
+        const [top, bottom] = await page.eval<[number, number]>(landed("Arriving in plain sight?"));
+        assert.ok(top < bottom, `its line on the screen: ${top} above ${bottom}`);
         await new Promise((r) => setTimeout(r, 400));
         assert.deepEqual(await page.eval(`[${bubble}.matches(':popover-open'), document.querySelectorAll('.said-note, .status-line[data-key^=said]').length]`), [false, 0]);
+      } finally {
+        store.dismiss(asked.id);
+      }
+    });
+
+    it("on a computer, landing in a card below the board's scroll area, is out of sight: a bubble tells of it, gone once scrolled to", async () => {
+      // Its 8 s retreat held: only the scroll takes the bubble away.
+      const page = await openWith(heldRetreat);
+      const asked = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Arriving below the screen?" });
+      try {
+        await page.waitFor(`${landed("Arriving below the screen?")} !== null && ${bubbleUp}`);
+        const [top, bottom] = await page.eval<[number, number]>(landed("Arriving below the screen?"));
+        assert.ok(top >= bottom, `its line under the board's scroll area: ${top} below ${bottom}`);
+        await page.eval("[...document.querySelectorAll('.pv-waiting .pv-need')].find((r) => r.textContent.includes('Arriving below the screen?')).scrollIntoView({ block: 'center' })");
+        await page.waitFor(`!${bubble}.matches(':popover-open')`);
       } finally {
         store.dismiss(asked.id);
       }
@@ -183,8 +206,9 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
         const [left, right, bottom] = await page.eval<[number, number, number]>(`(() => { const r = ${bubble}.getBoundingClientRect(); return [r.left, r.right, r.bottom]; })()`);
         assert.ok(left >= 8 && right <= 382 && bottom <= 844 && bottom >= 820, `inside the screen, at its foot: ${left} ${right} ${bottom}`);
         await page.click("#projects button", "All");
-        // Shown again, its project may be folded to a line, which does not draw the question: unfolded, it is in sight.
+        // Shown again, its project may be folded to a line, which does not draw the question: unfolded and scrolled to, it is in sight.
         await setFolded(page, "web-shop", false);
+        await page.eval("[...document.querySelectorAll('.pv-waiting .pv-need')].find((r) => r.textContent.includes('Seen with its project filtered out?')).scrollIntoView({ block: 'center' })");
         await page.waitFor(`!${bubble}.matches(':popover-open')`); // now in sight
       } finally {
         store.dismiss(asked.id);
@@ -231,6 +255,119 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
           fs.writeFileSync(path.join(process.env.AGENT_DESK_BOARDS ?? "", "web-shop", "board.md"), "# web-shop\n\n## Doing\n- Receipt emails\n");
           store.ask({ sessionId: "arrive-held", kind: "question", text: "Asked as the card goes?" });
           await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked as the card goes?')`);
+        } finally {
+          done();
+        }
+      }),
+    );
+
+    it("on a phone, scrolled to until its line lies under the bubble at the screen's foot, is still out of sight: the bubble goes once the line clears it", () =>
+      withBoards({ "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD, infra: INFRA_BOARD }, async () => {
+        const done = listening("arrive-under", "asks under the bubble");
+        try {
+          const page = await openWith(heldRetreat, 390, 844);
+          for (const name of ["web-shop", "invoices-api", "docs-site", "infra"]) await page.eval(`document.querySelector(".pv-g.folded[data-key='g-${name}'] .pv-fold")?.click()`);
+          await page.eval("scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })");
+          store.ask({ sessionId: "arrive-under", kind: "question", text: "Asked under the bubble?" });
+          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked under the bubble?') && !${bubble}.getAnimations().length`);
+          const line = "[...document.querySelectorAll('.pv-waiting .pv-need')].find((l) => l.textContent.includes('Asked under the bubble?'))";
+          const frames = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))";
+          // Its line's top 8 px below the bubble's: on the screen, but under the bubble.
+          await page.eval(`scrollBy({ top: ${line}.getBoundingClientRect().top - ${bubble}.getBoundingClientRect().top - 8, behavior: 'instant' })`);
+          const [top, under, bottom] = await page.eval<[number, number, number]>(`[${line}.getBoundingClientRect().top, ${bubble}.getBoundingClientRect().top, innerHeight]`);
+          assert.ok(top > under && top < bottom, `its line on the screen, under the bubble: ${top} between ${under} and ${bottom}`);
+          await page.eval(frames);
+          assert.equal(await page.eval<boolean>(bubbleUp), true, "the bubble stays: the line under it is not seen");
+          // Clear of the bubble, the line is seen: the bubble goes.
+          await page.eval(`scrollBy({ top: ${line}.getBoundingClientRect().bottom - ${bubble}.getBoundingClientRect().top + 8, behavior: 'instant' })`);
+          await page.waitFor(`!${bubble}.matches(':popover-open')`);
+        } finally {
+          done();
+        }
+      }),
+    );
+
+    it("on a phone, landing above the screen while the developer reads the columns below, is out of sight: a bubble tells of it", () =>
+      withBoards({ "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD, infra: INFRA_BOARD }, async () => {
+        const done = listening("arrive-below", "asks above the screen");
+        try {
+          const page = await openPhone();
+          // Every project unfolded: the columns under Waiting on you run longer than the screen.
+          for (const name of ["web-shop", "invoices-api", "docs-site", "infra"]) await page.eval(`document.querySelector(".pv-g.folded[data-key='g-${name}'] .pv-fold")?.click()`);
+          await page.eval("scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })");
+          assert.ok(await page.eval<boolean>("document.querySelector('.pv-waiting .pv-g[data-key=\"n-web-shop\"]').getBoundingClientRect().bottom < 0"), "web-shop's cards in Waiting on you above the screen");
+          store.ask({ sessionId: "arrive-below", kind: "question", text: "Asked above the screen?" });
+          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked above the screen?')`);
+          assert.ok(await page.eval<boolean>("[...document.querySelectorAll('.pv-waiting .pv-need')].some((l) => l.textContent.includes('Asked above the screen?'))"), "drawn in its session's card, above");
+        } finally {
+          done();
+        }
+      }),
+    );
+
+    it("on a phone with iOS's keyboard up, reads in sight by what the screen shows, the visual viewport offset in the page", () =>
+      withBoards({ "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD, infra: INFRA_BOARD }, async () => {
+        const done = listening("arrive-keyboard", "asks over the keyboard");
+        // As iOS with its keyboard up: the layout keeps its height, the screen shows [shownTop, shownTop + 400] of it, and innerHeight follows.
+        const keyboard = `(() => {
+          const vv = new EventTarget();
+          window.shownTop = 0;
+          Object.defineProperties(vv, { height: { value: 400 }, width: { get: () => document.documentElement.clientWidth }, offsetTop: { get: () => shownTop }, scale: { value: 1 } });
+          Object.defineProperty(window, "visualViewport", { value: vv });
+          Object.defineProperty(window, "innerHeight", { get: () => vv.height, configurable: true });
+        })()`;
+        try {
+          const page = await openWith(`${keyboard};${heldRetreat}`, 390, 844);
+          for (const name of ["web-shop", "invoices-api", "docs-site", "infra"]) await page.eval(`document.querySelector(".pv-g.folded[data-key='g-${name}'] .pv-fold")?.click()`);
+          await page.eval("scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }); shownTop = 300");
+          store.ask({ sessionId: "arrive-keyboard", kind: "question", text: "Asked over the keyboard?" });
+          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked over the keyboard?')`);
+          const line = "[...document.querySelectorAll('.pv-waiting .pv-need')].find((l) => l.textContent.includes('Asked over the keyboard?'))";
+          const frames = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))";
+          // In the page's top 300 px, above what the screen shows: not seen, though inside [0, innerHeight].
+          await page.eval(`scrollBy({ top: ${line}.getBoundingClientRect().top - 100, behavior: 'instant' })`);
+          assert.equal(await page.eval<number>(`Math.round(${line}.getBoundingClientRect().top)`), 100, "the line 100 px down the page");
+          await page.eval(frames);
+          assert.equal(await page.eval<boolean>(bubbleUp), true, "the bubble stays: the line is above the screen");
+          // At 450, past innerHeight but inside what the screen shows: seen, the bubble goes.
+          await page.eval(`scrollBy({ top: ${line}.getBoundingClientRect().top - 450, behavior: 'instant' })`);
+          assert.equal(await page.eval<number>(`Math.round(${line}.getBoundingClientRect().top)`), 450, "the line 450 px down the page");
+          await page.waitFor(`!${bubble}.matches(':popover-open')`);
+          // With the keyboard up (as iOS's leaves the page) the bubble comes from the top of what the screen shows, though
+          // past innerHeight's middle: it hides the lines above its foot, so a line just under it is seen.
+          await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
+          await page.eval("document.documentElement.toggleAttribute('data-keyboard', true); document.documentElement.style.setProperty('--viewport-top', '300px')");
+          await page.eval("scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })");
+          store.ask({ sessionId: "arrive-keyboard", kind: "question", text: "Asked under the bubble?" });
+          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked under the bubble?') && !${bubble}.getAnimations().length`);
+          assert.equal(await page.eval<number>(`Math.round(${bubble}.getBoundingClientRect().top)`), 312, "the bubble at the top of what the screen shows");
+          const under = "[...document.querySelectorAll('.pv-waiting .pv-need')].find((l) => l.textContent.includes('Asked under the bubble?'))";
+          await page.eval(`scrollBy({ top: ${under}.getBoundingClientRect().top - ${bubble}.getBoundingClientRect().bottom - 40, behavior: 'instant' })`);
+          assert.equal(
+            await page.eval<number>(`Math.round(${under}.getBoundingClientRect().top - ${bubble}.getBoundingClientRect().bottom)`),
+            40,
+            "the line 40 px under the bubble",
+          );
+          await page.waitFor(`!${bubble}.matches(':popover-open')`);
+        } finally {
+          done();
+        }
+      }),
+    );
+
+    it("in a browser with no visual viewport, reads in sight by the window", () =>
+      withBoards({ "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD, infra: INFRA_BOARD }, async () => {
+        const done = listening("arrive-no-viewport", "asks with no visual viewport");
+        try {
+          const page = await openWith(`delete window.visualViewport;${heldRetreat}`, 390, 844);
+          assert.equal(await page.eval<string>("typeof visualViewport"), "undefined", "no visual viewport");
+          for (const name of ["web-shop", "invoices-api", "docs-site", "infra"]) await page.eval(`document.querySelector(".pv-g.folded[data-key='g-${name}'] .pv-fold")?.click()`);
+          await page.eval("scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })");
+          store.ask({ sessionId: "arrive-no-viewport", kind: "question", text: "Asked with no visual viewport?" });
+          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked with no visual viewport?') && !${bubble}.getAnimations().length`);
+          const line = "[...document.querySelectorAll('.pv-waiting .pv-need')].find((l) => l.textContent.includes('Asked with no visual viewport?'))";
+          await page.eval(`scrollBy({ top: ${line}.getBoundingClientRect().top - 200, behavior: 'instant' })`);
+          await page.waitFor(`!${bubble}.matches(':popover-open')`);
         } finally {
           done();
         }
@@ -386,8 +523,6 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       assert.deepEqual(await focus(page), { active: "H3 Focus by key", ring: true }, "the keyboard sees where it is");
       await page.press("Escape");
       const phone = await openPhone();
-      // A phone folds each project to a line: unfolded, its cards show their results.
-      await phone.tap(".pv-fold", "invoices-api");
       await phone.eval("[...document.querySelectorAll('.pv-r')].find((t) => t.textContent.includes('Focus by tap')).scrollIntoView({ block: 'center' })");
       await phone.tap(".pv-r", "Focus by tap");
       await phone.waitFor(arrived("result"));

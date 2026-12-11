@@ -503,7 +503,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
 
   it("opens a card's detail full screen on a phone, and goes back to the board from it", () =>
     ownPhone(async (page) => {
-      await page.tap(".pv-waiting .pv-g[data-key='n-web-shop'] .pv-fold");
       await page.waitFor(card("Order summary beside the cart"));
       await page.tap(".pv-card[data-title='Order summary beside the cart'] .pv-t > span");
       await page.waitFor("document.querySelector('.pv-detail')");
@@ -588,7 +587,6 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
   it("keeps a failure line's cross clear of its words on a touch screen, with a finger's reach around it", () =>
     ownPhone(async (page) => {
       await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
-      await page.tap(".pv-waiting .pv-g[data-key='n-web-shop'] .pv-fold");
       const line = `${card("Order summary beside the cart")}?.querySelector('.pv-need.failed[data-key^="f-"]')`;
       await page.waitFor(line);
       const { words, cross, reach } = await page.eval<{ words: number; cross: number; reach: boolean }>(`(() => {

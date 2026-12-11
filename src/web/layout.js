@@ -1,7 +1,7 @@
 // @ts-check
 // Where things are on the screen: one column or two, what is in sight, the boxes' height, the edges
 // that hide more, the keyboard over the page.
-import { dialog, topDialog, WINDOWS } from "./dom.js";
+import { byId, dialog, topDialog, WINDOWS } from "./dom.js";
 import { LIVE_ROW } from "./answer-parts.js";
 import { addProject, goToQuestion, howMany, inSelected, itemKey, needRank, openItems, page, S, selectedItem, ui, waiting } from "./state.js";
 
@@ -28,25 +28,49 @@ export function enterAction(e) {
 
 /** The session's panel is open on top, on a tab: what the session asks appears there, in the conversation's foot or under its status. @param {string} sid */
 export const panelShowsAsks = (sid) => topDialog()?.id === "session" && ui.panelSession === sid && ui.panelPart === null;
-/** Folded on a phone, unfolded on a computer, until the developer folds or unfolds it. @param {string} name */
-export const folded = (name) => ui.folds.get(name) ?? ONE_COLUMN.matches;
+/**
+ * Until the developer folds or unfolds it: unfolded on a computer; on a phone folded, but for its cards that
+ * need the developer now, so what waits on them is seen without a tap. @param {string} name @param {"now" | "parked" | "all"} part
+ */
+export const folded = (name, part) => ui.folds.get(name) ?? (ONE_COLUMN.matches && part !== "now");
 
 /**
  * The question shows where it lives: in its session's open panel, or with nothing over it in the card's detail
- * open on its session, or on the board, in its session's card, drawn (its project shown, unfolded) and not
- * under a detail full screen (a phone). @param {Question} q
+ * open on its session, or on the board, its line in its session's card on the screen (a long board scrolls, and a
+ * phone's columns stack), 32 px of it (or all of it) clear of the bubble and the move bar, and not under a detail
+ * full screen (a phone). Read once the page is drawn. @param {Question} q
  */
 export function questionInSight(q) {
   if (panelShowsAsks(q.sessionId)) return true;
   if (topDialog()) return false;
   if (ui.card !== null && ui.cardHolder === q.sessionId) return true;
-  const project = S(q.sessionId)?.project.name;
-  return !(ui.card !== null && ONE_COLUMN.matches) && project !== undefined && inSelected(project) && !folded(project);
+  if (ui.card !== null && ONE_COLUMN.matches) return false;
+  const key = itemKey(q);
+  const line = document.querySelector(`.pv-board :is([data-item="${CSS.escape(key)}"], [data-key="${CSS.escape(`q-${key}`)}"])`);
+  if (!line) return false;
+  // Inside the board's scroll area (a computer's) and what the screen shows of the window (a phone's, where the
+  // document scrolls; with iOS's keyboard up, the visual viewport, offset in it), less the fixed boxes over the
+  // line's column (the bubble, the move bar), each cut from the edge it sits at.
+  const r = line.getBoundingClientRect();
+  const area = line.closest(".page")?.getBoundingClientRect();
+  const vv = window.visualViewport;
+  const shownTop = vv?.offsetTop ?? 0;
+  const shownBottom = shownTop + (vv?.height ?? innerHeight);
+  let top = Math.max(shownTop, area?.top ?? shownTop);
+  let bottom = Math.min(shownBottom, area?.bottom ?? shownBottom);
+  for (const over of [byId("arrival"), byId("move-bar")]) {
+    const c = over.getBoundingClientRect();
+    if (!c.height || c.right <= r.left || c.left >= r.right) continue;
+    if (c.top + c.bottom > shownTop + shownBottom) bottom = Math.min(bottom, c.top);
+    else top = Math.max(top, c.bottom);
+  }
+  // A real share of the line, not its first pixel at an edge: that much is read, not glimpsed.
+  return Math.min(r.bottom, bottom) - Math.max(r.top, top) >= Math.min(r.height, 32);
 }
 
 /**
- * The board, on what waits on the developer: nothing left over it (windows, a card's detail), its project unfolded
- * and in view the card open in Waiting on you; or, given the `project` of what waits when that is no question
+ * The board, on what waits on the developer: nothing left over it (windows, a card's detail), its project's cards
+ * that wait drawn whole and in view the card open in Waiting on you; or, given the `project` of what waits when that is no question
  * (a review round, a failure), that project's cards in Waiting on you. @param {string} [project]
  */
 export function showWaiting(project) {
@@ -54,7 +78,8 @@ export function showWaiting(project) {
   ui.card = null;
   const lead = project === undefined ? selectedItem(openItems())?.questions[0] : undefined;
   const name = lead ? S(lead.sessionId)?.project.name : project;
-  if (name !== undefined) ui.folds.set(name, false);
+  // A fold the developer made of its project gives way to the default, where the cards that wait are drawn whole.
+  if (name !== undefined && ui.folds.get(name)) ui.folds.delete(name);
   page.render();
   const shown = lead ? document.querySelector(".pv-board .next:not([data-leaving])") : name !== undefined ? document.querySelector(`.pv-waiting [data-key="${CSS.escape(`n-${name}`)}"]`) : null;
   shown?.scrollIntoView({ block: ONE_COLUMN.matches ? "start" : "nearest" });

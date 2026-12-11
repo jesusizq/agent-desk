@@ -82,9 +82,14 @@ function byNeed(a, b) {
   return since || some(rowsIn(b, "Waiting").length) - some(rowsIn(a, "Waiting").length) || some(rowsIn(b, "Doing").length) - some(rowsIn(a, "Doing").length) || a.name.localeCompare(b.name);
 }
 
-/** Folds or unfolds a project in every column at once. @param {string} name @param {boolean} fold */
-function setFold(name, fold) {
-  ui.folds.set(name, fold);
+/**
+ * Folds or unfolds a project in every column at once. On a phone, folded from a part that does not need the
+ * developer now, it goes back to the default, where what does stays drawn; only the name over that keeps it folds it too.
+ * @param {string} name @param {boolean} fold @param {"now" | "parked" | "all"} part where it was folded or unfolded
+ */
+function setFold(name, fold, part) {
+  if (fold && part !== "now" && ONE_COLUMN.matches) ui.folds.delete(name);
+  else ui.folds.set(name, fold);
   page.render({ instant: true });
 }
 // The cards fold on a phone and unfold on a computer: crossing into one column, or out of it, redraws them.
@@ -230,12 +235,12 @@ function group(p, name, whole, lead, part) {
   const dim = moving.held?.dragging && moving.held.project !== p.name ? " mv-dim" : "";
   if (!rows.length && !drag) return null;
   const key = `${part === "now" ? "n" : "g"}-${p.name}`;
-  if (folded(p.name) && !drag) {
+  if (folded(p.name, part) && !drag) {
     const titles = rows.map((r) => (r.kind === "task" ? r.card.title : r.kind === "loose" ? nameOf(r.sessionId) + looseWords(r.sessionId) : ""));
     return h(
       "div",
       { class: `pv-g folded${dim}`, "data-key": key },
-      h("button", { class: "pv-fold", title: TEXT.projects.unfold(p.name), "aria-expanded": "false", onclick: () => setFold(p.name, false) }, projectMark(p.name), h("span", { class: "pv-fold-t" }, titles.join(" · ")), part === "now" ? waitingCount(rows.length) : null),
+      h("button", { class: "pv-fold", title: TEXT.projects.unfold(p.name), "aria-expanded": "false", onclick: () => setFold(p.name, false, part) }, projectMark(p.name), h("span", { class: "pv-fold-t" }, titles.join(" · ")), part === "now" ? waitingCount(rows.length) : null),
     );
   }
   const tasks = /** @type {TaskRow[]} */ (rows.filter((r) => r.kind === "task"));
@@ -251,7 +256,7 @@ function group(p, name, whole, lead, part) {
   return h(
     "div",
     { class: `pv-g${slot}${dim}`, "data-key": key, "data-list": true },
-    h("button", { class: "pv-gl", title: TEXT.projects.fold(p.name), "aria-expanded": "true", onclick: () => setFold(p.name, true) }, projectMark(p.name)),
+    h("button", { class: "pv-gl", title: TEXT.projects.fold(p.name), "aria-expanded": "true", onclick: () => setFold(p.name, true, part) }, projectMark(p.name)),
     drag && !tasks.length ? h("div", { class: "mv-empty", "data-key": "mv-empty" }, TEXT.moves.dropHere) : null,
     cards,
     drag && name === "Done" && !whole ? h("p", { class: "mv-note", "data-key": "mv-note" }, TEXT.moves.latestDone) : null,
