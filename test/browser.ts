@@ -270,9 +270,11 @@ export class Page {
     await this.waitFor(find);
     // As a person would, it waits for a moving element (a panel sliding in) to come to rest. A
     // transition can hold its first frames before it starts moving, so its own end is waited for too.
+    // So is the end of a change of height around the element (a card closing up): it shortens the page, and the browser
+    // then pulls back the scroll made below to reach the element, which slides from under the mouse before it presses.
     const still = `(async () => {
       const el = ${find};
-      const moving = () => document.getAnimations().some((a) => a.playState !== "finished" && a.effect?.target instanceof Element && a.effect.target.contains(el) && a.effect.getKeyframes().some((k) => "transform" in k || "translate" in k));
+      const moving = () => document.getAnimations().some((a) => a.playState !== "finished" && a.effect?.target instanceof Element && a.effect.target.contains(el) && a.effect.getKeyframes().some((k) => "transform" in k || "translate" in k || "height" in k));
       const at = () => JSON.stringify(el?.getBoundingClientRect());
       const before = at();
       // A tab behind another is hidden and gets no animation frames: a timer stands in there only. In a shown tab a
