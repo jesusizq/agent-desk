@@ -369,6 +369,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
           await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked over the keyboard?')`);
           const line = "[...document.querySelectorAll('.pv-waiting .pv-need')].find((l) => l.textContent.includes('Asked over the keyboard?'))";
           const frames = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))";
+          await page.waitFor(STILL); // the cards unfolded and the one that came still grow, and move the line
           // In the page's top 300 px, above what the screen shows: not seen, though inside [0, innerHeight].
           await page.eval(`scrollBy({ top: ${line}.getBoundingClientRect().top - 100, behavior: 'instant' })`);
           assert.equal(await page.eval<number>(`Math.round(${line}.getBoundingClientRect().top)`), 100, "the line 100 px down the page");
