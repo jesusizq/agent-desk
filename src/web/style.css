@@ -315,7 +315,13 @@ dialog.zoom { width: 100vw; height: 100vh; max-width: none; max-height: none; bo
 .pv-ses small { font-size: var(--fs-1); color: var(--muted); }
 .pv-ses:hover b { text-decoration: underline; text-underline-offset: 3px; }
 /* The columns on the page's white, no fill of their own: a card's mark says where it stands. */
-.pv-board { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1.25fr) minmax(0, .8fr) minmax(0, .8fr); gap: var(--sp-4); align-items: start; }
+.pv-board { --col-waiting: minmax(0, 14.5fr); --col-doing: minmax(0, 12.5fr); --col-todo: minmax(0, 8fr); --col-done: minmax(0, 8fr);
+  display: grid; grid-template-columns: var(--col-waiting) var(--col-doing) var(--col-todo) var(--col-done); gap: var(--sp-4); align-items: start; }
+/* A column with no card takes its head's width and leaves the rest to the others, unless none has any. */
+.pv-board:has(> .pv-col:not(.bare)):has(> .pv-waiting.bare) { --col-waiting: max-content; }
+.pv-board:has(> .pv-col:not(.bare)):has(> .pv-doing.bare) { --col-doing: max-content; }
+.pv-board:has(> .pv-col:not(.bare)):has(> .pv-todo.bare) { --col-todo: max-content; }
+.pv-board:has(> .pv-col:not(.bare)):has(> .pv-done.bare) { --col-done: max-content; }
 .pv-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; }
 .pv-ch .elsewhere { margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; }
 /* A section's name over what it holds: the columns' heads and every part's, one style. */

@@ -196,9 +196,19 @@ function column(name, projects, whole, lead) {
   const parked = name === "Waiting" ? projects.reduce((sum, p) => sum + rowsIn(p, name).filter((r) => !needsNow(r)).length, 0) : 0;
   // The filter never hides that something waits: how much, in projects it does not show, and the way to the first of it.
   const elsewhere = name === "Waiting" ? waitingOnYou().elsewhere : 0;
+  const parts =
+    name === "Waiting"
+      ? [
+          ...projects.map((p) => group(p, name, whole, lead, "now")),
+          now && (parked || moving.held?.dragging) ? h("h3", { class: "pv-sub", "data-key": "parked" }, TEXT.work.counted(TEXT.projects.parked, parked)) : null,
+          ...projects.map((p) => group(p, name, whole, lead, "parked")),
+        ]
+      : projects.map((p) => group(p, name, whole, lead, "all"));
+  // With nothing under its head it gives its room to the others (style.css); a card dragged draws its place in each, which brings it back.
+  const bare = parts.every((part) => part === null);
   return h(
     "section",
-    { class: `pv-col pv-${name.toLowerCase()}`, "data-key": `col-${name}`, "data-column": name, "aria-label": label },
+    { class: `pv-col pv-${name.toLowerCase()}${bare ? " bare" : ""}`, "data-key": `col-${name}`, "data-column": name, "aria-label": label },
     h(
       "h2",
       { class: "pv-ch" },
@@ -206,13 +216,7 @@ function column(name, projects, whole, lead) {
       name === "Done" && !whole ? TEXT.projects.latestDone : TEXT.work.counted(label, n),
       elsewhere ? h("button", { class: "linkish elsewhere", onclick: showWaitingElsewhere }, TEXT.waitingElsewhere(elsewhere)) : null,
     ),
-    name === "Waiting"
-      ? [
-          projects.map((p) => group(p, name, whole, lead, "now")),
-          now && (parked || moving.held?.dragging) ? h("h3", { class: "pv-sub", "data-key": "parked" }, TEXT.work.counted(TEXT.projects.parked, parked)) : null,
-          projects.map((p) => group(p, name, whole, lead, "parked")),
-        ]
-      : projects.map((p) => group(p, name, whole, lead, "all")),
+    parts,
   );
 }
 

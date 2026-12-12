@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { tempHome } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { arrived, browser, DRAWN, pages, setupPage, SKIP, store, base } from "./page-harness.ts";
+import { arrived, browser, DRAWN, pages, setupPage, SKIP, STILL, store, base } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const KEY = "agent-desk:projects";
@@ -118,6 +118,28 @@ describe("page: moving cards on the board", SKIP, () => {
     assert.equal(await page.eval(`${titles("todo", "web-shop")}.at(-1)`), "Stripe webhooks");
     assert.equal(await page.eval("document.querySelector('.mv-ghost, .mv-lifted, .mv-slot')"), null, "the drag is over");
     assert.deepEqual(inFile("Todo").at(-1), "Stripe webhooks");
+  });
+
+  it("gives an empty column's room to the others, and takes it back while a card is dragged, to be dropped in", async () => {
+    fs.writeFileSync(path.join(root, "docs-site", "board.md"), "# docs-site\n\n## Doing\n\n## Waiting\n\n## Todo\n- Dark mode\n- Broken links check\n\n## Done\n- New builder\n");
+    const page = await openBoard();
+    await page.eval(`document.querySelector('#projects button[data-key="docs-site"]').click()`);
+    const widths = () => page.eval<Record<string, number>>("Object.fromEntries([...document.querySelectorAll('.pv-col')].map((c) => [c.dataset.column, Math.round(c.getBoundingClientRect().width)]))");
+    await page.waitFor(`document.querySelectorAll('.pv-ph').length === 1 && ${STILL}`);
+    const sum = (w: Record<string, number>) => Object.values(w).reduce((a, b) => a + b);
+    const rest = await widths();
+    assert.ok((rest.Waiting ?? 999) < 400 && (rest.Doing ?? 999) < 190, `only their heads: ${JSON.stringify(rest)}`);
+    assert.equal(rest.Todo, rest.Done, "the room shared by those with cards");
+    await drag(page, card("docs-site", "Dark mode"), inside(page, "document.querySelector('.pv-doing')", 60), true);
+    const dragging = await widths();
+    assert.ok((dragging.Waiting ?? 0) > (dragging.Doing ?? 0) && (dragging.Doing ?? 0) > (dragging.Todo ?? 0) && (dragging.Todo ?? 0) > 200, `back to their widths: ${JSON.stringify(dragging)}`);
+    assert.ok((rest.Todo ?? 0) > 1.4 * (dragging.Todo ?? 0), `${JSON.stringify(rest)} was wider`);
+    assert.ok(Math.abs(sum(dragging) - sum(rest)) <= 2, "the board as wide as it was");
+    await page.release(await inside(page, group("doing", "docs-site"), -3)());
+    await page.waitFor(`${barText}.includes('Moved')`);
+    assert.deepEqual((await moves(page)).map((m) => m.body), [{ card: "Dark mode", from: "Todo", to: "Doing" }]);
+    const after = await widths();
+    assert.ok((after.Doing ?? 0) > (after.Todo ?? 999) && (after.Waiting ?? 999) < 400, `with a card now: ${JSON.stringify(after)}`);
   });
 
   it("reorders a card within its column, telling nobody, and a drop where it was sends nothing", async () => {
