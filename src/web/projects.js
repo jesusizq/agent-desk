@@ -27,12 +27,14 @@ export const baseBranchOf = (s) => baseOf(projectOf(s));
 /** Worth a chip: a lot to reclaim, or a lot of growth today. @param {ProjectScan} p */
 export const worthWarning = (p) => sum(mergedOf(p)) > WARN_BYTES || p.totalBytes - p.dayStart.bytes > WARN_BYTES;
 
-/** A project's checkouts: what is already merged (and can go), what is not, and the main one. @param {string} projectId */
+/**
+ * A project's checkouts: what is already merged (and can go), what is not, and the main one;
+ * in the result's window, over the one that opened it, which is there again once it closes. @param {string} projectId
+ */
 export function openProject(projectId) {
   const p = data.projects.find((x) => x.id === projectId);
   if (!p) return;
-  ui.panelSession = null;
-  const d = dialog("session");
+  const d = dialog("result");
   const t = TEXT.worktrees;
   const base = baseOf(p);
   const merged = mergedOf(p).sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
@@ -79,8 +81,7 @@ export function resumesInView() {
 export function openResumes(projectId) {
   const p = data.resumes.find((x) => x.id === projectId);
   if (!p) return;
-  ui.panelSession = null;
-  const d = dialog("session");
+  const d = dialog("result");
   const t = TEXT.resumes;
   d.replaceChildren(
     dialogHead(d, projectMark(p.name), t.title),

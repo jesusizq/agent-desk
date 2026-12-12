@@ -78,14 +78,14 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
         assert.ok((await page.eval<number>(`Math.min(...${buttons}.map((r) => r.getBoundingClientRect().height))`)) >= 44, "each a finger's height");
         assert.deepEqual(await page.eval<boolean[]>(`${buttons}.map((_, i) => ${underFinger(`${buttons}[i]`)})`), [true, true], "each in sight, nothing over it");
         await page.tap("#warnings .alert-row", "in worktrees");
-        await page.waitFor(`document.getElementById('alerts-menu').hidden && ${arrived("session")} && document.querySelector('#session h3')?.textContent === 'Worktrees'`);
+        await page.waitFor(`document.getElementById('alerts-menu').hidden && ${arrived("result")} && document.querySelector('#result h3')?.textContent === 'Worktrees'`);
         await page.press("Escape");
-        await page.waitFor("!document.getElementById('session').open");
+        await page.waitFor("!document.getElementById('result').open");
         await openAlerts();
         await page.tap("#warnings .alert-row", "handoff to resume");
-        await page.waitFor(`document.getElementById('alerts-menu').hidden && ${arrived("session")} && document.querySelector('#session .resume')?.textContent.includes('/load')`);
+        await page.waitFor(`document.getElementById('alerts-menu').hidden && ${arrived("result")} && document.querySelector('#result .resume')?.textContent.includes('/load')`);
         await page.press("Escape");
-        await page.waitFor("!document.getElementById('session').open");
+        await page.waitFor("!document.getElementById('result').open");
         // Beside the columns, the same menu holds the same rows.
         await page.resize(1400, 900);
         await page.click("#alerts");

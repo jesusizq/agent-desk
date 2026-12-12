@@ -461,9 +461,9 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
 
       await page.click("#session .pchips .chip", "More");
       await page.click("#session .linkish", "already merged");
-      await page.waitFor("document.querySelector('#session .wt-actions button')");
-      assert.match(await page.eval<string>("[...document.querySelectorAll('#session .wt-list .arow')].find((r) => r.textContent.startsWith('agent/picked')).textContent"), /picked · landed by cherry-pick/);
-      await page.click("#session .wt-actions button");
+      await page.waitFor("document.querySelector('#result .wt-actions button')");
+      assert.match(await page.eval<string>("[...document.querySelectorAll('#result .wt-list .arow')].find((r) => r.textContent.startsWith('agent/picked')).textContent"), /picked · landed by cherry-pick/);
+      await page.click("#result .wt-actions button");
       const commands = (await page.eval<string>("navigator.clipboard.readText()")).split("\n");
       assert.equal(commands.length, 9, "merged, picked, dirty, moved, detached, escaped, quiet, still and switched; not the one partly picked");
       const kept: string[] = [];
@@ -597,15 +597,15 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
       const page = await open();
       await page.click("#alerts");
       await page.click("#warnings button.alert-row", "web-shop: 2 handoffs to resume");
-      await page.waitFor(`${arrived("session")} && document.getElementById('alerts-menu').hidden`);
-      const rows = await page.eval<string[]>("[...document.querySelectorAll('#session .resume')].map((r) => r.textContent)");
+      await page.waitFor(`${arrived("result")} && document.getElementById('alerts-menu').hidden`);
+      const rows = await page.eval<string[]>("[...document.querySelectorAll('#result .resume')].map((r) => r.textContent)");
       assert.equal(rows.length, 2, "the expired one is not offered");
       assert.match(rows[0] ?? "", /^Finish the pay page <b>now<\/b>written 3 h ago · offered until \w{3} \d\d:\d\d\/load 1$/, "its objective as plain text, and until when its note says it is offered");
-      assert.equal(await page.eval<string>("document.querySelector('#session .status').textContent"), "Paste the command in a new conversation of web-shop: it loads that handoff.", "no adapter's own policy in the page's words");
+      assert.equal(await page.eval<string>("document.querySelector('#result .status').textContent"), "Paste the command in a new conversation of web-shop: it loads that handoff.", "no adapter's own policy in the page's words");
       assert.match(rows[1] ?? "", /^A handoff with no objective/);
-      assert.equal(await page.eval<number>("document.querySelectorAll('#session .resume b').length"), 0);
-      await page.click("#session .resume button", "/load 1");
-      await page.waitFor("[...document.querySelectorAll('#session .resume button')].find((b) => b.textContent.includes('/load 1')).querySelector('.said.over')?.textContent === 'Copied'");
+      assert.equal(await page.eval<number>("document.querySelectorAll('#result .resume b').length"), 0);
+      await page.click("#result .resume button", "/load 1");
+      await page.waitFor("[...document.querySelectorAll('#result .resume button')].find((b) => b.textContent.includes('/load 1')).querySelector('.said.over')?.textContent === 'Copied'");
       assert.equal(await page.eval<string>("navigator.clipboard.readText()"), "/load 1");
     } finally {
       store.putResumes({ ...resumes, notes: [] });
