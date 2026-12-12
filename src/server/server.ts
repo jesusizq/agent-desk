@@ -45,6 +45,7 @@ const STATIC: Record<string, string> = {
   "/images.js": "text/javascript; charset=utf-8",
   "/image-rules.js": "text/javascript; charset=utf-8",
   "/input-rules.js": "text/javascript; charset=utf-8",
+  "/mark-rules.js": "text/javascript; charset=utf-8",
   "/error-rules.js": "text/javascript; charset=utf-8",
   "/errors.js": "text/javascript; charset=utf-8",
   "/headers.js": "text/javascript; charset=utf-8",
@@ -107,7 +108,7 @@ const REVIEW_BODY_LIMIT = 5 * 1024 * 1024;
 /** A request marking results seen: at most SEEN_IDS_MAX ids, each up to 128 characters, as JSON. */
 export const SEEN_BODY_LIMIT = SEEN_IDS_MAX * 132 + 64;
 /** What the PIN page may load before the device is unlocked. */
-const UNLOCK_ASSETS = new Set(["/unlock.js", "/dom.js", "/input-rules.js", "/text.js", "/theme.js", "/style.css", "/favicon.svg", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"]);
+const UNLOCK_ASSETS = new Set(["/unlock.js", "/dom.js", "/input-rules.js", "/mark-rules.js", "/text.js", "/theme.js", "/style.css", "/favicon.svg", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"]);
 /** Marks what a locked device gets: the device never keeps the PIN page as the desk, and drops the desk it kept (sw.js). */
 const LOCKED = { [LOCKED_HEADER]: "1" };
 const YEAR_S = 31_536_000;
@@ -134,8 +135,8 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
     ...snap,
     agents: gated.size === 0 ? snap.agents : snap.agents.map((a) => (gated.has(`${a.sessionId}/${a.name}`) ? { ...a, waitingFor: "machine-load" as const } : a)),
     services: liveServices(snap.services, snap.sessions, snap.problems),
-    // The page shows a question's context only while it is open; the history needs no more.
-    questions: snap.questions.filter((q) => !held.has(q.id)).map((q) => (q.status === "open" || q.context === undefined ? q : withoutContext(q))),
+    // The page shows what was said around a question only while it is open; the history needs no more.
+    questions: snap.questions.filter((q) => !held.has(q.id)).map((q) => (q.status === "open" ? q : questionAlone(q))),
     now: now.toISOString(),
     gone: goneSessions(snap.sessions),
     listening: heard.filter(([, ls]) => ls.length > 0).map(([id]) => id),
@@ -168,13 +169,13 @@ function withoutCard(sessions: readonly Session[], boards: readonly DeskBoard[])
   });
 }
 
-/** Each closed question without its context, made once per record read, so an unchanged history keeps its objects (stateVersion). */
-const contextless = new WeakMap<Question, Question>();
-function withoutContext(q: Question): Question {
-  let out = contextless.get(q);
+/** Each closed question without what was said around it and its options, made once per record read, so an unchanged history keeps its objects (stateVersion). */
+const alone = new WeakMap<Question, Question>();
+function questionAlone(q: Question): Question {
+  let out = alone.get(q);
   if (out === undefined) {
-    const { context: _context, ...rest } = q;
-    contextless.set(q, (out = rest));
+    const { context: _context, after: _after, optionDescriptions: _descriptions, ...rest } = q;
+    alone.set(q, (out = rest));
   }
   return out;
 }

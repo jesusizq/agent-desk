@@ -209,6 +209,7 @@ function readProcess(value: unknown, where: string): SessionProcess {
 
 export function readQuestion(value: unknown, where = "question"): Question {
   const f = fields(value, where);
+  const options = list(f.options ?? [], `${where}.options`, (v, w) => nonEmpty(v, w, 500), 20);
   return compact({
     id: id(f.id, `${where}.id`),
     sessionId: id(f.sessionId, `${where}.sessionId`),
@@ -216,7 +217,9 @@ export function readQuestion(value: unknown, where = "question"): Question {
     text: nonEmpty(f.text, `${where}.text`),
     writing: optional(f.writing, `${where}.writing`, bool),
     context: optional(f.context, `${where}.context`, text),
-    options: list(f.options ?? [], `${where}.options`, (v, w) => nonEmpty(v, w, 500), 20),
+    after: optional(f.after, `${where}.after`, text),
+    options,
+    optionDescriptions: optional(f.optionDescriptions, `${where}.optionDescriptions`, (v, w) => readDescriptions(v, w, options.length)),
     askedAt: isoTime(f.askedAt, `${where}.askedAt`),
     status: oneOf(QUESTION_STATUSES)(f.status, `${where}.status`),
     answer: optional(f.answer, `${where}.answer`, readAnswer),
@@ -231,6 +234,13 @@ export function readQuestion(value: unknown, where = "question"): Question {
     group: optional(f.group, `${where}.group`, readGroup),
     review: optional(f.review, `${where}.review`, readReviewRef),
   });
+}
+
+/** One description per option: a list of another length would put a description under the wrong one. */
+function readDescriptions(value: unknown, where: string, options: number): string[] {
+  const descriptions = list(value, where, text, 20);
+  if (descriptions.length !== options) throw new InputError(`${where}: expected one description per option (${options}), got ${descriptions.length}`);
+  return descriptions;
 }
 
 /** `note`: the question holds the developer's note sent with that round, not the page's answers. */

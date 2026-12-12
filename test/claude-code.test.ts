@@ -6,11 +6,13 @@ import { describe, it } from "node:test";
 import { inspect } from "node:util";
 import { changedFiles, checkExcerpt, deliverWhileWorking, guardBoardWrite, shownInTerminal, ENVELOPES_REVISED, fromAnother, handleHook, type HookContext, plainSummary, waitForDialog, readablePrompt, readHookInput, splitLastParagraph, splitQuestion, stopRounds, turnCheck, turnTexts, waitForAnswer, waitForPermission } from "../adapters/claude-code/hooks.ts";
 import { metricsFromStatusLine, sessionNameFromStatusLine } from "../adapters/claude-code/statusline.ts";
+import { compact } from "../src/core/check.ts";
 import { slug } from "../src/core/ids.ts";
 import { reviewStatus } from "../src/core/model.ts";
 import { inToReview } from "../src/web/review-rules.js";
 import type { Store } from "../src/store/store.ts";
-import { PNG, QUIET_MACHINE, tempHome, testStore } from "./helpers.ts";
+import { boldSpans } from "../src/web/mark-rules.js";
+import { LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, tempHome, testStore } from "./helpers.ts";
 import { addCard, lockCard } from "../src/board/board.ts";
 import { changeBoard } from "../src/board/file.ts";
 import { leftCardsText, noCardText } from "../src/board/notice.ts";
@@ -588,7 +590,8 @@ describe("Claude Code hooks", () => {
     store.ask({ sessionId: "cc-1", kind: "question", text: "Bars or line?", options: ["Bars", "Line"] });
     handleHook(event("Stop", { last_assistant_message: "The chart is ready:\n\n- 12 months\n- one value each\n\nBars or line?" }), ctx(store));
     assert.deepEqual(store.openQuestions("cc-1").map((q) => q.kind), ["question"]);
-    assert.equal(store.openQuestions("cc-1")[0]?.context, "The chart is ready:\n\n- 12 months\n- one value each", "the turn's message explains the question");
+    const [q] = store.openQuestions("cc-1");
+    assert.deepEqual([q?.context, q?.after], [undefined, "The chart is ready:\n\n- 12 months\n- one value each"], "the turn's message explains the question, written after it");
   });
 
   it("keeps a last paragraph that says more than the question asked through the CLI", () => {
@@ -597,7 +600,7 @@ describe("Claude Code hooks", () => {
     store.ask({ sessionId: "cc-1", kind: "question", text: "Which improvements do I make?", options: ["1", "2"] });
     const message = "Two improvements:\n\n1. A cheat sheet\n2. A glossary\n\nI would do both. Which ones? I touch nothing until you say.";
     handleHook(event("Stop", { last_assistant_message: message }), ctx(store));
-    assert.equal(store.openQuestions("cc-1")[0]?.context, message, "the recommendation in the last paragraph is not lost");
+    assert.equal(store.openQuestions("cc-1")[0]?.after, message, "the recommendation in the last paragraph is not lost");
   });
 
   it("opens a permission prompt with the tool and settles it when the tool runs", () => {
@@ -1184,7 +1187,7 @@ describe("Claude Code hooks", () => {
     assert.equal(store.heldQuestions().size, 0);
     const open = store.openQuestions("cc-1").find((o) => o.id === q.id);
     assert.equal(open?.writing, undefined);
-    assert.match(open?.context ?? "", /Two layouts fit/, "shown with its message");
+    assert.match(open?.after ?? "", /Two layouts fit/, "shown with its message");
   });
 
   it("a turn's end with malformed input changes nothing", () => {
@@ -1298,7 +1301,7 @@ describe("Claude Code hooks", () => {
     assert.equal(`${split.before}\n${split.last}`, long, "what does not fit goes to the context, nothing is lost");
   });
 
-  it("titles a turn that ends asking with its asking sentences, the rest of that paragraph first in the context", async () => {
+  it("titles a turn that ends asking with its asking sentences, what its message says before and after them kept in its order", async () => {
     const store = testStore();
     const message = [
       "He revisado el Service Worker y los tests de la página pasan.",
@@ -1314,11 +1317,12 @@ describe("Claude Code hooks", () => {
     assert.equal(
       q?.context,
       [
-        "**Una decisión pendiente tuya.** Si el PIN de un móvil caduca, la copia de la página que guarda el service worker sigue en el teléfono hasta la próxima visita. Yo recomiendo borrarla: es un dato del escritorio que ya no debería verse sin PIN.",
         "He revisado el Service Worker y los tests de la página pasan.\n\n- `sw.js` ya no guarda la página del PIN.\n- El banner sin conexión conserva el borrador.",
+        "**Una decisión pendiente tuya.** Si el PIN de un móvil caduca, la copia de la página que guarda el service worker sigue en el teléfono hasta la próxima visita.",
       ].join("\n\n"),
-      "what the paragraph says around the question comes first, then the rest of the message",
+      "everything written before the question, from the message's start",
     );
+    assert.equal(q?.after, "Yo recomiendo borrarla: es un dato del escritorio que ya no debería verse sin PIN.");
     const waiting = waitForAnswer("cc-1", store, { pollMs: 10, armWithinMs: 1000, deadline: Date.now() + 5000 });
     await new Promise((r) => setTimeout(r, 50));
     store.answerFromDesk(q?.id ?? "", "Bórrala.");
@@ -1362,41 +1366,93 @@ describe("Claude Code hooks", () => {
   });
 
   it("finds the asking sentences of a paragraph through Markdown, code and lists", () => {
-    const cases: [string, string, string][] = [
-      // Several questions in one paragraph, in order; what lies between them goes to the context.
-      ["Done: the seal passed 60 of 60. Shall I push it? It starts a new run of about 40 min. Or should I wait for the rebase?", "Shall I push it? Or should I wait for the rebase?", "Done: the seal passed 60 of 60. It starts a new run of about 40 min."],
+    /** A paragraph, and what it says before the question, the question and after it. */
+    const cases: [string, string, string, string?][] = [
+      // Several questions in one paragraph, in order, with what lies between them.
+      ["Done: the seal passed 60 of 60. Shall I push it? It starts a new run of about 40 min. Or should I wait for the rebase?", "Done: the seal passed 60 of 60.", "Shall I push it? It starts a new run of about 40 min. Or should I wait for the rebase?"],
+      ["Both are ready.\nShall I push the first?\nIt is the small one.\nAnd the second?\nIt touches the store.", "Both are ready.", "Shall I push the first?\nIt is the small one.\nAnd the second?", "It touches the store."],
       // A Spanish question opened mid-sentence keeps its condition.
-      ["Lo he probado en Firefox y Chrome. Para un PIN caducado, ¿borro también la copia guardada?", "Para un PIN caducado, ¿borro también la copia guardada?", "Lo he probado en Firefox y Chrome."],
-      // A bold span cut into sentences leaves no lone marks; an abbreviation or a version is not a sentence's end.
-      ["**Decide one thing. Keep v1.2 for the e.g. staging run, or move to v1.3?** I would move.", "Keep v1.2 for the e.g. staging run, or move to v1.3?", "Decide one thing. I would move."],
+      ["Lo he probado en Firefox y Chrome. Para un PIN caducado, ¿borro también la copia guardada?", "Lo he probado en Firefox y Chrome.", "Para un PIN caducado, ¿borro también la copia guardada?"],
+      // A bold span is never cut: the question takes all of it. An abbreviation or a version is not a sentence's end.
+      ["**Decide one thing. Keep v1.2 for the e.g. staging run, or move to v1.3?** I would move.", "", "**Decide one thing. Keep v1.2 for the e.g. staging run, or move to v1.3?**", "I would move."],
+      ["Decide one thing. Keep v1.2 for the e.g. staging run, or move to v1.3? I would move.", "Decide one thing.", "Keep v1.2 for the e.g. staging run, or move to v1.3?", "I would move."],
+      ["**Two fixes. Both tested.** Merge them?", "**Two fixes. Both tested.**", "Merge them?"],
+      ["He acabado. **Una decisión. ¿Lo subo?**", "He acabado.", "**Una decisión. ¿Lo subo?**"],
+      ["**Una decisión. ¿Lo subo? Tarda.** Di algo.", "", "**Una decisión. ¿Lo subo? Tarda.**", "Di algo."],
+      ["**Dos cosas. ¿Lo subo?** Tarda. **¿O espero? Di.** Fin.", "", "**Dos cosas. ¿Lo subo?** Tarda. **¿O espero? Di.**", "Fin."],
+      ["Hecho. **Una. Dos. ¿Lo subo? Tres. Cuatro.** Fin.", "Hecho.", "**Una. Dos. ¿Lo subo? Tres. Cuatro.**", "Fin."],
+      ["**\"Uno\"**, listo. **Dos. ¿Subo \"tres\"**? Di.", "**\"Uno\"**, listo.", "**Dos. ¿Subo \"tres\"**?", "Di."],
+      ["**Dos *cosas*. ¿Los *PR*?** Di.", "", "**Dos *cosas*. ¿Los *PR*?**", "Di."],
+      ["Listo. **Una decisión.\n¿Lo subo?**\nTarda **mucho**.", "Listo.", "**Una decisión.\n¿Lo subo?**", "Tarda **mucho**."],
+      ["Uno. **Dos. Tres.** ¿Lo **subo? Cuatro.** Cinco.", "Uno. **Dos. Tres.**", "¿Lo **subo? Cuatro.**", "Cinco."],
+      // Marks that bold nothing, or might not, are the text's own: an operator, code, an unpacked argument, a path.
+      ["**Una decisión. ¿Lo subo? **", "**Una decisión.", "¿Lo subo?", "**"],
+      ["It takes **kwargs now. **Commit it?**", "It takes **kwargs now.", "**Commit it?**"],
+      ["Quito **kwargs. ¿Lo subo con **todo**?", "Quito **kwargs.", "¿Lo subo con **todo**?"],
+      ["Borro src/**/*.snap. **¿Sigo?**", "Borro src/**/*.snap.", "**¿Sigo?**"],
+      ["Borro test/**/*.snap. ¿Sigo con src/**/*.snap?", "Borro test/**/*.snap.", "¿Sigo con src/**/*.snap?"],
+      ["Borro **/*.snap y dist/**. ¿Sigo con **/*.map y tmp/**? Di.", "Borro **/*.snap y dist/**.", "¿Sigo con **/*.map y tmp/**?", "Di."],
+      ["It is 2**3 now. Make it 4**5?", "It is 2**3 now.", "Make it 4**5?"],
+      ["It takes `**a`. Keep `b**`?", "It takes `**a`.", "Keep `b**`?"],
+      ["It takes **kwargs now. Keep `x**y`?", "It takes **kwargs now.", "Keep `x**y`?"],
+      ["```\nf(**a)\n```\nShall I **push**?", "```\nf(**a)\n```", "Shall I **push**?"],
+      ["f takes **kwargs now. Commit it?\n- g**h** too", "f takes **kwargs now.", "Commit it?", "- g**h** too"],
       // A question mark inside inline code asks nothing.
-      ["The guard is `a?.b` now. Merge it?", "Merge it?", "The guard is `a?.b` now."],
-      // A list that only reports stays in the context, under the question that follows it.
-      ["Changes:\n- `a?.b` guards the lookup\n- one new test\nShall I commit?", "Shall I commit?", "Changes:\n- `a?.b` guards the lookup\n- one new test"],
+      ["The guard is `a?.b` now. Merge it?", "The guard is `a?.b` now.", "Merge it?"],
+      // A list that only reports stays where it was written, its lines as they are.
+      ["Changes:\n- `a?.b` guards the lookup\n- one new test\nShall I commit?", "Changes:\n- `a?.b` guards the lookup\n- one new test", "Shall I commit?"],
+      ["Shall I commit?\n- `kwargs` is **kwargs now\n- one new test", "", "Shall I commit?", "- `kwargs` is **kwargs now\n- one new test"],
       // Fullwidth marks.
-      ["测试已经通过。要推送吗？", "要推送吗？", "测试已经通过。"],
+      ["测试已经通过。要推送吗？", "测试已经通过。", "要推送吗？"],
+      // Each part exactly as written: the spaces between its sentences, or none, and its lines' indentation.
+      ["Done.  All of it. Shall I push it?  It is small.  Or wait? It  can.  Wait.", "Done.  All of it.", "Shall I push it?  It is small.  Or wait?", "It  can.  Wait."],
+      ["已完成。要推送吗？这是小的。还要第二个吗？好。的。", "已完成。", "要推送吗？这是小的。还要第二个吗？", "好。的。"],
+      ["Shall I commit?\n  - one\n  - two", "", "Shall I commit?", "  - one\n  - two"],
     ];
-    for (const [paragraph, question, rest] of cases) assert.deepEqual(splitQuestion(paragraph), { question, rest }, paragraph);
+    for (const [paragraph, before, question, after = ""] of cases) assert.deepEqual(splitQuestion(paragraph), { before, question, after }, paragraph);
     const whole = [
       "¿Lo subo?",
+      "**Shall I delete the *.tmp files?**",
+      "**Borro los *.tmp. ¿Lo subo?**",
+      "Shall I delete test/**/*.snap and src/**/*.snap?",
       "Shall I push it? Or wait?",
+      "Shall I push it? It starts a run. Or wait?",
       // A list of decisions is shown as a block, under the line that introduces it.
       "Three things are left for you to decide:\n1. Shall I push this fix?\n2. Shall I log API errors always?\n   They are logged only in debug mode now.",
       // Nothing outside code asks.
       "Run `curl localhost:8080/?q=1` to check.",
       "```\nwhy?\n```",
     ];
-    for (const paragraph of whole) assert.deepEqual(splitQuestion(paragraph), { question: paragraph, rest: "" }, paragraph);
+    for (const paragraph of whole) assert.deepEqual(splitQuestion(paragraph), { before: "", question: paragraph, after: "" }, paragraph);
+  });
+
+  it("loses no character of a paragraph it splits, whatever its stars mean", () => {
+    let split = 0;
+    for (const { text } of markedParagraphs(3000)) {
+      const { before, question, after } = splitQuestion(text);
+      let rest = text;
+      for (const part of [before, question, after].filter((p) => p !== "")) {
+        assert.ok(rest.trimStart().startsWith(part.trimStart()), `${JSON.stringify(part)} as written in ${JSON.stringify(text)}`);
+        rest = rest.trimStart().slice(part.trimStart().length);
+      }
+      assert.equal(rest.trim(), "", text);
+      for (const [from, to] of boldSpans(text)) {
+        const bold = text.slice(from, to);
+        assert.ok([before, question, after].some((part) => part.includes(bold)), `${JSON.stringify(bold)} whole in ${JSON.stringify(text)}`);
+      }
+      if (question !== text) split++;
+    }
+    assert.ok(split > 1000, `${split} of them split`);
   });
 
   it("asks nothing with a question mark inside a quote or code, and finds the real question beside one", () => {
-    /** The open question a turn ending with `message` leaves, as [text, context], or null when it asks nothing. */
+    /** The open question a turn ending with `message` leaves, as [context, text, after], or null when it asks nothing. */
     const asked = (message: string) => {
       const store = testStore();
       handleHook(event("Stop", { last_assistant_message: message }), ctx(store));
       const open = store.openQuestions("cc-1");
       assert.ok(open.length <= 1, message);
-      return open[0] ? [open[0].text, open[0].context ?? ""] : null;
+      return open[0] ? [open[0].context ?? "", open[0].text, open[0].after ?? ""] : null;
     };
     const quiet = [
       // A line the developer could tell another session is not a question to the developer.
@@ -1409,47 +1465,51 @@ describe("Claude Code hooks", () => {
     ];
     for (const message of quiet) assert.equal(asked(message), null, message);
     // An apostrophe opens no quote: the question after it still asks.
-    assert.deepEqual(asked("The agent's branch didn't build. Shall I relaunch it?"), ["Shall I relaunch it?", "The agent's branch didn't build."]);
+    assert.deepEqual(asked("The agent's branch didn't build. Shall I relaunch it?"), ["The agent's branch didn't build.", "Shall I relaunch it?", ""]);
     assert.deepEqual(
       asked("Le he dicho a la otra sesión «¿lo relanzas con otro modelo?». ¿Lanzo yo también el de perfil?"),
-      ["¿Lanzo yo también el de perfil?", "Le he dicho a la otra sesión «¿lo relanzas con otro modelo?»."],
+      ["Le he dicho a la otra sesión «¿lo relanzas con otro modelo?».", "¿Lanzo yo también el de perfil?", ""],
       "a real question after a quoted one",
     );
     assert.deepEqual(
       asked('Shall I tell the other session "relaunch it with Sonnet"? It failed twice with "permission denied?".'),
-      ['Shall I tell the other session "relaunch it with Sonnet"?', 'It failed twice with "permission denied?".'],
+      ["", 'Shall I tell the other session "relaunch it with Sonnet"?', 'It failed twice with "permission denied?".'],
       "a real question holding a quote, before a quoted mark",
     );
-    assert.deepEqual(asked("¿Le digo «relánzalo»?"), ["¿Le digo «relánzalo»?", ""]);
-    assert.deepEqual(splitQuestion('He said "go." Then shall I push?'), { question: "Then shall I push?", rest: 'He said "go."' }, "the mark that ends a quote ends its sentence");
+    assert.deepEqual(asked("¿Le digo «relánzalo»?"), ["", "¿Le digo «relánzalo»?", ""]);
+    assert.deepEqual(splitQuestion('He said "go." Then shall I push?'), { before: 'He said "go."', question: "Then shall I push?", after: "" }, "the mark that ends a quote ends its sentence");
   });
 });
 
 describe("options a turn's question offers", () => {
-  /** The open question a turn ending with `message` leaves: its text, options, whether several go and its context. */
+  /** The open question a turn ending with `message` leaves, in the order it reads; what it leaves out is absent. */
   const asked = (message: string) => {
     const store = testStore();
     handleHook(event("UserPromptSubmit", { prompt: "go" }), ctx(store));
     handleHook(event("Stop", { last_assistant_message: message }), ctx(store));
     const open = store.openQuestions("cc-1");
     assert.ok(open.length <= 1, message);
-    return open[0] && { text: open[0].text, options: open[0].options, several: open[0].several ?? false, context: open[0].context ?? "" };
+    if (!open[0]) return undefined;
+    const { context, text, after, options, optionDescriptions, several } = open[0];
+    return compact({ context, text, after, options, optionDescriptions, several });
   };
 
   it("takes the list right after the question as its options, the recommended one's label as written", () => {
     assert.deepEqual(asked("Refactor hecho y tests verdes.\n\n¿Cómo seguimos?\n\n1. Subirlo ya (recomendado)\n2. Revisar el diff antes\n3. Descartarlo"), {
+      context: "Refactor hecho y tests verdes.",
       text: "¿Cómo seguimos?",
       options: ["Subirlo ya (recomendado)", "Revisar el diff antes", "Descartarlo"],
-      several: false,
-      context: "Refactor hecho y tests verdes.",
     });
     assert.deepEqual(asked("The two layouts render. Which one should I keep?\n- Grid\n- List (recommended)"), {
+      context: "The two layouts render.",
       text: "Which one should I keep?",
       options: ["Grid", "List (recommended)"],
-      several: false,
-      context: "The two layouts render.",
-    }, "in the same paragraph, what it says around the question reads under it");
-    assert.deepEqual(asked("¿Por dónde empiezo? Opciones:\n\na) El login\nb) El checkout\nc) Las facturas")?.options, ["El login", "El checkout", "Las facturas"], "lettered, after a line that introduces them");
+    }, "in the same paragraph");
+    assert.deepEqual(
+      asked("¿Por dónde empiezo? Opciones:\n\na) El login\nb) El checkout\nc) Las facturas"),
+      { text: "¿Por dónde empiezo?", after: "Opciones:", options: ["El login", "El checkout", "Las facturas"] },
+      "lettered, after a line that introduces them",
+    );
   });
 
   it("takes long items as options only when one item is recommended, whatever words the question uses", () => {
@@ -1459,17 +1519,16 @@ describe("options a turn's question offers", () => {
       "- Los 1 y 2, y además mirar qué lleva el estado de 2 MB para que decidas sobre los puntos 3 y 4",
     ];
     assert.deepEqual(asked(["Esto es lo que he medido.", "", "¿Qué hago?", ...list].join("\n")), {
+      context: "Esto es lo que he medido.",
       text: "¿Qué hago?",
       options: list.map((l) => l.slice(2)),
-      several: false,
-      context: "Esto es lo que he medido.",
     });
     const unmarked = list.map((l) => l.replace(" (recomendado)", ""));
     assert.deepEqual(asked(["Esto es lo que he medido.", "", "¿Qué hago?", ...unmarked].join("\n"))?.options, [], "without one recommended, a long item is prose, not an option");
     assert.deepEqual(asked(["Esto es lo que he medido.", "", "¿La hago ahora?", ...list].join("\n"))?.options, list.map((l) => l.slice(2)), "a yes-or-no question with one item recommended offers them too");
   });
 
-  it("takes the list right before the question, the labels before a colon or a dash, the descriptions kept under the question", () => {
+  it("takes the list right before the question, the labels before a colon or a dash, each description with its option", () => {
     const message = [
       "He medido las dos variantes en el móvil.",
       "",
@@ -1481,18 +1540,49 @@ describe("options a turn's question offers", () => {
       "Yo iría con B. ¿Cuál prefieres?",
     ].join("\n");
     assert.deepEqual(asked(message), {
+      context: "He medido las dos variantes en el móvil.\n\nHay dos caminos:\n\nYo iría con B.",
       text: "¿Cuál prefieres?",
       options: ["Opción A", "Opción B"],
-      several: false,
-      context: ["Yo iría con B.", "He medido las dos variantes en el móvil.", "Hay dos caminos:", "- **Opción A:** mantener la caché en el cliente, más simple\n- **Opción B** — moverla al servidor (recomendado)"].join("\n\n"),
+      optionDescriptions: ["mantener la caché en el cliente, más simple", "moverla al servidor (recomendado)"],
     });
-    assert.deepEqual(asked("Options:\n1. Rebase now - keeps the history linear\n2. Merge (safer - no force push)\nWhich one?")?.options, ["Rebase now", "Merge (safer - no force push)"], "a dash inside brackets describes nothing");
+    assert.deepEqual(asked("Options:\n1. Rebase now - keeps the history linear\n2. Merge (safer - no force push)\nWhich one?"), {
+      context: "Options:",
+      text: "Which one?",
+      options: ["Rebase now", "Merge (safer - no force push)"],
+      optionDescriptions: ["keeps the history linear", ""],
+    }, "a dash inside brackets describes nothing");
+    assert.deepEqual(asked("¿Cuál prefieres?\n- **Opción A: mantener** la caché\n- Opción B: **moverla** al servidor"), {
+      text: "¿Cuál prefieres?",
+      options: ["Opción A: mantener la caché", "Opción B"],
+      optionDescriptions: ["", "**moverla** al servidor"],
+    }, "a bold span is never cut in two");
+    assert.deepEqual(asked("¿Cuál prefieres?\n- **Opción A: cerrar.** Es rápida.\n- **\"B\" — mover.** Es *lenta* (recomendado)\n- **\"Dejarlo\"**: nada cambia"), {
+      text: "¿Cuál prefieres?",
+      options: ["Opción A: cerrar.", "\"B\" — mover.", "\"Dejarlo\""],
+      optionDescriptions: ["Es rápida.", "Es *lenta* (recomendado)", "nada cambia"],
+    }, "an item too long to be a label has its label in the bold that opens it");
+    assert.deepEqual(asked("¿Cuál prefieres?\n- Borrar src/**/*.snap y test/**/*.snap\n- Tocar __init__.py: quita **kwargs\n- Pasar **kwargs a **todo**\n- **Los *.tmp** — y dist/**\n- **Nada :** lo **dejo**"), {
+      text: "¿Cuál prefieres?",
+      options: ["Borrar src/**/*.snap y test/**/*.snap", "Tocar __init__.py", "Pasar **kwargs a **todo**", "Los *.tmp", "Nada"],
+      optionDescriptions: ["", "quita **kwargs", "", "y dist/**", "lo **dejo**"],
+    }, "a path or a name keeps its stars and its underscores");
     assert.deepEqual(asked("Encontré tres fallos:\n\n- El PIN no caduca\n- La foto no carga\n- El push llega dos veces\n\n¿Cuáles arreglo en este turno?"), {
+      context: "Encontré tres fallos:",
       text: "¿Cuáles arreglo en este turno?",
       options: ["El PIN no caduca", "La foto no carga", "El push llega dos veces"],
       several: true,
-      context: "Encontré tres fallos:",
     }, "a question that takes several, its findings as what to choose from");
+  });
+
+  it("keeps a long message in its order around the question, each option's description with it and nowhere else", () => {
+    const { message, question } = LONG_ASK;
+    assert.deepEqual(asked(message), question);
+    const items = message.split("\n").slice(-question.options.length).join("\n");
+    assert.deepEqual(
+      asked(`${question.context}\n\n¿Cuál de los dos cambios hago?\n${items}\n  o me lo cuentas`),
+      { context: question.context, text: "¿Cuál de los dos cambios hago?", after: `${items}\n  o me lo cuentas`, options: [] },
+      "a list that fits no options stays in the text, where it was written",
+    );
   });
 
   it("offers no options for a list that is not a choice between them", () => {
@@ -1920,9 +2010,9 @@ describe("answers from the desk", () => {
     const out = handleHook(event("PermissionRequest", { tool_name: "AskUserQuestion", tool_input: { questions } }), ctx(store));
     const open = store.openQuestions("cc-1");
     assert.deepEqual(open.map((q) => [q.kind, q.text, q.options, q.dialog]), [["question", "Which layout?", ["A", "B"], true], ["question", "Which extras?", ["Player", "Legend"], true]], "no permission item, and the duplicate is gone");
-    assert.match(open[0]?.context ?? "", /\*\*A\*\*: Sidebar/);
+    assert.deepEqual(open.map((q) => q.optionDescriptions), [["Sidebar", "Tabs"], undefined], "each description with its option, none when no option has one");
     assert.deepEqual(open.map((q) => q.several), [undefined, true], "the page lets several options be picked for a multiSelect question");
-    assert.equal(open[1]?.context, undefined, "nothing to describe: the options had no descriptions");
+    assert.deepEqual(open.map((q) => q.context), [undefined, undefined], "the session wrote nothing before it, and the options are not listed again");
     const [g0, g1] = open.map((q) => q.group);
     assert.ok(g0 && g1 && g0.id === g1.id, "the questions of one dialog share a group");
     assert.deepEqual([g0.index, g0.size, g1.index, g1.size], [0, 2, 1, 2]);
@@ -1936,7 +2026,7 @@ describe("answers from the desk", () => {
     assert.deepEqual(decided, { behavior: "allow", updatedInput: { questions, answers: { "Which layout?": "A", "Which extras?": "Player, Legend" } } });
   });
 
-  describe("a choice dialog's context: what the session wrote in its turn before asking", () => {
+  describe("a choice dialog's context: only what the session wrote in its turn before asking", () => {
     const line = (e: object) => `${JSON.stringify(e)}\n`;
     const assistant = (...content: object[]) => line({ type: "assistant", message: { content } });
     const say = (text: string) => ({ type: "text", text });
@@ -1954,12 +2044,14 @@ describe("answers from the desk", () => {
       const file = path.join(tempHome(), "cc-1.jsonl");
       fs.writeFileSync(file, transcript);
       handleHook(event("PermissionRequest", { tool_name: "AskUserQuestion", tool_input: { questions }, transcript_path: file, ...extra }), ctx(store));
-      return store.openQuestions("cc-1").map((q) => q.context);
+      const open = store.openQuestions("cc-1");
+      assert.deepEqual(open.map((q) => q.optionDescriptions), [["One page per project", ""], undefined], "the descriptions go with their options");
+      return open.map((q) => q.context);
     };
 
-    it("is the text written right before the call, then the options' descriptions, on the first question", () => {
+    it("is the text written right before the call, on the first question", () => {
       const turn = assistant(say("From the last turn.")) + ended + prompt("review the portfolio") + assistant(say("Desk and the design doc are too complex for a recruiter.\n\nI propose one page per project."), call("AskUserQuestion"));
-      assert.deepEqual(contexts(turn), ["Desk and the design doc are too complex for a recruiter.\n\nI propose one page per project.\n\n- **Simplify**: One page per project", undefined]);
+      assert.deepEqual(contexts(turn), ["Desk and the design doc are too complex for a recruiter.\n\nI propose one page per project.", undefined]);
     });
 
     it("joins several text blocks, and text written before an earlier tool call of the same turn", () => {
@@ -1971,26 +2063,26 @@ describe("answers from the desk", () => {
         line({ type: "user", isMeta: true, message: { content: [{ type: "text", text: "[Image: source: /tmp/shot.png]" }] } }) +
         assistant(say("Problem 1: Desk is dense.")) +
         assistant(say("Problem 2: the doc is long."), call("AskUserQuestion"));
-      assert.deepEqual(contexts(turn)[0], "Reading the three pages first.\n\nProblem 1: Desk is dense.\n\nProblem 2: the doc is long.\n\n- **Simplify**: One page per project");
+      assert.deepEqual(contexts(turn)[0], "Reading the three pages first.\n\nProblem 1: Desk is dense.\n\nProblem 2: the doc is long.");
     });
 
     it("starts at what started the turn: another session's message, or the end of the last turn", () => {
       const peer = prompt("Another Claude session sent a message:\n<cross-session-message from-name=\"p-1\">\nlook\n</cross-session-message>", { isMeta: true, origin: { kind: "peer" } });
-      assert.deepEqual(contexts(assistant(say("Earlier.")) + peer + assistant(say("Their pages are dense."), call("AskUserQuestion")))[0], "Their pages are dense.\n\n- **Simplify**: One page per project");
+      assert.deepEqual(contexts(assistant(say("Earlier.")) + peer + assistant(say("Their pages are dense."), call("AskUserQuestion")))[0], "Their pages are dense.");
       const woken = assistant(say("Earlier.")) + ended + prompt("[Cross-session idle] nothing came", { isMeta: true }) + assistant(say("Still dense."), call("AskUserQuestion"));
-      assert.deepEqual(contexts(woken)[0], "Still dense.\n\n- **Simplify**: One page per project");
+      assert.deepEqual(contexts(woken)[0], "Still dense.");
     });
 
-    it("is only the descriptions when the session wrote nothing before asking, or a sub-agent asks", () => {
-      assert.deepEqual(contexts(prompt("review it") + assistant(call("AskUserQuestion"))), ["- **Simplify**: One page per project", undefined]);
-      assert.deepEqual(contexts(prompt("review it") + assistant(say("The session's own words."), call("AskUserQuestion")), { agent_id: "a-1" })[0], "- **Simplify**: One page per project");
+    it("is nothing when the session wrote nothing before asking, or a sub-agent asks", () => {
+      assert.deepEqual(contexts(prompt("review it") + assistant(call("AskUserQuestion"))), [undefined, undefined]);
+      assert.deepEqual(contexts(prompt("review it") + assistant(say("The session's own words."), call("AskUserQuestion")), { agent_id: "a-1" })[0], undefined);
     });
 
     it("keeps the latest of a long turn", () => {
       const long = `${"older words ".repeat(1000)}\n\nThe point right above the dialog.`;
       const shown = contexts(prompt("review it") + assistant(say(long), call("AskUserQuestion")))[0] ?? "";
-      assert.ok(shown.startsWith("…") && shown.length <= 8000 + "\n\n- **Simplify**: One page per project".length, `${shown.length}`);
-      assert.ok(shown.includes("The point right above the dialog.\n\n- **Simplify**"));
+      assert.ok(shown.startsWith("…") && shown.length <= 8000, `${shown.length}`);
+      assert.ok(shown.endsWith("The point right above the dialog."));
     });
   });
 
@@ -2357,7 +2449,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     assert.match(store.getSession("cc-1")?.checkReopened?.reason ?? "", /no longer in the part of the transcript read/);
   });
 
-  it("a waiting item an end asked is held when a check refuses that end, and a later message of a check joins the failing one's context", async () => {
+  it("a waiting item an end asked is held when a check refuses that end, and a later message of a check goes after the failing one", async () => {
     // On the real clock: the hook stamps the end of the turn with it, the store the item it asks.
     const { Store } = await import("../src/store/store.ts");
     const store = new Store(tempHome());
@@ -2371,7 +2463,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     assert.equal(store.getQuestion(failing?.id ?? "")?.status, "open");
     store.recordTurnCheck("cc-1", { outcome: "unrefused", said: "ahorro: verify failed again; I am not blocking." });
     const told = store.getQuestion(failing?.id ?? "");
-    assert.deepEqual([told?.text, told?.context], [GAVE_UP, `${REASON}\n\nahorro: verify failed again; I am not blocking.`], "another Stop hook may have said it: it joins the context, the title stays");
+    assert.deepEqual([told?.text, told?.context, told?.after], [GAVE_UP, REASON, "ahorro: verify failed again; I am not blocking."], "another Stop hook may have said it: it goes after the item, whose title stays");
     store.recordTurnCheck("cc-1", { outcome: "unrefused" });
     assert.deepEqual(store.getQuestion(failing?.id ?? ""), told, "a silent end leaves it as it was");
   });
@@ -2906,6 +2998,79 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
       const again = store.openQuestions("cc-1").find((x) => x.id !== first.id && x.id !== second.id);
       assert.ok(again);
       assert.deepEqual([store.getQuestion(first.id)?.status, shown(store)], ["dismissed", [second.id, again.id]]);
+    });
+
+    it("knows a question asked again by its sentences that ask, whatever the message says between them", async () => {
+      const store = await realStore();
+      const busy = (n: number) => `Shall I push it? ${n} of the checks are still running. Or should I wait?`;
+      const end = (message: string) => {
+        handleHook(event("UserPromptSubmit", { prompt: wake }), ctx(store));
+        handleHook(event("Stop", { last_assistant_message: message }), ctx(store));
+        store.recordTurnCheck("cc-1", { outcome: "unrefused" });
+        return store.openQuestions("cc-1").map((q) => [q.kind, q.text]);
+      };
+      assert.deepEqual(end(busy(3)), [["waiting", busy(3)]]);
+      assert.deepEqual(end(busy(1)), [["waiting", busy(1)]], "the later one replaces it");
+      assert.equal(end(busy(1).replace("wait", "stop")).length, 2, "other words that ask are another question");
+      for (const q of store.openQuestions("cc-1")) store.dismiss(q.id);
+      // Opened again by the session, it is not asked twice.
+      end(busy(3));
+      const [kept] = store.openQuestions("cc-1");
+      store.closeOpen("cc-1", { answer: "what is each check?" });
+      store.unanswered("cc-1", kept?.id);
+      assert.deepEqual(end(busy(2)), [["waiting", busy(3)]]);
+      // Asked then through the CLI, the copy its turn left goes, and what the last paragraph adds is kept.
+      handleHook(event("UserPromptSubmit", { prompt: wake }), ctx(store));
+      const asked = store.ask({ sessionId: "cc-1", kind: "question", text: "Shall I push it? Or should I wait?" });
+      handleHook(event("Stop", { last_assistant_message: busy(1) }), ctx(store));
+      assert.deepEqual([store.getQuestion(kept?.id ?? "")?.status, store.openQuestions("cc-1").map((q) => [q.id, q.after])], ["dismissed", [[asked.id, busy(1)]]]);
+    });
+
+    it("keeps both of two questions that differ in anything but the prose between their sentences that ask", async () => {
+      const build = "The build is green, the docs are ready to publish.";
+      const drop = "I drop the users table in production. Shall I go on?";
+      const busy = (n: number) => `Shall I push it? ${n} of the checks are still running. Or should I wait?`;
+      const between = (said: string) => `Shall I run it?\n${said}\nOr should I wait?`;
+      /** A turn: what it asks through the CLI, if anything, how it ends, and whether the session then opens its question again. */
+      type Turn = { ask?: string; end?: string; again?: true };
+      const cases: [name: string, first: Turn, then: Turn, open: number][] = [
+        ["the CLI's says what it goes on with, the turn's only asks", { end: "The build is green. I push to main. Shall I go on?" }, { ask: drop }, 2],
+        ["one the session opened again, a later turn's on something else", { ask: drop, again: true }, { end: `${build} Shall I go on?` }, 2],
+        ["a list whose items ask, another item", { end: "Dos cosas:\n1. ¿Lo subo?\n2. Borro la tabla users, dime." }, { end: "Dos cosas:\n1. ¿Lo subo?\n2. Publico la 2.0, dime." }, 2],
+        ["a question mark in code, what follows it changed", { end: "```\nwhy?\n```\nBorro users ¿vale" }, { end: "```\nwhy?\n```\nSubo a main ¿vale" }, 2],
+        ["no sentence ends asking", { end: "¿Lo subo, dime. Borro users" }, { end: "¿Lo subo, dime. Publico" }, 2],
+        ["what shares a bold span with the sentence that asks", { end: "Hecho. **Borro users. ¿Sigo?**" }, { end: "Hecho. **Publico la 2.0. ¿Sigo?**" }, 2],
+        ["code between the sentences that ask", { end: between("```\nrm -rf build\n```") }, { end: between("```\nrm -rf data\n```") }, 2],
+        ["a list between the sentences that ask", { end: between("- on staging") }, { end: between("- in production") }, 2],
+        ["the CLI's with other prose between, its text being all the question it wrote", { end: "Shall I go on? The build is green. Or wait?" }, { ask: "Shall I go on? I drop the users table. Or wait?" }, 2],
+        ["two of the CLI's, one opened again", { ask: "Shall I go on? The build is green. Or wait?", again: true }, { ask: "Shall I go on? I drop the users table. Or wait?" }, 2],
+        ["other sentences that ask", { end: busy(3) }, { end: busy(3).replace("wait", "stop") }, 2],
+        ["the prose between them alone", { end: busy(3) }, { end: busy(1) }, 1],
+        ["the prose between them alone, opened again", { end: busy(3), again: true }, { end: busy(1) }, 1],
+        ["the explanation before and after it alone", { end: "The build is green. Shall I push it? It takes a minute." }, { end: "The docs are ready. Shall I push it? Say." }, 1],
+        ["the same list", { end: between("- on staging") }, { end: between("- on staging") }, 1],
+        ["the CLI's without the prose between", { end: busy(3) }, { ask: "Shall I push it? Or should I wait?" }, 1],
+        ["the CLI's word for word", { end: busy(3) }, { ask: busy(3) }, 1],
+        ["the CLI's, the turn's explained", { end: `${build} Shall I publish them?` }, { ask: "Shall I publish them?" }, 1],
+        ["the CLI's opened again, the turn's explained", { ask: "Shall I publish them?", again: true }, { end: `${build} Shall I publish them?` }, 1],
+      ];
+      for (const [name, first, then, open] of cases) {
+        const store = await realStore();
+        const take = ({ ask, end = "Done.", again }: Turn) => {
+          handleHook(event("UserPromptSubmit", { prompt: wake }), ctx(store));
+          if (ask !== undefined) store.ask({ sessionId: "cc-1", kind: "question", text: ask });
+          handleHook(event("Stop", { last_assistant_message: end }), ctx(store));
+          store.recordTurnCheck("cc-1", { outcome: "unrefused" });
+          if (!again) return;
+          const [q] = store.openQuestions("cc-1");
+          store.closeOpen("cc-1", { answer: "what does it do?" });
+          store.unanswered("cc-1", q?.id);
+        };
+        take(first);
+        assert.equal(store.openQuestions("cc-1").length, 1, name);
+        take(then);
+        assert.equal(store.openQuestions("cc-1").length, open, name);
+      }
     });
 
     it("keeps one copy of a question a refused end asked again, and shows it once the turn ends with a report", async () => {

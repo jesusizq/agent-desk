@@ -13,13 +13,14 @@ import { checkedOutBranch, locateProject } from "../../src/project/locate.ts";
 import { sessionStatus } from "../../src/project/refresh.ts";
 import { failureText, reasonOf } from "../../src/store/error-log.ts";
 import { isCode, withLock } from "../../src/store/fsx.ts";
-import type { ColumnName, InboxEntry } from "../../src/core/protocol.ts";
+import type { ColumnName, InboxEntry, Question } from "../../src/core/protocol.ts";
 import { leftCardsText, NO_CARD_OPENING, noCardText, noticeLine, noticeText } from "../../src/board/notice.ts";
 import { type Board, BOARD_WRITES, freeCards, heldBy } from "../../src/board/board.ts";
 import { boardsRoot, isBoardProject, projectBoard } from "../../src/board/file.ts";
 import { type AgentFields, plainWaiting, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
 import { publishOpenedPages } from "./pages.ts";
 import { inHandoffs, refreshResumes, resumesIdOf, sweepStaleResumes } from "./resumes.ts";
+import { boldSpans, unbold } from "../../src/web/mark-rules.js";
 import { readTally, type Tally, tallyTranscript } from "./usage.ts";
 
 export const PROVIDER = "Claude Code";
@@ -394,19 +395,20 @@ function endTurn(input: Common, { message, continued, running, shells }: StopInp
     // The model asked through the CLI: the message it ended the turn with explains the question.
     // Its last paragraph is left out only when it repeats the question; anything more it says stays.
     // A refusal keeps the CLI question open, so what it asks again goes at once.
-    for (const r of open) if ((r.setAside !== undefined || plainWaiting(r)) && asked.some((q) => sameWords(q.text, r.text))) store.dismiss(r.id);
+    for (const r of open) if ((r.setAside !== undefined || plainWaiting(r)) && asked.some((q) => sameQuestion(q, r))) store.dismiss(r.id);
     const whole = [before, last].filter(Boolean).join("\n\n");
-    for (const q of asked) store.addContext(q.id, sameWords(last, q.text) ? before : whole);
+    for (const q of asked) store.addAfter(q.id, sameWords(last, q.text) ? before : whole);
     return;
   }
   // Only a turn that ends asking something needs the developer; a report waits quietly on the session.
   const offered = offeredQuestion(last, before);
   if (offered === undefined && !asksSomething(last)) return;
-  const { question, context, options, several } = offered ?? freeQuestion(last, before);
+  const { question, context, after, options, several } = offered ?? freeQuestion(last, before);
+  const waiting = { kind: "waiting" as const, text: question };
   // A Stop hook may still refuse this end: what it asks again goes only once it stands (settleReplacement).
-  store.replaceOnceStands(sid, (q) => plainWaiting(q) && sameWords(q.text, question), problems);
-  if (reopened.some((r) => sameWords(r.text, question))) return;
-  store.ask(compact({ sessionId: sid, kind: "waiting" as const, text: question, context: context || undefined, options: options.length > 0 ? options : undefined, several: several || undefined }));
+  store.replaceOnceStands(sid, (q) => plainWaiting(q) && sameQuestion(q, waiting), problems);
+  if (reopened.some((r) => sameQuestion(r, waiting))) return;
+  store.ask(compact({ sessionId: sid, ...waiting, context: context || undefined, after: after || undefined, ...storedOptions(options), several: several || undefined }));
 }
 
 /**
@@ -608,11 +610,14 @@ export function turnCheck(rounds: StopRound[], since: string, before?: CheckReop
   return said ? { outcome: "failing", reopened: earlier, said } : { outcome: "passed" };
 }
 
-/** A question without options: the sentences that ask; what the paragraph says around them reads first under it. */
+/** A question without options: the sentences that ask, with what the message says before and after them. */
 function freeQuestion(last: string, before: string): OfferedQuestion {
-  const { question, rest } = splitQuestion(last);
-  return { question, options: [], several: false, context: [rest, before].filter(Boolean).join("\n\n") };
+  const split = splitQuestion(last);
+  return { question: split.question, context: joined([before, split.before]), after: split.after, options: [], several: false };
 }
+
+/** The paragraphs that say something, as one text. */
+const joined = (paragraphs: string[]) => paragraphs.filter((p) => p.trim() !== "").join("\n\n");
 
 const LIST_ITEM = /^\s*(?:[-*+•]|\d+[.)])\s+/;
 const FENCE = /^\s*(?:```|~~~)/;
@@ -670,12 +675,20 @@ export function asksSomething(paragraph: string): boolean {
   return false;
 }
 
+/** Where a run of a text starts and ends in it. */
+type Span = readonly [start: number, end: number];
+
 /**
- * A line's sentences, cut after their closing mark; a mark inside a word ("v1.2"), inline code or a
- * quote cuts nothing, but the one that ends a quote may end its sentence too ('He said "go." Then…').
+ * A line's sentences, cut after their closing mark, without the spaces around them; a mark inside a word
+ * ("v1.2"), inline code or a quote cuts nothing, but the one that ends a quote may end its sentence too
+ * ('He said "go." Then…').
  */
-function sentences(line: string): string[] {
-  const out: string[] = [];
+function sentenceSpans(line: string): Span[] {
+  const out: Span[] = [];
+  const keep = (from: number, to: number) => {
+    const said = line.slice(from, to);
+    if (said.trim() !== "") out.push([to - said.trimStart().length, from + said.trimEnd().length]);
+  };
   const spans = quotedSpans(line);
   let start = 0;
   for (let i = 0; i < line.length; i++) {
@@ -686,58 +699,71 @@ function sentences(line: string): string[] {
     while (end < line.length && CLOSERS.includes(line.charAt(end))) end++;
     // Fullwidth marks end a sentence with no space after them, as Chinese and Japanese write.
     if (end < line.length && !/\s/.test(line.charAt(end)) && !"。！？".includes(c)) continue;
-    out.push(line.slice(start, end).trim());
+    keep(start, end);
     start = end;
     i = end - 1;
   }
-  const tail = line.slice(start).trim();
-  return tail ? [...out, tail] : out;
+  keep(start, line.length);
+  return out;
 }
-
-/** A sentence cut out of a bold span keeps no lone `**` at its edge. */
-function balanced(piece: string): string {
-  if ((piece.split("**").length - 1) % 2 === 0) return piece;
-  if (piece.startsWith("**")) return piece.slice(2).trimStart();
-  return piece.endsWith("**") ? piece.slice(0, -2).trimEnd() : piece;
-}
+const sentences = (line: string) => sentenceSpans(line).map(([from, to]) => line.slice(from, to));
 
 /**
- * The asking sentences of a turn's last paragraph, in order, and the rest of it, lines kept. The
- * paragraph stays whole when it is a list whose items ask (a list of decisions, shown as a block),
- * when every sentence asks, or when nothing outside quotes and code ends in a question mark.
+ * A turn's last paragraph in its order: what it says before the question, the question (from its first
+ * sentence that asks to its last, with what lies between them), and what it says after, each a slice of
+ * it as written. A bold span is never cut: the question takes all of it, so a mark misread moves the cut
+ * and changes no character. The paragraph stays whole when it is a list whose items ask (a list of
+ * decisions, shown as a block), when it opens and ends asking, or when nothing outside quotes and code
+ * ends in a question mark.
  */
-export function splitQuestion(paragraph: string): { question: string; rest: string } {
-  const whole = { question: paragraph, rest: "" };
-  const asked: string[] = [];
-  const kept: string[] = [];
+export function splitQuestion(paragraph: string): { before: string; question: string; after: string } {
+  const whole = { before: "", question: paragraph, after: "" };
+  /** Its sentences, and its lines that are not prose (code, a list's items), which never ask. */
+  const pieces: { span: Span; asks: boolean }[] = [];
   let fenced = false;
   let inItem = false;
+  let next = 0;
   for (const line of paragraph.split("\n")) {
+    const at = next;
+    next += line.length + 1;
+    if (line.trim() === "") continue;
+    const code = fenced || FENCE.test(line);
     if (FENCE.test(line)) fenced = !fenced;
-    if (fenced || FENCE.test(line) || line.trim() === "") {
-      kept.push(line);
-      continue;
-    }
     // An item's own lines are indented under it.
-    inItem = LIST_ITEM.test(line) || (inItem && /^\s/.test(line));
-    if (inItem) {
-      if (/[?？¿]/.test(unquoted(line))) return whole;
-      kept.push(line);
-      continue;
-    }
-    const parts = sentences(line).map(balanced);
-    asked.push(...parts.filter(asks));
-    const said = parts.filter((p) => !asks(p)).join(" ");
-    if (said) kept.push(said);
+    if (!code) inItem = LIST_ITEM.test(line) || (inItem && /^\s/.test(line));
+    if (code || inItem) {
+      if (!code && /[?？¿]/.test(unquoted(line))) return whole;
+      pieces.push({ span: [at, at + line.trimEnd().length], asks: false });
+    } else pieces.push(...sentenceSpans(line).map(([from, to]) => ({ span: [at + from, at + to] as const, asks: asks(line.slice(from, to)) })));
   }
-  const rest = kept.join("\n").trim();
-  return asked.length === 0 || rest === "" ? whole : { question: asked.join(" "), rest };
+  let first = pieces.findIndex((p) => p.asks);
+  let end = pieces.findLastIndex((p) => p.asks) + 1;
+  if (first < 0) return whole;
+  const bold = boldSpans(paragraph);
+  const startsInBold = (i: number) => bold.some(([from, to]) => pieces[i] !== undefined && from < pieces[i].span[0] && pieces[i].span[0] < to);
+  while (startsInBold(first)) first--;
+  while (startsInBold(end)) end++;
+  if (first === 0 && end === pieces.length) return whole;
+  const written = (run: typeof pieces) => {
+    const [head, tail] = [run[0], run.at(-1)];
+    return head && tail ? paragraph.slice(head.span[0], tail.span[1]) : "";
+  };
+  return { before: written(pieces.slice(0, first)), question: written(pieces.slice(first, end)), after: written(pieces.slice(end)) };
 }
 
 // ── Options a turn's question offers ────────────────────────────────────
 
-/** The question a turn ends with, the options its message lists for it, and what reads under it. */
-export type OfferedQuestion = { question: string; options: string[]; several: boolean; context: string };
+/** What answers a question: the label sent and what the session says it means, if anything. */
+type Option = { label: string; description?: string | undefined };
+/** The question a turn ends with, what its message says before it and after it, and the options it lists for it. */
+export type OfferedQuestion = { question: string; context: string; after: string; options: Option[]; several: boolean };
+
+/** A question's options as the store keeps them: the labels and, when any says more, the descriptions beside them. */
+function storedOptions(options: Option[]): { options?: string[]; optionDescriptions?: string[] } {
+  if (options.length === 0) return {};
+  const descriptions = options.map((o) => o.description ?? "");
+  return compact({ options: options.map((o) => o.label), optionDescriptions: descriptions.some((d) => d.trim() !== "") ? descriptions : undefined });
+}
 
 const OPTIONS_MAX = 8;
 type LabelLimit = { chars: number; words: number };
@@ -764,7 +790,8 @@ const folded = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerC
  * asking, each a short label with an optional description after a colon or a dash; one question,
  * outside code; and a sign that it asks to choose (its words, the line introducing the list, or
  * exactly one item marked recommended). A label is the item as written before its description,
- * without bold marks. Undefined otherwise: the question, if any, takes a free answer.
+ * without bold marks; the list is then in the options alone. Undefined otherwise: the question, if
+ * any, takes a free answer.
  */
 export function offeredQuestion(last: string, before: string): OfferedQuestion | undefined {
   const earlier = before === "" ? [] : before.split(/\n\s*\n/);
@@ -829,34 +856,42 @@ function offer(at: Layout): OfferedQuestion | undefined {
   const lead = at.after ? lastLine(at.question) : at.intro.length > 0 ? lastLine(at.intro.join("\n")) : lastLine(at.others.at(-1));
   const introduced = /:\**$/.test(lead.trimEnd()) && INTRODUCING.test(folded(lead));
   if (!CHOOSING.test(words) && !introduced && !recommended) return undefined;
-  const { question, rest } = splitQuestion(at.question);
-  // Descriptions are read under the question; bare labels are the options themselves.
-  const listed = [...at.intro, ...(options.some((o) => o.described) ? at.list : [])].join("\n").trim();
-  const message = at.after ? [listed, ...at.others] : [...at.others, listed];
-  return {
-    question,
-    options: options.map((o) => o.label),
-    several: SEVERAL.test(words),
-    context: [rest, ...message].filter(Boolean).join("\n\n"),
-  };
+  const { before, question, after } = splitQuestion(at.question);
+  return { question, context: joined([...at.others, at.intro.join("\n").trim(), before]), after, options, several: SEVERAL.test(words) };
 }
 
 /** The sentences of a paragraph that ask, outside quotes and code. */
 function askingSentences(paragraph: string): string[] {
-  return paragraph.split("\n").flatMap((line) => sentences(line).map(balanced).filter(asks));
+  return paragraph.split("\n").flatMap((line) => sentences(line).filter(asks));
 }
+
+type Asked = Pick<Question, "kind" | "text">;
+/**
+ * The words that tell a question from another. One read from a turn's end leaves out the prose between its first
+ * and last sentences that ask, which each end words anew; one the CLI asked is all the question it wrote, and a
+ * list or code may be what the question is about.
+ */
+function askedWords({ kind, text }: Asked): string {
+  if (kind !== "waiting" || text.split("\n").some((l) => LIST_ITEM.test(l) || FENCE.test(l))) return text;
+  const said = text.split("\n").flatMap(sentences);
+  const [first, last] = [said.findIndex(asks), said.findLastIndex(asks)];
+  return said.filter((sentence, i) => i < first || i > last || asks(sentence)).join(" ");
+}
+
+/** Whether two questions ask the same, so one of them may go: in doubt they do not, and both stay. */
+const sameQuestion = (a: Asked, b: Asked) => sameWords(a.text, b.text) || sameWords(askedWords(a), askedWords(b));
 
 /** Whether the paragraph's last sentence asks, or introduces what follows (":") right after one that does. */
 function closesWithQuestion(paragraph: string): boolean {
-  const said = sentences(paragraph.split("\n").filter((l) => l.trim() !== "").at(-1) ?? "").map(balanced);
+  const said = sentences(paragraph.split("\n").filter((l) => l.trim() !== "").at(-1) ?? "");
   const lastSaid = said.at(-1) ?? "";
   return asks(lastSaid) || (/:\**$/.test(lastSaid) && asks(said.at(-2) ?? ""));
 }
 
 /** The options of a list, when every line is an option item of one kind and indentation, in order; undefined otherwise. */
-function optionItems(list: string[], limit: LabelLimit): { label: string; described: boolean }[] | undefined {
+function optionItems(list: string[], limit: LabelLimit): Option[] | undefined {
   if (list.length < 2 || list.length > OPTIONS_MAX) return undefined;
-  const out: { label: string; described: boolean }[] = [];
+  const out: Option[] = [];
   let shape: string | undefined;
   for (const [i, line] of list.entries()) {
     const m = OPTION_ITEM.exec(line.trimEnd());
@@ -866,7 +901,7 @@ function optionItems(list: string[], limit: LabelLimit): { label: string; descri
     if ((shape ??= kind) !== kind) return undefined;
     if (number !== undefined && Number(number) !== i + 1) return undefined;
     if (letter !== undefined && letter.toLowerCase().charCodeAt(0) !== "a".charCodeAt(0) + i) return undefined;
-    const option = optionLabel(item, limit);
+    const option = readOption(item, limit);
     if (!option) return undefined;
     out.push(option);
   }
@@ -874,23 +909,29 @@ function optionItems(list: string[], limit: LabelLimit): { label: string; descri
   return new Set(labels).size === labels.length ? out : undefined;
 }
 
-/** An item's label: the item as written before its description (after ": " or a spaced dash), without bold marks. */
-function optionLabel(item: string, limit: LabelLimit): { label: string; described: boolean } | undefined {
+/** An item as an option: its label as written, without bold marks, and its description (after ": " or a spaced dash). */
+function readOption(item: string, limit: LabelLimit): Option | undefined {
   if (/[?¿？]/.test(unquoted(item))) return undefined; // an item that asks is a question of its own
-  const spans = quotedSpans(item);
+  const quoted = quotedSpans(item);
+  const bold = boldSpans(item);
+  /** Where the label's separator ends; a cut inside a quote or a bold span would split it. */
   let cut: number | undefined;
   let depth = 0;
   for (let i = 0; i < item.length && cut === undefined; i++) {
     const c = item.charAt(i);
     if (c === "(" || c === "[") depth++;
     else if ((c === ")" || c === "]") && depth > 0) depth--;
-    const separates = (c === ":" && /^[*_]*(?:\s|$)/.test(item.slice(i + 1))) || (c === " " && /^ [—–-] /.test(item.slice(i, i + 3)));
-    if (separates && depth === 0 && !spans.some(([from, to]) => i >= from && i < to)) cut = i;
+    // A colon that ends a bold label goes with its closing mark ("**A:** …").
+    const end = c === ":" ? (bold.find(([, to]) => to - 2 === i + 1)?.[1] ?? i + 1) : i + 3;
+    const separates = c === ":" ? /^(?:\s|$)/.test(item.slice(end)) : /^ [—–-] $/.test(item.slice(i, end));
+    if (separates && depth === 0 && ![...quoted, ...bold].some(([from, to]) => from < end && end < to)) cut = end;
   }
-  const label = balanced((cut === undefined ? item : item.slice(0, cut)).trim()).replace(/\*\*(.+?)\*\*|__(.+?)__/g, (_, a: string | undefined, b: string | undefined) => a ?? b ?? "").trim();
-  if (label === "" || label.length > limit.chars || label.split(/\s+/).length > limit.words || sentences(label).length > 1) return undefined;
-  const described = cut !== undefined && item.slice(cut).replace(/^(?::| [—–-] )/, "").replace(/\*+/g, "").trim() !== "";
-  return { label, described };
+  const fits = (label: string) => label !== "" && label.length <= limit.chars && label.split(/\s+/).length <= limit.words && sentences(label).length === 1;
+  // An item too long to be a label whole has one in the bold that opens it ("**A: close it.** It is fast…").
+  if (cut === undefined && bold[0]?.[0] === 0 && !fits(unbold(item).trim())) cut = bold[0][1];
+  const label = (cut === undefined ? unbold(item) : unbold(item.slice(0, cut)).replace(/(?::| [—–-] )$/, "")).trim();
+  if (!fits(label)) return undefined;
+  return { label, description: cut === undefined ? "" : item.slice(cut).trim() };
 }
 
 const MESSAGE_MAX = 8000;
@@ -2237,17 +2278,15 @@ function saidBefore(input: Common): string {
   return turnTexts(transcript).join("\n\n");
 }
 
-// The store's limit on a question's context (src/core/model.ts reads it as text).
-const QUESTION_CONTEXT_MAX = 20_000;
 /** The end of `said`, at most `max` characters of it, marked where it was cut. */
-const latest = (said: string, max: number) => (said.length <= max ? said : max > 1 ? `…${said.slice(-(max - 1))}` : "");
+const latest = (said: string, max: number) => (said.length <= max ? said : `…${said.slice(-(max - 1))}`);
 
 /**
  * Shows an AskUserQuestion call on the desk: one question per question it asks, with its options
- * and whether several can be picked, grouped when there are more than one. The context is what the
- * session wrote in its turn before asking (`before`, on the first question, as the terminal shows
- * it above the dialog), then the options' descriptions. A question the model also asked through
- * `agent-desk ask` with the same text is replaced.
+ * and their descriptions and whether several can be picked, grouped when there are more than one. The
+ * context, on the first question, is what the session wrote in its turn before asking (`before`), as
+ * the terminal shows it above the dialog. A question the model also asked through `agent-desk ask`
+ * with the same text is replaced.
  */
 function askDialog(sessionId: string, toolInput: unknown, store: Store, problems: string[], before: string): Dialog {
   const input = fields(toolInput, "tool_input");
@@ -2265,11 +2304,9 @@ function askDialog(sessionId: string, toolInput: unknown, store: Store, problems
   const group = asked.length > 1 ? newId("dialog") : undefined;
   const questions = asked.map((q, index) => {
     store.closeOpen(sessionId, { kinds: ["question"], which: (o) => !o.dialog && o.text === q.text, status: "dismissed", problems });
-    const described = q.options.filter((o) => o.description).map((o) => `- **${o.label}**: ${o.description}`).join("\n");
-    const room = Math.min(CONTEXT_MAX, QUESTION_CONTEXT_MAX - described.length - 2);
-    const context = [index === 0 ? latest(before, room) : "", described].filter(Boolean).join("\n\n");
+    const context = index === 0 ? latest(before, CONTEXT_MAX) : "";
     const item = store.ask(
-      compact({ sessionId, kind: "question" as const, text: q.text, options: q.options.map((o) => o.label), context: context || undefined, dialog: true, several: q.several || undefined, group: group ? { id: group, index, size: asked.length } : undefined }),
+      compact({ sessionId, kind: "question" as const, text: q.text, context: context || undefined, ...storedOptions(q.options), dialog: true, several: q.several || undefined, group: group ? { id: group, index, size: asked.length } : undefined }),
     );
     return { id: item.id, text: q.text };
   });

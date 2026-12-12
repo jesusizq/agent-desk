@@ -1,6 +1,7 @@
 // @ts-check
 // DOM building blocks. Session text only ever enters the page as text nodes or attribute values.
 import { LOCAL_URL } from "./input-rules.js";
+import { boldSpans, CODE } from "./mark-rules.js";
 
 /** @typedef {Node | string | number | null | undefined | false} Leaf */
 /** @typedef {Leaf | Leaf[] | (Leaf | Leaf[] | (Leaf | Leaf[])[])[]} Child */
@@ -381,11 +382,19 @@ export function mdBlocks(text, { breaks = false } = {}) {
   return out;
 }
 
-/** Inline marks of session text: **bold** and `code`. Code, like a ``` block, is marked as copyable. @param {string} text */
-export function md(text) {
-  return text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g).map((part) =>
-    part.startsWith("**") && part.length > 4 ? h("b", {}, part.slice(2, -2)) : part.startsWith("`") && part.length > 2 ? h("code", { "data-copy": true }, part.slice(1, -1)) : part,
-  );
+const CODES = new RegExp(`(${CODE})`, "g");
+/** Inline marks of session text: **bold** and `code`. Code, like a ``` block, is marked as copyable, but inside a button (`copies` false), whose click is its own. @param {string} text @param {{ copies?: boolean }} [how] */
+export function md(text, { copies = true } = {}) {
+  /** @param {string} piece The split leaves the code it matched at the odd places: a lone "```" is text. */
+  const coded = (piece) => piece.split(CODES).map((part, i) => (i % 2 === 0 ? part : h("code", { "data-copy": copies || null }, part.slice(1, -1))));
+  /** @type {(string | HTMLElement)[]} */
+  const out = [];
+  let from = 0;
+  for (const [start, end] of boldSpans(text)) {
+    out.push(...coded(text.slice(from, start)), h("b", {}, text.slice(start + 2, end - 2)));
+    from = end;
+  }
+  return [...out, ...coded(text.slice(from))];
 }
 
 /** @param {string} id @returns {HTMLElement} */

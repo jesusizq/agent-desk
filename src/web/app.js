@@ -49,6 +49,7 @@ function renderView({ instant = false } = {}) {
   const draw = () => {
     patch(view, ui.loaded ? projectsView() : skeleton());
     fitNewBoxes(view);
+    markCuts();
     for (const el of view.querySelectorAll("[data-scroll]")) {
       const top = el instanceof HTMLElement && el.dataset.scroll ? scrolls.get(el.dataset.scroll) : undefined;
       if (top !== undefined) el.scrollTop = top;
@@ -63,7 +64,6 @@ function renderView({ instant = false } = {}) {
   focusNextCard(view);
   // The first data takes the placeholders' place by fading in, not in one frame.
   if (placeholder && ui.loaded) fadeIn(view.firstElementChild);
-  markCuts();
 }
 
 /**

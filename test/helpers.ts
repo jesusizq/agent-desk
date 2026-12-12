@@ -186,3 +186,54 @@ const s = createServer((_q, r) => r.end("ok")).listen(0, ${JSON.stringify(host)}
   const stop = () => (stopping ??= (process.kill(pid, "SIGTERM"), exited));
   return { port, pid, ...(childPort ? { childPort } : {}), stop };
 }
+
+const LONG_ASK_CONTEXT = [
+  "## Lo que he mirado",
+  "La pregunta ya está abierta en el tablero y la ficha la repite entera, con otra caja de respuesta.",
+  "## Lo que cambiaría",
+  "- **Sin duplicado:** la pregunta se contesta en un solo sitio.\n- `/compact`, handoff e interrumpir quedan a un clic.",
+  "Los he probado en el ordenador y en el móvil.",
+].join("\n\n");
+/** A long message that ends asking, with an option list that says what each one means, and the question the desk keeps of it. */
+export const LONG_ASK = {
+  message: `${LONG_ASK_CONTEXT}
+
+¿Hago estos dos cambios en la ficha? Tú eliges:
+
+- Sí, los dos (recomendado): te enseño capturas **antes** de pasarlo a tu desk
+- Solo quitar el duplicado: los botones se quedan en \`More\`
+- Otra idea: dime cómo lo quieres`,
+  question: {
+    context: LONG_ASK_CONTEXT,
+    text: "¿Hago estos dos cambios en la ficha?",
+    after: "Tú eliges:",
+    options: ["Sí, los dos (recomendado)", "Solo quitar el duplicado", "Otra idea"],
+    optionDescriptions: ["te enseño capturas **antes** de pasarlo a tu desk", "los botones se quedan en `More`", "dime cómo lo quieres"],
+  },
+};
+
+/** Paragraphs mixing real bold with stars that bold nothing, the same on every run; `bold`: where each real span starts. */
+export function markedParagraphs(count: number): { text: string; bold: number[] }[] {
+  let state = 20261212;
+  const random = (n: number) => {
+    state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+    return (state >>> 8) % n;
+  };
+  const words = ["Borro", "los", "tests", "push", "¿sigo", "the", "v1.2", "branch"];
+  const starred = ["src/**/*.snap", "**/*.ts", "dist/**", "**kwargs", "f(**opts)", "2**3", "x ** 2", "`a**b`", "`**kw`", "*.tmp", "un*a*"];
+  const pick = (from: string[]) => from[random(from.length)] ?? "";
+  return Array.from({ length: count }, () => {
+    let text = "";
+    const bold: number[] = [];
+    let open = false;
+    for (let left = 4 + random(14); left > 0 || open; left--) {
+      // A span starts and ends at a word, as a session writes it.
+      const edge = random(4) === 0 || left <= 0;
+      if (edge && !open) bold.push(text.length);
+      const word = edge || random(3) > 0 ? pick(words) : pick(starred);
+      text += `${edge && !open ? "**" : ""}${word}${["", "", "", ".", "?", ","][random(6)] ?? ""}${edge && open ? "**" : ""}${[" ", " ", "  ", "\n"][random(4)] ?? ""}`;
+      if (edge) open = !open;
+    }
+    return { text: text.trimEnd(), bold };
+  });
+}

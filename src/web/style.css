@@ -162,7 +162,6 @@ button.chip:hover { border-color: var(--border-strong); color: var(--text); }
 
 /* Needs you */
 .qtext { font: 600 var(--fs-2)/1.38 var(--sans); }
-.qctx { color: var(--muted); font-size: var(--fs-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .opts { display: flex; flex-wrap: wrap; gap: 5px; flex: 1; }
 
 /* Results */
@@ -504,11 +503,9 @@ mark { background: var(--border-strong); color: var(--text); border-radius: var(
 .next .qtext.long { font: 400 var(--fs-3)/1.5 var(--sans); }
 /* Headings balance their lines; paragraphs avoid leaving one word alone on the last. */
 .qtext, .dhead h3, .rtile .rt, .empty p { text-wrap: balance; }
-.md p, .md li, .qctx, .lead, .resolved-line { text-wrap: pretty; }
+.md p, .md li, .lead, .resolved-line { text-wrap: pretty; }
 .next .answer .opts { flex-direction: column; }
 .next .answer .opts button { text-align: left; padding: 9px 12px; }
-.answer-middle { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-:is(.next, .panel-question) .qctx { font-size: var(--fs-2); -webkit-line-clamp: unset; }
 .qcode { margin: 0; font: 400 var(--fs-1)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto;
   padding: 10px 12px; border-radius: var(--r-s); background: var(--surface-2); border: 1px solid var(--border); }
 /* Answered from the desk: the card says so for a moment, then the next question takes its place. */
@@ -739,24 +736,37 @@ mark { background: var(--border-strong); color: var(--text); border-radius: var(
 .md-long { min-width: min(18em, 62vw); }
 .md th, .md td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; vertical-align: top; }
 .md th { background: var(--surface-2); font-weight: 600; color: var(--text); }
-/* What the session said around the question, whole, under a line and before the options: read first, then choose.
-   Only a huge one folds, to its first 60 lines (CONTEXT_FOLD_LINES in answer.js), fading out at its end. */
-:is(.next, .panel-question, .arr-body) .qctx.md { display: flex; -webkit-line-clamp: unset; color: var(--text); padding: 10px 0 0; border-top: 1px solid var(--border); }
-:is(.next, .panel-question, .arr-body) .qctx.md.folded { max-height: calc(60 * 1.55em); overflow: hidden;
-  -webkit-mask-image: linear-gradient(var(--mask) calc(100% - 6em), transparent); mask-image: linear-gradient(var(--mask) calc(100% - 6em), transparent); }
+/* A question as it was written: what the session said before it, a line, the question, what it said after, its options.
+   A huge text on either side folds to its 60 lines beside the question: it fades out at its far end, next to the button
+   that shows it whole. What comes before is laid from its end, so that end stays in sight, also where it scrolls. */
+.qbefore { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.qbefore > .qctx { align-self: stretch; }
+.qbefore:has(> :is(.qctx, .conversation)) + :is(.qtext, .pq-text) { padding-top: 12px; border-top: 1px solid var(--border); }
+.qctx { display: flex; flex-direction: column-reverse; }
+:is(.qctx, .qafter, .qfull) { min-width: 0; font-size: var(--fs-2); color: var(--text); }
+.qctx > .md { flex: none; }
+:is(.qctx, .qafter).folded { max-height: calc(60 * 1.55em); overflow: hidden; }
+.qctx.folded[data-cut] { --fade-a: 6em; }
+.qafter.folded[data-cut] { --fade-b: 6em; }
+.said-fold { align-self: flex-start; }
+.said-fold:has(+ .folded:not([data-cut])), .folded:not([data-cut]) + .said-fold { display: none; }
 /* Over a conversation or in a bubble, the whole message scrolls in its own box, so the options and the box stay in view. */
-:is(.panel-question, .arr-body) .qctx.md { max-height: min(32vh, 18em); overflow-y: auto; overscroll-behavior: contain; }
+:is(.panel-question, .arr-body) :is(.qctx, .qafter) { max-height: min(32vh, 18em); overflow-y: auto; overscroll-behavior: contain; }
 /* An option that answers at once reads as a button that acts: an arrow that sends, stronger under the pointer. */
 .answer .opts.sends button { display: flex; align-items: center; gap: 0; }
 .answer .opts .opt-text { flex: 1; min-width: 0; text-align: left; }
+/* Options that say what they mean: one under the other, each with its description under its label. */
+.answer .opts.described { flex-direction: column; flex-wrap: nowrap; }
+.answer .opts.described button { display: flex; align-items: flex-start; }
+.answer .opts.described :is(kbd, .tick) { margin-top: 2px; }
+.answer .opts.described .opt-go { align-self: center; }
+.opt-desc { display: block; margin-top: 2px; font-size: var(--fs-1); color: var(--muted); overflow-wrap: anywhere; }
 .answer .opts .opt-go { display: inline-flex; margin-left: 10px; color: var(--muted); transition: color var(--dur-1) var(--ease-out), translate var(--dur-1) var(--ease-out); }
 .answer .opts .opt-go svg.i { width: 14px; height: 14px; }
 .answer .opts.sends button:not([disabled]):hover .opt-go, .answer .opts.sends button:focus-visible .opt-go, .answer .opts.sends button[aria-pressed="true"] .opt-go { color: var(--accent); }
 .answer .opts.sends button:not([disabled]):hover { border-color: var(--accent); }
 @media (prefers-reduced-motion: no-preference) { .answer .opts.sends button:not([disabled]):hover .opt-go { translate: 2px 0; } }
-.qmore { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
-.qmore > .qctx { align-self: stretch; }
-.next .qctx.md > :is(p, ul, ol, .md-h) { max-width: 78ch; }
+.next :is(.qctx > .md, .qafter > .md, .qfull) > :is(p, ul, ol, .md-h) { max-width: 78ch; }
 .agoal { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- Motion: movement that follows what changed; nothing blinks ---------- */
@@ -884,7 +894,6 @@ button.secondary.danger.arm.armed { background: var(--danger); border-color: var
 .shell-fired .i { width: 13px; height: 13px; }
 .shell-fired.sent { color: var(--done); }
 .shell-fired.failed { color: var(--danger); }
-.next .qfull { color: var(--text); }
 .conversation { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow: auto; padding: 4px 2px; }
 .conversation.long { max-height: 560px; }
 .conversation > * { flex-shrink: 0; }
@@ -1022,7 +1031,6 @@ button.secondary.danger.arm.armed { background: var(--danger); border-color: var
 .panel-question .qtext.long { font-weight: 400; }
 /* The whole question, as on the desk; a long one scrolls inside its own box above the answer. */
 .pq-text { display: grid; gap: 6px; max-height: min(30vh, 16em); overflow-y: auto; }
-.panel-question .qctx { display: flex; -webkit-line-clamp: unset; color: var(--text); }
 .chat-footer .send-hint { display: none; }
 .chat-footer:empty { display: none; }
 /* Its sides widened by the composer's focus ring, which its scrolling would clip. */
@@ -1129,7 +1137,7 @@ button.secondary.danger.arm.armed { background: var(--danger); border-color: var
   .st-board { display: grid; gap: 10px; }
   .st-board > .st-h { margin-bottom: 0; }
   .st-q { padding: 10px 12px; }
-  .st-q .answer .opts { flex-direction: row; flex-wrap: wrap; }
+  .st-q .answer .opts:not(.described) { flex-direction: row; flex-wrap: wrap; }
   .st-q .answer .opts button { padding: 4px 11px; }
   .st-q .answer .opts .opt-go { display: none; }
   .st-q .answer .opts kbd { display: none; }
@@ -1311,10 +1319,14 @@ button.secondary.danger.arm.armed { background: var(--danger); border-color: var
 :root[data-compact] .chat-footer { max-height: calc(var(--viewport-height, 100dvh) * .55); overflow-y: auto; padding-top: 6px; }
 :root[data-compact] .panel-question { --pq-gap: 4px; }
 :root[data-compact] .panel-question > .meta { display: none; } /* its kind and the link to the desk give their line to the box */
-:root[data-compact] .panel-question .qtext { font-size: var(--fs-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-:root[data-compact] .panel-question .qfull { display: none; }
+/* The question scrolls in two lines and a half, fading under its heading's line where there is more: no question of it is cut off. */
+:root[data-compact] .pq-text { box-sizing: content-box; max-height: calc(2.5 * 1.38 * var(--fs-2)); }
+:root[data-compact] .pq-text[data-cut~="start"] { --fade-a: 10px; }
+:root[data-compact] .panel-question .qtext { font-size: var(--fs-2); }
 :root[data-compact] .chat-footer .answer .opts { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 :root[data-compact] .chat-footer .answer .opts button { flex: none; }
+:root[data-compact] .chat-footer .answer .opts.described { flex-direction: row; }
+:root[data-compact] .chat-footer .opt-desc { display: none; }
 /* The box takes what the foot's cap leaves (layout.js measures the rest), so the foot never scrolls the Send button away. */
 :root[data-compact] .chat-footer .answer textarea { max-height: min(calc(var(--viewport-height, 100dvh) * .3), calc(var(--viewport-height, 100dvh) * .55 - var(--footer-rest, 0px))); }
 :root[data-keyboard] dialog.sess .pchips-bar { display: none; }

@@ -1,12 +1,13 @@
 // @ts-check
 // Formatting: times, durations, sizes, colours and the lines read out of session text.
+import { unbold } from "./mark-rules.js";
 import { TEXT } from "./text.js";
 
 /** Projects' and providers' colours: none near a state's (indigo, blue, orange, red, green, grey), so a square never reads as one. */
 const PALETTE = /** @type {const} */ (["#14b8a6", "#c98a1a", "#ec4899", "#84cc16", "#a855f7"]);
 
 /** The first line of a message, without Markdown markers. @param {string} text */
-export const firstLine = (text) => (text.split("\n").map((l) => l.trim()).find(Boolean) ?? "").replace(/^(?:#+|[-*>]|\d+[.)])\s+/, "").replace(/\*\*|`/g, "");
+export const firstLine = (text) => unbold((text.split("\n").map((l) => l.trim()).find(Boolean) ?? "").replace(/^(?:#+|[-*>]|\d+[.)])\s+/, "")).replaceAll("`", "");
 
 /** Where a text's colour falls in the palette, the same on every device. @param {string} text */
 const slotOf = (text) => [...text].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % PALETTE.length;

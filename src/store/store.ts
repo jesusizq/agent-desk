@@ -435,7 +435,7 @@ export class Store {
     return undefined;
   }
 
-  ask(input: { sessionId: string; kind: QuestionKind; text: string; context?: string; options?: string[]; dialog?: boolean; several?: boolean; group?: QuestionGroup; writing?: boolean; checkFailing?: boolean }): Question {
+  ask(input: { sessionId: string; kind: QuestionKind; text: string; context?: string; after?: string; options?: string[]; optionDescriptions?: string[]; dialog?: boolean; several?: boolean; group?: QuestionGroup; writing?: boolean; checkFailing?: boolean }): Question {
     this.requireSession(input.sessionId);
     const question = readQuestion({
       id: newId("q"),
@@ -443,7 +443,9 @@ export class Store {
       kind: input.kind,
       text: input.text,
       context: input.context,
+      after: input.after,
       options: input.options ?? [],
+      optionDescriptions: input.optionDescriptions,
       askedAt: this.stamp(),
       status: "open",
       dialog: input.dialog || undefined,
@@ -582,9 +584,9 @@ export class Store {
     return closed;
   }
 
-  /** Adds what the session said around a question it asked, when the question has no context yet. */
-  addContext(questionId: string, context: string): Question {
-    return this.changeQuestion(questionId, (q) => (q.context === undefined && context.trim() !== "" ? { ...q, context } : q));
+  /** Adds what the session said after a question it asked, unless something is already said around it. */
+  addAfter(questionId: string, after: string): Question {
+    return this.changeQuestion(questionId, (q) => (q.context === undefined && q.after === undefined && after.trim() !== "" ? { ...q, after } : q));
   }
 
   dismiss(questionId: string): Question {
@@ -602,7 +604,7 @@ export class Store {
    * is gone: the count, and an item asked before this turn ended. Unrefused, only the count goes: a
    * turn no check refused may be one where the check never ran, so an item stays until the developer
    * answers or a newer failure replaces it; what a check said at this end, which may come from another
-   * check, joins its context. Returns the item asked, if any.
+   * check, goes after it. Returns the item asked, if any.
    */
   recordTurnCheck(sessionId: string, check: TurnCheck, how: { checkedAt?: string; problems?: string[] } = {}): Question | undefined {
     const { checkedAt, problems } = how;
@@ -620,7 +622,7 @@ export class Store {
     const ended = session.turnEndedAt ?? session.updatedAt;
     if (check.outcome === "unrefused") {
       const said = check.said?.trim();
-      if (said) for (const q of this.openQuestions(sessionId, problems)) if (q.checkFailing) this.changeQuestion(q.id, (cur) => (cur.status === "open" ? { ...cur, context: withLater(cur.context, said) } : cur));
+      if (said) for (const q of this.openQuestions(sessionId, problems)) if (q.checkFailing) this.changeQuestion(q.id, (cur) => (cur.status === "open" ? withLater(cur, said) : cur));
       return undefined;
     }
     const stale = (q: Question) => q.checkFailing === true && (check.outcome === "failing" || q.askedAt < ended);
@@ -3157,7 +3159,7 @@ export class Store {
       if (!session || q.status === "open") continue;
       if (q.kind === "permission" && !query.permissions) continue;
       if ((q.status === "dismissed" || q.answer === undefined) && !query.unanswered) continue;
-      if (!matches(q.text, q.context, ...q.options, q.answer?.text, q.interpretation, session.title)) continue;
+      if (!matches(q.text, q.context, q.after, ...q.options, ...(q.optionDescriptions ?? []), q.answer?.text, q.interpretation, session.title)) continue;
       found.push({ source: "question", at: q.answer?.at ?? q.closedAt ?? q.askedAt, session, question: q });
     }
     for (const r of this.everyRecord(this.paths.resultsDir, readResult, problems)) {
@@ -3471,10 +3473,10 @@ function unchangedSince(current: Question, seen: Question): Question & { answer:
   return current;
 }
 
-/** An item's context with what was said at a later end under it, once, within the store's limit. */
-function withLater(context: string | undefined, said: string): string {
-  if (context?.includes(said)) return context;
-  return bounded(context ? `${context}\n\n${said}` : said);
+/** An item with what was said at a later end after it, once, within the store's limit. */
+function withLater(item: Question, said: string): Question {
+  if ([item.context, item.after].some((text) => text?.includes(said))) return item;
+  return { ...item, after: bounded(item.after ? `${item.after}\n\n${said}` : said) };
 }
 
 /** The sessions of a project, by id. A folder stands for the deepest recorded project folder holding it. */

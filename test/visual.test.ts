@@ -9,7 +9,7 @@ import { after, afterEach, before, describe, it } from "node:test";
 import { readOptionsReview, renderOptionsPage } from "../src/cli/review-options.ts";
 import { Store } from "../src/store/store.ts";
 import { Browser, findChrome, type Page } from "./browser.ts";
-import { serve, tempHome } from "./helpers.ts";
+import { LONG_ASK, serve, tempHome } from "./helpers.ts";
 import { arrived, DRAWN, sickMachine, STILL, toConversation } from "./page-harness.ts";
 import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 
@@ -38,7 +38,7 @@ type Renderer = { chrome: string; fonts: string[] };
 type Device = "desktop" | "phone";
 type Theme = "light" | "dark";
 /** The demo desk a screen opens, as `before` prepares each: `busy` unless it says otherwise. */
-type Desk = "busy" | "marked" | "sent" | "activity" | "servers" | "moving" | "sick";
+type Desk = "busy" | "marked" | "sent" | "activity" | "servers" | "moving" | "sick" | "asking";
 /** `moving`: on boards of its own, which its show moves cards of. */
 type Screen = { name: string; device: Device; theme: Theme; desk?: Desk; boards?: boolean; show?: (page: Page) => Promise<void> };
 const SIZES: Record<Device, { width: number; height: number; deviceScaleFactor: number; mobile: boolean }> = {
@@ -164,12 +164,17 @@ describe("what the page looks like", { skip: skipped() }, () => {
     moving.updateSession("demo-cart", (s) => ({ ...s, workedWithoutCardAt: NOW }));
     // The busy desk on a machine past its cores' load and short of memory: two warnings in the bell's menu.
     const sick = demoStore();
+    // The busy desk once the session that waited longest ends its turn asking, its options each with a description.
+    const asking = demoStore();
+    for (const q of asking.openQuestions()) asking.dismiss(q.id);
+    asking.addMessage({ sessionId: "demo-checkout", from: "session", text: LONG_ASK.message });
+    asking.ask({ sessionId: "demo-checkout", kind: "waiting", ...LONG_ASK.question });
     const desk = async (store: Store, machine?: Parameters<typeof serve>[3]) => {
       const served = await serve(store, undefined, undefined, machine);
       closers.push(served.close);
       return { store, base: served.base };
     };
-    desks = { busy: await desk(busy), marked: await desk(marked), sent: await desk(sent), activity: await desk(activity), servers: await desk(withServers), moving: await desk(moving), sick: await desk(sick, sickMachine()) };
+    desks = { busy: await desk(busy), marked: await desk(marked), sent: await desk(sent), activity: await desk(activity), servers: await desk(withServers), moving: await desk(moving), sick: await desk(sick, sickMachine()), asking: await desk(asking) };
     boards = mockBoards();
     browser = await Browser.launch(chrome ?? "");
     lab = await browser.newPage(64, 64);
@@ -300,6 +305,9 @@ describe("what the page looks like", { skip: skipped() }, () => {
     // Without boards: the line of projects off the board with their sessions, and the sessions as dotted cards.
     { name: "board-no-boards-light", device: "desktop", theme: "light" },
     ...desktop("projects-two", { boards: true, show: (page) => showProjects(page, ["invoices-api", "web-shop"]) }),
+    // A question as its message was written, in its session's card.
+    ...desktop("ask-order", { boards: true, desk: "asking" }),
+    ...(["light", "dark"] as const).map((theme): Screen => ({ name: `phone-ask-order-${theme}`, device: "phone", theme, boards: true, desk: "asking", show: (page) => page.eval("document.querySelector('.next').scrollIntoView()") })),
     { name: "phone-projects-all", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, []) },
     { name: "phone-projects-two", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, ["invoices-api", "web-shop"]) },
     // As it opens: the cards that need the developer unfolded, the oldest question open in its session's; the rest folded.

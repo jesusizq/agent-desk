@@ -563,7 +563,7 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
 
   it("copies a command of the session's text with a click", async () => {
     const asked = store.ask({ sessionId: "demo-pagos", kind: "waiting", text: "Shall I free the disk?" });
-    store.addContext(asked.id, "Run this, then `git worktree prune`:\n\n```\n! rm -rf build\n```");
+    store.addAfter(asked.id, "Run this, then `git worktree prune`:\n\n```\n! rm -rf build\n```");
     await browser.send("Browser.grantPermissions", { origin: base, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
     const page = await open();
     await pickQuestion(page, "payment webhooks", "Shall I free the disk?");

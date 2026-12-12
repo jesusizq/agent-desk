@@ -4,6 +4,7 @@ import * as http from "node:http";
 import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
+import { splitQuestion } from "../adapters/claude-code/hooks.ts";
 import { PNG, serve, tempHome } from "./helpers.ts";
 import { Store } from "../src/store/store.ts";
 import { writeJson } from "../src/store/fsx.ts";
@@ -402,17 +403,19 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     }
   });
 
-  it("titles a turn that ends asking with its question, what the paragraph says around it right under it, and leaves that turn out of the earlier ones", async () => {
+  it("titles a turn that ends asking with its question, between what its message says before and after it, and leaves that turn out of the earlier ones", async () => {
     store.upsertSession({ id: "pin-copy", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "pin copy", state: "waiting" });
     store.addMessage({ sessionId: "pin-copy", from: "session", text: "Turn 1: the offline banner is in." });
     // As the Claude Code adapter records a turn that ends asking in plain text.
-    store.addMessage({ sessionId: "pin-copy", from: "session", text: "Los tests pasan.\n\nSi el PIN caduca, la copia guardada sigue en el móvil. ¿Lo dejo así, o la borro? Yo recomiendo borrarla." });
-    const asked = store.ask({ sessionId: "pin-copy", kind: "waiting", text: "¿Lo dejo así, o la borro?", context: "Si el PIN caduca, la copia guardada sigue en el móvil. Yo recomiendo borrarla.\n\nLos tests pasan." });
+    const paragraph = "Si el PIN caduca, la copia guardada sigue en el móvil. ¿Lo dejo así, o la borro? Yo recomiendo borrarla.";
+    store.addMessage({ sessionId: "pin-copy", from: "session", text: `Los tests pasan.\n\n${paragraph}` });
+    const { before, question, after } = splitQuestion(paragraph);
+    const asked = store.ask({ sessionId: "pin-copy", kind: "waiting", text: question, context: `Los tests pasan.\n\n${before}`, after });
     try {
       const page = await open();
       await pickQuestion(page, "pin copy", "¿Lo dejo así, o la borro?");
       assert.equal(await page.eval<string>("document.querySelector('.next .qtext').textContent"), "¿Lo dejo así, o la borro?");
-      assert.ok((await page.eval<string>("document.querySelector('.next .qctx').textContent")).startsWith("Si el PIN caduca"), "the rest of its paragraph comes first");
+      assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.next :is(.qctx, .qtext, .qafter)')].map((e) => e.textContent)"), ["Los tests pasan.Si el PIN caduca, la copia guardada sigue en el móvil.", "¿Lo dejo así, o la borro?", "Yo recomiendo borrarla."], "in the order it was written");
       await page.click(".next button", "Earlier in this session");
       await page.waitFor("document.querySelector('.next .conversation')");
       const earlier = await page.eval<string>("document.querySelector('.next .conversation').textContent");
@@ -420,6 +423,35 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       assert.ok(!earlier.includes("Yo recomiendo borrarla"), "the asking turn is on the card already");
     } finally {
       store.dismiss(asked.id);
+    }
+  });
+
+  it("knows the message that asked a question however its sentences were spaced and its bold spans cut", async () => {
+    const paragraphs = [
+      "Done. Shall I push it?  It is small.  Or wait?",
+      "已完成。要推送吗？这是小的。还要第二个吗？好。",
+      "He acabado. **Una decisión. ¿Lo subo?**",
+      "**Dos cosas. ¿Lo mando?** Tarda. **¿O espero? Di.** Fin.",
+      "Ready.\nShall I push the **first**?\n  It is small.\nAnd the second? Say.",
+    ];
+    const asked = paragraphs.map((p) => ({ text: splitQuestion(p).question, message: `All done.\n\n${p}` }));
+    // Stored before the text between its sentences was kept.
+    asked.push({ text: "Shall I push it? Or wait?", message: "Shall I push it? It is small. Or wait?" });
+    const page = await open();
+    const known = await page.eval<boolean[][]>(`import("/answer.js").then(({ askedIn }) => { const asked = ${JSON.stringify(asked)}; return asked.map((q) => asked.map((m) => askedIn(q)({ from: "session", text: m.message }))); })`);
+    const holds = (question: number, message: number) => question === message || (asked[question]?.text === "Shall I push it? Or wait?" && message === 0);
+    assert.deepEqual(known, asked.map((_, q) => asked.map((_m, m) => holds(q, m))), "its own message and no other");
+    // The Status tab counts the replies after it without that message, recorded once it was asked.
+    store.upsertSession({ id: "bold-ask", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "bold ask", state: "waiting" });
+    const q = store.ask({ sessionId: "bold-ask", kind: "waiting", text: asked[2]?.text ?? "" });
+    try {
+      await new Promise((r) => setTimeout(r, 5));
+      for (const text of [asked[2]?.message ?? "", "The build is green."]) store.addMessage({ sessionId: "bold-ask", from: "session", text });
+      await page.click(".pv-ses", "bold ask");
+      await page.waitFor(`${arrived("session")} && [...document.querySelectorAll('#session .st-q-meta > span')].some((e) => / ago$/.test(e.textContent))`);
+      assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('#session .st-q-meta > span')].map((e) => e.textContent).filter((t) => / ago$/.test(t))"), ["1 reply ago"]);
+    } finally {
+      store.dismiss(q.id);
     }
   });
 
@@ -754,7 +786,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     const seen = "document.body.textContent.includes('Half-written question?')";
     await new Promise((r) => setTimeout(r, 1800)); // more than a poll
     assert.equal(await page.eval<boolean>(seen), false, "held while its turn runs");
-    store.addContext(q.id, "The whole explanation.");
+    store.addAfter(q.id, "The whole explanation.");
     store.releaseQuestions("still-writing");
     await page.waitFor(seen);
     store.dismiss(q.id);

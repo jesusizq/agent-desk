@@ -3173,8 +3173,8 @@ describe("agents and results", () => {
 });
 
 describe("decisions", () => {
-  const decide = (store: Store, sessionId: string, text: string, answer: string) => {
-    const q = store.ask({ sessionId, kind: "question", text });
+  const decide = (store: Store, sessionId: string, text: string, answer: string, said: Partial<Parameters<Store["ask"]>[0]> = {}) => {
+    const q = store.ask({ ...said, sessionId, kind: "question", text });
     store.closeOpen(sessionId, { answer, which: (x) => x.id === q.id });
     return q.id;
   };
@@ -3234,6 +3234,25 @@ describe("decisions", () => {
     assert.deepEqual(found("body 16"), ["Which font?"]);
     assert.deepEqual(found("bold"), ["Invoice PDF"]);
     assert.deepEqual(found("font serif"), [], "every word must occur");
+    decide(store, "s1", "Which cache?", "Local", { after: "Both are measured.", options: ["Local", "Shared"], optionDescriptions: ["simpler", ""] });
+    assert.deepEqual([found("cache measured"), found("local simpler")], [["Which cache?"], ["Which cache?"]], "what it says after the question and of each option too");
+  });
+
+  it("keeps one description per option, reads a question stored before there were any, and refuses a list that does not match", () => {
+    const store = testStore();
+    addSession(store);
+    const asked = { sessionId: "s1", kind: "question", text: "Which cache?", context: "I measured both.", after: "Tell me one:", options: ["Local", "Shared"], optionDescriptions: ["simpler", ""] } as const;
+    const ask = (over: object) => store.ask({ ...asked, options: [...asked.options], optionDescriptions: [...asked.optionDescriptions], ...over });
+    const q = ask({});
+    assert.deepEqual(store.getQuestion(q.id), q);
+    assert.deepEqual([q.context, q.after, q.options, q.optionDescriptions], [asked.context, asked.after, asked.options, asked.optionDescriptions]);
+    const file = store.paths.question(q.id, "open");
+    const { after: _after, optionDescriptions: _descriptions, ...old } = q;
+    fs.writeFileSync(file, JSON.stringify(old));
+    assert.deepEqual(store.getQuestion(q.id), old, "the shape stored before");
+    assert.throws(() => ask({ optionDescriptions: ["simpler"] }), (e: unknown) => e instanceof InputError && /optionDescriptions: expected one description per option \(2\), got 1/.test(e.message));
+    fs.writeFileSync(file, JSON.stringify({ ...q, optionDescriptions: ["simpler", 2] }));
+    assert.throws(() => store.getQuestion(q.id), /optionDescriptions\[1\]: expected text/);
   });
 
   it("returns the newest up to the limit and counts all of them", () => {
@@ -3514,7 +3533,7 @@ describe("checks at a turn's end", () => {
     assert.deepEqual([store.getQuestion(b.id)?.status, store.getQuestion(c.id)?.status, store.getSession("s1")?.checkReopened?.times], ["open", "dismissed", 2]);
   });
 
-  it("keeps a failing check's title when a later end's checks say something, adding it to its context once", () => {
+  it("keeps a failing check's title when a later end's checks say something, adding it after it once", () => {
     const store = testStore();
     addSession(store);
     store.updateSession("s1", (s) => ({ ...s, state: "waiting", turnEndedAt: "2026-10-28T08:00:00.000Z" }));
@@ -3522,10 +3541,12 @@ describe("checks at a turn's end", () => {
     for (let i = 0; i < 2; i++) store.recordTurnCheck("s1", { outcome: "unrefused", said: "Formatted 3 files." });
     const after = store.getQuestion(q?.id ?? "");
     assert.equal(after?.text, "verify keeps failing after 3 attempts", "a message any Stop hook may have shown names no failure");
-    assert.equal(after?.context, "verify failed.\n\n[shop] typecheck: 1 error\n\nFormatted 3 files.");
+    assert.deepEqual([after?.context, after?.after], ["verify failed.\n\n[shop] typecheck: 1 error", "Formatted 3 files."], "in the order it was said");
+    store.recordTurnCheck("s1", { outcome: "unrefused", said: "[shop] typecheck: 1 error" });
+    assert.equal(store.getQuestion(q?.id ?? "")?.after, "Formatted 3 files.", "what its refusal already says is not said twice");
     // Messages longer than a question holds are cut, never refused half-way.
     store.recordTurnCheck("s1", { outcome: "unrefused", said: "y".repeat(30_000) });
-    assert.equal(store.getQuestion(q?.id ?? "")?.context?.length, 20_000);
+    assert.equal(store.getQuestion(q?.id ?? "")?.after?.length, 20_000);
     const long = store.recordTurnCheck("s1", { outcome: "failing", reopened: reopened(1), said: "z".repeat(30_000) });
     assert.deepEqual([long?.checkFailing, long?.text.length], [true, 20_000]);
   });

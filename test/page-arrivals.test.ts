@@ -115,7 +115,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
         assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0, "nothing said elsewhere");
         await page.click("#arrival .arr-expand");
         await page.waitFor("document.querySelector('#arrival .arr-body textarea')");
-        assert.match(await page.eval<string>("document.querySelector('#arrival .arr-body').textContent"), /Which pay button ships\?.*Variant B tested best on phones\./, "the whole question, with what was said around it");
+        assert.match(await page.eval<string>("document.querySelector('#arrival .arr-body').textContent"), /Variant B tested best on phones\..*Which pay button ships\?/, "the whole question, after what was said before it");
         await page.eval("document.querySelector('#arrival textarea').focus()");
         await page.press("Escape");
         assert.deepEqual(await page.eval("[!!document.querySelector('#arrival .arr-body'), document.getElementById('result').open]"), [false, true], "Escape folds the bubble, not the window under it");
@@ -560,53 +560,117 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
   });
 
   describe("a question's card", () => {
-    it("reads the whole message first, then the options, then the box, wherever it shows", async () => {
+    /** Whether the line of `el` with `text`, its last, ends where `el` ends: it is in sight, right above the question. */
+    const BESIDE = `(el, text) => {
+      const last = document.createRange();
+      last.selectNodeContents(el);
+      const lines = [...last.getClientRects()].sort((a, b) => a.bottom - b.bottom);
+      return el.textContent.trimEnd().includes(text) && Math.abs(lines.at(-1).bottom - el.getBoundingClientRect().bottom) < 8;
+    }`;
+
+    it("reads what was said before the question first, then the question, the options and the box, wherever it shows", async () => {
       store.upsertSession({ id: "reading", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "read then choose", state: "waiting" });
-      const context = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of what the session said.`).join("\n");
+      const context = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of what the session said.`).join("\n\n");
       const q = store.ask({ sessionId: "reading", kind: "question", text: "Which way after reading?", context, options: ["This way", "That way"] });
-      const huge = store.ask({ sessionId: "reading", kind: "question", text: "Which way after a huge message?", context: Array.from({ length: 90 }, (_, i) => `Huge line ${i + 1}.`).join("\n"), options: ["Up", "Down"] });
+      const huge = store.ask({ sessionId: "reading", kind: "question", text: "Which way after a huge message?", context: Array.from({ length: 90 }, (_, i) => `Huge line ${i + 1}.`).join("\n\n"), options: ["Up", "Down"] });
+      // As many lines in its source, which the page joins into one paragraph: all of it fits.
+      const joined = store.ask({ sessionId: "reading", kind: "question", text: "Which way after a wrapped message?", context: Array.from({ length: 90 }, (_, i) => `Word ${i + 1}`).join("\n"), options: ["Left", "Right"] });
+      const unfold = "[...document.querySelectorAll('.next .qbefore button')].filter((b) => b.getClientRects().length).map((b) => b.textContent)";
       try {
         const page = await open();
         await pickQuestion(page, "read then choose", "Which way after reading?");
         const order = (scope: string) =>
           page.eval<string[]>(`[...document.querySelectorAll('${scope} :is(.qtext, .qctx, .opts, textarea)')].map((el) => el.matches('.qtext') ? 'title' : el.matches('.qctx') ? 'context' : el.matches('.opts') ? 'options' : 'box')`);
-        assert.deepEqual(await order(".next"), ["title", "context", "options", "box"]);
-        assert.equal(await page.eval<boolean>("document.querySelector('.next .qctx').classList.contains('folded')"), false, "30 lines read whole");
+        assert.deepEqual(await order(".next"), ["context", "title", "options", "box"]);
+        assert.deepEqual(await page.eval<string[]>(unfold), ["Earlier in this session"], "30 lines read whole");
         assert.ok(await page.eval<boolean>("(() => { const c = document.querySelector('.next .qctx'); return c.scrollHeight <= c.clientHeight + 1 && c.textContent.includes('Line 30 of'); })()"));
         // In its session's panel, the same order.
         await page.click(".pv-ses", "read then choose");
         await page.waitFor(arrived("session"));
         await toConversation(page);
-        assert.deepEqual(await order("#session .panel-question"), ["title", "context", "options", "box"]);
+        assert.deepEqual(await order("#session .panel-question"), ["context", "title", "options", "box"]);
+        assert.ok(await page.eval<boolean>(`(${BESIDE})(document.querySelector('#session .panel-question .qctx'), 'Line 30 of')`), "scrolled in its own box, it opens at the part beside the question");
+        assert.ok(await page.eval<boolean>("(() => { const c = document.querySelector('#session .panel-question .qctx'); return c.firstElementChild.getBoundingClientRect().top < c.getBoundingClientRect().top - 100; })()"), "its first lines a scroll away");
         await page.press("Escape");
         await page.waitFor("!document.getElementById('session').open");
-        // Only a huge message folds, from its end: its start reads as written.
+        // Only a huge message folds, at its start: the part beside the question stays in sight.
         // The session's one question left, its panel offers it first.
         store.dismiss(q.id);
+        await pickQuestion(page, "read then choose", "Which way after a wrapped message?");
+        assert.deepEqual(await page.eval<[string[], string]>(`[${unfold}, getComputedStyle(document.querySelector('.next .qctx')).maskImage]`), [["Earlier in this session"], "none"], "nothing cut: no fade, nothing to unfold");
         await pickQuestion(page, "read then choose", "Which way after a huge message?");
-        assert.equal(await page.eval<boolean>("document.querySelector('.next .qctx').classList.contains('folded')"), true);
-        assert.match(await page.eval<string>("document.querySelector('.next .qctx').firstElementChild.textContent"), /^Huge line 1\./);
-        assert.equal(await page.eval<number>("document.querySelector('.next .qctx').scrollTop"), 0);
+        assert.deepEqual(await page.eval<string[]>(unfold), ["Earlier in this session", "Show the whole message"]);
+        assert.match(await page.eval<string>("getComputedStyle(document.querySelector('.next .qctx')).maskImage"), /^linear-gradient/, "it fades where it is cut");
+        assert.ok(await page.eval<boolean>(`(${BESIDE})(document.querySelector('.next .qctx'), 'Huge line 90.')`));
+        assert.ok(await page.eval<boolean>("(() => { const c = document.querySelector('.next .qctx'); return c.firstElementChild.getBoundingClientRect().top < c.getBoundingClientRect().top - 100; })()"), "its first lines are the ones folded away");
         await page.click(".next .linkish", "Show the whole message");
         await page.waitFor("!document.querySelector('.next .qctx').classList.contains('folded')");
+        assert.ok(await page.eval<boolean>("(() => { const c = document.querySelector('.next .qctx'); return c.firstElementChild.getBoundingClientRect().top >= c.getBoundingClientRect().top - 1 && c.textContent.startsWith('Huge line 1.'); })()"), "shown whole from its first line");
+        assert.deepEqual(await page.eval<[string[], string]>(`[${unfold}, getComputedStyle(document.querySelector('.next .qctx')).maskImage]`), [["Earlier in this session", "Show less"], "none"]);
       } finally {
         store.dismiss(q.id);
         store.dismiss(huge.id);
+        store.dismiss(joined.id);
+      }
+    });
+
+    it("folds at its end what a huge message says after the question, so the options stay near it", async () => {
+      store.upsertSession({ id: "said-after", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "said after", state: "waiting" });
+      const said = (name: string, n: number) => Array.from({ length: n }, (_, i) => `${name} ${i + 1}.`).join("\n\n");
+      const q = store.ask({ sessionId: "said-after", kind: "question", text: "Which way before a huge message?", options: ["Back", "Forth"] });
+      store.addAfter(q.id, said("After", 120));
+      const both = store.ask({ sessionId: "said-after", kind: "question", text: "Which way between two?", context: said("Before", 90), after: said("After", 90), options: ["One", "Two"] });
+      const short = store.ask({ sessionId: "said-after", kind: "question", text: "Which way before a short one?", after: said("After", 3), options: ["Big", "Small"] });
+      /** What the card shows: how far its options are from its question, the folds' buttons in sight, and whether what comes after fades at its end and starts at its first line. */
+      const card = (page: Page) =>
+        page.eval<{ options: number; buttons: string[]; cut: string | null; mask: string; first: boolean }>(`(() => {
+          const [title, after, opts] = ['.qtext', '.qafter', '.opts'].map((s) => document.querySelector('.next ' + s));
+          const box = after.getBoundingClientRect();
+          return {
+            options: Math.round(opts.getBoundingClientRect().top - title.getBoundingClientRect().bottom),
+            buttons: [...document.querySelectorAll('.next button')].filter((b) => b.getClientRects().length && /^Show/.test(b.textContent)).map((b) => b.textContent),
+            cut: after.dataset.cut ?? null,
+            mask: getComputedStyle(after).maskImage.split('(')[0],
+            first: after.querySelector('p').textContent === 'After 1.' && Math.abs(after.querySelector('p').getBoundingClientRect().top - box.top) < 8,
+          };
+        })()`);
+      try {
+        const page = await open();
+        await pickQuestion(page, "said after", "Which way before a huge message?");
+        const { options, ...folded } = await card(page);
+        assert.deepEqual(folded, { buttons: ["Show the whole message"], cut: "end", mask: "linear-gradient", first: true });
+        assert.ok(options < 1500, `the options are ${options}px under the question`);
+        await page.click(".next .linkish", "Show the whole message");
+        await page.waitFor("!document.querySelector('.next .qafter').classList.contains('folded')");
+        const { options: whole, ...unfolded } = await card(page);
+        assert.deepEqual(unfolded, { buttons: ["Show less"], cut: null, mask: "none", first: true });
+        assert.ok(whole > 2 * options, `whole, it takes ${whole}px`);
+        // Each side folds on its own.
+        await pickQuestion(page, "said after", "Which way between two?");
+        assert.deepEqual((await card(page)).buttons, ["Show the whole message", "Show the whole message"]);
+        await page.click(".next .qbefore .linkish", "Show the whole message");
+        await page.waitFor("!document.querySelector('.next .qctx').classList.contains('folded')");
+        assert.deepEqual([(await card(page)).buttons, (await card(page)).cut], [["Show less", "Show the whole message"], "end"]);
+        await pickQuestion(page, "said after", "Which way before a short one?");
+        const { options: _near, ...fits } = await card(page);
+        assert.deepEqual(fits, { buttons: [], cut: null, mask: "none", first: true }, "nothing cut: no fade, nothing to unfold");
+      } finally {
+        for (const x of [q, both, short]) store.dismiss(x.id);
       }
     });
 
     it("in its session's panel, leaves out what the conversation right above already shows", async () => {
       store.upsertSession({ id: "said-above", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "said above", state: "waiting" });
       const message = Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1} of the measurements.`).join("\n\n");
-      store.addMessage({ sessionId: "said-above", from: "session", text: `${message}\n\nWhich one do I do?\n- Both (recommended)\n- Only the first` });
-      const q = store.ask({ sessionId: "said-above", kind: "waiting", text: "Which one do I do?", context: message, options: ["Both (recommended)", "Only the first"] });
+      store.addMessage({ sessionId: "said-above", from: "session", text: `${message}\n\n**Your turn. Which one do I do?** You choose:\n- Both (recommended)\n- Only the first` });
+      const q = store.ask({ sessionId: "said-above", kind: "waiting", text: "Which one do I do?", context: `${message}\n\nYour turn.`, after: "You choose:", options: ["Both (recommended)", "Only the first"] });
       try {
         const page = await open();
         await page.click(".pv-ses", "said above");
         await page.waitFor(arrived("session"));
         await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .panel-question') && [...document.querySelectorAll('#session .chat .msg')].some((el) => el.textContent.includes('Paragraph 12 of the measurements.'))`);
-        const order = await page.eval<string[]>(`[...document.querySelectorAll('#session .panel-question :is(.qtext, .pq-text, .qctx, .opts, textarea)')].map((el) => el.matches('.qtext, .pq-text') ? 'title' : el.matches('.qctx') ? 'context' : el.matches('.opts') ? 'options' : 'box')`);
+        const order = await page.eval<string[]>(`[...document.querySelectorAll('#session .panel-question :is(.qtext, .pq-text, .qctx, .qafter, .opts, textarea)')].map((el) => el.matches('.qtext, .pq-text') ? 'title' : el.matches('.qctx, .qafter') ? el.className : el.matches('.opts') ? 'options' : 'box')`);
         assert.deepEqual([...new Set(order)], ["title", "options", "box"], "the message is not repeated in the box");
         assert.ok(await page.eval<boolean>("(() => { const f = document.querySelector('#session .chat-footer'); return f.getBoundingClientRect().height <= innerHeight / 2 + 1; })()"), "the box takes at most half the window");
       } finally {

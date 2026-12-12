@@ -169,8 +169,14 @@ export type Question = {
   /** question: asked by the model; permission: the tool asks to run something; waiting: the turn ended. */
   kind: QuestionKind;
   text: string;
+  /** What the session wrote before it, in its order: a page draws it above the question. */
   context?: string;
+  /** What the session wrote after it, at that message's end or later, its options left out: a page draws it under the question, before them. */
+  after?: string;
+  /** What an answer sends, verbatim. */
   options: string[];
+  /** What each option means, in the options' order, "" for one that says nothing more: shown with it, never sent. */
+  optionDescriptions?: string[];
   askedAt: string;
   status: (typeof QUESTION_STATUSES)[number];
   answer?: Answer;

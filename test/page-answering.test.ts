@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Store } from "../src/store/store.ts";
+import { LONG_ASK, markedParagraphs } from "./helpers.ts";
 import { arrived, LOW_DISK, loggedErrors, open, ownDesk, pickQuestion, setupPage, SKIP, smooth, STILL, store, takeErrors, toConversation, withBoards } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
@@ -49,6 +50,220 @@ describe("page: answering what a session asks", SKIP, () => {
         await page.click(".next .opts button", "API reference");
         await page.click(".next .send");
         assert.deepEqual(await answers("picking", 1), ["API reference, Changelog"]);
+      } finally {
+        done();
+      }
+    });
+
+    /** What a drawn question holds, in the page's order: each part named, with its text (a key's digit left out). */
+    const drawn = (page: Page, scope: string) =>
+      page.eval<[string, string][]>(`[...document.querySelectorAll('${scope} :is(.qctx, .qtext, .qfull, .qafter, .opts button, textarea)')].map((el) => {
+        const part = ['qctx', 'qtext', 'qfull', 'qafter'].find((c) => el.classList.contains(c)) ?? (el.matches('textarea') ? 'box' : 'option');
+        const label = el.querySelector('.opt-text');
+        return [part, part === 'box' ? '' : label ? [label.firstChild.textContent, label.querySelector('.opt-desc')?.textContent].filter(Boolean).join(' | ') : el.textContent];
+      })`);
+    const { question: long } = LONG_ASK;
+    const longOptions = [
+      ["option", "Sí, los dos (recomendado) | te enseño capturas antes de pasarlo a tu desk"],
+      ["option", "Solo quitar el duplicado | los botones se quedan en More"],
+      ["option", "Otra idea | dime cómo lo quieres"],
+    ];
+
+    it("draws a question as its message was written, each option with its description, and sends only the label", async () => {
+      const done = asking("in-order", "asks in order");
+      try {
+        store.ask({ sessionId: "in-order", kind: "waiting", ...long });
+        const page = await open();
+        await pickQuestion(page, "asks in order", long.text);
+        const parts = await drawn(page, ".next");
+        assert.deepEqual(parts.map(([part]) => part), ["qctx", "qtext", "qafter", "option", "option", "option", "box"]);
+        assert.match(parts[0]?.[1] ?? "", /^Lo que he mirado.*Lo que cambiaría.*en el móvil\.$/s);
+        assert.deepEqual(parts.slice(1, 6), [["qtext", long.text], ["qafter", "Tú eliges:"], ...longOptions]);
+        const card = await page.eval<string>("document.querySelector('.next').textContent");
+        for (const once of ["Solo quitar el duplicado", "dime cómo lo quieres", long.text]) assert.equal(card.split(once).length - 1, 1, `shown once: ${once}`);
+        // In its session's panel, whose conversation does not show the message, the same; the code in a description is the button's, not one to copy.
+        await page.click(".pv-ses", "asks in order");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
+        assert.deepEqual(await drawn(page, "#session .panel-question"), parts);
+        await page.press("Escape");
+        await page.waitFor(`!document.getElementById('session').open && document.querySelector('.next .opts button:not([disabled])') && ${STILL}`);
+        assert.deepEqual(await page.eval<(string | null)[]>("(() => { const b = document.querySelectorAll('.next .opts button')[1]; return [b.getAttribute('aria-label'), b.getAttribute('aria-description')]; })()"), ["Answer: Solo quitar el duplicado", "los botones se quedan en `More`"]);
+        await page.click(".next .opts .opt-desc code", "More");
+        assert.deepEqual(await answers("in-order", 1), ["Solo quitar el duplicado"], "the label as written, never its description");
+      } finally {
+        done();
+      }
+    });
+
+    it("draws a question stored before its parts were kept apart, questions asked together and a block of questions in the same order", async () => {
+      const done = asking("other-shapes", "asks in other shapes");
+      const ask = (q: Partial<Parameters<Store["ask"]>[0]> & { text: string }) => store.ask({ sessionId: "other-shapes", kind: "question", ...q });
+      try {
+        const old = ask({ text: "Which cache?", context: "I measured both.\n\n- **Local**: simpler\n- **Shared**: faster", options: ["Local", "Shared"] });
+        const page = await open();
+        await pickQuestion(page, "asks in other shapes", "Which cache?");
+        assert.deepEqual(await drawn(page, ".next"), [["qctx", "I measured both.Local: simplerShared: faster"], ["qtext", "Which cache?"], ["option", "Local"], ["option", "Shared"], ["box", ""]]);
+        store.dismiss(old.id);
+        const group = (index: number) => ({ dialog: true, group: { id: "dialog-order", index, size: 2 } });
+        const first = ask({ text: "Which search?", context: "Both are free.", options: ["Lunr", "Pagefind"], optionDescriptions: ["smaller", ""], ...group(0) });
+        const second = ask({ text: "Which themes?", options: ["Light", "Dark"], optionDescriptions: ["", "for the night"], several: true, ...group(1) });
+        hookWaits("other-shapes", first, second);
+        await pickQuestion(page, "asks in other shapes", "Which search?");
+        assert.deepEqual(await drawn(page, ".next .qpart:nth-of-type(1)"), [["qctx", "Both are free."], ["qtext", "Which search?"], ["option", "Lunr | smaller"], ["option", "Pagefind"], ["box", ""]]);
+        assert.deepEqual(await drawn(page, ".next .qpart:nth-of-type(2)"), [["qtext", "Which themes?"], ["option", "Light"], ["option", "Dark | for the night"], ["box", ""]]);
+        await page.click(".next .qpart:nth-of-type(2) .opts button", "Dark");
+        assert.equal(await page.eval<string>("document.querySelector('.next .qpart:nth-of-type(2) textarea').value"), "Dark", "ticked by its label");
+        store.dismiss(first.id);
+        store.dismiss(second.id);
+        ask({ text: "Shall I push the first?\nIt is the small one.\nAnd the second?" });
+        await pickQuestion(page, "asks in other shapes", "Shall I push the first?");
+        assert.deepEqual(await drawn(page, ".next"), [["qtext", "Shall I push the first?"], ["qfull", "It is the small one. And the second?"], ["box", ""]], "its first line once, as the heading");
+        // On a short screen its session's panel keeps both in reach, in a box of their own that scrolls.
+        await page.resize(844, 390);
+        await page.click(".pv-ses", "asks in other shapes");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
+        const reach = await page.eval<{ cut: boolean; shown: boolean }>(`(() => {
+          const box = document.querySelector('#session .panel-question .pq-text');
+          box.scrollTop = box.scrollHeight;
+          const line = document.createRange();
+          line.selectNodeContents(box);
+          const last = [...line.getClientRects()].at(-1);
+          const { top, bottom } = box.getBoundingClientRect();
+          return { cut: [...box.children].some((e) => e.scrollHeight > e.clientHeight + 1 || getComputedStyle(e).display === 'none'), shown: box.textContent.endsWith('And the second?') && last.top >= top - 1 && last.bottom <= bottom + 1 };
+        })()`);
+        assert.deepEqual(reach, { cut: false, shown: true });
+      } finally {
+        done();
+      }
+    });
+
+    it("on a short screen, says there is more of a question than its box shows, wherever the box cuts it", async () => {
+      const done = asking("half-seen", "asks at length");
+      try {
+        store.ask({ sessionId: "half-seen", kind: "question", text: "Shall I push the first?\nIt is the small one.\n- part one\n- part two\n\nAnd the second one, or should I wait for the remaining checks to finish before I push anything at all?" });
+        const page = await open(844, 390);
+        await page.click(".pv-ses", "asks at length");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
+        /** Which edges of the question's box say there is more, and whether its heading reads whole, out of the fade. */
+        const box = (top: string) =>
+          page.eval<[string | null, boolean]>(`(async () => {
+            const box = document.querySelector('#session .panel-question .pq-text');
+            box.scrollTop = ${top};
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const line = document.createRange();
+            line.selectNodeContents(box.querySelector('.qtext'));
+            const fade = parseFloat(getComputedStyle(box).getPropertyValue('--fade-b')) || 0;
+            return [getComputedStyle(box).maskImage.startsWith('linear-gradient') ? box.dataset.cut : null, line.getBoundingClientRect().bottom <= box.getBoundingClientRect().bottom - fade + 1];
+          })()`);
+        assert.deepEqual(await box("0"), ["end", true]);
+        assert.deepEqual((await box("box.scrollHeight"))[0], "start");
+      } finally {
+        done();
+      }
+    });
+
+    it("takes off the block under the heading only a first line of plain prose, never the start of a list, a table or code", async () => {
+      const done = asking("blocks", "says it in blocks");
+      try {
+        const shapes: [string, string, string][] = [
+          ["verify keeps failing.\nSee the log.", "verify keeps failing.", "<p>See the log.</p>"],
+          ["```\nnpm test\n```\nIt failed.", "```", '<pre data-copy="">npm test</pre><p>It failed.</p>'],
+          ["| Check | State |\n|---|---|\n| types | red |", "| Check | State |", "<table><thead><tr><th>Check</th><th>State</th></tr></thead><tbody><tr><td>types</td><td>red</td></tr></tbody></table>"],
+          ["- types are red\n  - in pay.ts\n- tests pass", "types are red", "<ul><li>types are red<ul><li>in pay.ts</li></ul></li><li>tests pass</li></ul>"],
+          ["## Verify failed\nSee the log.", "## Verify failed", '<p class="md-h"><b>Verify failed</b></p><p>See the log.</p>'],
+        ];
+        for (const [text] of shapes) store.ask({ sessionId: "blocks", kind: "waiting", text, checkFailing: true });
+        const page = await open();
+        for (const [text, head, block] of shapes) {
+          await pickQuestion(page, "says it in blocks", head);
+          assert.equal(await page.eval<string>("document.querySelector('.next .qtext').textContent"), head);
+          const drawnBlock = await page.eval<string>("(() => { const b = document.querySelector('.next .qfull'); return b.querySelector('table')?.outerHTML ?? b.innerHTML; })()");
+          assert.equal(drawnBlock, block, text);
+        }
+      } finally {
+        done();
+      }
+    });
+
+    it("draws in bold what its marks hold, a * included, and leaves the marks that bold nothing as written", async () => {
+      const page = await open();
+      const shapes: [string, string][] = [
+        ["**Shall I delete the *.tmp files?** Say.", "<b>Shall I delete the *.tmp files?</b> Say."],
+        ["**a *b* c** and **d**, (**e**) «**f**»", "<b>a *b* c</b> and <b>d</b>, (<b>e</b>) «<b>f</b>»"],
+        ["**a *b*** ***c*** ***.tmp**", "<b>a *b*</b> <b>*c*</b> <b>*.tmp</b>"],
+        ["He acabado. **Una decisión. ¿Lo subo?**", "He acabado. <b>Una decisión. ¿Lo subo?</b>"],
+        ["**Una decisión. ¿Lo subo? Tarda.** Di algo.", "<b>Una decisión. ¿Lo subo? Tarda.</b> Di algo."],
+        ["**Dos cosas. ¿Lo subo?** Tarda. **¿O espero? Di.** Fin.", "<b>Dos cosas. ¿Lo subo?</b> Tarda. <b>¿O espero? Di.</b> Fin."],
+        ["**Opción A: mantener** la caché", "<b>Opción A: mantener</b> la caché"],
+        ["**Borro src/**/*.snap y dist/**. ¿Sigo?**", "<b>Borro src/**/*.snap y dist/**. ¿Sigo?</b>"],
+        ["完成。**要推送吗？**", "完成。<b>要推送吗？</b>"],
+        ["One **PR**: `a**b` and **<i>x</i>**", 'One <b>PR</b>: <code data-copy="">a**b</code> and <b>&lt;i&gt;x&lt;/i&gt;</b>'],
+        ["It is 2**3, make it 4**5, with **kwargs", "It is 2**3, make it 4**5, with **kwargs"],
+        ["**Keep `a**b`?** It takes **kwargs: `x**y`", '<b>Keep `a**b`?</b> It takes **kwargs: <code data-copy="">x**y</code>'],
+        // In doubt, as written.
+        ...[
+          "**Una decisión. ¿Lo subo? **",
+          "It takes **kwargs now. **Commit it?**",
+          "Quito **kwargs. ¿Lo subo con **todo**?",
+          "**Quito **kwargs. ¿Lo subo?**",
+          "**Quito dist** y tmp. ¿Lo subo?**",
+          "Borro test/**/*.snap. ¿Sigo con src/**/*.snap?",
+          "Shall I delete test/**/*.snap and src/**/*.snap?",
+          "Borro **/*.snap y dist/**, o tmp/**?",
+          'Quito "**" y (**) del texto',
+          "Borro **/*.snap y dist** ¿sigo?",
+          "**a\n1. b** c",
+          "a **b\n- c** d",
+          "**** ******** ** a",
+        ].map((text): [string, string] => [text, text]),
+        ["Borro src/**/*.snap. **¿Sigo?**", "Borro src/**/*.snap. <b>¿Sigo?</b>"],
+        // A straight quote opens or closes by what lies past it.
+        [`Cambio a **"Guardar"**, (**'Abrir'**) y **"Cerrar"**`, `Cambio a <b>"Guardar"</b>, (<b>'Abrir'</b>) y <b>"Cerrar"</b>`],
+        ["要 **推送**）吗", "要 <b>推送</b>）吗"],
+      ];
+      const drawnMarks = await page.eval<string[]>(`import("/dom.js").then(({ h, md }) => ${JSON.stringify(shapes.map(([text]) => text))}.map((text) => h("p", {}, md(text)).innerHTML))`);
+      assert.deepEqual(drawnMarks, shapes.map(([, html]) => html));
+      assert.deepEqual(
+        await page.eval<string[]>(`import("/format.js").then(({ firstLine }) => ["- **Borro** src/**/*.snap y \`test/**/*.snap\`", "It takes **kwargs. **Go?**"].map(firstLine))`),
+        ["Borro src/**/*.snap y test/**/*.snap", "It takes **kwargs. **Go?**"],
+        "a question told in one line keeps its paths too",
+      );
+    });
+
+    it("hides no star of a name, a path or an operator, whatever bold is beside it", async () => {
+      const paragraphs = markedParagraphs(3000);
+      const page = await open();
+      const drawnParts = await page.eval<[string, string][][]>(`import("/dom.js").then(({ h, md }) => ${JSON.stringify(paragraphs.map((p) => p.text))}.map((text) => [...h("p", {}, md(text)).childNodes].map((n) => [n.nodeName, n.textContent])))`);
+      const marks: Record<string, string> = { B: "**", CODE: "`" };
+      let bold = 0;
+      for (const [i, { text, bold: placed }] of paragraphs.entries()) {
+        let at = 0;
+        for (const [name, shown] of drawnParts[i] ?? []) {
+          const written = `${marks[name] ?? ""}${shown}${marks[name] ?? ""}`;
+          assert.equal(text.slice(at, at + written.length), written, text);
+          if (name === "B") assert.ok(++bold && placed.includes(at), `${written} is no bold of ${JSON.stringify(text)}`);
+          at += written.length;
+        }
+        assert.equal(at, text.length, text);
+      }
+      assert.ok(bold > 1000, `${bold} drawn in bold`);
+    });
+
+    it("leaves a click on what the message says around a question to be read, the card's detail closed", async () => {
+      const done = asking("read-around", "reads around");
+      try {
+        store.ask({ sessionId: "read-around", kind: "waiting", text: "Shall I push it?", context: "The tests pass.", after: "It starts a run." });
+        const page = await open();
+        await pickQuestion(page, "reads around", "Shall I push it?");
+        for (const part of [".qbefore", ".qafter"]) {
+          await page.click(`.next ${part}`);
+          assert.equal(await page.eval<boolean>("!!document.querySelector('.pv-detail')"), false, part);
+        }
+        await page.click(".next .qtext");
+        await page.waitFor("document.querySelector('.pv-detail')");
       } finally {
         done();
       }

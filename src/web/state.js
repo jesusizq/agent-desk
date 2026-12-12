@@ -104,7 +104,7 @@ export const ui = {
   /** @type {{ key: string, at: number } | null} the shell command whose confirmation is open, and since when it is on screen (performance.now() in the frame after the one that drew it; Infinity until then) */ confirmShell: null,
   /** @type {Set<string>} sessions whose agents at work are unfolded in the session panel */ agentsOpen: new Set(),
   /** @type {Set<string>} questions already brought up a second time */ reminded: new Set(),
-  /** @type {Set<string>} questions whose long context is unfolded */ contextOpen: new Set(),
+  /** @type {Set<string>} sides of a question (`before-<id>`, `after-<id>`) whose long text is unfolded */ contextOpen: new Set(),
   /** @type {Set<string>} folds of a conversation unfolded: runs of messages between tool calls, by their first message, and agents' reports */ stepsOpen: new Set(),
   /** @type {Set<string> | null} failures already noticed */ failuresSeen: null,
   offline: false,

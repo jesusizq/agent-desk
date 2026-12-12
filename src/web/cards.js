@@ -29,7 +29,7 @@ export const NOTHING_HELD = { items: [], reviews: [], failures: [], failedAgents
 export const PANEL = { openSession, openConversation };
 
 /** A click on something of its own inside a card, or one that ends selecting its text, which the card itself must not take. @param {Event} e */
-export const onControl = (e) => (e.target instanceof Element && e.target.closest("button, a, input, textarea, label, [role=button], .answer, .qmore") !== null) || !!getSelection()?.toString();
+export const onControl = (e) => (e.target instanceof Element && e.target.closest("button, a, input, textarea, label, [role=button], .answer, .qbefore, .qafter") !== null) || !!getSelection()?.toString();
 
 /**
  * A question of the session in one line: its kind, what it asks (questions asked together, each still open)

@@ -149,14 +149,16 @@ export function fitNewBoxes(root) {
   for (const box of root.querySelectorAll("textarea[data-key]")) if (box instanceof HTMLTextAreaElement && !box.style.height) fitBox(box);
 }
 
-// Scroll areas whose edge hides more of what they hold: data-fade="x" scrolls sideways, "y" down; style.css fades that edge.
+// Scroll areas whose edge hides more of what they hold: data-fade="x" scrolls sideways, "y" down, "up" from its end (a column-reverse box); style.css fades that edge.
 const CUT = "[data-fade]";
 /** @param {Element} el */
 export function markCut(el) {
   if (!(el instanceof HTMLElement)) return;
   const across = el.dataset.fade === "x";
-  const at = across ? el.scrollLeft : el.scrollTop;
-  const rest = across ? el.scrollWidth - el.clientWidth - at : el.scrollHeight - el.clientHeight - at;
+  const over = across ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+  // Laid from its end, a box's scroll counts back from there: 0 at its end.
+  const at = across ? el.scrollLeft : el.scrollTop + (el.dataset.fade === "up" ? over : 0);
+  const rest = over - at;
   const cut = [at > 1 ? "start" : "", rest > 1 ? "end" : ""].filter(Boolean).join(" ");
   if (cut) el.dataset.cut = cut;
   else delete el.dataset.cut;

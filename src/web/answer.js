@@ -42,11 +42,10 @@ export function answersNow(q) {
 }
 
 /**
- * `middle` (what the session said around the question), then the options, then the box. While the
- * session takes no answer, the same box, inert, says to answer in its terminal: nothing jumps when it starts or stops.
- * @param {Question} q @param {Child} [middle]
+ * The options, then the box. While the session takes no answer, the same box, inert, says to answer in its
+ * terminal: nothing jumps when it starts or stops. @param {Question} q
  */
-function answerForm(q, middle = null) {
+function answerForm(q) {
   const how = answersNow(q);
   const listening = how === "now";
   const working = how === "next step";
@@ -58,7 +57,7 @@ function answerForm(q, middle = null) {
     hint: decide ? TEXT.permission.hint : working ? TEXT.sendHintWorking : undefined,
     decide,
     images: !textOnly,
-    middle,
+    descriptions: q.optionDescriptions,
     several: q.several === true,
     off: listening || working ? null : TEXT.notListening,
   });
@@ -86,9 +85,9 @@ const denial = (decide, reason) => (!reason.trim() || reason.trim() === decide.a
  * Sent from a session's conversation, it shows there with how its delivery goes; elsewhere the card
  * it answers says it is answered.
  * @param {string} key `answer-<question id>` or `message-<session id>` @param {string[]} options @param {string} sid
- * @param {{ placeholder?: string, hint?: string, images?: boolean, middle?: Child, several?: boolean, decide?: Decide | null, off?: string | null }} [how] `middle` is shown between the options and the box
+ * @param {{ placeholder?: string, hint?: string, images?: boolean, descriptions?: string[], several?: boolean, decide?: Decide | null, off?: string | null }} [how] `descriptions`: what each option means, shown under it and never sent
  */
-export function replyBox(key, options, sid, { placeholder: asked = options.length ? TEXT.answerPlaceholder : TEXT.replyPlaceholder, hint = TEXT.sendHint, images = true, middle = null, several = false, decide = null, off: why = null } = {}) {
+export function replyBox(key, options, sid, { placeholder: asked = options.length ? TEXT.answerPlaceholder : TEXT.replyPlaceholder, hint = TEXT.sendHint, images = true, descriptions = [], several = false, decide = null, off: why = null } = {}) {
   // Offline, nothing can be sent: every box turns inert, and what is written in it stays.
   const off = ui.offline ? TEXT.offline.answer : why;
   const placeholder = ui.offline ? TEXT.offline.placeholder : asked;
@@ -289,12 +288,13 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
       {
         "aria-pressed": String(chosen.includes(o)),
         "aria-label": several ? null : TEXT.answerWith(o),
+        "aria-description": several ? null : descriptions[i] || null, // its label hides the words inside from a screen reader
         disabled: off !== null || (!several && (busy || uploading)),
         onclick: several ? (e) => pick(o, !byFinger(e)) : (e) => (pick(o, false), send(e, o, !byFinger(e))),
       },
       several ? h("span", { class: "tick", "aria-hidden": "true" }) : null,
       i < 9 ? h("kbd", {}, String(i + 1)) : null,
-      h("span", { class: "opt-text" }, o),
+      h("span", { class: "opt-text" }, o, descriptions[i] ? h("span", { class: "opt-desc" }, md(descriptions[i], { copies: false })) : null),
       several ? null : h("span", { class: "opt-go", "aria-hidden": "true" }, icon("send")),
     ),
   );
@@ -374,11 +374,9 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
   return h(
     "div",
     { class: `answer${off ? " off" : ""}` },
-    // Read first, then choose: what the session said comes before what answers it.
-    middle ? h("div", { class: "answer-middle" }, middle) : null,
     decision,
     opts.length && several ? h("div", { class: "opts-note faint" }, TEXT.pickSeveral) : null,
-    opts.length ? h("div", { class: `opts${several ? " several" : " sends"}`, role: several ? "group" : null, "aria-label": several ? TEXT.pickSeveral : null, "data-fade": "x" }, opts) : null,
+    opts.length ? h("div", { class: `opts${several ? " several" : " sends"}${descriptions.some(Boolean) ? " described" : ""}`, role: several ? "group" : null, "aria-label": several ? TEXT.pickSeveral : null, "data-fade": "x" }, opts) : null,
     replies,
     correctionView(key),
     // What is sent, in one rounded box: its images, its text and the buttons that add to it and send it.
@@ -433,17 +431,19 @@ function correctionView(key) {
 
 /**
  * A question's headline is the line that asks (or its first line); when the question is a whole
- * block (a list of pending points), the block follows in full, with its formatting.
+ * block (a list of pending points), the block follows with its formatting: in full, or what comes
+ * after its first line when that is the headline and opens a paragraph, not a list, a table or code.
  * @param {string} text
  */
 function questionText(text) {
   /** @param {string} line */
   const head = (line) => h("div", { class: `qtext${line.length > LONG_QUESTION ? " long" : ""}` }, md(line));
-  if (text.split("\n").filter((l) => l.trim()).length <= 1) return head(text);
-  return [head(headline(text)), h("div", { class: "qctx md qfull" }, mdBlocks(text))];
+  const [first = "", ...rest] = text.trim().split("\n");
+  if (rest.length === 0) return head(text);
+  const asks = headline(text);
+  const titled = asks === first.trim() && mdBlocks(first)[0]?.matches("p:not(.md-h)");
+  return [head(asks), h("div", { class: "qfull md" }, mdBlocks(titled ? rest.join("\n") : text))];
 }
-// A context longer than this many lines (style.css shows as many folded) folds at its end.
-const CONTEXT_FOLD_LINES = 60;
 // Past this many characters a question reads as a paragraph, not a title: it steps down in size and weight.
 const LONG_QUESTION = 160;
 
@@ -472,7 +472,7 @@ function earlierConversation(q) {
 
 /**
  * Whether a message of the conversation is the one that asked `q`: a turn that ends asking holds the
- * question's sentences in its message, already on the card with the rest as context. @param {Question} q
+ * question's sentences in its message, already on the card with what it says around them. @param {Question} q
  */
 export function askedIn(q) {
   const asked = q.text.replace(/^…/, "").split(/(?<=[?？][)\]"'»”’*_]*)\s+/).map((part) => part.trim());
@@ -514,43 +514,54 @@ export function dismissItem(item) {
 }
 
 /**
- * What the session said around a question, whole: read before choosing. Only a huge one folds, at its end;
- * over a conversation or in a bubble (`scrolls`) it scrolls in a box of its own instead.
- * @param {Question} q @param {boolean} scrolls
+ * What the session said on one side of a question, whole: read before choosing. Only a huge one folds, at its far
+ * end (what comes before at its start, what comes after at its end), so what it says beside the question stays in
+ * sight: style.css caps it and shows its button only while the cap cuts it (layout.js, data-cut). Over a
+ * conversation or in a bubble (`scrolls`) it scrolls in a box of its own instead.
+ * @param {Question} q @param {"before" | "after"} side @param {string} said @param {boolean} scrolls
  */
-function contextFold(q, scrolls) {
-  if (!q.context) return null;
-  const long = !scrolls && (q.context.split("\n").length > CONTEXT_FOLD_LINES || q.context.length > CONTEXT_FOLD_LINES * 100);
-  const unfolded = ui.contextOpen.has(q.id);
-  return [
-    h("div", { class: `qctx md${long && !unfolded ? " folded" : ""}`, "data-scroll": `ctx-${q.id}` }, mdBlocks(q.context)),
-    long ? h("button", { class: "linkish", onclick: () => ((unfolded ? ui.contextOpen.delete(q.id) : ui.contextOpen.add(q.id)), page.render()) }, unfolded ? TEXT.foldMessage : TEXT.unfoldMessage) : null,
-  ];
+function saidAround(q, side, said, scrolls) {
+  const key = `${side}-${q.id}`;
+  const before = side === "before";
+  const unfolded = ui.contextOpen.has(key);
+  const text = h("div", { class: `${before ? "qctx" : "qafter"}${scrolls || unfolded ? "" : " folded"}`, "data-scroll": key, "data-fade": scrolls ? null : before ? "up" : "y" }, h("div", { class: "md" }, mdBlocks(said)));
+  if (scrolls) return [text];
+  const toggle = h("button", { class: "linkish said-fold", onclick: () => ((unfolded ? ui.contextOpen.delete(key) : ui.contextOpen.add(key)), page.render()) }, unfolded ? TEXT.foldMessage : TEXT.unfoldMessage);
+  return before ? [toggle, text] : [text, toggle];
 }
 
 /**
- * Whether every paragraph of a question's context is in a message the conversation shows: the
- * session's message the question was read from, which the panel's conversation shows right above.
- * @param {string | undefined} context @param {string[]} shown
+ * Whether every paragraph of what a question's message says around it is in a message the conversation shows:
+ * the session's message the question was read from, which the panel's conversation shows right above.
+ * @param {string} said @param {string[]} shown
  */
-function repeats(context, shown) {
-  const parts = (context ?? "").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+function repeats(said, shown) {
+  const parts = said.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   return parts.length > 0 && parts.every((p) => shown.some((t) => t.includes(p)));
 }
 
 /**
- * What an item asks and what it takes to answer it: the question, what the session said around it and its
- * earlier messages on demand, then the options and the box. Questions asked together come as numbered parts, each answered on its own, under a
- * line saying the session waits for all of them. In the session panel the question shows whole in a
- * box of its own height, without what the conversation above already shows (`shown`, its messages' texts). @param {Item} item @param {{ panel?: boolean, shown?: string[] }} [where]
+ * What an item asks and what it takes to answer it, in the order it was written: the session's earlier messages
+ * on demand, what it said before the question, the question, what it said after, then the options and the box.
+ * Questions asked together come as numbered parts, each answered on its own, under a line saying the session
+ * waits for all of them. In the session panel the question shows whole in a box of its own height, without what
+ * the conversation above already shows (`shown`, its messages' texts). @param {Item} item @param {{ panel?: boolean, shown?: string[] }} [where]
  */
 export function askBody(item, { panel = false, shown = [] } = {}) {
   /** @param {Question} q */
-  const text = (q) => (q.kind === "permission" ? h("pre", { class: "qcode", "data-scroll": `code-${q.id}` }, q.text) : panel ? h("div", { class: "pq-text", "data-scroll": `pq-${q.id}` }, questionText(q.text)) : questionText(q.text));
+  const text = (q) => (q.kind === "permission" ? h("pre", { class: "qcode", "data-scroll": `code-${q.id}` }, q.text) : panel ? h("div", { class: "pq-text", "data-scroll": `pq-${q.id}`, "data-fade": "y" }, questionText(q.text)) : questionText(q.text));
   /** @param {Question} q @param {Child} [earlier] */
   const ask = (q, earlier = null) => {
-    const more = [repeats(q.context, shown) ? null : contextFold(q, panel), earlier].flat().filter(Boolean);
-    return [text(q), q.status === "open" ? answerForm(q, more.length ? h("div", { class: "qmore" }, more) : null) : resolvedLine(q)];
+    if (q.status !== "open") return [text(q), resolvedLine(q)];
+    const unseen = (/** @type {string | undefined} */ said) => (said && !repeats(said, shown) ? said : null);
+    const context = unseen(q.context);
+    const after = unseen(q.after);
+    return [
+      earlier || context ? h("div", { class: "qbefore" }, earlier, context ? saidAround(q, "before", context, panel) : null) : null,
+      text(q),
+      after ? saidAround(q, "after", after, panel) : null,
+      answerForm(q),
+    ];
   };
   const [first] = item.questions;
   if (!first) return null;
@@ -559,8 +570,8 @@ export function askBody(item, { panel = false, shown = [] } = {}) {
   const size = item.questions.length;
   return [
     h("div", { class: "group-note", role: "status" }, TEXT.group.waits(size, size - item.open.length)),
+    earlier ? h("div", { class: "qbefore" }, earlier) : null,
     item.questions.map((q, i) => h("section", { class: `qpart${q.status === "open" ? "" : " done"}`, "data-key": `part-${q.id}`, "aria-label": TEXT.group.part(i, size) }, h("div", { class: "qpart-n" }, TEXT.group.part(i, size)), ask(q))),
-    earlier ? h("div", { class: "qmore" }, earlier) : null,
   ];
 }
 

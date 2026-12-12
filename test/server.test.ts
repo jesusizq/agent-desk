@@ -82,20 +82,20 @@ describe("server", () => {
     assert.equal(again.status, 304);
   });
 
-  it("sends the state compressed, with the context of open questions only", async () => {
-    const open = store.ask({ sessionId: "s1", kind: "question", text: "Open?" });
-    store.addContext(open.id, "why it asks");
-    const closed = store.ask({ sessionId: "s1", kind: "question", text: "Closed?" });
-    store.addContext(closed.id, "a long report");
+  it("sends the state compressed, with what was said around open questions only", async () => {
+    const around = { context: "why it asks", after: "a word more", options: ["Yes"], optionDescriptions: ["at once"] };
+    const open = store.ask({ sessionId: "s1", kind: "question", text: "Open?", ...around });
+    const closed = store.ask({ sessionId: "s1", kind: "question", text: "Closed?", ...around });
     store.dismiss(closed.id);
     const res = await fetch(base + "/api/state", { headers: { "Accept-Encoding": "gzip" } });
     assert.equal(res.headers.get("content-encoding"), "gzip");
-    const { questions } = (await res.json()) as { questions: { id: string; context?: string }[] };
-    assert.equal(questions.find((q) => q.id === open.id)?.context, "why it asks");
+    const { questions } = (await res.json()) as { questions: { id: string }[] };
+    assert.deepEqual(questions.find((q) => q.id === open.id), open);
     const past = await fetch(base + "/api/history", { headers: { "Accept-Encoding": "gzip" } });
     assert.equal(past.headers.get("content-encoding"), "gzip");
-    const history = (await past.json()) as { questions: { id: string; context?: string }[] };
-    assert.equal(history.questions.find((q) => q.id === closed.id)?.context, undefined);
+    const history = (await past.json()) as { questions: { id: string }[] };
+    const { context: _context, after: _after, optionDescriptions: _descriptions, ...alone } = store.getQuestion(closed.id) ?? closed;
+    assert.deepEqual(history.questions.find((q) => q.id === closed.id), alone);
     store.dismiss(open.id);
   });
 
@@ -857,7 +857,7 @@ describe("PIN in front of remote access", () => {
       const page = await call("GET", "/");
       assert.equal(page.status, 200);
       assert.ok(page.body.includes("unlock.js") && !page.body.includes(store.secret()), "the PIN page carries no secret");
-      for (const asset of ["/unlock.js", "/dom.js", "/input-rules.js", "/text.js", "/theme.js", "/style.css", "/manifest.webmanifest", "/apple-touch-icon.png"]) assert.equal((await call("GET", asset)).status, 200, `the PIN page loads ${asset}`);
+      for (const asset of ["/unlock.js", "/dom.js", "/input-rules.js", "/mark-rules.js", "/text.js", "/theme.js", "/style.css", "/manifest.webmanifest", "/apple-touch-icon.png"]) assert.equal((await call("GET", asset)).status, 200, `the PIN page loads ${asset}`);
       assert.equal(page.locked, "1", "a locked answer is marked, so the device never keeps it as the desk");
       assert.equal((await call("GET", "/app.js")).status, 401, "but not the desk itself");
       assert.equal((await call("GET", "/api/state")).status, 401);
