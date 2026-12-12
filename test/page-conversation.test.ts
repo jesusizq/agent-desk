@@ -1,4 +1,4 @@
-// The page in a real headless Chrome: the session panel's conversation follows its end, and finds in it.
+// The page in a real headless Chrome: the window's conversation follows its end, and finds in it.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -37,7 +37,7 @@ async function openLongTalk(page: Page): Promise<void> {
 const turn = (page: Page, landscape: boolean) =>
   page.send("Emulation.setDeviceMetricsOverride", { width: landscape ? 844 : 390, height: landscape ? 390 : 844, deviceScaleFactor: 3, mobile: true, screenOrientation: { type: landscape ? "landscapePrimary" : "portraitPrimary", angle: landscape ? 90 : 0 } });
 
-describe("page: the session panel's conversation", SKIP, () => {
+describe("page: the window's conversation", SKIP, () => {
   setupPage();
 
   it("on a phone, stays on the latest message however often it turns, and a button brings it down once scrolled up", async () => {

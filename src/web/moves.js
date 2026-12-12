@@ -3,7 +3,8 @@
 // again or an Undo clicked; the desk answers with the board as written, drawn at once, and the bar says what it did.
 import { byId, h, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
-import { COLUMN_ORDER, UNDO_MS } from "./board-status.js";
+import { cardTitled, COLUMN_ORDER, UNDO_MS } from "./board-status.js";
+import { draftKind, draftWent } from "./drafts.js";
 import { DeskError, OfflineError, postShown, refresh, run } from "./server.js";
 import { asksOf as asking, data, page, putBoard, S, sessionName } from "./state.js";
 
@@ -121,12 +122,34 @@ function boardIn(v) {
   return /** @type {unknown[]} */ (v.columns).every(isColumn) ? /** @type {BoardView} */ (v) : undefined;
 }
 
+/** What a card moved to Waiting waits for, asked (move-waits.js) of one in any other column; a board that is not there or cannot be read does not say. */
+export const waitsKey = draftKind("waits", {
+  open: (rest) => {
+    const [project, title] = cardOf(rest);
+    if (moving.held?.project === project && moving.held.title === title) return true; // being asked, or on its way
+    const board = data.boards.find((b) => b.project === project);
+    if (!board || "unreadable" in board) return undefined;
+    const at = cardTitled(board, title);
+    return at !== undefined && at.column !== "Waiting";
+  },
+  about: (rest) => TEXT.unsent.waits(cardOf(rest)[1]),
+  went: (rest, { text }) => {
+    const [project, title] = cardOf(rest);
+    return cardTitled(data.boards.find((b) => b.project === project), title)?.card.waits === text.trim();
+  },
+});
+/** A card's project and its title. @param {string} rest @returns {[string, string]} */
+const cardOf = (rest) => [rest.slice(0, rest.indexOf("/")), rest.slice(rest.indexOf("/") + 1)];
+
 /**
  * Draws a board as the desk wrote it, at once, the card moved glowing where it landed; the bar that says so
  * is drawn in the same task. `focus`: the card, moved from the keyboard, keeps the focus there.
- * @param {string} project @param {BoardView} board @param {string} title @param {boolean} [focus]
+ * @param {Move} move @param {BoardView} board
  */
-function land(project, board, title, focus = false) {
+function land({ project, body, focus }, board) {
+  const title = body.card;
+  // What it waits for is on the board: no longer a draft of the window that asked (move-waits.js).
+  if (body.waits !== undefined) draftWent(waitsKey(`${project}/${title}`), body.waits);
   putBoard(project, board);
   moving.landed = { project, title, until: Date.now() + GLOW_MS };
   page.render({ instant: true });
@@ -152,7 +175,7 @@ async function posted(move) {
   try {
     const moved = movedOf(await postShown(`/api/boards/${encodeURIComponent(project)}/move`, body, [500, 503]));
     if (!moved) throw new Error(`the desk answered the move of ${JSON.stringify(body.card)} without its undo token and board`);
-    land(project, moved.board, body.card, move.focus);
+    land(move, moved.board);
     showBar(movedBar(move, moved, lock, false, started));
   } catch (error) {
     if (!(error instanceof DeskError || error instanceof OfflineError)) throw error;
@@ -202,7 +225,7 @@ function refusedBar(move, error, lock, started) {
   const status = error instanceof DeskError ? error.status : 0;
   const written = status === 500 && error instanceof DeskError ? movedOf(error.body) : undefined;
   if (written) {
-    land(project, written.board, body.card, move.focus);
+    land(move, written.board);
     return movedBar(move, written, lock, true, started);
   }
   if (status === 409) return { key: "changed", head: t.changed(project, body.card), detail: t.shownNow, notice: true };
@@ -223,7 +246,7 @@ async function undone(undo) {
     const answer = await postShown(`/api/boards/${encodeURIComponent(project)}/undo`, { token }, [503]);
     const board = typeof answer === "object" && answer !== null && "board" in answer ? boardIn(answer.board) : undefined;
     if (!board) throw new Error(`the desk answered the undo of ${JSON.stringify(body.card)} without the board`);
-    land(project, board, body.card, move.focus);
+    land(move, board);
     showBar({ key: "undone", head: t.undone(body.card, columnLabel(body.from)), detail: told === undefined ? t.nobodyWasTold : t.hearsIfRead(holderName(told, true)), ends: Date.now() + UNDONE_MS });
   } catch (error) {
     if (!(error instanceof DeskError || error instanceof OfflineError)) throw error;

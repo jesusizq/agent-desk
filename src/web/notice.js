@@ -6,8 +6,8 @@ import { panelShowsAsks, showQuestion } from "./layout.js";
 import { openResult } from "./result.js";
 import { openReview } from "./review.js";
 import { roundKey } from "./review-rules.js";
-import { openSession } from "./session.js";
 import { data, failedUnseen, itemKey, itemOf, label, needsYou, reviewSource, S, ui } from "./state.js";
+import { openSession } from "./window.js";
 
 /** @typedef {import("../core/protocol.ts").Question} Question */
 

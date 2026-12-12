@@ -4,6 +4,7 @@
 import { afterHold, dialog, h, holdable, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
 import { report, sheetError } from "./pieces.js";
+import { bindDraft, draftKind, draftOf, draftWent, dropDraft, writeDraft } from "./drafts.js";
 import { DeskError, getJson, OfflineError, postJson } from "./server.js";
 import { page } from "./state.js";
 import { SAVED_REPLIES_MAX, SAVED_REPLY_MAX } from "./input-rules.js";
@@ -13,7 +14,8 @@ const LONG_PRESS_MS = 500;
 
 /** The saved replies as the desk last gave them, and their revision there: a save from an older one is refused. @type {string[]} */
 let saved = [];
-let savedRev = 0;
+/** Null until they are first fetched. @type {number | null} */
+let savedRev = null;
 /** Why the desk could not read the file it keeps them in, when it could not. @type {string | null} */
 let unreadable = null;
 
@@ -33,7 +35,7 @@ export function loadReplies() {
   getJson("/api/replies")
     .then((body) => {
       const got = repliesOf(body);
-      const changed = JSON.stringify(got.replies) !== JSON.stringify(saved);
+      const changed = got.rev !== savedRev || JSON.stringify(got.replies) !== JSON.stringify(saved);
       saved = got.replies;
       savedRev = got.rev;
       unreadable = got.problem;
@@ -82,12 +84,26 @@ export function editRepliesButton() {
   return h("button", { class: "linkish faint reply-edit", type: "button", "data-key": "edit-replies", "aria-haspopup": "dialog", title: name, "aria-label": name, onclick: openEditor }, icon("pencil"));
 }
 
-/** @typedef {{ text: string, rev: number, error: string | null, saving: boolean }} Editor */
-/** The editor while it is open: the text as typed, the revision it edits, and why the desk refused it. @type {Editor | null} */
+/** @typedef {{ opened: string, rev: number, error: string | null, saving: boolean }} Editor */
+/**
+ * The editor while it is open or saves: the replies it opened on and their revision, and why the desk refused
+ * what is typed, which is a draft of that revision until it is saved or cancelled. @type {Editor | null}
+ */
 let editing = null;
+/** A change to the replies as they were at a revision: saved elsewhere since, it never replaces the newer list unseen. */
+const changeKey = draftKind("replies", {
+  open: (rev) => (savedRev === null ? undefined : rev === String(savedRev) || (editing !== null && rev === String(editing.rev))),
+  about: () => TEXT.unsent.replies,
+  went: (_, { text }) => text === saved.join("\n"),
+});
+/** @param {Editor} ed */
+const keyOf = (ed) => changeKey(String(ed.rev));
+/** @param {Editor} ed */
+const textIn = (ed) => draftOf(keyOf(ed))?.text ?? ed.opened;
 
 function openEditor() {
-  editing = { text: saved.join("\n"), rev: savedRev, error: unreadable ? TEXT.replies.unreadable(unreadable) : null, saving: false };
+  // Closed while it saved, it is the same one: the desk's answer is said in it.
+  editing = editing?.saving ? editing : { opened: saved.join("\n"), rev: savedRev ?? 0, error: unreadable ? TEXT.replies.unreadable(unreadable) : null, saving: false };
   drawEditor();
   const d = dialog("replies-edit");
   if (!d.open) d.showModal();
@@ -99,6 +115,12 @@ function drawEditor() {
   if (!ed) return;
   const t = TEXT.replies;
   const d = dialog("replies-edit");
+  const cancel = () => {
+    if (!ed.saving) dropDraft(keyOf(ed));
+    d.close();
+  };
+  const box = h("textarea", { "data-key": "replies-text", rows: 8, placeholder: t.placeholder, readonly: ed.saving });
+  bindDraft(box, keyOf(ed), ed.opened);
   patch(
     d,
     h(
@@ -110,20 +132,17 @@ function drawEditor() {
         "label",
         { class: "rv-note" },
         h("span", { class: "rv-eyebrow" }, t.field),
-        h("textarea", { "data-key": "replies-text", rows: 8, placeholder: t.placeholder, readonly: ed.saving, oninput: (e) => (ed.text = /** @type {HTMLTextAreaElement} */ (e.target).value) }),
+        box,
       ),
       ed.error ? sheetError(ed.error) : null,
       h(
         "div",
         { class: "rv-row" },
-        h("button", { type: "button", class: "secondary", onclick: () => d.close() }, t.cancel),
+        h("button", { type: "button", class: "secondary", onclick: cancel }, t.cancel),
         h("button", { type: "submit", class: "primary", disabled: ed.saving, "aria-busy": ed.saving ? "true" : null }, ed.saving ? t.saving : t.save),
       ),
     ),
   );
-  // patch keeps what a kept box holds: the text is set only when it differs.
-  const box = d.querySelector("textarea");
-  if (box instanceof HTMLTextAreaElement && box.value !== ed.text) box.value = ed.text;
 }
 
 /**
@@ -134,8 +153,9 @@ function drawEditor() {
 function saveEditor() {
   const ed = editing;
   if (!ed || ed.saving) return;
-  const replies = ed.text.split("\n").map((line) => line.trim()).filter(Boolean);
-  ed.text = replies.join("\n");
+  const replies = textIn(ed).split("\n").map((line) => line.trim()).filter(Boolean);
+  const text = replies.join("\n");
+  writeDraft(keyOf(ed), text, ed.opened);
   ed.saving = true;
   ed.error = null;
   drawEditor();
@@ -145,13 +165,18 @@ function saveEditor() {
       saved = got.replies;
       savedRev = got.rev;
       unreadable = null;
+      draftWent(keyOf(ed), text);
       if (onScreen(ed)) dialog("replies-edit").close();
     })
     .catch((/** @type {Error} */ e) => {
       const refused = e instanceof DeskError && e.status === 409 ? /** @type {{ stale?: unknown, rev?: unknown }} */ (e.body) : null;
-      // Saved from another device since this editor opened: a second Save puts this text over that list.
+      // Saved from another device since this editor opened: a second Save puts this text, still shown in it, over that list.
       if (refused?.stale === true && Number.isInteger(refused.rev)) {
-        ed.rev = /** @type {number} */ (refused.rev);
+        if (onScreen(ed)) {
+          dropDraft(keyOf(ed));
+          ed.rev = /** @type {number} */ (refused.rev);
+          writeDraft(keyOf(ed), text);
+        }
         loadReplies();
       }
       if (onScreen(ed)) ed.error = e.message;
@@ -160,6 +185,7 @@ function saveEditor() {
     .finally(() => {
       ed.saving = false;
       if (onScreen(ed)) drawEditor();
+      else editing = null;
       page.render();
     });
 }
@@ -167,5 +193,7 @@ function saveEditor() {
 const onScreen = (ed) => editing === ed && dialog("replies-edit").open;
 // A close event that arrives once the editor was opened again belongs to the editor that closed.
 dialog("replies-edit").addEventListener("close", () => {
-  if (!dialog("replies-edit").open) editing = null;
+  if (dialog("replies-edit").open || editing?.saving) return;
+  editing = null;
+  page.render();
 });

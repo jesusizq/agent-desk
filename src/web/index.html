@@ -22,7 +22,7 @@
   <div class="seg" id="projects" role="group" data-fade="x"></div>
   <span class="spacer"></span>
   <span class="pop alerts"><button class="secondary" id="alerts" aria-describedby="warnings-said"></button><span class="sr-only" id="warnings-said"></span>
-    <div class="menu" id="alerts-menu" hidden><div class="alert-switches" id="alert-switches"></div><div class="warnings" id="warnings"></div></div></span>
+    <div class="menu" id="alerts-menu" hidden><div class="alert-switches" id="alert-switches"></div><div class="warnings" id="warnings"></div><div class="warnings" id="unsent"></div></div></span>
   <span class="pop display"><button class="secondary" id="theme"></button><div class="menu" id="display-menu" hidden></div></span>
 </header>
 <div class="status-bar" id="status" role="status" tabindex="-1"></div>
@@ -33,8 +33,8 @@
 </footer>
 <div id="arrival" class="arrival" popover="manual" role="region" data-visitor></div>
 <div id="said-aloud" class="sr-only" aria-live="polite" data-visitor></div>
-<dialog class="result" id="result"></dialog>
-<dialog class="sess" id="session"></dialog>
+<dialog class="result" id="result" aria-labelledby="result-title"></dialog>
+<dialog class="sess" id="session" aria-labelledby="session-title"></dialog>
 <dialog class="zoom" id="zoom"></dialog>
 <dialog class="review" id="review" aria-label="Review"></dialog>
 <dialog class="sheet rv-sheet" id="review-send"></dialog>

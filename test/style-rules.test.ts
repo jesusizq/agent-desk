@@ -41,6 +41,7 @@ const ALLOWED: readonly Allowed[] = [
     line: '.answer .opts button[aria-pressed="true"] .tick::after { content: ""; width: 7px; height: 4px; border: solid var(--accent-text); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }',
     reason: "the tick drawn by two borders",
   },
+  { file: "style.css", line: ".win-conv:not([hidden]) + .win-card { border-left: 1px solid var(--border); }", reason: "the hairline between the window's conversation and its card" },
   { file: "style.css", line: ".msg:is(.from-peer, .from-agent) { padding-left: 12px; border-left: 2px solid var(--border); }", reason: "grey quote bar" },
   { file: "style.css", line: ".msg.out.failed { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 55%, transparent); }", reason: "a full ring, not a side" },
   {

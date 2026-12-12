@@ -1,7 +1,7 @@
 // The page in a real headless Chrome, over the demo store: the answer box and what sessions wrote.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { arrived, base, browser, coveringKeyboard, DRAWN, fetchNow, open, openDialogs, pages, pickQuestion, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
+import { arrived, base, browser, coveringKeyboard, DRAWN, fetchNow, open, openDialogs, openResultOf, pages, pickQuestion, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 import { PNG } from "./helpers.ts";
 
@@ -509,10 +509,10 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
         await page.waitFor("document.documentElement.hasAttribute('data-compact')");
         const fit = await page.eval<Record<string, unknown>>(`(() => {
           const foot = document.querySelector('#session .chat-footer');
-          return { chips: getComputedStyle(document.querySelector('#session .pchips-bar')).display, kind: getComputedStyle(document.querySelector('#session .panel-question > .meta')).display,
+          return { acts: getComputedStyle(document.querySelector('#session .win-acts')).display, kind: getComputedStyle(document.querySelector('#session .panel-question > .meta')).display,
             onKeyboard: 508 - ${box}.closest('.compose').getBoundingClientRect().bottom, roomLeft: foot.getBoundingClientRect().height < 508 * 0.45 };
         })()`);
-        assert.deepEqual(fit, { chips: "none", kind: "none", onKeyboard: 8, roomLeft: true }, "the composer, the box and its buttons, sits on the keyboard");
+        assert.deepEqual(fit, { acts: "none", kind: "none", onKeyboard: 8, roomLeft: true }, "the composer, the box and its buttons, sits on the keyboard");
         await page.tap("#session .opts button", "Green");
         await page.waitFor("[...document.querySelectorAll('#session .msg.from-developer')].some((m) => m.textContent.includes('Green') && m.querySelector('.delivered'))");
         await page.press("Escape");
@@ -630,8 +630,7 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
 
   it("closes only the zoom with Escape, then the result", async () => {
     const page = await open();
-    await page.click(".pv-r", "Three pay button variants");
-    await page.waitFor("document.getElementById('result').open");
+    await openResultOf(page, "Three pay button variants");
     await page.click("#result .vimgs img");
     await page.waitFor("document.getElementById('zoom').open");
     await page.press("Escape");

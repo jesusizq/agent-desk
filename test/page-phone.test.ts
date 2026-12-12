@@ -296,11 +296,11 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .msg.from-session')`);
     const [x, y] = await page.eval<[number, number]>("(() => { const r = document.querySelector('#session .msg.from-session').getBoundingClientRect(); return [r.x + 5, r.y + 8]; })()");
     await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
-    for (let at = x; at > 20; at -= 40) await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at, y: y + 20, button: "left", buttons: 1 });
-    await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 20, y: y + 20, button: "left", clickCount: 1 });
+    for (let at = x; at > 10; at -= 40) await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at, y: y + 20, button: "left", buttons: 1 });
+    await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: y + 20, button: "left", clickCount: 1 });
     assert.ok((await page.eval<string>("String(getSelection())")).length > 0, "the text is selected");
     assert.deepEqual(await openDialogs(page), ["session"], "the selection does not close the panel");
-    for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: 20, y: y + 20, button: "left", clickCount: 1 });
+    for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: 10, y: y + 20, button: "left", clickCount: 1 });
     await page.waitFor("!document.getElementById('session').open");
   });
 
@@ -400,7 +400,7 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
         d.close();
         await new Promise(requestAnimationFrame);
         // Layout sizes, which its transform on the way out does not scale.
-        const [head, body] = [d.querySelector('.dhead'), d.querySelector('.dbody')];
+        const [head, body] = [d.querySelector('.dhead'), d.querySelector('.dbody, .win-parts')];
         return { leaving: getComputedStyle(d).display !== 'none', bodyFull: Math.abs(body.offsetWidth - d.clientWidth) <= 1, bodyUnderHead: body.offsetTop >= head.offsetTop + head.offsetHeight - 1, headOnTop: head.offsetTop <= 1 };
       })()`);
     const whole = { leaving: true, bodyFull: true, bodyUnderHead: true, headOnTop: true };
@@ -568,50 +568,24 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
     assert.deepEqual(split, [], "no word is split across lines");
   });
 
-
-  it("on a touch phone, keeps the session panel's chips one height, each button a finger's reach", async () => {
-    const page = await touchPanel();
-    const heights = await page.eval<number[]>("[...document.querySelectorAll('#session .pchips > .chip')].map((c) => Math.round(c.getBoundingClientRect().height))");
-    assert.equal(new Set(heights).size, 1, `one height: ${heights}`);
-    // The chips scroll sideways: the first button may start past the screen's edge, behind the metrics.
-    await page.eval("document.querySelector('#session .pchips button.chip').scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })");
-    assert.ok(
-      await page.eval<boolean>("(() => { const b = document.querySelector('#session .pchips button.chip'); const r = b.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.top - 5)?.closest('button.chip') === b; })()"),
-      "a button chip still takes a tap just outside its pill",
-    );
-    await page.press("Escape");
-  });
-
-  it("on a phone, shows a session's failed agents first among its chips, in view without scrolling", () =>
+  it("on a touch phone, has what the window types in the terminal in one line under its title, a finger's reach each, scrolled sideways without the page", () =>
     ownDesk(
       async (page) => {
         await touchPanel(page);
-        const [first, right, edge] = await page.eval<[string, number, number]>(`(() => {
-          const chip = document.querySelector('#session .pchips > .chip');
-          return [chip.textContent, chip.getBoundingClientRect().right, document.querySelector('#session .pchips').getBoundingClientRect().right];
-        })()`);
-        assert.match(first, /failed/);
-        assert.ok(right <= edge, `the failed agents chip ends inside the row: ${right} <= ${edge}`);
+        const acts = "document.querySelector('#session .win-acts')";
+        assert.deepEqual(await page.eval<string[]>(`[...${acts}.children].map((b) => b.dataset.key ?? b.getAttribute('aria-label') ?? b.textContent.trim())`), ["compact", "fresh", "interrupt", "Go to session", "Find in the conversation"]);
+        const boxes = await page.eval<{ top: number; height: number; left: number }[]>(`[...${acts}.children].map((b) => { const r = b.getBoundingClientRect(); return { top: r.top, height: r.height, left: r.left }; })`);
+        assert.equal(new Set(boxes.map((b) => Math.round(b.top))).size, 1, "one line");
+        assert.ok(boxes.every((b) => b.height >= 44), JSON.stringify(boxes));
+        assert.equal(Math.min(...boxes.map((b) => b.left)), boxes[3]?.left, "the way to its terminal first");
+        assert.ok(await page.eval<boolean>(`${acts}.scrollWidth > ${acts}.clientWidth && document.querySelector('#session').scrollWidth <= innerWidth`), "only the line scrolls");
+        await page.tap("#session .win-acts [data-key=compact]");
+        await page.waitFor(`${acts}.querySelector('[data-key=compact]').classList.contains('armed')`);
       },
-      // An agent failed after the demo's failed result, which told of the e2e agent's: one the session has not told of yet.
-      (own) => own.upsertAgent("demo-checkout", "lint", { goal: "Lint the checkout", state: "failed", activity: "ESLint crashed" }),
+      (own) => {
+        own.updateSession("demo-checkout", (s) => ({ ...s, tmux: { socket: "/tmp/tmux-1000/default", pane: "%1", clients: [] } }));
+        own.mergeMetrics({ sessionId: "demo-checkout", coldResume: { command: "/ahorro:handoff" } });
+      },
       { phone: true },
     ));
-
-  it("on a touch phone, opens a part of the session panel from its top, right under the way back", async () => {
-    const page = await touchPanel();
-    await page.click("#session .pchips button.chip", "agents");
-    await page.waitFor("document.querySelector('#session .ppart .alist')");
-    const [above, below] = await page.eval<[number, number]>(`(() => {
-      const range = document.createRange();
-      range.selectNodeContents(document.querySelector('#session .ppart .back'));
-      const back = range.getBoundingClientRect();
-      const first = Math.min(...[...document.querySelectorAll('#session .ppart > .rsec')].map((s) => s.getBoundingClientRect().top));
-      return [back.top - document.querySelector('#session .pchips-bar').getBoundingClientRect().bottom, first - back.bottom];
-    })()`);
-    assert.ok(above > 0, `the way back is in view, under the chips: ${above}`);
-    assert.ok(Math.abs(above - below) <= 4, `as much room under the way back as above it: ${above} above, ${below} below`);
-    await page.press("Escape");
-  });
-
 });

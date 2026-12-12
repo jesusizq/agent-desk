@@ -1,12 +1,12 @@
 // @ts-check
-// The session panel's conversation keeps to its newest message whatever changes its size (a phone
+// The window's conversation keeps to its newest message whatever changes its size (a phone
 // turned, a picture loaded, a box growing) unless the developer scrolled up to read; then a button brings it down.
 import { dialog, h, icon } from "./dom.js";
-import { COARSE } from "./layout.js";
+import { COARSE, onConversation } from "./layout.js";
 import { TEXT } from "./text.js";
-import { onConversation, ui } from "./state.js";
+import { ui } from "./state.js";
 
-/** Closer to the end than this, the conversation counts as at its end, as openSession counts it. */
+/** Closer to the end than this, the conversation counts as at its end. */
 export const NEAR_END = 40;
 /** @param {Element} b */
 export const fromEnd = (b) => b.scrollHeight - b.scrollTop - b.clientHeight;
@@ -82,7 +82,7 @@ const sizes = new ResizeObserver(() => {
   if (b) see(b);
   const foot = d.querySelector(".chat-footer");
   if (foot instanceof HTMLElement) d.style.setProperty("--chat-foot", `${foot.offsetHeight}px`);
-  // An open confirmation keeps its distance from the end (openSession): its Run must not move under the pointer.
+  // An open confirmation keeps its distance from the end (keepScroll, window.js): its Run must not move under the pointer.
   if (!b || !onConversation()) return;
   if (ui.panelStick && !ui.confirmShell && fromEnd(b) > 0) toEnd(b);
   // Shrunk to its end (a fold closed below) with no scroll event: from now on it follows the end again.

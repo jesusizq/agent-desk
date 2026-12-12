@@ -59,7 +59,11 @@ const whenKept = new WeakMap();
  * @template {Element} E @param {E} fresh @param {(live: E) => void} fn
  */
 export function onKept(fresh, fn) {
-  whenKept.set(fresh, /** @type {(live: Element) => void} */ (fn));
+  const before = whenKept.get(fresh);
+  whenKept.set(fresh, (live) => {
+    before?.(live);
+    fn(/** @type {E} */ (live));
+  });
 }
 
 /**
@@ -406,26 +410,33 @@ export function byId(id) {
 
 /** Whether `el` is in something that takes typing (a field, a list, an editable part): the page's own keys and gestures leave it alone. @param {Element | null} el */
 export const inTextField = (el) => !!el?.closest("input, textarea, select, [contenteditable]");
-/** Every box of a draft on the page: the panel, the inbox's card and the arrival bubble can each show a question. @param {string} key */
-export const boxesOf = (key) => /** @type {HTMLTextAreaElement[]} */ ([...document.querySelectorAll(`textarea[data-key="${CSS.escape(key)}"]`)]);
-/** Where the page keeps what is being written on this device; a device behind the PIN drops it when its unlock ends. */
+/** Every box of a draft on the page (bindDraft, drafts.js): the window, the board's card and the arrival bubble can each show a question. @param {string} key */
+export const boxesOf = (key) => /** @type {(HTMLInputElement | HTMLTextAreaElement)[]} */ ([...document.querySelectorAll(`[data-draft="${CSS.escape(key)}"]`)]);
+/** What begins the name of each draft kept on this device (draft-store.js); a device behind the PIN drops them when its unlock ends. */
 export const DRAFTS_KEY = "agent-desk:drafts";
 /** Where the page keeps, per review, the changes not saved to the desk yet and where it was scrolled; dropped with the drafts. */
 export const REVIEWS_KEY = "agent-desk:reviews";
 /** Where the page keeps the projects chosen in its filter on this device; dropped with the drafts. */
 export const PROJECTS_KEY = "agent-desk:projects";
-/** What a device behind the PIN keeps of the desk in its storage, all dropped when its unlock ends (endUnlock, the PIN page). */
-export const DEVICE_KEYS = /** @type {const} */ ([DRAFTS_KEY, REVIEWS_KEY, PROJECTS_KEY]);
+/** Drops what a device behind the PIN keeps of the desk in its storage, once its unlock ended (endUnlock, the PIN page). */
+export function forgetDevice() {
+  for (const key of Object.keys(localStorage)) if ([DRAFTS_KEY, REVIEWS_KEY, PROJECTS_KEY].some((kept) => key === kept || key.startsWith(`${kept}:`))) localStorage.removeItem(key);
+}
 
 /** The page's windows (index.html): a backdrop click, going back to the board and the arrival bubble treat them alike. */
 export const WINDOWS = /** @type {const} */ (["result", "session", "zoom", "review", "review-send", "replies-edit", "msg-focus", "board-move", "board-waits"]);
 
+/** Closes every window, but for `except`: what opens next has none over it. @param {HTMLDialogElement} [except] */
+export function closeWindows(except) {
+  for (const id of WINDOWS) if (id !== except?.id) dialog(id).close();
+}
+
 /**
- * The head of an open window, under which a bubble comes in from the top. A sheet gives none:
+ * The last part of an open window's head (its tabs, when it has them), under which a bubble comes in from the top. A sheet gives none:
  * its head is not at the screen's top, and coming in under it would cover the rows it holds.
  * @param {Element} d
  */
-export const windowHead = (d) => (d.matches(".sheet") ? null : d.querySelector(":scope > :is(.dhead, .rv-head)"));
+export const windowHead = (d) => (d.matches(".sheet") ? null : ([...d.querySelectorAll(":scope > :is(.dhead, .rv-head, .ptabs)")].at(-1) ?? null));
 
 /** What onWindowChange calls, once the open windows' order is up to date. @type {(() => void)[]} */
 const windowWatchers = [];

@@ -1,0 +1,448 @@
+// @ts-check
+// The window, the one place a card or a session opens: the session's conversation beside the board card it works
+// on, or the card alone while no session holds it. Its head says what it is and how it stands, and holds what the
+// desk types in its terminal. Nearly the whole screen on a computer, all of it on a phone.
+import { closeWindows, dialog, h, icon, patch } from "./dom.js";
+import { arrive } from "./motion.js";
+import { TEXT } from "./text.js";
+import { standWord } from "./agents.js";
+import { cardCarrying, cardTitled, countOf } from "./board-status.js";
+import { cardPart } from "./card-part.js";
+import { chat } from "./chat.js";
+import { contextGauge, typedCommands } from "./control.js";
+import { loadConversation, notSent } from "./conversation.js";
+import { keepTake, shownMic } from "./dictate.js";
+import { draftsOf } from "./drafts.js";
+import { closeFind, find, findBar, openFind, paintFind } from "./find.js";
+import { fromEnd as distanceToEnd, followPanel, NEAR_END, toEndButton } from "./follow.js";
+import { fitNewBoxes, onCardPart, onConversation, TABBED } from "./layout.js";
+import { dialogHead, goLink, projectMark } from "./pieces.js";
+import { projectOf } from "./projects.js";
+import { shownReplies } from "./replies.js";
+import { askAgain, markRead, seeResults } from "./seen.js";
+import { sentShows } from "./sent.js";
+import { renderStatusOver, statusShows } from "./server.js";
+import { count } from "./status.js";
+import { asksOf, data, heldFor, isLive, metricsOf, needsYou, page, S, sessionName, shownSession, ui } from "./state.js";
+
+/** @typedef {import("../core/protocol.ts").Session} Session */
+/** @typedef {import("./board-status.js").Placed} Placed */
+/** @typedef {import("./state.js").PanelTab} PanelTab */
+/** @typedef {import("./state.js").Shown} Shown */
+/** @typedef {import("./dom.js").Child} Child */
+
+const d = dialog("session");
+
+/**
+ * What the window draws, as the desk has it now: the session, and the card by its `title` and where it is (`at`), which
+ * a board that cannot be read (`unreadable`, why) does not say.
+ * @typedef {{ project: string, s: Session | undefined, title: string | null, at: Placed | null, unreadable: string | null }} Now
+ */
+
+/** @param {string} project */
+const boardOf = (project) => data.boards.find((b) => b.project === project);
+
+/** Why a project's board cannot be read; null when it can, or has none. @param {string} project */
+function whyUnread(project) {
+  const board = boardOf(project);
+  return board && "unreadable" in board ? board.unreadable : null;
+}
+
+/** Opens a board card, which the window stays on: beside the conversation of the session holding it, ended too, while the desk has one. @param {string} project @param {string} title */
+export function openCard(project, title) {
+  const lock = cardTitled(boardOf(project), title)?.card.lock;
+  show({ sid: lock !== undefined && S(lock) ? lock : null, card: { project, title } });
+}
+
+/** Opens a session: its conversation, beside the card that carries it at each moment, when it holds one. @param {string} sid */
+export function openSession(sid) {
+  if (S(sid)) show({ sid, card: null });
+}
+
+/** @param {Shown} next */
+function show(next) {
+  closeWindows(d); // one of them over it would hide it
+  if (!d.open) {
+    nearby = [];
+    place = null;
+  }
+  if (!d.open || shownSession() !== next.sid) {
+    ui.panelAsk = null;
+    ui.confirmShell = null;
+    closeFind();
+  }
+  ui.shown = next;
+  // On its conversation, which holds what a session asks, says and does.
+  ui.panelTab = "conversation";
+  ui.panelHeard = null;
+  askAgain();
+  // Drawn before it opens, for its title to take the focus; its boxes are measured once it is laid out.
+  if (!draw()) return;
+  if (!d.open) d.showModal();
+  fitNewBoxes(d);
+  renderPanel();
+}
+
+/**
+ * The window's session and card, as the desk has them now; null once it has neither. The session stays the one it
+ * opened on, whoever holds the card later: its conversation is never taken away while it is read. The card is the one
+ * the developer opened, until its board, read, no longer has it; else the one that carries the session now. A card a
+ * session takes gets its conversation.
+ * @returns {Now | null}
+ */
+function settle() {
+  if (!ui.shown) return null;
+  const { sid, card } = ui.shown;
+  const titled = card ? cardTitled(boardOf(card.project), card.title) : undefined;
+  const s = S(sid ?? titled?.card.lock ?? "");
+  const asked = card && (titled || whyUnread(card.project) !== null) ? card : null;
+  const project = asked?.project ?? s?.project.name;
+  if (project === undefined) return null;
+  ui.shown = { sid: s?.id ?? null, card: asked };
+  const at = titled ?? (s ? cardCarrying(boardOf(project), s.id) : undefined) ?? null;
+  return { project, s, title: at?.card.title ?? asked?.title ?? null, at, unreadable: whyUnread(project) };
+}
+
+// ---------- The focus, back where it was ----------
+
+const boardCards = () => [...document.querySelectorAll(".pv-board .pv-card")].flatMap((c) => (c instanceof HTMLElement ? [c] : []));
+/** A card as the board tells it from the rest: its key is one per project. @param {HTMLElement} c */
+const cardId = (c) => `${c.dataset.project ?? ""} ${c.dataset.key}`;
+/** The board cards (cardId) that take the focus as the window closes: its own, else the ones after it, else those before it, as the board was. @type {string[]} */
+let nearby = [];
+/** Finds its card on the board behind the window, where it still is. @param {Shown} at */
+function rememberCard({ sid, card }) {
+  const was = boardCards();
+  const i = was.findIndex((c) => (card ? c.dataset.project === card.project && c.dataset.title === card.title : c.dataset.key === `nc-${sid}`));
+  if (i >= 0) nearby = [...was.slice(i), ...was.slice(0, i).reverse()].map(cardId);
+}
+// The browser gives the focus back to what opened the window; gone from the page since (a dotted card whose results
+// are now seen), or with nothing focused then, a card takes it.
+d.addEventListener("close", () => {
+  if (d.open) return; // opened again before this was told
+  closeFind();
+  ui.shown = null;
+  ui.focusAfter = null;
+  const now = boardCards();
+  const card = nearby.map((id) => now.find((c) => cardId(c) === id)).find((c) => c !== undefined);
+  nearby = [];
+  if (document.activeElement === document.body) card?.focus({ preventScroll: true });
+  page.render(); // what was being written to a session off the desk has no box now
+});
+
+/**
+ * Answered with the keys, what takes the question's place at the foot (the next one, or the box to write to the
+ * session) is ready to type in once drawn, unless the developer went elsewhere.
+ */
+function focusNextBox() {
+  if (!d.open || ui.focusAfter === null) return;
+  const box = d.querySelector(".chat-footer textarea:not([readonly])");
+  if (!(box instanceof HTMLTextAreaElement) || box.dataset.key === `answer-${ui.focusAfter}`) return;
+  ui.focusAfter = null;
+  if (document.activeElement === document.body) box.focus({ preventScroll: true });
+}
+
+// ---------- Its head and its tabs ----------
+
+/** Where the card is and how its session stands, and how full the session's context is. @param {Now} w */
+function where({ project, s, at, unreadable }) {
+  const t = TEXT.window;
+  const stands = s === undefined ? null : !isLive(s) ? (s.state === "ended" ? TEXT.projects.stands.ended : TEXT.gone) : asksOf(s.id).length ? h("span", { class: "win-asks" }, t.waitsAnswer) : standWord(s);
+  const says = [projectMark(project), at ? TEXT.projects.columns[at.column] : unreadable !== null ? t.boardUnread : t.noCard, stands, s ? contextGauge(s, metricsOf(s.id)) : null].filter((x) => x !== null);
+  // Each with the dot after it, so a line that wraps starts with words.
+  return says.map((x, i) => h("span", { class: "win-fact" }, x, i < says.length - 1 ? h("span", { class: "sep" }, "·") : null));
+}
+
+/** @param {Now} w */
+function head(w) {
+  const { s, at } = w;
+  const name = w.title ?? (s ? sessionName(s) : "");
+  // Whole in its tooltip: a phone cuts a long one.
+  const title = [h("span", { title: name }, name), at ? count(countOf(at.card)) : null];
+  const acts = s
+    ? h(
+        "div",
+        { class: "win-acts", "data-fade": "x", "data-key": "acts" },
+        typedCommands(s, metricsOf(s.id), draw),
+        goLink(s, "secondary win-go", icon("go"), TEXT.goTo),
+        h("button", { class: "secondary find-open", title: TEXT.find.open, "aria-label": TEXT.find.open, "aria-pressed": String(find.open), onclick: () => (find.open ? (closeFind(), draw()) : findIn()) }, icon("search")),
+      )
+    : null;
+  return dialogHead(d, where(w), title, acts);
+}
+
+const TABS = /** @type {const} */ (["conversation", "card"]);
+/** @param {PanelTab} tab */
+const tabId = (tab) => `wtab-${tab}`;
+/** @param {PanelTab} tab */
+const partId = (tab) => `win-${tab}`;
+
+/** @param {PanelTab} tab */
+function showTab(tab) {
+  if (tab === "card") closeFind();
+  ui.panelTab = tab;
+  drawPart();
+}
+/** Draws the window on another part of it, then the page: what that part shows is read, or seen, and what arrived there needs no bubble. */
+function drawPart() {
+  draw();
+  page.render();
+}
+
+/**
+ * The window's parts as tabs, where they do not fit side by side; the card's says when it holds something new for
+ * the developer. Left and Right move between them, the one shown the only one Tab stops at. @param {Now} w
+ */
+function tabs({ s, title, at }) {
+  const held = s ? heldFor(s.id) : null;
+  const fresh = held !== null && ui.panelTab !== "card" && (held.reviews.some(needsYou) || held.failures.length + held.failedAgents.length + held.results.length > 0);
+  /** @param {PanelTab} tab @param {Child} content */
+  const tab = (tab, content) =>
+    h("button", { class: "ptab", role: "tab", id: tabId(tab), "aria-selected": String(ui.panelTab === tab), "aria-controls": partId(tab), tabindex: ui.panelTab === tab ? "0" : "-1", "data-tab": tab, onclick: () => showTab(tab) }, content);
+  /** @param {Event} e */
+  const arrows = (e) => {
+    const step = e instanceof KeyboardEvent && !e.altKey && !e.ctrlKey && !e.metaKey && /^Arrow(Left|Right)$/.test(e.key);
+    if (!step) return;
+    e.preventDefault();
+    const next = TABS.find((t) => t !== ui.panelTab) ?? "conversation";
+    showTab(next);
+    document.getElementById(tabId(next))?.focus();
+  };
+  const t = TEXT.window;
+  return h(
+    "div",
+    { class: "ptabs", role: "tablist", "aria-label": t.tabs, onkeydown: arrows },
+    tab("conversation", t.conversation),
+    tab("card", [title === null ? t.session : t.card, at ? count(countOf(at.card)) : null, fresh ? h("span", { class: "chip you" }, TEXT.newLabel) : null]),
+  );
+}
+
+/** What makes a part of the window a tab's panel, out of reach while the other one shows; beside the other, a region with its name. @param {PanelTab} tab @param {boolean} tabbed @param {string} name */
+const asPart = (tab, tabbed, name) => ({ id: partId(tab), hidden: tabbed && ui.panelTab !== tab, ...(tabbed ? { role: "tabpanel", "aria-labelledby": tabId(tab) } : { "aria-label": name }) });
+
+// ---------- Drawing ----------
+
+/** Draws the window: its head, then its parts, side by side or the one its tabs show. With nothing left to show it closes, and false. */
+function draw() {
+  const w = settle();
+  if (!w) {
+    ui.shown = null;
+    d.close();
+    return false;
+  }
+  const { project, s, title } = w;
+  rememberCard({ sid: s?.id ?? null, card: title === null ? null : { project, title } });
+  const tabbed = s !== undefined && TABBED.matches;
+  // With no tabs to say it, the card's tab is not kept: narrowed later, the window would hide the box being typed in.
+  if (!tabbed) ui.panelTab = "conversation";
+  const conversation = onConversation();
+  // A confirmation out of sight goes: shown again, its Run would already be live.
+  if (!d.open || !conversation) ui.confirmShell = null;
+  const t = TEXT.window;
+  const scrolled = keepScroll(conversation && s ? s.id : null);
+  const arrived = arrival();
+  const takeKept = keepTake(d);
+  d.toggleAttribute("data-solo", s === undefined);
+  patch(
+    d,
+    head(w),
+    tabbed ? tabs(w) : null,
+    h(
+      "div",
+      { class: "win-parts" },
+      s
+        ? h(
+            "section",
+            { class: "win-conv", "data-key": "conversation", ...asPart("conversation", tabbed, t.conversation) },
+            find.open ? findBar(s.id, draw) : null,
+            h("div", { class: "session-body", "data-key": `body-${s.id}`, "data-session": s.id, "data-fetched": fetched(s.id) }, chat(s, draw)),
+            toEndButton(),
+          )
+        : null,
+      h("section", { class: "win-card", "data-key": `card-${project}-${title ?? s?.id}`, ...asPart("card", tabbed, title === null ? t.session : t.card) }, cardPart(w, draw)),
+    ),
+  );
+  ui.panelDrawn = shows(w);
+  fitNewBoxes(d);
+  arrived();
+  focusNextBox();
+  scrolled();
+  followPanel();
+  paintFind();
+  // A part that says the desk's status may have come or gone: a change within the window, which onWindowChange does not see.
+  renderStatusOver();
+  takeKept();
+  return true;
+}
+TABBED.addEventListener("change", () => d.open && ui.shown && drawPart());
+
+/** Whether a session's conversation has been fetched, as its body says. @param {string} sid */
+const fetched = (sid) => (ui.conversations.has(sid) ? "yes" : "no");
+
+/** Where the conversation was scrolled when last drawn over, which it keeps behind the card's tab: hidden, an element has no scroll. @type {{ sid: string | undefined, fetched: string | undefined, putBack: (body: Element) => void, fromEnd: number } | null} */
+let place = null;
+/**
+ * Remembers the message at the top of the conversation and how far from it, not a scroll in pixels: at another width
+ * (a phone turned meanwhile) its messages wrap anew. The function returned scrolls to it again.
+ * @param {Element} body @returns {(body: Element) => void}
+ */
+function topMessage(body) {
+  const { scrollTop, clientWidth } = body;
+  const edge = body.getBoundingClientRect().top;
+  /** @type {Element | null} */
+  let first = null;
+  for (const el of body.querySelectorAll(".conversation [data-key]")) {
+    if (el.getBoundingClientRect().bottom <= edge) continue;
+    if (first && !first.contains(el)) break;
+    first = el; // the innermost: a fold's message, not the fold
+  }
+  const key = first?.getAttribute("data-key") ?? "";
+  const { top, height } = first?.getBoundingClientRect() ?? { top: edge, height: 0 };
+  const offset = top - edge;
+  return (now) => {
+    const el = first && now.querySelector(`.conversation [data-key="${CSS.escape(key)}"]`);
+    if (!el) return void (now.scrollTop = scrollTop);
+    const r = el.getBoundingClientRect();
+    // Cut at the top and wrapped anew, as much of it stays above; at the same width (a fold of it opened), what is above keeps its height.
+    const above = offset < 0 && height > 0 && now.clientWidth !== clientWidth ? (offset * r.height) / height : offset;
+    now.scrollTop += r.top - now.getBoundingClientRect().top - above;
+  };
+}
+
+/**
+ * The conversation reads bottom up: it opens at the latest message, as its messages arrive too, and follows new ones, unless
+ * the developer scrolled up to read. Read before a drawing; the function returned puts the scroll in its place after it.
+ * @param {string | null} sid the session whose conversation the drawing shows; null when it shows none
+ */
+function keepScroll(sid) {
+  const before = d.querySelector(".session-body");
+  if (d.open && before instanceof HTMLElement && before.clientHeight > 0) place = { sid: before.dataset.session, fetched: before.dataset.fetched, putBack: topMessage(before), fromEnd: Math.max(0, distanceToEnd(before)) };
+  if (sid === null) return () => {};
+  const fromEnd = place?.fromEnd ?? 0;
+  const same = place?.sid === sid && place.fetched === fetched(sid) ? place : null;
+  // Followed by follow.js from where the scroll rests, so a jump to a match is not pulled back to the end.
+  const atBottom = ui.panelStick && fromEnd < NEAR_END;
+  return () => {
+    const body = d.querySelector(".session-body");
+    if (same && body) same.putBack(body);
+    if (same && !atBottom && !ui.panelToEnd) return;
+    ui.panelToEnd = false;
+    ui.panelStick = true;
+    // After layout, on whichever body is shown then.
+    requestAnimationFrame(() => {
+      const shown = d.querySelector(".session-body");
+      // An open confirmation keeps its distance from the end: its foot, Run included, must not move under the pointer.
+      if (shown) shown.scrollTop = shown.scrollHeight - shown.clientHeight - (ui.confirmShell ? fromEnd : 0);
+    });
+  };
+}
+
+/** A question that arrives while the window is open comes in softly at the conversation's foot, the focus staying where it is. Asked before a drawing; the function returned plays it. */
+function arrival() {
+  const key = ui.panelArrival;
+  const find = () => (key === null ? null : d.querySelector(`[data-key="${CSS.escape(`ask-${key}`)}"]`));
+  const before = d.open && find() !== null;
+  return () => {
+    const ask = find();
+    if (d.open && ask instanceof HTMLElement && !before) arrive(ask);
+    ui.panelArrival = null;
+  };
+}
+
+// ---------- Following the desk ----------
+
+/**
+ * What a session has said and whether it works, and what the desk sent it that waits in its inbox (changed
+ * on another device, its text is new): when it changes, its conversation is fetched again. @param {Session} s
+ */
+const heard = (s) => JSON.stringify([s.state, s.lastMessage?.at ?? "", s.messageCount ?? 0, data.undelivered.filter((u) => u.sessionId === s.id).map((u) => [u.messageId, u.editedAt])]);
+
+/** Redraws the open window with the latest data, keeping the box being typed in; what it shows is read, or seen. */
+export function renderPanel() {
+  if (!d.open) return;
+  const w = settle();
+  if (!w) return void draw();
+  const { s } = w;
+  if (s) {
+    if (onConversation()) markRead(s);
+    if (onCardPart()) seeResults(heldFor(s.id).results);
+    hear(s);
+  }
+  if (shows(w) === ui.panelDrawn) return;
+  // Redrawing under a finger stops its scroll and jumps the content; wait until it rests. Not for the conversation's
+  // arrival: there is nothing to read yet, and opening at its end counts as a scroll.
+  const resting = Date.now() - ui.panelTouchedAt;
+  const body = d.querySelector(".session-body");
+  const arrived = s !== undefined && body instanceof HTMLElement && body.dataset.fetched !== fetched(s.id);
+  if (resting < PANEL_REST_MS && !arrived) {
+    clearTimeout(ui.panelLater);
+    ui.panelLater = setTimeout(renderPanel, PANEL_REST_MS - resting);
+    return;
+  }
+  draw();
+}
+const PANEL_REST_MS = 1200;
+const CONVERSATION_RETRY_MS = 3000;
+
+/** Fetches the session's conversation when it has something new to say. @param {Session} s */
+function hear(s) {
+  if (ui.panelHeard === heard(s)) return;
+  ui.panelHeard = heard(s);
+  loadConversation(s.id, (fresh) => {
+    // The device's saved copy answered for a computer too slow: asked again in a moment, not at the session's next change.
+    if (!fresh) setTimeout(() => shownSession() === s.id && ((ui.panelHeard = null), renderPanel()), CONVERSATION_RETRY_MS);
+  });
+}
+
+/** Everything the window shows, to redraw it only when some of it changed. @param {Now} w */
+function shows({ project, s, title, at, unreadable }) {
+  const always = [project, title, at, unreadable, ui.panelTab, TABBED.matches, Math.floor(Date.now() / 60_000)]; // the minute: times shown as "for 5 min"
+  if (!s) return JSON.stringify(always);
+  const mine = (/** @type {{ sessionId: string }} */ x) => x.sessionId === s.id;
+  return JSON.stringify([
+    always,
+    s,
+    metricsOf(s.id),
+    data.agents.filter(mine),
+    asksOf(s.id),
+    data.reviews.filter(mine),
+    data.branches.filter(mine),
+    data.listening.includes(s.id),
+    data.checking.includes(s.id),
+    data.gone.includes(s.id),
+    data.services.filter(mine),
+    data.results.filter(mine),
+    projectOf(s),
+    ui.conversations.get(s.id)?.length,
+    ui.conversations.get(s.id)?.at(-1)?.id, // at the store's cap a new message drops the oldest: the length stays
+    [...ui.askFolded],
+    [...draftsOf("message"), ...draftsOf("answer")].map(([id, draft]) => [id, draft.images]), [...ui.uploading, ...ui.sending], // the box below: images attached, a message on its way
+    ui.deletedImages.size, // attached images the desk answered it does not have, drawn as placeholders
+    [...notSent(s.id), ...ui.outbox.values()].filter((o) => o.sid === s.id).map((o) => [o.id, o.state, o.error, o.held]),
+    statusShows(), // the status line: the desk out of reach, Reconnect, a failure said there
+    [...ui.stepsOpen],
+    [...ui.contextOpen],
+    shownReplies(), // the chips above the box
+    shownMic(), // the mic in it
+    sentShows(s.id), // the ticks of what the desk sent, a copy said in place, a correction above the box
+  ]);
+}
+
+/** Opens the find bar, which finds in the conversation: its tab shows. */
+function findIn() {
+  if (!onConversation()) showTab("conversation");
+  openFind(draw);
+}
+// Ctrl+F (⌘F) in the window finds in its conversation, not in the page behind it; with a window over it (a zoomed picture), the browser's own.
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== "f") return;
+  if (!d.open || shownSession() === null || document.querySelector("dialog[open]:not(#session)")) return;
+  e.preventDefault();
+  findIn();
+});
+// A hidden tab hides the confirmation too: shown again, its Run would already be live.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden || !ui.confirmShell) return;
+  ui.confirmShell = null;
+  if (d.open) draw();
+});

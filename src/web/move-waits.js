@@ -3,8 +3,9 @@
 import { dialog, h, on } from "./dom.js";
 import { TEXT } from "./text.js";
 import { projectMark } from "./pieces.js";
+import { bindDraft, dropDraft } from "./drafts.js";
 import { page } from "./state.js";
-import { columnLabel, holderName, later, lockOf, moving, send } from "./moves.js";
+import { columnLabel, holderName, later, lockOf, moving, send, waitsKey } from "./moves.js";
 
 /** @typedef {import("./moves.js").Move} Move */
 
@@ -16,7 +17,8 @@ export function moveCard(move) {
 
 /**
  * The small window a move into Waiting opens: what the card waits for, and who is told to pause it. The
- * card stays dotted in its old place until the developer confirms; Cancel, Escape or the backdrop put it back.
+ * card stays dotted in its old place until the developer confirms; closed any other way, it goes back, and what was
+ * written waits for the same move, unless Cancel closed it.
  * @param {Move} move
  */
 function askWaits(move) {
@@ -28,8 +30,12 @@ function askWaits(move) {
   const lock = lockOf(project, body.card);
   let sent = false;
   const box = h("input", { id: "mv-why", type: "text", autocomplete: "off", maxlength: 4096, placeholder: t.placeholder, "aria-describedby": "mv-why-n" });
-  const go = h("button", { class: "primary", type: "submit", disabled: true }, t.confirm);
-  on(box, "input", () => (go.disabled = box.value.trim() === ""));
+  const key = waitsKey(`${project}/${body.card}`);
+  bindDraft(box, key);
+  const go = h("button", { class: "primary", type: "submit", disabled: box.value.trim() === "" }, t.confirm);
+  on(box, "input", () => {
+    go.disabled = box.value.trim() === "";
+  });
   const confirm = (/** @type {Event} */ e) => {
     e.preventDefault();
     if (box.value.trim() === "") return;
@@ -46,7 +52,7 @@ function askWaits(move) {
       h("label", { for: "mv-why" }, t.ask),
       box,
       h("p", { class: "mv-dlg-n", id: "mv-why-n" }, lock !== undefined ? t.pause(holderName(lock, true)) + later(lock) : t.free),
-      h("div", { class: "mv-do" }, h("button", { class: "secondary", type: "button", onclick: () => d.close() }, TEXT.moves.cancel), go),
+      h("div", { class: "mv-do" }, h("button", { class: "secondary", type: "button", onclick: () => (dropDraft(key), d.close()) }, TEXT.moves.cancel), go),
     ),
   );
   d.setAttribute("aria-labelledby", "mv-dlg-h");

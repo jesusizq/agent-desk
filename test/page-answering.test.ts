@@ -252,7 +252,7 @@ describe("page: answering what a session asks", SKIP, () => {
       assert.ok(bold > 1000, `${bold} drawn in bold`);
     });
 
-    it("leaves a click on what the message says around a question to be read, the card's detail closed", async () => {
+    it("leaves a click on what the message says around a question to be read, the card's window closed", async () => {
       const done = asking("read-around", "reads around");
       try {
         store.ask({ sessionId: "read-around", kind: "waiting", text: "Shall I push it?", context: "The tests pass.", after: "It starts a run." });
@@ -260,10 +260,10 @@ describe("page: answering what a session asks", SKIP, () => {
         await pickQuestion(page, "reads around", "Shall I push it?");
         for (const part of [".qbefore", ".qafter"]) {
           await page.click(`.next ${part}`);
-          assert.equal(await page.eval<boolean>("!!document.querySelector('.pv-detail')"), false, part);
+          assert.equal(await page.eval<boolean>("!!document.querySelector('#session[open]')"), false, part);
         }
         await page.click(".next .qtext");
-        await page.waitFor("document.querySelector('.pv-detail')");
+        await page.waitFor("document.querySelector('#session[open]')");
       } finally {
         done();
       }
@@ -691,7 +691,7 @@ describe("page: answering what a session asks", SKIP, () => {
     // A motion of the desk in the panel (a question rising into it) is not the board's behind it: a redraw there
     // that took it off to measure the board would restore the panel's scroll, which ends a smooth scroll mid-way.
     for (const [phone, width, height] of [[false, 1400, 900], [true, 390, 844]] as const) {
-      it(`${phone ? "on a phone, " : ""}a redraw of the desk behind the session panel leaves the developer's scroll of the panel going`, async () => {
+      it(`${phone ? "on a phone, " : ""}a redraw of the desk behind the window leaves the developer's scroll of its conversation going`, async () => {
         const id = `behind-panel-${width}`;
         const done = asking(id, "asks behind the panel");
         const text = `Asked behind the panel at ${width}`;

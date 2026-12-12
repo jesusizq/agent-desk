@@ -154,8 +154,8 @@ export const ANSWER_SOURCES = [...ANSWER_CHANNELS, "review"] as const;
  * the developer's next message in the terminal, which may be about something else; an answer given
  * to that very question (on the desk, or in the provider's own dialog) is certain and has none.
  */
-/** `editedAt`: when the developer last changed an answer from the desk before it reached the session. */
-export type Answer = { text: string; at: string; via: (typeof ANSWER_SOURCES)[number]; images?: string[]; probable?: boolean; editedAt?: string };
+/** `editedAt`: when the developer last changed an answer from the desk before it reached the session. `sendId`: the page's id for what it sent. */
+export type Answer = { text: string; at: string; via: (typeof ANSWER_SOURCES)[number]; images?: string[]; probable?: boolean; editedAt?: string; sendId?: string };
 
 /** The questions asked together: `index` is this one's place among `size` of them, from 0. */
 export type QuestionGroup = { id: string; index: number; size: number };

@@ -10,7 +10,7 @@ import { TICK_MS } from "../src/web/wave.js";
 import type { Page } from "./browser.ts";
 import { fakeWhisper, ON_CPU_START, ON_GPU_START } from "./fake-whisper.ts";
 import { tempHome } from "./helpers.ts";
-import { arrived, DRAWN, open, ownDesk, pickQuestion, setupPage, SKIP, STILL, toConversation } from "./page-harness.ts";
+import { arrived, DRAWN, KEPT_DRAFTS, open, ownDesk, pickQuestion, setupPage, SKIP, STILL, toCard, toConversation } from "./page-harness.ts";
 
 const SID = "dictating";
 const atWork = (own: Store) => {
@@ -21,7 +21,7 @@ const atWork = (own: Store) => {
 };
 const box = "document.querySelector('#session .chat-footer textarea')";
 const mic = `document.querySelector('#session .chat-footer ${LIVE_ROW} button.mic')`;
-/** The recording row's parts in the session panel's box. */
+/** The recording row's parts in the window's box. */
 const row = (part: string) => `document.querySelector('#session .chat-footer ${LIVE_ROW} .${part}')`;
 const recording = `${row("dict-wave")} && ${row("dict-time")}.textContent === '0:01'`;
 /** The loudness each bar of the wave shows, the oldest first. */
@@ -201,7 +201,7 @@ describe("page: dictation", SKIP, () => {
         assert.equal(await page.eval<string>(`${box}.value`), "Primero Haz commit. luego", "at the caret, spaced from the words around it");
         assert.equal(await page.eval<number>(`${box}.selectionStart`), "Primero Haz commit.".length, "the caret after what was said");
         await page.waitFor(`!${row("dict-go")} && ${mic} && !${mic}.disabled`);
-        assert.match(await page.eval<string>("localStorage.getItem('agent-desk:drafts') ?? ''"), /Primero Haz commit\. luego/, "kept as a draft, as typing keeps it");
+        assert.match(await page.eval<string>(`JSON.stringify(${KEPT_DRAFTS})`), /Primero Haz commit\. luego/, "kept as a draft, as typing keeps it");
         const writes = (await page.eval<string[]>("window.asked")).filter((r) => r.startsWith("POST"));
         assert.ok(writes.includes("POST /api/dictation/warm") && writes.includes("POST /api/dictation/transcribe"), writes.join(", "));
         assert.ok(!writes.some((r) => /\/(message|answer)$/.test(r)), `nothing sent: ${writes.join(", ")}`);
@@ -268,8 +268,8 @@ describe("page: dictation", SKIP, () => {
     );
   });
 
-  it("drops a recording at its ✕ or when its box closes, and frees the mics", async () => {
-    const fake = fakeWhisper();
+  it("drops a recording at its ✕, writes it in the draft when its window closes, and frees the mics", async () => {
+    const fake = fakeWhisper({ text: " Haz commit.\n" });
     await ownDesk(
       async (page) => {
         await page.eval(FAKE_MIC);
@@ -295,51 +295,152 @@ describe("page: dictation", SKIP, () => {
         await page.eval(`${box}.blur()`);
         await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
         await page.waitFor(row("dict-wave"));
+        assert.equal(fake.log().filter((l) => l.inference).length, 0, "nothing dropped was transcribed");
         await page.press("Escape");
-        // Its box gone, it is said on the status line.
-        await page.waitFor("document.querySelector('.status-line[data-key^=said]:not(.bad)')?.textContent.includes('The recording was dropped: its box closed')");
+        // Its box out of sight, it is said on the status line.
+        await page.waitFor("document.querySelector('.status-line[data-key^=said]:not(.bad)')?.textContent.includes('Transcribed, and kept in its box: Haz commit.')", 10_000);
         // No take any more, so no mic is held for it (shownMic is what the views redraw on).
         assert.deepEqual(await page.eval<unknown[]>(`(async () => (await import("/dictate.js")).shownMic())()`), [true, false, null, null]);
+        await openPanel(page);
+        assert.equal(await page.eval<string>(`${box}.value`), "Ya escrito Haz commit.");
         const writes = (await page.eval<string[]>("window.asked")).filter((r) => r.startsWith("POST"));
-        assert.ok(!writes.includes("POST /api/dictation/transcribe"), `nothing transcribed: ${writes.join(", ")}`);
-        assert.equal(fake.log().filter((l) => l.inference).length, 0);
+        assert.ok(!writes.some((r) => /\/(message|answer)$/.test(r)), `nothing sent: ${writes.join(", ")}`);
       },
       atWork,
       { speech: engineFor(fake.home) },
     );
   });
 
-  it("unfolds a question's box on the Status tab while a take records into it, so the take goes on there", async () => {
+  it("on a phone, writes what was said when the card's tab takes the box out of sight, instead of dropping it", async () => {
     const fake = fakeWhisper();
-    let key = "";
-    const inStatus = (part: string) => `document.querySelector('#session .session-body[data-part="status"] .st-q ${part}')`;
     await ownDesk(
       async (page) => {
         await page.eval(FAKE_MIC);
+        await page.resize(390, 844);
         await openPanel(page);
-        await page.waitFor(`${inStatus("")}?.classList.contains('short')`);
-        await toConversation(page);
-        await page.click(`#session .panel-question ${LIVE_ROW} button.mic`);
-        await page.waitFor(`document.querySelector('#session .panel-question ${LIVE_ROW} .dict-wave')`);
-        await page.click("#session .ptab[data-tab='status']");
-        // Folded away, its box would be out of sight and the take dropped as its box gone.
-        await page.waitFor(`${inStatus("")} && !${inStatus("")}.matches('.short') && getComputedStyle(${inStatus(".answer > .compose")}).display !== 'none' && ${inStatus(`${LIVE_ROW} .dict-wave`)}`);
+        await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
+        await page.waitFor(`${row("dict-wave")}`);
         await new Promise((r) => setTimeout(r, TICK_MS * 4));
-        assert.deepEqual(await page.eval<unknown[]>(`(async () => (await import("/dictate.js")).shownMic().slice(2))()`), [key, "recording"], "the take still records");
-        await page.click(`#session .st-q ${LIVE_ROW} .dict-x`);
-        await page.waitFor(`!document.querySelector('${LIVE_ROW} .dict-x') && ${inStatus("")}.matches('.short')`);
+        await toCard(page);
+        await page.waitFor(`${box}.value !== ''`, 10_000);
+        assert.equal(await page.eval<boolean>("document.querySelector('#session .win-card').checkVisibility()"), true, "the card's tab stays");
+        await toConversation(page);
+        assert.notEqual(await page.eval<string>(`${box}.value`), "", "in the box, to send or go on with");
       },
-      (own) => {
-        atWork(own);
-        key = `answer-${own.ask({ sessionId: SID, kind: "question", text: "Open the pull request?", options: ["Yes", "Not yet"] }).id}`;
+      atWork,
+      { speech: engineFor(fake.home) },
+    );
+  });
+
+  it("goes on through a wide window narrowed, and is written when a drawing puts its box out of sight: the question folded, or another thing in its place", async () => {
+    const fake = fakeWhisper({ text: " Haz commit.\n" });
+    const recordABit = async (page: Page) => {
+      await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
+      await page.waitFor(row("dict-wave"));
+      await new Promise((r) => setTimeout(r, TICK_MS * 4));
+    };
+    const dropped = "document.querySelector('#session .status-line')?.textContent.includes('dropped') === true";
+    await ownDesk(
+      async (page, own) => {
+        await page.eval(FAKE_MIC);
+        await page.resize(820, 1180);
+        await openPanel(page);
+        await toCard(page);
+        await page.resize(1180, 820);
+        await recordABit(page);
+        await page.resize(820, 1180);
+        await page.waitFor("document.querySelector('#session .ptabs')");
+        await new Promise((r) => setTimeout(r, TICK_MS * 3));
+        assert.deepEqual(await page.eval(`[!!${row("dict-x")}, ${dropped}]`), [true, false], "still recording, in sight");
+        await page.eval(`(() => { const b = ${box}; b.value = "Typed before"; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+        // A question takes the place of the message box: its text has no box on the page, and is kept for it.
+        const q = own.ask({ sessionId: SID, kind: "question", text: "Which branch?", options: ["main", "dev"] });
+        await page.waitFor("document.querySelector('#session .chat-footer .status-line')?.textContent.includes('Transcribed, and kept in its box: Haz commit.')", 10_000);
+        assert.equal(await page.eval<boolean>(dropped), false);
+        // Folded away, the question keeps its box, where the text is once unfolded; nothing is sent.
+        await recordABit(page);
+        await page.click("#session .pq-fold");
+        await page.waitFor(`${box}.value === 'Haz commit.'`, 10_000);
+        await page.click("#session .pq-fold");
+        await page.waitFor("!document.querySelector('#session .panel-question').matches('.folded')");
+        assert.equal(await page.eval<string>(`${box}.value`), "Haz commit.");
+        assert.equal(own.getQuestion(q.id)?.status, "open");
+        await page.eval(`(() => { const b = ${box}; b.value = ""; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+        own.dismiss(q.id);
+        await page.waitFor(`${box}?.dataset.key === 'message-${SID}' && ${box}.value === 'Typed before Haz commit.'`);
       },
+      atWork,
+      { speech: engineFor(fake.home) },
+    );
+  });
+
+  it("keeps each take for the question it answers, past the next one recorded, and one closed meanwhile as unsent text", async () => {
+    const fake = fakeWhisper({ text: " Haz commit.\n" });
+    await ownDesk(
+      async (page, own) => {
+        await page.eval(FAKE_MIC);
+        await openPanel(page);
+        const asked = ["Which branch?", "Which engine?"].map((text) => own.ask({ sessionId: SID, kind: "question", text, options: [] }));
+        const shows = (id: string | undefined) => `${box}?.dataset.key === 'answer-${id}'`;
+        const next = () => page.click("#session .panel-question .linkish", "Next");
+        for (const [i, q] of asked.entries()) {
+          await page.waitFor(`${shows(q.id)} && ${mic} && !${mic}.disabled && document.querySelector('#session .panel-question')?.textContent.includes('of 2')`);
+          await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
+          await page.waitFor(row("dict-wave"));
+          await new Promise((r) => setTimeout(r, TICK_MS * 4));
+          await next();
+          await page.waitFor(`${shows(asked[1 - i]?.id)} && ${mic} && !${mic}.disabled`, 10_000);
+        }
+        for (const q of asked) {
+          await page.waitFor(shows(q.id));
+          assert.equal(await page.eval<string>(`${box}.value`), "Haz commit.", q.text);
+          await next();
+        }
+        // Answered in its terminal as its take is written: it is no other box's.
+        await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
+        await page.waitFor(row("dict-wave"));
+        await new Promise((r) => setTimeout(r, TICK_MS * 4));
+        for (const q of asked) own.dismiss(q.id);
+        await page.waitFor(`${box}?.dataset.key === 'message-${SID}' && ${mic} && !${mic}.disabled`, 10_000);
+        assert.equal(await page.eval<string>(`${box}.value`), "", "in no other box");
+        await page.waitFor("document.querySelectorAll('#unsent .unsent-what').length === 2");
+        assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('#unsent .unsent-what')].map((x) => x.textContent).sort()"), ["Haz commit.", "Haz commit. Haz commit."], "all that was said");
+        assert.deepEqual(own.takeInbox(SID), [], "nothing sent");
+      },
+      atWork,
+      { speech: engineFor(fake.home) },
+    );
+  });
+
+  it("keeps in the box a take written while the message before it is on its way", async () => {
+    const fake = fakeWhisper({ text: " Haz commit.\n" });
+    await ownDesk(
+      async (page, own) => {
+        await page.eval(FAKE_MIC);
+        await page.eval(`(() => { const real = window.fetch; window.fetch = (url, init) => String(url).endsWith("/message") ? new Promise((go) => (window.release = () => go(real(url, init)))) : real(url, init); })()`);
+        await openPanel(page);
+        await page.eval(`${box}.focus()`);
+        await page.type("Primero esto");
+        await page.click(`#session .chat-footer ${LIVE_ROW} button.mic`);
+        await page.waitFor(row("dict-wave"));
+        await new Promise((r) => setTimeout(r, TICK_MS * 4));
+        await page.eval(`${box}.focus()`);
+        await page.press("Enter");
+        await page.waitFor("window.release && document.querySelector('#session .msg.out.sending')");
+        await page.click(`#session .chat-footer ${LIVE_ROW} .dict-go`);
+        await page.waitFor(`!${row("dict-go")}`, 10_000);
+        await page.eval("window.release()");
+        await page.waitFor(`${box}.value === 'Haz commit.' && !${box}.readOnly`);
+        assert.deepEqual(own.takeInbox(SID).map((e) => e.answer), ["Primero esto"], "only what was sent");
+      },
+      atWork,
       { speech: engineFor(fake.home) },
     );
   });
 
   it("hands the focus to the box beside the ✕ pressed when two places show the box that records", async () => {
     const fake = fakeWhisper();
-    /** A part of the row of buttons the box on the desk, or in the session panel, shows now. */
+    /** A part of the row of buttons the box on the desk, or in the window, shows now. */
     const inView = (part: string) => `document.querySelector('#view .answer ${LIVE_ROW} ${part}')`;
     const inPanel = (part: string) => `document.querySelector('#session .answer ${LIVE_ROW} ${part}')`;
     await ownDesk(

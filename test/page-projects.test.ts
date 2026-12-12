@@ -8,7 +8,7 @@ import { Store } from "../src/store/store.ts";
 import type { Review } from "../src/core/protocol.ts";
 import { tempHome } from "./helpers.ts";
 import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { arrived, base, browser, DRAWN, open, openDetail, openPhone, ownDesk, pages, setFolded, setupPage, sickMachine, SKIP, store } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, open, openCard, openPhone, ownDesk, pages, setFolded, setupPage, sickMachine, SKIP, store } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const KEY = "agent-desk:projects";
@@ -19,7 +19,7 @@ const projectsIn = (column: string) => `[...document.querySelectorAll('.pv-${col
 /** The cards of a part of Waiting on you ("n-": what needs the developer now; "g-": the board's Waiting cards), by title or, a dotted one, by key. */
 const cardsIn = (part: string) => `[...document.querySelectorAll('.pv-waiting .pv-g[data-key^="${part}"] > .pv-card')].map((c) => c.dataset.title ?? c.dataset.key)`;
 /** The page's text outside its windows (dialogs) the bell's menu and a card's detail: the board, the header and the status line. */
-const outsideWindows = `(() => { const page = document.body.cloneNode(true); page.querySelectorAll("dialog, #alerts-menu, .pv-detail").forEach((e) => e.remove()); return page.textContent; })()`;
+const outsideWindows = `(() => { const page = document.body.cloneNode(true); page.querySelectorAll("dialog, #alerts-menu").forEach((e) => e.remove()); return page.textContent; })()`;
 /** The projects chosen in the filter, as its chips say. */
 const chosen = `[...document.querySelectorAll('#projects button[aria-pressed="true"]')].map((b) => b.dataset.key)`;
 
@@ -107,14 +107,14 @@ describe("page: the board", SKIP, () => {
     // Board text is text: the markup in a card's title is shown, never run, and no link leaves the desk.
     assert.ok((await page.eval<string[]>(texts(".pv-todo .pv-card"))).includes('<img src=x onerror="window.pwned=1"> & <b>bold</b>'));
     assert.deepEqual(await page.eval("[document.querySelectorAll('.pv-card[data-title*=onerror] :is(img, b, a)').length, window.pwned ?? null]"), [0, null]);
-    // Its detail too: the title and its file link shown as text.
+    // Its window too: the title and its file link shown as text.
     await page.eval("document.querySelector('.pv-card[data-title*=onerror] .pv-t > span').click()");
-    await page.waitFor("document.querySelector('.pv-detail h2')");
-    assert.equal(await page.eval<string>("document.querySelector('.pv-detail h2').textContent"), '<img src=x onerror="window.pwned=1"> & <b>bold</b>');
-    assert.equal(await page.eval<string>("document.querySelector('.pv-detail .pvd-note .chip.link').textContent"), "<script>alert(1)</script>.md");
-    assert.deepEqual(await page.eval("[document.querySelectorAll('.pv-detail :is(img, b, script)').length, window.pwned ?? null]"), [0, null]);
+    await page.waitFor(arrived("session"));
+    assert.equal(await page.eval<string>("document.querySelector('#session h3').textContent"), '<img src=x onerror="window.pwned=1"> & <b>bold</b>');
+    assert.equal(await page.eval<string>("document.querySelector('#session .cw-note .chip.link').textContent"), "<script>alert(1)</script>.md");
+    assert.deepEqual(await page.eval("[document.querySelectorAll('#session :is(img, b, script)').length, window.pwned ?? null]"), [0, null]);
     await page.press("Escape");
-    await page.waitFor("!document.querySelector('.pv-detail')");
+    await page.waitFor("!document.getElementById('session').open");
     // Projects not on the board, in one line above: no board yet with its session, or why it cannot be read.
     const off = await page.eval<string[]>(texts(".pv-off-p"));
     assert.match(off[0] ?? "", /^data-pipeline\s*no board yet\s*nightly import retries\s*Working$/);
@@ -162,13 +162,12 @@ describe("page: the board", SKIP, () => {
     assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 4", "In progress · 2", "To do · 5", "Done · 4"]);
   });
 
-  it("shows the context of the session a card holds in the card's detail, never on its card", async () => {
+  it("shows the context of the session a card holds once, in the window's head, never on its card", async () => {
     const page = await open();
     assert.doesNotMatch(await page.eval<string>(outsideWindows), /Context \d+%/);
-    await openDetail(page, "Per-line VAT rounding");
-    await page.waitFor("document.querySelector('.pv-detail .s-work')");
-    assert.match(await page.eval<string>("document.querySelector('.pv-detail .s-work').textContent"), /Context 86%/, "in its work line");
-    assert.equal(await page.eval<number>("document.querySelector('.pv-detail').textContent.split('Context 86%').length - 1"), 1, "once in the detail");
+    await openCard(page, "Per-line VAT rounding");
+    assert.match(await page.eval<string>("document.querySelector('#session .dhead .meta').textContent"), /Context 86%/);
+    assert.equal(await page.eval<number>("document.querySelector('#session').textContent.split('Context 86%').length - 1"), 1, "once in the window");
     assert.doesNotMatch(await page.eval<string>(outsideWindows), /Context \d+%/, "nor on the board beside it");
   });
 
@@ -394,19 +393,6 @@ describe("page: the board", SKIP, () => {
     await page.waitFor("document.querySelector('.next:not([data-leaving])')?.textContent.includes('VAT be rounded per line')");
   });
 
-  it("shows on the board a question seen in the panel of a session of a project not chosen, its project chosen", async () => {
-    const page = await open();
-    await toggle(page, "docs-site");
-    await page.eval(`location.hash = "#s=demo-iva"`);
-    await page.waitFor("document.getElementById('session').open");
-    await page.click("#session .ptab", "Conversation");
-    await page.waitFor("[...document.querySelectorAll('#session button.linkish')].some((b) => b.textContent === 'See it on the desk')");
-    await page.click("#session button.linkish", "See it on the desk");
-    await page.waitFor(`${chosen}.join() === 'docs-site,invoices-api'`);
-    await page.waitFor("!document.getElementById('session').open && document.querySelector('.next:not([data-leaving])')?.textContent.includes('VAT be rounded per line')");
-    await page.eval(`location.hash = ""`);
-  });
-
   it("tells of a question of a project not chosen, reminds of it, and its notification shows it, its project chosen", async () => {
     const page = await noticing();
     await toggle(page, "docs-site");
@@ -423,15 +409,15 @@ describe("page: the board", SKIP, () => {
     }
   });
 
-  it("shows a notified question from wherever the page was: a card's detail closed, its project folded by hand unfolded", async () => {
+  it("shows a notified question from wherever the page was: the window closed, its project folded by hand unfolded", async () => {
     const page = await noticing();
     await setFolded(page, "invoices-api", true);
-    await openDetail(page, "Stripe webhooks");
+    await openCard(page, "Stripe webhooks");
     const asked = store.ask({ sessionId: "demo-iva", kind: "question", text: "Round the credit notes the same way?" });
     try {
       await page.waitFor("notes.some((n) => n.t.startsWith('New question'))");
       await page.eval("notes.find((n) => n.t.startsWith('New question')).onclick()");
-      await page.waitFor("!document.querySelector('.pv-detail') && !!document.querySelector('.pv-board .next:not([data-leaving])')?.textContent.includes('Round the credit notes the same way?')");
+      await page.waitFor("!document.getElementById('session').open && !!document.querySelector('.pv-board .next:not([data-leaving])')?.textContent.includes('Round the credit notes the same way?')");
     } finally {
       store.dismiss(asked.id);
     }
@@ -470,16 +456,6 @@ describe("page: the board as the page's one screen", SKIP, () => {
     const all = await page.eval<string>("document.documentElement.textContent");
     assert.doesNotMatch(all, /Not reviewed|Mark all as seen/);
     assert.equal(await page.eval<boolean>("document.querySelector('.credits').getClientRects().length > 0"), true, "the credits on a computer");
-  });
-
-  it("shows a session's context once, in its panel, never on the board nor under the header", async () => {
-    const page = await open();
-    assert.doesNotMatch(await page.eval<string>(outsideWindows), /Context \d+%/);
-    await page.click(".pv-ses", "VAT rounding");
-    await page.waitFor(arrived("session"));
-    await page.waitFor("document.querySelector('#session .pchips')?.textContent.includes('Context 86%')");
-    assert.equal(await page.eval<number>("document.querySelector('#session').textContent.split('Context 86%').length - 1"), 1, "once in the panel");
-    assert.doesNotMatch(await page.eval<string>(outsideWindows), /Context \d+%/, "nor beside the panel open");
   });
 
   it("lists the machine past its limits in the bell's menu, the bell counting the warnings, and nowhere else", () =>

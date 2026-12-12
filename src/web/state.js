@@ -29,7 +29,6 @@ export const page = {
   /** @type {() => void} */ renderPanel: unwired("renderPanel"),
   /** @type {() => void} */ noticeArrivals: unwired("noticeArrivals"),
   /** @type {() => void} */ renewPush: unwired("renewPush"),
-  /** @type {(sid: string) => void} */ closeCardOf: unwired("closeCardOf"),
 };
 
 export const CONTEXT_WARN = 80;
@@ -42,15 +41,17 @@ export const secret = document.querySelector('meta[name="agent-desk-secret"]')?.
 
 /**
  * Something the developer sent from a session's conversation, shown there as a chat app shows it:
- * sending, delivered, or not sent with the error and a way to send it again. `id` (SEND_ID) is posted
+ * sending, delivered, or not sent (notSent, conversation.js) with the error and a way to send it again. `id` (SEND_ID) is posted
  * with it and kept on the conversation's copy, to tell when the conversation fetched holds it; `held`,
  * it does while its send still waits for the desk's answer.
- * `fromBox`: its text left the box for the conversation as it was sent.
- * @typedef {{ id: string, key: string, sid: string, text: string, images: string[], state: "sending" | "sent" | "failed", error?: string, held?: boolean, sentAt?: number, fromBox?: boolean }} Outgoing
+ * @typedef {{ id: string, key: string, sid: string, text: string, images: string[], state: "sending" | "sent" | "failed", error?: string, held?: boolean, sentAt?: number }} Outgoing
  */
 
-/** @typedef {"agents" | "results" | "services" | "more"} PanelPart */
-/** The session panel's two tabs: how its work stands, and its conversation. @typedef {"status" | "conversation"} PanelTab */
+/**
+ * What the window shows (window.js): a board card, the conversation of a session, or both side by side. Never neither.
+ * @typedef {{ sid: string | null, card: { project: string, title: string } | null }} Shown
+ */
+/** The window's two parts, one at a time where they do not fit side by side (layout.js TABBED). @typedef {"conversation" | "card"} PanelTab */
 
 /** @type {DeskState} */
 export let data = { sessions: [], questions: [], agents: [], results: [], services: [], metrics: [], seen: undefined, problems: [], now: new Date().toISOString(), gone: [], listening: [], checking: [], awaited: [], undelivered: [], disk: [], machine: [], planForecasts: [], projects: [], resumes: [], reviews: [], reviewAlertsSince: "", branches: [], boards: [], noCard: [], build: "" };
@@ -59,9 +60,6 @@ let projectColors = new Map();
 /** @param {DeskState} next */
 export function setData(next) {
   data = next;
-  // A box unfolded for a question no longer open (answered, dismissed, its session forgotten) has nothing left to hold.
-  const open = new Set(next.questions.filter((q) => q.status === "open").map(itemKey));
-  for (const key of ui.writing) if (!open.has(key)) ui.writing.delete(key);
   // Projects keep their colour as new ones arrive: the oldest session of each decides its turn.
   const firstSeen = new Map();
   for (const s of [...next.sessions].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) if (!firstSeen.has(s.project.name)) firstSeen.set(s.project.name, s.startedAt);
@@ -80,29 +78,27 @@ export const projectColor = (name) => projectColors.get(name) ?? color(name);
 export const ui = {
   /** @type {Set<string>} the projects the board shows, chosen in the filter (chooseProjects); empty, all of them */ projects: new Set(),
   /** @type {string | null} the item shown open in Waiting on you (itemKey) */ sel: null,
-  /** @type {Map<string, string>} */ drafts: new Map(),
-  /** @type {Map<string, string[]>} ids of the images attached to each draft */ draftImages: new Map(),
-  /** @type {Map<string, number>} images of each draft still on their way to the store */ uploading: new Map(),
+  /** @type {Map<string, number>} images of each draft (drafts.js) still on their way to the store */ uploading: new Map(),
   /** @type {Set<string>} attached images the desk answered it does not have: deleted, their session ended a day before */ deletedImages: new Set(),
   /** @type {Set<string> | null} questions and review rounds (roundKey) already told of */ known: null,
-  /** @type {Map<string, number>} what each session was last marked read up to (readUpTo); a failed mark is not retried in a loop */ readFor: new Map(),
-  /** what the session panel showed when it was last drawn */ panelDrawn: "",
-  /** when the developer last scrolled or touched the session panel */ panelTouchedAt: 0,
+  /** what the window showed when it was last drawn */ panelDrawn: "",
+  /** when the developer last scrolled or touched the window */ panelTouchedAt: 0,
   /** @type {number | undefined} a redraw of the panel put off while it is scrolled */ panelLater: undefined,
   /** @type {Set<string>} */ sending: new Set(),
-  /** @type {Map<string, Outgoing>} what was sent from a session's conversation, shown there until the conversation holds it */ outbox: new Map(),
-  /** the session panel scrolls to its newest message at its next drawing */ panelToEnd: false,
-  /** the session panel's conversation follows its newest message: not scrolled up to read (follow.js) */ panelStick: true,
+  /** @type {Map<string, Outgoing>} what is sent from a session's conversation, on its way or delivered, shown there until the conversation holds it */ outbox: new Map(),
+  /** the window scrolls to its newest message at its next drawing */ panelToEnd: false,
+  /** the window's conversation follows its newest message: not scrolled up to read (follow.js) */ panelStick: true,
   /** @type {string[]} questions that arrived out of sight, as items, oldest first: the arrival bubble shows the last */ arrivals: [],
   /** the arrival bubble shows its question whole, to answer it there */ arrivalOpen: false,
-  /** @type {string | null} a question that arrived in the open session panel, to draw coming in */ panelArrival: null,
+  /** @type {string | null} a question that arrived in the open window, to draw coming in */ panelArrival: null,
   /** a part of the bubble's question answered with the keys: the part still open takes the focus */ arrivalFocus: false,
   /** @type {Map<string, number>} questions answered from the desk, shown answered on their card until then */ resolved: new Map(),
-  /** @type {{ id: string, inDetail: boolean } | null} a question answered with the keys, and whether in a card's detail: the box that replaces it there takes the focus */ focusAfter: null,
+  /** @type {string | null} a question answered with the keys, on the board or in the window: the box that takes its place there takes the focus */ focusAfter: null,
   /** @type {{ key: string, until: number } | null} the session control waiting for its confirming click */ armed: null,
   /** @type {{ key: string, state: "sending" | "sent" | "failed" } | null} the session control just confirmed, until its outcome has shown */ fired: null,
   /** @type {{ key: string, at: number } | null} the shell command whose confirmation is open, and since when it is on screen (performance.now() in the frame after the one that drew it; Infinity until then) */ confirmShell: null,
-  /** @type {Set<string>} sessions whose agents at work are unfolded in the session panel */ agentsOpen: new Set(),
+  /** @type {Set<string>} sessions whose agents the window shows all, on a time axis, not only those not finished */ agentsOpen: new Set(),
+  /** @type {Set<string>} sessions whose agents not finished the window shows past the first few */ agentsUnfolded: new Set(),
   /** @type {Set<string>} questions already brought up a second time */ reminded: new Set(),
   /** @type {Set<string>} sides of a question (`before-<id>`, `after-<id>`) whose long text is unfolded */ contextOpen: new Set(),
   /** @type {Set<string>} folds of a conversation unfolded: runs of messages between tool calls, by their first message, and agents' reports */ stepsOpen: new Set(),
@@ -112,26 +108,23 @@ export const ui = {
   /** @type {string | null} when the desk shown was saved on this device, while the computer does not answer */ savedAt: null,
   /** @type {string | null} when the desk shown was last the desk's own, fresh or saved */ updatedAt: null,
   loaded: false,
-  /** @type {string | null} the session shown in the side panel */ panelSession: null,
-  /** @type {string | null} what the panel's session had said when its conversation was fetched */ panelHeard: null,
-  /** @type {PanelPart | null} the part of the session panel unfolded under its chips */ panelPart: null,
-  /** @type {PanelTab} the session panel's tab: a session opens on its status */ panelTab: /** @type {PanelTab} */ ("status"),
-  /** @type {Set<string>} questions whose box for an answer of the developer's own words is unfolded in the Status tab */ writing: new Set(),
-  /** @type {Set<string>} sessions whose Done tasks are unfolded on a phone, where they fold to one line */ doneOpen: new Set(),
+  /** @type {Shown | null} what the window shows; null while it is closed */ shown: null,
+  /** @type {string | null} what the window's session had said when its conversation was fetched */ panelHeard: null,
+  /** @type {PanelTab} the window's part shown while only one fits */ panelTab: /** @type {PanelTab} */ ("conversation"),
   /** @type {Map<string, boolean>} projects the developer folded (true) or unfolded on the board; the rest fold on a phone only */ folds: new Map(),
-  /** @type {{ project: string, title: string } | { project: string, sessionId: string } | null} the board card (or a session's dotted one) whose detail is open beside the board (card-detail.js) */ card: null,
-  /** @type {string | undefined} the session the open detail showed when last drawn: its card's holder (card-detail.js) */ cardHolder: undefined,
-  /** @type {string | null} the item the session panel shows, when its session asks several things */ panelAsk: null,
-  /** @type {Set<string>} items the session panel shows folded to one line, by item key: still open, answered later */ askFolded: new Set(),
+  /** @type {string | null} the item the window shows, when its session asks several things */ panelAsk: null,
+  /** @type {Set<string>} items the window shows folded to one line, by item key: still open, answered later */ askFolded: new Set(),
   /** @type {Set<string>} questions whose earlier conversation is unfolded */ unfolded: new Set(),
   /** @type {Map<string, ConversationEntry[]>} */ conversations: new Map(),
 };
 
-/** The session panel shows its conversation: its tab, with no part unfolded in its place. */
-export const onConversation = () => ui.panelPart === null && ui.panelTab === "conversation";
+/** The session whose conversation the window shows; null with the window closed, or on a card no session holds. */
+export const shownSession = () => ui.shown?.sid ?? null;
 
 /** @param {string} id */
 export const S = (id) => data.sessions.find((s) => s.id === id);
+/** Whether what the desk does not list can show: it cannot, unless the desk could not read some of its records, or is a saved copy, which do not say. */
+export const absent = () => (data.problems.length || ui.savedAt ? undefined : false);
 /** The session said something the developer has not opened yet. @param {Session} s */
 export const unread = (s) => !!s.lastMessage && (!s.readAt || s.readAt < s.lastMessage.at);
 

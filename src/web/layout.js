@@ -1,15 +1,21 @@
 // @ts-check
 // Where things are on the screen: one column or two, what is in sight, the boxes' height, the edges
 // that hide more, the keyboard over the page.
-import { byId, dialog, topDialog, WINDOWS } from "./dom.js";
+import { byId, closeWindows, topDialog } from "./dom.js";
 import { LIVE_ROW } from "./answer-parts.js";
-import { addProject, goToQuestion, howMany, inSelected, itemKey, needRank, openItems, page, S, selectedItem, ui, waiting } from "./state.js";
+import { addProject, goToQuestion, howMany, inSelected, itemKey, needRank, openItems, page, S, selectedItem, shownSession, ui, waiting } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Question} Question */
 /** @typedef {import("./state.js").Waiting} Waiting */
 
 // One column: a phone, where the card open in Waiting on you may be off screen. Same query as style.css.
 export const ONE_COLUMN = matchMedia("(max-width: 700px), (max-height: 500px)");
+/** The window (window.js) shows its conversation and its card one at a time, in tabs: 900 px is the least both fit side by side in. */
+export const TABBED = matchMedia("(max-width: 899px), (max-height: 500px)");
+/** The window shows its session's conversation: beside the card, or on its tab. */
+export const onConversation = () => shownSession() !== null && (!TABBED.matches || ui.panelTab === "conversation");
+/** The window shows the card's part: beside the conversation, alone without one, or on its tab. */
+export const onCardPart = () => ui.shown !== null && (shownSession() === null || !TABBED.matches || ui.panelTab === "card");
 /** A finger, not a mouse: no hover, and a focused box raises a keyboard. */
 export const COARSE = matchMedia("(pointer: coarse)");
 /** An IME composition in progress (keyCode 229 is Safari's flag for it). @param {KeyboardEvent} e */
@@ -26,8 +32,8 @@ export function enterAction(e) {
   return e.repeat ? "hold" : "send";
 }
 
-/** The session's panel is open on top, on a tab: what the session asks appears there, in the conversation's foot or under its status. @param {string} sid */
-export const panelShowsAsks = (sid) => topDialog()?.id === "session" && ui.panelSession === sid && ui.panelPart === null;
+/** The window is on top, on the session's conversation: what the session asks appears there, at its foot. @param {string} sid */
+export const panelShowsAsks = (sid) => topDialog()?.id === "session" && shownSession() === sid && onConversation();
 /**
  * Until the developer folds or unfolds it: unfolded on a computer; on a phone folded, but for its cards that
  * need the developer now, so what waits on them is seen without a tap. @param {string} name @param {"now" | "parked" | "all"} part
@@ -35,16 +41,13 @@ export const panelShowsAsks = (sid) => topDialog()?.id === "session" && ui.panel
 export const folded = (name, part) => ui.folds.get(name) ?? (ONE_COLUMN.matches && part !== "now");
 
 /**
- * The question shows where it lives: in its session's open panel, or with nothing over it in the card's detail
- * open on its session, or on the board, its line in its session's card on the screen (a long board scrolls, and a
- * phone's columns stack), 32 px of it (or all of it) clear of the bubble and the move bar, and not under a detail
- * full screen (a phone). Read once the page is drawn. @param {Question} q
+ * The question shows where it lives: in its session's window, or with no window over the board, its line in its
+ * session's card on the screen (a long board scrolls, and a phone's columns stack), 32 px of it (or all of it) clear of
+ * the bubble and the move bar. Read once the page is drawn. @param {Question} q
  */
 export function questionInSight(q) {
   if (panelShowsAsks(q.sessionId)) return true;
   if (topDialog()) return false;
-  if (ui.card !== null && ui.cardHolder === q.sessionId) return true;
-  if (ui.card !== null && ONE_COLUMN.matches) return false;
   const key = itemKey(q);
   const line = document.querySelector(`.pv-board :is([data-item="${CSS.escape(key)}"], [data-key="${CSS.escape(`q-${key}`)}"])`);
   if (!line) return false;
@@ -69,13 +72,12 @@ export function questionInSight(q) {
 }
 
 /**
- * The board, on what waits on the developer: nothing left over it (windows, a card's detail), its project's cards
+ * The board, on what waits on the developer: no window left over it, its project's cards
  * that wait drawn whole and in view the card open in Waiting on you; or, given the `project` of what waits when that is no question
  * (a review round, a failure), that project's cards in Waiting on you. @param {string} [project]
  */
 export function showWaiting(project) {
-  for (const id of WINDOWS) dialog(id).close();
-  ui.card = null;
+  closeWindows();
   const lead = project === undefined ? selectedItem(openItems())?.questions[0] : undefined;
   const name = lead ? S(lead.sessionId)?.project.name : project;
   // A fold the developer made of its project gives way to the default, where the cards that wait are drawn whole.

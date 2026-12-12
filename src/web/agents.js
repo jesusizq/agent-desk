@@ -110,7 +110,7 @@ export function sessionQuiet(s) {
 /** @param {string} sid */
 export const sessionAgents = (sid) => data.agents.filter((a) => a.sessionId === sid).sort((a, b) => ATTENTION.indexOf(a.state) - ATTENTION.indexOf(b.state));
 /** An agent at work: working, or waiting on a job of its own. @param {Agent} a */
-const agentAtWork = (a) => a.state === "working" || a.state === "waiting";
+export const agentAtWork = (a) => a.state === "working" || a.state === "waiting";
 /** The session's agents not finished (a failed, blocked or idle one included), trouble first. @param {string} sid */
 export const agentsLeft = (sid) => sessionAgents(sid).filter((a) => a.state !== "done");
 /** Whether any of the session's agents is at work. @param {string} sid */
@@ -296,6 +296,16 @@ function flowGraph(s) {
   flow.style.width = `${width}px`;
   flow.style.height = `${height}px`;
   return flow;
+}
+
+/**
+ * What a session's agents cost together; undefined while none is priced, or while one used tokens
+ * at a price its adapter does not know, so the sum is never short. @param {Agent[]} as
+ */
+export function agentsCost(as) {
+  if (as.some((a) => a.tokens !== undefined && a.costUsd === undefined)) return undefined;
+  const priced = as.filter((a) => a.costUsd !== undefined);
+  return priced.length ? priced.reduce((sum, a) => sum + (a.costUsd ?? 0), 0) : undefined;
 }
 
 /** Its agents: the flow when they depend on each other, then one row each on a time axis, then where their branches stand. @param {Session} s */

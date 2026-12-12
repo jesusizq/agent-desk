@@ -1,5 +1,5 @@
 // @ts-check
-// Find in the session panel's conversation: matched on the fetched messages (not the page), each
+// Find in the window's conversation: matched on the fetched messages (not the page), each
 // shown in turn, its fold opened, the words marked with the CSS Custom Highlight API (no change to the page).
 import { dialog, h, icon } from "./dom.js";
 import { TEXT } from "./text.js";
@@ -103,14 +103,13 @@ function show(sid) {
   for (const a of el.closest(".act")?.getAnimations({ subtree: true }) ?? []) a.finish();
   const box = b.getBoundingClientRect();
   const foot = b.querySelector(".chat-footer")?.getBoundingClientRect().top ?? box.bottom;
-  const top = Math.max(box.top, b.querySelector(".pchips-bar")?.getBoundingClientRect().bottom ?? box.top);
   // The match itself, not its message, which may be taller than the room: the words drawn, else the message.
   const md = el.querySelector(".md");
   const ranges = md && hit ? rangesOf(md, fold(find.query.trim())) : [];
   const word = ranges[Math.min(hit?.n ?? 0, ranges.length - 1)];
   const r = (word ?? el).getBoundingClientRect();
-  const room = Math.max(0, foot - top);
-  b.scrollTop += r.top + r.height / 2 - (top + room / 2);
+  const room = Math.max(0, foot - box.top);
+  b.scrollTop += r.top + r.height / 2 - (box.top + room / 2);
   // A match already in place moves nothing, and no scroll event says where the conversation rests.
   ui.panelStick = fromEnd(b) < NEAR_END;
 }

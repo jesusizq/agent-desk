@@ -8,10 +8,11 @@ import { TEXT } from "./text.js";
 import { ago, dayLabel } from "./format.js";
 import { armedButton } from "./control.js";
 import { badge, inform, localLink, projectMark, report, sayIn, sheetError, shortUrl } from "./pieces.js";
+import { bindDraft, draftKind, draftWent, textOf } from "./drafts.js";
 import { DeskError, getJson, OfflineError, post, postJson, refresh, run, statusLine, unlockEnded } from "./server.js";
-import { data, ID, isLive, label, ON_THIS_MACHINE, page, S, takesMessages, ui } from "./state.js";
+import { absent, data, ID, isLive, label, ON_THIS_MACHINE, page, S, takesMessages, ui } from "./state.js";
 import { LOCAL_URL, LOCAL_URL_MAX } from "./input-rules.js";
-import { parseProgress, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, latestRoundAt, reviewLine, roundUnopened } from "./review-rules.js";
+import { inToReview, parseProgress, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, latestRoundAt, reviewLine, roundUnopened } from "./review-rules.js";
 
 /** @typedef {import("../core/protocol.ts").Review} Review */
 /** `options`: what the options marked in the page read as, built by the desk (src/core/options.ts). @typedef {{ data: Record<string, string>, summary?: string, options?: string, rev: number }} Saved */
@@ -538,11 +539,24 @@ function sessionRefusal(r) {
 }
 
 /**
- * The sheet's choices while it is open, and the revision of the answers it shows; its note stays for
- * the same review until it is sent.
- * @type {{ id: string, to: "session" | "other", keep: boolean, refused: string | null, open: boolean, rev: number, note: string, error: string | null } | null}
+ * The sheet's choices while it is open, and the revision of the answers it shows.
+ * @type {{ id: string, to: "session" | "other", keep: boolean, refused: string | null, open: boolean, rev: number, error: string | null } | null}
  */
 let sheet = null;
+/** A review's note as written, kept until it is sent. */
+const noteKey = draftKind("note", {
+  open: (id) => {
+    const r = R(id);
+    return r ? inToReview(r) : absent();
+  },
+  about: (id) => {
+    const r = R(id);
+    return r && TEXT.unsent.note(r.title);
+  },
+  went: (id, { text }) => R(id)?.sends.at(-1)?.note === text.trim(),
+});
+/** @param {string} id */
+const noteOf = (id) => textOf(noteKey(id));
 /** What the sheet showed when it was last drawn. */
 let sheetDrawn = "";
 
@@ -560,7 +574,7 @@ function openSend() {
       shown.options = saved.options ?? "";
       const refused = sessionRefusal(r);
       const p = r.progress;
-      if (!sheet?.open) sheet = { id: r.id, to: refused ? "other" : "session", keep: !(p && p.done >= p.total), refused, open: true, rev: saved.rev, note: sheet?.id === r.id ? sheet.note : "", error: null };
+      if (!sheet?.open) sheet = { id: r.id, to: refused ? "other" : "session", keep: !(p && p.done >= p.total), refused, open: true, rev: saved.rev, error: null };
       else sheet.rev = saved.rev;
       drawSheet();
       const d = dialog("review-send");
@@ -587,8 +601,7 @@ function drawSheet() {
       h("input", { type: "radio", name: "rv-dest", value: to, checked: choice.to === to, disabled: off, onchange: () => ((choice.to = to), drawSheet()) }),
       h("span", {}, h("b", {}, title), h("small", {}, hint)),
     );
-  const note = choice.note.trim();
-  const line = sendLine(r, choice.to, note);
+  const line = sendLine(r, choice.to, noteOf(r.id).trim());
   // What the decision records, the page's words: the options marked, then what it copied.
   const answers = [current.options, current.summary].filter(Boolean).join("\n\n");
   const provider = s?.provider ?? data.sessions.find((x) => x.project.name === r.project.name)?.provider ?? "";
@@ -596,6 +609,8 @@ function drawSheet() {
   const shows = JSON.stringify([lead, sessionHint, s && label(s), choice, line, answers, current.data.size, provider]);
   if (shows === sheetDrawn) return;
   sheetDrawn = shows;
+  const box = h("textarea", { "data-key": "rv-note", rows: 3, maxlength: REVIEW_NOTE_MAX, placeholder: t.notePlaceholder, oninput: drawSheet });
+  bindDraft(box, noteKey(r.id));
   patch(
     d,
     h(
@@ -608,20 +623,7 @@ function drawSheet() {
         "label",
         { class: "rv-note" },
         h("span", { class: "rv-eyebrow" }, t.note),
-        h(
-          "textarea",
-          {
-            "data-key": "rv-note",
-            rows: 3,
-            maxlength: REVIEW_NOTE_MAX,
-            placeholder: t.notePlaceholder,
-            oninput: (e) => {
-              choice.note = /** @type {HTMLTextAreaElement} */ (e.target).value;
-              drawSheet();
-            },
-          },
-          choice.note,
-        ),
+        box,
       ),
       h("div", { class: "rv-msg" }, h("span", { class: "rv-eyebrow" }, choice.to === "session" ? t.sessionLine : t.otherLine), h("pre", { class: "rv-line-text" }, line)),
       h("details", { class: "rv-answers", open: true }, h("summary", {}, t.answers), answers ? h("pre", {}, answers) : h("p", { class: "muted" }, t.noSummary(current.data.size))),
@@ -637,9 +639,6 @@ function drawSheet() {
     ),
   );
   d.setAttribute("aria-labelledby", "rv-sheet-title");
-  // patch keeps what a kept box holds; a note emptied once sent must leave the box too.
-  const box = d.querySelector(".rv-note textarea");
-  if (box instanceof HTMLTextAreaElement && box.value !== choice.note) box.value = choice.note;
 }
 dialog("review-send").addEventListener("close", () => {
   if (sheet) sheet.open = false;
@@ -652,6 +651,8 @@ function submit(r, line) {
   const choice = sheet;
   const t = TEXT.review.sheet;
   const d = dialog("review-send");
+  const written = noteOf(r.id);
+  const note = written.trim();
   // Copied at the click itself, while the browser still counts it as the developer's.
   const copied = choice.to === "other" ? navigator.clipboard.writeText(line) : null;
   choice.error = null;
@@ -661,12 +662,11 @@ function submit(r, line) {
       // What the page changed last goes first: the line the desk then builds must be the one shown.
       await flushNow(r.id);
       const now = R(r.id);
-      if (!now || sendLine(now, choice.to, choice.note.trim()) !== line) {
+      if (!now || sendLine(now, choice.to, noteOf(r.id).trim()) !== line) {
         drawSheet();
         throw new Error(t.changed);
       }
       try {
-        const note = choice.note.trim();
         const reply = /** @type {{ line?: unknown }} */ (await postJson(`/api/reviews/${r.id}/send`, { to: choice.to, rev: choice.rev, options: current?.options ?? "", ...(note ? { note } : {}) }));
         if (reply.line !== line) throw new Error(`the desk sent "${String(reply.line)}", not the line shown`);
       } catch (error) {
@@ -686,7 +686,7 @@ function submit(r, line) {
         }
         throw error;
       }
-      choice.note = "";
+      draftWent(noteKey(r.id), written);
       d.close();
       // Kept open, its Send button says it went; closed, the status line says where the copied line goes.
       const button = dialog("review").querySelector(".rv-send");
@@ -738,7 +738,7 @@ function changedOn(r) {
 }
 
 /**
- * Where a review stands beyond its line, in its card's detail: its last send and whether a session read it
+ * Where a review stands beyond its line, in the window: its last send and whether a session read it
  * since; else that it lies untouched, or where and when it last changed; nothing for one never touched.
  * @param {Review} r
  */

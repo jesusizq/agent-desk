@@ -47,8 +47,9 @@ function placeArrival() {
     if (open) el.showPopover();
     if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
   }
-  const head = windowHead(host);
-  el.style.setProperty("--dialog-head", `${head ? Math.round(head.getBoundingClientRect().bottom) : 0}px`);
+  const head = windowHead(host)?.getBoundingClientRect();
+  el.style.setProperty("--dialog-head", `${head ? Math.round(head.bottom) : 0}px`);
+  el.style.setProperty("--dialog-right", `${head ? Math.round(document.documentElement.clientWidth - head.right) : 0}px`);
   el.dataset.edge = host === document.body ? "bottom" : "top";
 }
 

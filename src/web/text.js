@@ -55,17 +55,8 @@ export const TEXT = {
   reminder: (where) => `Still waiting for you: ${where}`,
   /** @param {string} what @param {string} where */
   failedAlert: (what, where) => `Failed in ${where}: ${what}`,
-  /** @param {Suggestion} s @param {Metrics} m */
-  suggestChip: (s, m) => `${s.reason === "cache-cold" ? `Cold cache ${resuming(m)}` : contextAt(m.contextPercent ?? 0)} · ${s.command}`,
-  chips: {
-    /** @param {number} n @param {number} failed @param {number} [cost] what they cost together, when known */
-    agents: (n, failed, cost) => `${plural(n, "agent", "agents")}${failed ? ` · ${failed} failed` : ""}${cost === undefined ? "" : ` · ${usd(cost)}`}`,
-    /** @param {number} n */
-    results: (n) => plural(n, "result", "results"),
-    /** @param {number} n */
-    live: (n) => `${n} live`,
-    more: "More",
-  },
+  /** Why a command is suggested, in two words. @param {Suggestion} s @param {Metrics} m */
+  suggestSays: (s, m) => (s.reason === "cache-cold" ? `Cold cache ${resuming(m)}` : contextAt(m.contextPercent ?? 0)),
   /** @param {string} label @param {number} v @param {string} at when it resets, as a clock time */
   planChip: (label, v, at) => `${label} limit ${Math.round(v)}%${at ? ` · resets ${at}` : ""}`,
   kinds: { question: "Question", permission: "Permission", waiting: "Your turn", check: "Check failing", dismissed: "Dismissed", result: "Result", failed: "Failed", review: "Review" },
@@ -164,14 +155,12 @@ export const TEXT = {
   /** @param {string} t how long its context has been compacting */
   compactingFor: (t) => `Compacting…${t && t !== NOW ? ` · ${t}` : ""}`,
   /** @param {string} t */
-  details: "Details",
   conversation: {
     whileWorking: "sent while it worked",
     /** @param {number} n @param {number} agents */
     steps: (n, agents) => `${n === 1 ? "1 message" : `${n} messages`} while it worked${agents ? ` · ${agents === 1 ? "1 agent" : `${agents} agents`}` : ""}`,
     /** An activity line's summary: the agents' reports and the messages written between tool calls it gathers. @param {number} reports @param {number} messages */
     activity: (reports, messages) => [reports && (reports === 1 ? "1 agent report" : `${reports} agent reports`), messages && (messages === 1 ? "1 message" : `${messages} messages`)].filter(Boolean).join(" · "),
-    openQuestion: "See it on the desk",
     foldAsk: "Fold it away; it stays open on the desk",
     unfoldAsk: "Show it",
     /** @param {number} i @param {number} n */
@@ -184,8 +173,6 @@ export const TEXT = {
     /** @param {number} n */
     agentsAtWork: (n) => `Its turn ended; ${n === 1 ? "1 agent is" : `${n} agents are`} still at work`,
     checking: "Its checks run again on the end of its turn",
-    /** Its agents not finished, of which `failed` failed. @param {number} n @param {number} failed */
-    agentsLeft: (n, failed) => [n - failed && `${n - failed} still running`, failed && `${failed} failed`].filter(Boolean).join(" · "),
     you: "You",
     youDesk: "You, from the desk",
     /** @param {string} [name] */
@@ -197,6 +184,7 @@ export const TEXT = {
     waiting: "Sent: the session takes it at its next step",
     /** @param {string} error */
     notSent: (error) => `Not sent: ${error}`,
+    interrupted: "the page closed before the desk answered",
     retry: "Retry",
     edit: "Edit",
     showEarlier: "Earlier in this session",
@@ -251,10 +239,10 @@ export const TEXT = {
     close: "Close the search",
   },
   control: {
-    title: "Terminal",
-    interrupt: "Interrupt (Esc)",
+    interrupt: "Interrupt",
+    interruptHint: "Sends Esc to its terminal: it stops what it is doing and waits for you",
     dialog: "Dialog option:",
-    attach: "Open this terminal over SSH (e.g. Termius):",
+    attach: "Open its terminal from another one, over SSH too:",
     /** @param {string} what */
     confirm: (what) => `Send ${what}?`,
     /** The accessible name of /compact with the session's suggested instructions. @param {string} instructions */
@@ -291,10 +279,9 @@ export const TEXT = {
     },
     /** A key short enough that "Send" would double its button. @param {string} what */
     confirmShort: (what) => `${what}?`,
-    session: "Session",
     end: "End session",
     endConfirm: "End the session?",
-    endHint: "Stops its process, as closing its terminal would.",
+    endHint: "End session stops its process, as closing its terminal would.",
     /** What End says once the session was asked to end. */
     ending: "Asked to end",
     forget: "Forget",
@@ -344,6 +331,26 @@ export const TEXT = {
   },
   /** @param {number} n */
   problems: (n) => plural(n, "unreadable file", "unreadable files"),
+  /** What the developer wrote and did not send, whose box is gone, in the alerts menu. */
+  unsent: {
+    title: "Unsent text",
+    gone: "What you were writing has no box any more: it waits in the bell's menu, under Unsent text",
+    /** @param {string} question */
+    answer: (question) => `Answer to «${question}»`,
+    /** @param {string} session */
+    message: (session) => `Message to ${session}`,
+    /** @param {string} message */
+    edit: (message) => `Change to your message «${message}»`,
+    /** @param {string} card */
+    waits: (card) => `What «${card}» waits for`,
+    /** @param {string} review */
+    note: (review) => `Note with the review «${review}»`,
+    replies: "Saved replies, changed elsewhere since",
+    unknown: "Written for something no longer on the desk",
+    copy: "Copy",
+    discard: "Discard",
+    discardConfirm: "Discard it?",
+  },
   /** The warnings about the machine, the plan and the projects, in the alerts menu. */
   warnings: {
     title: "Warnings",
@@ -438,10 +445,10 @@ export const TEXT = {
     /** @param {string} why */
     failed: (why) => `Dictation failed: ${why}`,
     /** @param {string} text */
-    noBox: (text) => `Transcribed, but its box is gone: ${text}`,
+    kept: (text) => `Transcribed, and kept in its box: ${text}`,
     /** @param {number} s */
     longest: (s) => `Stopped at ${Math.round(s / 60)} min, the longest a recording runs`,
-    gone: "The recording was dropped: its box closed",
+    gone: "Nothing was recorded: its box closed before the microphone started",
     /** @param {number} s */
     slowStart: (s) => `The microphone did not start within ${s} s: tap the mic to try again`,
     /** @param {number} s */
@@ -497,9 +504,9 @@ export const TEXT = {
   /** @param {string} m */
   pageError: (m) => `Page error: ${m}`,
   /** @param {string} m */
+  draftsUnkept: (m) => `This browser cannot keep what you write (${m}): it stays on this page until you close it.`,
+  /** @param {string} m */
   noSavedDesk: (m) => `This browser cannot keep the desk to show while the computer is off (${m}); the desk works as usual.`,
-  /** @param {"status" | "conversation"} tab */
-  backTo: (tab) => `← ${tab === "status" ? "Status" : "Conversation"}`,
   /** The board: one kanban of every project's board, cards grouped by project in each column. */
   projects: {
     none: "No project yet: a session or a board under the boards root makes one.",
@@ -531,17 +538,27 @@ export const TEXT = {
     /** A card's board column, said where it is shown elsewhere: Waiting is the board's own, not Waiting on you. */
     columns: { Doing: "In progress", Waiting: "Waiting", Todo: "To do", Done: "Done" },
   },
-  /** A board card's detail, beside the board (full screen on a phone). */
-  detail: {
-    /** @param {string} title */
-    label: (title) => `Card «${title}»`,
-    close: "Close the card",
+  /** The window: a session's conversation beside its card (in two tabs where they do not fit), or a card alone. */
+  window: {
+    tabs: "The conversation and the card",
+    conversation: "Conversation",
+    card: "Card",
+    noCard: "No card",
+    boardUnread: "Its board can't be read",
     waitsAnswer: "Waits for your answer",
     waitsFor: "Waits for",
     /** @param {number} done @param {number} total */
-    subtasks: (done, total) => `Subtasks · ${done} of ${total}`,
-    noSubtasksHead: "Subtasks",
+    subtasksDone: (done, total) => `Subtasks · ${done} of ${total}`,
+    subtasks: "Subtasks",
     noSubtasks: "This card has no subtasks",
+    agents: {
+      /** @param {number} n @param {number} working @param {number} failed */
+      head: (n, working, failed) => ["Agents", working ? `${working} working` : failed ? "" : n, failed && `${failed} failed`].filter(Boolean).join(" · "),
+      /** @param {number} n @param {number} [cost] what they cost together, when known */
+      all: (n, cost) => `${n === 1 ? "It" : `All ${n}`} on a time axis${cost === undefined ? "" : ` · ${usd(cost)}`}`,
+      fewer: "Only those not finished",
+    },
+    previews: "Live previews",
     session: "Session",
     noSession: "No session holds this card",
     /** @param {number} n */
@@ -634,50 +651,22 @@ export const TEXT = {
       free: "No session holds it now.",
     },
   },
-  /** The session panel's Status tab: what needs the developer, how each task of its project stands, its last message. */
+  /** How work stands: the board's columns and what their cards say of who holds them. */
   work: {
-    tab: "Status",
-    conversation: "Conversation",
-    tabs: "The session's status and its conversation",
-    /** @param {string} t how long ago its file changed */
-    fromBoard: (t) => `From the project board · updated ${t === NOW ? "just now" : `${t} ago`}`,
-    needsYou: "Needs you",
-    /** @param {number} n replies of the session since it asked */
-    repliesAgo: (n) => `${plural(n, "reply", "replies")} ago`,
-    writeOther: "Write something else",
-    writeOtherHint: "Answer in your own words instead of an option",
-    stands: "How the work stands",
     groups: { Doing: "In progress", Waiting: "Waiting on you", Todo: "To do", Done: "Done" },
     /** @param {string} name @param {number} n */
     counted: (name, n) => `${name} · ${n}`,
-    running: "Running",
-    thisSession: "This session",
     /** A card whose lock names a session no longer running: any session may take it. */
     sessionEnded: "Its session ended",
     /** @param {string} title */
     seeWhatItDid: (title) => `See what «${title}» did: its conversation`,
     /** @param {string} title */
     openSession: (title) => `Open the session «${title}»`,
-    asksHere: "Waits for your answer above.",
-    asksThere: "Waits for your answer in its session.",
-    asksTag: "Waits for your answer",
-    /** @param {number} done @param {number} total */
-    reviewed: (done, total) => `${done} of ${total} reviewed`,
-    openReview: "Open review ›",
     /** @param {number} n */
     notPushed: (n) => `${n} not pushed`,
     noUpstream: "no upstream",
     /** @param {number} done @param {number} total */
     subtasks: (done, total) => `${done} of ${total} subtasks done`,
-    showDone: "Show what is done",
-    noBoard: "No board for this project yet.",
-    emptyBoard: "The project board has no cards yet.",
-    /** @param {string} why */
-    unreadable: (why) => `The project board could not be read: ${why}`,
-    /** @param {string} t */
-    lastMessage: (t) => `Last message · ${t === NOW ? "just now" : `${t} ago`}`,
-    /** @param {number | null} n the session's replies, unknown until its conversation is fetched */
-    seeConversation: (n) => `See the conversation${n === null ? "" : ` · ${plural(n, "reply", "replies")}`} ›`,
   },
   alerts: {
     title: "Notifications and sound",
@@ -737,8 +726,8 @@ export const TEXT = {
   /** @param {string} t */
   svcSince: (t) => `up for ${t}`,
   /** @param {number} n */
-  svcMore: (n) => `+${n} more`,
-  svcFewer: "Show fewer",
+  more: (n) => `+${n} more`,
+  fewer: "Show fewer",
   unnamed: "session",
   days: {
     today: "Today",

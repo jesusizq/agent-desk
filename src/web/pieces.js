@@ -3,14 +3,13 @@
 import { byId, followHost, h, icon, inSight, topDialog } from "./dom.js";
 import { logError } from "./errors.js";
 import { LOCAL_ORIGIN } from "./input-rules.js";
+import { markCuts } from "./layout.js";
 import { grow, reducedMotion } from "./motion.js";
 import { TEXT } from "./text.js";
 import { ago, clockAt, color, providerMark } from "./format.js";
-import { CONTEXT_WARN, ID, isLive, label, ON_THIS_MACHINE, page, projectColor, sessionName } from "./state.js";
-import { suggestionOf } from "./suggest.js";
+import { CONTEXT_WARN, ID, label, ON_THIS_MACHINE, page, projectColor, sessionName } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
-/** @typedef {import("../core/protocol.ts").Metrics} Metrics */
 /** @typedef {import("../core/protocol.ts").PlanWindow} PlanWindow */
 /** @typedef {import("./dom.js").Child} Child */
 /** @typedef {import("./state.js").DotState} DotState */
@@ -326,14 +325,15 @@ export function goLink(s, cls, ...content) {
 /**
  * A window's head, the same in every window (style.css lays it out by its parts): where it comes from
  * and its title, then its actions and Close. Opened, the window focuses its title rather than its first
- * button: a tap shows no ring on a button nothing touched, and a keyboard starts from the top.
+ * button: a tap shows no ring on a button nothing touched, and a keyboard starts from the top. The title names
+ * the window (index.html's aria-labelledby).
  * @param {HTMLDialogElement} d @param {Child} meta @param {Child} title @param {Child[]} actions
  */
 export function dialogHead(d, meta, title, ...actions) {
   return h(
     "div",
     { class: "dhead" },
-    h("div", {}, h("div", { class: "meta" }, meta), h("h3", { tabindex: "-1", autofocus: true }, title)),
+    h("div", {}, h("div", { class: "meta" }, meta), h("h3", { id: `${d.id}-title`, tabindex: "-1", autofocus: true }, title)),
     h("span", { class: "spacer" }),
     ...actions,
     h("button", { class: "secondary dclose", "aria-label": TEXT.close, onclick: () => d.close() }, icon("x")),
@@ -348,17 +348,8 @@ export function emptyState(key, text, { mark, action } = {}) {
   return h("div", { class: "empty", role: "status", "data-key": key }, mark ?? null, h("p", {}, text), action ?? null);
 }
 
-/**
- * The command a session's state calls for now (suggest.js), copied with a click, on its card and in
- * its panel alike; null when it calls for none. The panel names only the command, its chips around say why.
- * @param {Session} s @param {Metrics | undefined} m @param {{ bare?: boolean }} [how]
- */
-export function suggestionChip(s, m, { bare = false } = {}) {
-  const suggestion = suggestionOf(m, isLive(s));
-  if (!m || !suggestion) return null;
-  const { command, reason } = suggestion;
-  return h("button", { class: "chip warn", title: TEXT.suggest[reason](m), onclick: (/** @type {Event} */ e) => (e.stopPropagation(), e.currentTarget instanceof Element && copy(command, e.currentTarget)) }, icon("copy"), bare ? command : TEXT.suggestChip(suggestion, m));
-}
+/** The button of a list (`id`) that folds past its first ones: shows the `rest`, or folds them again. @param {string} id @param {boolean} open @param {number} rest @param {() => void} toggle */
+export const moreButton = (id, open, rest, toggle) => h("button", { class: "linkish faint show-more", "aria-expanded": String(open), "aria-controls": id, onclick: toggle }, open ? TEXT.fewer : TEXT.more(rest));
 
 /** The menus' switches, made once and updated in place: a change keeps the focus on its box. @type {Map<string, { label: HTMLLabelElement, box: HTMLInputElement, hint: HTMLElement }>} */
 const switches = new Map();
@@ -394,6 +385,7 @@ export function headerMenu(buttonId, menuId, fill) {
   const show = (open) => {
     if (open) fill();
     menu.hidden = !open;
+    if (open) markCuts(); // laid out only now
     button.setAttribute("aria-expanded", String(open));
   };
   show(false);

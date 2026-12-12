@@ -22,8 +22,6 @@ export const projectsInView = () => data.projects.filter((p) => inSelected(p.nam
 export const projectOf = (s) => data.projects.find((p) => p.dir === s.project.dir);
 /** The branch its main checkout is on, which the others are compared against. @param {ProjectScan | undefined} p */
 const baseOf = (p) => p?.baseBranch ?? "main";
-/** @param {Session} s */
-export const baseBranchOf = (s) => baseOf(projectOf(s));
 /** Worth a chip: a lot to reclaim, or a lot of growth today. @param {ProjectScan} p */
 export const worthWarning = (p) => sum(mergedOf(p)) > WARN_BYTES || p.totalBytes - p.dayStart.bytes > WARN_BYTES;
 

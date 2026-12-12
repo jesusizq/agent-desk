@@ -12,10 +12,8 @@ const SHOWN = `${BODY}?.dataset.session`;
 const atEnd = (sid: string) =>
   `${arrived("session")} && ${SHOWN} === '${sid}' && ${BODY}.dataset.fetched === 'yes' && ${BODY}.scrollTop > 0 && ${BODY}.scrollHeight - ${BODY}.clientHeight - ${BODY}.scrollTop < 2 && ${STILL}`;
 
-/** A session reached by a swipe: it opens on its Status tab; its conversation, gone to, opens at its end. */
+/** A session reached by a swipe: on its conversation, at its end. */
 async function swipedTo(page: Page, sid: string): Promise<void> {
-  await page.waitFor(`${arrived("session")} && ${SHOWN} === '${sid}' && ${BODY}.dataset.part === 'status' && ${STILL}`);
-  await toConversation(page);
   await page.waitFor(atEnd(sid));
 }
 
@@ -125,10 +123,10 @@ describe("page: a session's panel swiped sideways on a phone", SKIP, () => {
     }, threeAsking);
   });
 
-  it("on a touch phone, a sideways swipe on the chip row scrolls the chips and stays on the session", async () => {
+  it("on a touch phone, a sideways swipe on the row of what it can do scrolls the row and stays on the session", async () => {
     await ownPhone(async (page) => {
       await openPanel(page, "checkout redesign", "demo-checkout");
-      const chips = `${BODY}.querySelector('.pchips')`;
+      const chips = "document.querySelector('#session .win-acts')";
       assert.ok(await page.eval<boolean>(`${chips}.scrollWidth > ${chips}.clientWidth + 20 && ${chips}.scrollLeft === 0`), "the row is cut at its end");
       const y = await page.eval<number>(`(() => { const r = ${chips}.getBoundingClientRect(); return Math.round(r.top + r.height / 2); })()`);
       await swipe(page, [300, y], [120, y]);
@@ -138,7 +136,10 @@ describe("page: a session's panel swiped sideways on a phone", SKIP, () => {
       const at = await onConversation(page);
       await swipe(page, [300, at], [140, at]);
       await page.waitFor(`${SHOWN} === 'demo-pagos'`);
-    }, threeAsking);
+    }, (own) => {
+      threeAsking(own);
+      own.updateSession("demo-checkout", (s) => ({ ...s, tmux: { socket: "/tmp/tmux-1000/default", pane: "%1", clients: [] } }));
+    });
   });
 
   it("on a touch phone, a swipe right from just past the left edge opens the previous session, and one from the edge still closes the panel", async () => {
@@ -200,7 +201,7 @@ describe("page: a session's panel swiped sideways on a phone", SKIP, () => {
       await page.waitFor(`${arrived("session")} && ${STILL}`);
       assert.equal(await page.eval<string>(SHOWN), "demo-checkout");
       await page.resize(390, 844);
-      await page.waitFor(`${arrived("session")} && ${STILL} && ${BODY}.getBoundingClientRect().width <= 390`);
+      await page.waitFor(`${arrived("session")} && ${STILL} && ${BODY}.getBoundingClientRect().width === 390`);
       const at = await onConversation(page);
       await swipe(page, [300, at], [140, at]);
       await page.waitFor(`${SHOWN} === 'demo-pagos'`);

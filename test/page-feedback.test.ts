@@ -221,17 +221,17 @@ describe("page: what it says of what it did", SKIP, () => {
     await page.press("Escape");
   });
 
-  it("moves the status line with the panel's view: over a part at the window's top, back in the conversation's foot, one at a time", async () => {
-    const page = await open();
+  it("moves the status line with the window's tab: over the card at the window's top, back in the conversation's foot, one at a time", async () => {
+    const page = await open(800, 900);
     await page.click(".pv-ses", "checkout redesign");
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .chat-footer')`);
     await page.eval(`import("/pieces.js").then((m) => m.report("Could not refresh: the panel changes view"))`);
     await page.waitFor(`${said("#session .chat-footer")}?.textContent === 'Could not refresh: the panel changes view'`);
     // Checked in the click's own task, before any other redraw of the page could put the line right.
-    const linesAfter = (button: string) =>
-      page.eval<string[]>(`(() => { ${button}.click(); return [...document.querySelectorAll('#session .status-line[data-key^=said]')].map((l) => l.parentElement.className); })()`);
-    assert.deepEqual(await linesAfter("[...document.querySelectorAll('#session .pchips button.chip')].at(-1)"), ["status-over"], "a part: the line over it");
-    assert.deepEqual(await linesAfter("document.querySelector('#session .ppart .back')"), ["chat-footer"], "the conversation again: its own line, not a second one");
+    const linesAfter = (tab: string) =>
+      page.eval<string[]>(`(() => { document.querySelector("#session .ptab[data-tab='${tab}']").click(); return [...document.querySelectorAll('#session .status-line[data-key^=said]')].filter((l) => l.checkVisibility()).map((l) => l.parentElement.className); })()`);
+    assert.deepEqual(await linesAfter("card"), ["status-over"], "the card: the line over it");
+    assert.deepEqual(await linesAfter("conversation"), ["chat-footer"], "the conversation again: its own line, not a second one");
     await page.click("#session .status-line[data-key^=said] .status-x");
     await page.waitFor(`!${said("#session")} && !${said("#status")}`);
     await page.press("Escape");

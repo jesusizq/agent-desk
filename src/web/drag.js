@@ -95,7 +95,7 @@ function overAt(x, y, project) {
 function dropped(e) {
   if (!press || e.pointerId !== press.id) return;
   const was = ghost ? moving.held : null;
-  // The click that ends a drag is the drag's, not the card's: it opens no detail. It comes in this task or
+  // The click that ends a drag is the drag's, not the card's: it opens no window. It comes in this task or
   // never (a redraw took the pressed card away): left armed, the guard would eat the next click anywhere.
   if (ghost) {
     const eat = (/** @type {Event} */ c) => c.stopPropagation();

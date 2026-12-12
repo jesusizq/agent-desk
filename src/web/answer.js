@@ -1,16 +1,17 @@
 // @ts-check
 // What a question asks and the box that answers it: options, text and images, delivered verbatim.
-import { boxesOf, h, icon, md, mdBlocks, onKept } from "./dom.js";
+import { h, icon, md, mdBlocks, onKept } from "./dom.js";
 import { TEXT } from "./text.js";
-import { conversationView, deliver, landed, leftTheBox, loadConversation, markSending } from "./conversation.js";
+import { conversationView, deliver, landed, loadConversation, markSending } from "./conversation.js";
 import { correctionOf, dropCorrection } from "./sent.js";
-import { ago, headline, hm } from "./format.js";
+import { bindDraft, draftKind, draftWent, imagesOf, writeDraft, writeImages } from "./drafts.js";
+import { ago, firstLine, headline, hm } from "./format.js";
 import { COARSE, composing, enterAction, fitBox } from "./layout.js";
 import { badge, composerOf, dot, goLink, kindOf, sayUnderBox } from "./pieces.js";
-import { imageUrl, post, routeOf, run, saveDrafts, uploadImage } from "./server.js";
+import { imageUrl, post, routeOf, run, uploadImage } from "./server.js";
 import { editRepliesButton, repliesRow, shownReplies } from "./replies.js";
 import { micButton, recordingRow } from "./dictate.js";
-import { data, midTurn, page, S, ui } from "./state.js";
+import { absent, data, midTurn, page, S, ui } from "./state.js";
 import { ATTACHED_IMAGES_MAX } from "./image-rules.js";
 import { KEPT_TYPES, mayBeImage, storable } from "./images.js";
 
@@ -18,6 +19,52 @@ import { KEPT_TYPES, mayBeImage, storable } from "./images.js";
 /** @typedef {import("../core/protocol.ts").ConversationEntry} ConversationEntry */
 /** @typedef {import("./state.js").Item} Item */
 /** @typedef {import("./dom.js").Child} Child */
+
+/**
+ * The options a question's box holds: one, or with `several` a list of them; null when it holds anything else.
+ * @param {string[]} options @param {boolean} several @param {string} value
+ */
+function pickedIn(options, several, value) {
+  if (value === "") return [];
+  if (!several) return options.includes(value) ? [value] : null;
+  const [words, picks] = pickedAfter(options, value);
+  return words === "" ? picks : null;
+}
+/**
+ * What a box where several options go holds: the words, and the options picked after them, joined with ", ".
+ * @param {string[]} options @param {string} value @returns {[words: string, picks: string[]]}
+ */
+function pickedAfter(options, value) {
+  /** @type {string[]} */
+  const picks = [];
+  let rest = `, ${value.trimEnd()}`;
+  for (;;) {
+    // The longest: an option may end as another reads ("Redis, Postgres", "Postgres").
+    const [last] = options.filter((o) => rest.endsWith(`, ${o}`)).sort((a, b) => b.length - a.length);
+    if (last === undefined) return [rest.slice(2), picks];
+    picks.unshift(last);
+    rest = rest.slice(0, -last.length - 2);
+  }
+}
+
+/** @param {string} id */
+const questionOf = (id) => data.questions.find((q) => q.id === id);
+draftKind("answer", {
+  // One the desk does not have now may be held while its turn's end is checked: it comes back.
+  open: (id) => {
+    const q = questionOf(id);
+    return q && (q.status === "open" ? (S(q.sessionId) ? true : absent()) : false);
+  },
+  about: (id) => {
+    const q = questionOf(id);
+    return q && TEXT.unsent.answer(firstLine(q.text));
+  },
+  // Only picked among its options, or the start of the answer it got.
+  went: (id, { text, images }) => {
+    const q = questionOf(id);
+    return !!q && images.every((id) => q.answer?.images?.includes(id)) && (pickedIn(q.options, q.several === true, text) !== null || q.answer?.text.trim().startsWith(text.trim()) === true);
+  },
+});
 
 /** Each box's way to pick its options by digit, as its own keys do. @type {WeakMap<Element, (n: number) => boolean>} */
 const pickers = new WeakMap();
@@ -34,7 +81,7 @@ export const pickOption = (box, n) => pickers.get(box)?.(n) ?? false;
  * only the hook waiting for that very question settles. Null: only in its terminal.
  * @param {Question} q @returns {"now" | "next step" | null}
  */
-export function answersNow(q) {
+function answersNow(q) {
   if (q.kind === "permission" || q.dialog === true) return (data.awaited ?? []).includes(q.id) ? "now" : null;
   if (data.listening.includes(q.sessionId)) return "now";
   const s = S(q.sessionId);
@@ -93,14 +140,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
   const placeholder = ui.offline ? TEXT.offline.placeholder : asked;
   const route = routeOf(key);
   if (!route) throw new Error(`a reply box for ${key}, which names no question or session`);
-  const boxes = () => boxesOf(key);
-  const empty = () => {
-    for (const el of boxes()) {
-      el.value = "";
-      fitBox(el);
-    }
-  };
-  const attached = images && !leftTheBox(key) ? (ui.draftImages.get(key) ?? []) : [];
+  const attached = images ? imagesOf(key) : [];
   const uploading = (ui.uploading.get(key) ?? 0) > 0;
   /**
    * @param {File[]} files @param {EventTarget | null} from where they were pasted, dropped or picked: what was
@@ -114,7 +154,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
       ui.uploading.set(key, (ui.uploading.get(key) ?? 0) + 1);
       // storable's errors name the file already; the server's refusal or a network error does not.
       const upload = (/** @type {Blob} */ blob) => uploadImage(blob).catch((error) => { throw new Error(`${file.name}: ${error instanceof Error ? error.message : String(error)}`, { cause: error }); });
-      run(storable(file).then(upload).then((id) => (ui.draftImages.set(key, [...(ui.draftImages.get(key) ?? []), id]), saveDrafts())), () => ui.uploading.set(key, (ui.uploading.get(key) ?? 1) - 1), at);
+      run(storable(file).then(upload).then((id) => writeImages(key, [...imagesOf(key), id])), () => ui.uploading.set(key, (ui.uploading.get(key) ?? 1) - 1), at);
     }
     if (files.length > room) sayUnderBox(from, TEXT.tooManyImages(ATTACHED_IMAGES_MAX));
     // run() redraws only once an upload settles: "Attaching…" must show while it is on its way.
@@ -128,7 +168,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
   /**
    * @param {Event} e @param {string} [text] what to send: the box's text unless a decision says otherwise
    * @param {boolean} [focusNext] answered, the next question's box takes the focus (by keys or a mouse, never under a finger: it would raise the keyboard)
-   * @param {boolean} [alone] a saved reply: its text only, without the images attached, and a message's box keeps what it holds
+   * @param {boolean} [alone] a saved reply: its text only, without the images attached; what the box holds stays
    */
   const send = (e, text = decide ? denial(decide, box.value) : typed(), focusNext = e instanceof KeyboardEvent, alone = false) => {
     const images = alone ? [] : attached;
@@ -136,39 +176,32 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
     if (off || (!text.trim() && images.length === 0) || ui.sending.has(key) || (ui.uploading.get(key) ?? 0) > 0) return;
     // An answered card leaves, and the keyboard with it; a message's box stays, as in a chat app.
     const answer = key.startsWith("answer-");
-    const keepsBox = alone && !answer;
     const sentFrom = e.currentTarget instanceof Element ? e.currentTarget : box;
     const from = sentFrom.closest("#arrival, #session")?.id ?? "desk";
-    const inDetail = sentFrom.closest(".pv-detail") !== null;
+    // What goes from the box: its text, or the options picked in it; words written beside an option chosen, or a permission allowed, stay.
+    const own = alone || (text !== typed() && picked(box.value) === null) ? "" : box.value;
     const delivered = () => {
-      if (!keepsBox) {
-        dropCorrection(key);
-        ui.drafts.delete(key);
-        ui.draftImages.delete(key);
-        saveDrafts();
-        empty();
-      }
       landed(key, sid);
       if (!answer || !focusNext) return;
       if (from === "arrival") ui.arrivalFocus = true;
-      else if (!document.querySelector("dialog[open]")) ui.focusAfter = { id: key.slice("answer-".length), inDetail };
+      else if (from === "session" || !document.querySelector("dialog[open]")) ui.focusAfter = key.slice("answer-".length);
     };
     if (answer) box.blur();
     if (from === "session") {
       // In the conversation, as a chat app: the text leaves the box for a bubble that says how its delivery goes.
-      const fromBox = !keepsBox && text === typed();
-      if (fromBox) {
-        // The draft becomes the message as sent, its correction's words included: a failure hands it back whole.
-        if (dropCorrection(key)) ui.drafts.set(key, text);
-        empty();
-      }
-      deliver({ id: crypto.randomUUID(), key, sid, text, images, state: "sending", fromBox }, delivered);
+      // Its correction's words go in it: a failure hands it back whole.
+      if (!alone) dropCorrection(key);
+      deliver({ id: crypto.randomUUID(), key, sid, text, images, state: "sending" }, delivered, own);
       return;
     }
     ui.sending.add(key);
     markSending(key, true);
     run(
-      post(route, images.length ? { text, images } : { text }).then(delivered),
+      post(route, images.length ? { text, images } : { text }).then(() => {
+        if (!alone) dropCorrection(key);
+        draftWent(key, own, images);
+        delivered();
+      }),
       () => {
         ui.sending.delete(key);
         markSending(key, false);
@@ -176,23 +209,20 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
       composerOf(box),
     );
   };
-  /** The options the box holds: one, or with `several` a list of them; null when it holds anything else. @param {string} value */
-  const picked = (value) => {
-    if (value === "") return [];
-    if (!several) return options.includes(value) ? [value] : null;
-    const parts = value.split(",").map((p) => p.trim());
-    return parts.every((p) => options.includes(p)) ? parts : null;
-  };
+  const picked = (/** @type {string} */ value) => pickedIn(options, several, value);
+  /** The options that show as picked: also those beside words. @param {string} value */
+  const shownPicked = (value) => (several ? pickedAfter(options, value)[1] : (picked(value) ?? []));
   /** The option buttons on the page, which are this drawing's or the kept ones. */
-  const syncPressed = () => box.closest(".answer")?.querySelectorAll(":scope > .opts > button").forEach((b, i) => b.setAttribute("aria-pressed", String(picked(box.value)?.includes(options[i] ?? "") === true)));
-  /** One option picked, or with `several` added or taken out; anything else written is replaced. @param {string} o @param {boolean} focus */
-  const pick = (o, focus) => {
-    const had = picked(box.value) ?? [];
-    box.value = several ? options.filter((x) => (x === o) !== had.includes(x)).join(", ") : o;
-    ui.drafts.set(key, box.value);
-    saveDrafts();
+  const syncPressed = () => box.closest(".answer")?.querySelectorAll(":scope > .opts > button").forEach((b, i) => b.setAttribute("aria-pressed", String(shownPicked(box.value).includes(options[i] ?? ""))));
+  /** @param {string} text */
+  const write = (text) => {
+    writeDraft(key, text);
     syncPressed();
-    fitBox(box);
+  };
+  /** One option picked, or with `several` added or taken out, after the words written, if any. @param {string} o @param {boolean} focus */
+  const pick = (o, focus) => {
+    const [words, picks] = pickedAfter(options, box.value);
+    write(several ? [words, ...options.filter((x) => (x === o) !== picks.includes(x))].filter(Boolean).join(", ") : o);
     if (focus) box.focus();
   };
   /** A tap, unlike a click or a key, leaves the box alone: focusing it would raise the keyboard over the options. @param {Event} e */
@@ -207,11 +237,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
   /** A saved reply put in the box to change before sending: after what it holds, on a line of its own. @param {string} reply */
   const insert = (reply) => {
     if (off || box.readOnly) return;
-    box.value = box.value === "" || box.value.endsWith("\n") ? box.value + reply : `${box.value}\n${reply}`;
-    ui.drafts.set(key, box.value);
-    saveDrafts();
-    syncPressed();
-    fitBox(box);
+    write(box.value === "" || box.value.endsWith("\n") ? box.value + reply : `${box.value}\n${reply}`);
     box.focus();
     box.setSelectionRange(box.value.length, box.value.length);
   };
@@ -225,11 +251,9 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
     "aria-disabled": off ? "true" : null,
     title: off,
     readonly: ui.sending.has(key) || off !== null,
-    oninput: () => {
-      ui.drafts.set(key, box.value);
-      saveDrafts();
+    oninput: (e) => {
+      if (e.currentTarget instanceof HTMLTextAreaElement) fitBox(e.currentTarget);
       syncPressed();
-      fitBox(box);
     },
     onkeydown: (e) => {
       if (!(e instanceof KeyboardEvent)) return;
@@ -262,20 +286,14 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
         }
       : null,
   });
-  box.value = leftTheBox(key) ? "" : (ui.drafts.get(key) ?? "");
+  bindDraft(box, key);
   // The desk's own digit keys pick in the open card's box as the box's keys do (app.js).
   pickers.set(box, pickDigit);
   onKept(box, (live) => {
     box = live;
     pickers.set(live, pickDigit);
-    // Written only when it differs (a message sent empties it): setting a value resets the keyboard too.
-    const draft = leftTheBox(key) ? "" : (ui.drafts.get(key) ?? "");
-    if (live.value !== draft) {
-      live.value = draft;
-      fitBox(live);
-    }
   });
-  const chosen = picked(box.value) ?? [];
+  const chosen = shownPicked(box.value);
   const busy = ui.sending.has(key);
   // A permission's box holds a reason to deny it: a saved reply is not one.
   // Calm: a question's card shows them only when there are some and it can take one now; the panel's own box always, so its foot never jumps.
@@ -290,7 +308,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
         "aria-label": several ? null : TEXT.answerWith(o),
         "aria-description": several ? null : descriptions[i] || null, // its label hides the words inside from a screen reader
         disabled: off !== null || (!several && (busy || uploading)),
-        onclick: several ? (e) => pick(o, !byFinger(e)) : (e) => (pick(o, false), send(e, o, !byFinger(e))),
+        onclick: several ? (e) => pick(o, !byFinger(e)) : (e) => send(e, o, !byFinger(e)),
       },
       several ? h("span", { class: "tick", "aria-hidden": "true" }) : null,
       i < 9 ? h("kbd", {}, String(i + 1)) : null,
@@ -392,7 +410,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
                 "span",
                 { class: "thumb", "data-key": id },
                 h("img", { src: imageUrl(id), alt: TEXT.attachedImage }),
-                h("button", { class: "secondary", title: TEXT.removeImage, "aria-label": TEXT.removeImage, onclick: () => (ui.draftImages.set(key, attached.filter((x) => x !== id)), saveDrafts(), page.render()) }, icon("x")),
+                h("button", { class: "secondary", title: TEXT.removeImage, "aria-label": TEXT.removeImage, onclick: () => (writeImages(key, imagesOf(key).filter((x) => x !== id)), page.render()) }, icon("x")),
               ),
             ),
             // Each image on its way holds its place with a thumbnail a light sweeps; the words shine as if thinking.
@@ -544,8 +562,8 @@ function repeats(said, shown) {
  * What an item asks and what it takes to answer it, in the order it was written: the session's earlier messages
  * on demand, what it said before the question, the question, what it said after, then the options and the box.
  * Questions asked together come as numbered parts, each answered on its own, under a line saying the session
- * waits for all of them. In the session panel the question shows whole in a box of its own height, without what
- * the conversation above already shows (`shown`, its messages' texts). @param {Item} item @param {{ panel?: boolean, shown?: string[] }} [where]
+ * waits for all of them. In the window and in a bubble (`panel`) the question shows whole in a box of its own
+ * height, without what the conversation above already shows (`shown`, its messages' texts). @param {Item} item @param {{ panel?: boolean, shown?: string[] }} [where]
  */
 export function askBody(item, { panel = false, shown = [] } = {}) {
   /** @param {Question} q */

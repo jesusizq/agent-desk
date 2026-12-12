@@ -120,14 +120,14 @@ export class AlreadyDelivered extends InputError {
 }
 
 /**
- * A message the page sent with an id (`sendId`) its session's conversation already holds: posted again
- * because its answer was lost, it is delivered already and nothing more is done. `sent` is that message.
+ * A message the page sent with an id (`sendId`) its session already has: posted again because its answer was lost,
+ * it is delivered already and nothing more is done. `sent` is that message, unless the conversation dropped it since.
  */
 export class AlreadySent extends Error {
   override name = "AlreadySent";
-  readonly sent: ConversationEntry;
-  constructor(sent: ConversationEntry) {
-    super(`the message sent as ${sent.sendId ?? "?"} is already in session ${sent.sessionId}'s conversation, as message ${sent.id}; it is not delivered again`);
+  readonly sent: ConversationEntry | undefined;
+  constructor(sessionId: string, sendId: string, sent: ConversationEntry | undefined) {
+    super(`the message sent as ${sendId} is already in session ${sessionId}'s ${sent ? `conversation, as message ${sent.id}` : "history"}; it is not delivered again`);
     this.sent = sent;
   }
 }
@@ -732,16 +732,21 @@ export class Store {
   }
 
   /**
-   * Runs `send` unless the session's conversation holds a message sent with `how.sendId` already
-   * (`AlreadySent`): checked and delivered under one lock, so two posts of one message deliver it once.
+   * Runs `send` unless the session has a message sent with `how.sendId` already (`AlreadySent`), in its
+   * conversation or, for one older than all it keeps, as the answer of the item each one leaves: checked and
+   * delivered under one lock, so two posts of one message deliver it once. An item whose message the conversation
+   * should still hold and does not was never delivered (a delivery cut short).
    * A delivery that fails takes its message back (`deliver`), so its id is not held after.
    */
   private once<T>(sessionId: string, how: DeskSend, send: () => T): T {
     if (how.sendId === undefined) return send();
     const wanted = sendId(how.sendId, "sendId");
     return withLock(this.paths.sendsLock(sessionId), () => {
-      const sent = this.listMessages(sessionId, how.problems).find((m) => m.sendId === wanted);
-      if (sent) throw new AlreadySent(sent);
+      const messages = this.listMessages(sessionId, how.problems);
+      const sent = messages.find((m) => m.sendId === wanted);
+      const oldest = messages[0]?.at ?? "";
+      const answered = (q: Question) => q.sessionId === sessionId && [q.answer, ...(q.setAside ?? [])].some((a) => a?.sendId === wanted && a.at < oldest);
+      if (sent || this.listQuestions(how.problems).some(answered)) throw new AlreadySent(sessionId, wanted, sent);
       return send();
     });
   }
@@ -761,7 +766,7 @@ export class Store {
       if (!this.acceptsMessages(q.sessionId)) throw new InputError("the session is not taking answers from the desk right now; answer in its terminal");
       before = q;
       const at = this.stamp();
-      return { ...q, status: "answered", closedAt: at, answer: compact({ text, at, via: "desk" as const, images: attached }) };
+      return { ...q, status: "answered", closedAt: at, answer: compact({ text, at, via: "desk" as const, images: attached, sendId: how.sendId }) };
     });
     try {
       this.deliver(answered, text, attached, how.message === true, how.sendId);

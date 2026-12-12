@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Page } from "./browser.ts";
 import type { Store } from "../src/store/store.ts";
-import { arrived, ownDesk, ownPhone, setupPage, SKIP, STILL, toConversation, touch } from "./page-harness.ts";
+import { arrived, KEPT_DRAFTS, ownDesk, ownPhone, setupPage, SKIP, STILL, toConversation, touch } from "./page-harness.ts";
 
 const SID = "saved-replies";
 /** A session at work whose adapter delivers mid-turn: it takes a message now. */
@@ -240,7 +240,7 @@ describe("page: saved replies", SKIP, () => {
         await page.eval(`${chip("sigue")}.click()`);
         await page.waitFor(`${chips}.every((c) => !c.disabled) && [...document.querySelectorAll('#session .msg.from-developer')].some((m) => m.textContent.includes('refused for the test'))`);
         assert.equal(await page.eval<string>(`${box}.value`), "sigue", "the draft stays in the box");
-        assert.deepEqual(await page.eval<[string, string][]>("JSON.parse(localStorage.getItem('agent-desk:drafts') ?? '{}').drafts ?? []"), [[`message-${SID}`, "sigue"]], "and on the device");
+        assert.equal(await page.eval<string>(`${KEPT_DRAFTS}["message-${SID}"].text`), "sigue", "and on the device");
       },
       (own) => atWork(own, REPLIES),
     );

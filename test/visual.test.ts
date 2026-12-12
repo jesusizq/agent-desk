@@ -10,7 +10,7 @@ import { readOptionsReview, renderOptionsPage } from "../src/cli/review-options.
 import { Store } from "../src/store/store.ts";
 import { Browser, findChrome, type Page } from "./browser.ts";
 import { LONG_ASK, serve, tempHome } from "./helpers.ts";
-import { arrived, DRAWN, sickMachine, STILL, toConversation } from "./page-harness.ts";
+import { allAgents, arrived, DRAWN, sickMachine, STILL, toCard, toConversation } from "./page-harness.ts";
 import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 
 /** The demo's now and the page's, frozen: every time the page shows is the same on every run. */
@@ -47,7 +47,10 @@ const SIZES: Record<Device, { width: number; height: number; deviceScaleFactor: 
   phone: { width: 390, height: 844, deviceScaleFactor: 2, mobile: true },
 };
 
-/** Runs before the page's own scripts: a frozen clock and the browser's first visit (Auto theme, nothing kept). */
+/**
+ * Runs before the page's own scripts: a frozen clock, the browser's first visit (Auto theme, nothing kept), and no
+ * result marked seen: the desks are shared, and a window opened on one screen would take them off the board of the next.
+ */
 const FIRST_VISIT = `(() => {
   const now = Date.parse(${JSON.stringify(NOW)});
   const Real = Date;
@@ -56,6 +59,8 @@ const FIRST_VISIT = `(() => {
     static now() { return now; }
   };
   localStorage.clear();
+  const real = window.fetch;
+  window.fetch = (url, init) => (String(url) === "/api/results/seen" ? new Promise(() => {}) : real(url, init));
 })()`;
 
 /** Waits for the fonts, the pictures and every finite animation, and holds the endless ones at their start. */
@@ -153,8 +158,14 @@ describe("what the page looks like", { skip: skipped() }, () => {
       { from: "agent", sender: "e2e: checkout suite", text: "The suite failed: the disk is full." },
     ] as const) activity.addMessage({ sessionId: "demo-checkout", ...m });
     activity.addMessage({ sessionId: "demo-checkout", from: "session", text: "The e2e run failed: the **disk is full**. See what the traces take:\n\n```\n! du -sh test-results/traces\n```" });
-    // The busy desk with five local servers on the checkout session: its rich card shows two and folds the rest.
+    // The busy desk with all the window can show: five local servers on the checkout session, two shown and the rest
+    // folded; two sessions in tmux, their adapter's way to start afresh, and instructions suggested for /compact.
     const withServers = demoStore();
+    for (const id of ["demo-checkout", "demo-iva"]) {
+      withServers.updateSession(id, (s) => ({ ...s, tmux: { socket: "/tmp/tmux-1000/default", pane: "%3", clients: [] } }));
+      withServers.mergeMetrics({ sessionId: id, coldResume: { command: "/ahorro:handoff" } });
+    }
+    withServers.updateSession("demo-iva", (s) => ({ ...s, compactInstructions: { text: "keep the rounding decision and the credit note test", at: NOW } }));
     for (const [name, port] of [["next dev", 3000], ["python3 -m http.server", 8000], ["@storybook/cli dev", 6007]] as const) {
       withServers.addService({ sessionId: "demo-checkout", name, url: `http://localhost:${port}` });
     }
@@ -343,17 +354,32 @@ describe("what the page looks like", { skip: skipped() }, () => {
         await page.waitFor(`!document.getElementById('alerts-menu').hidden && ${STILL}`);
       },
     },
+    // Text whose box is gone, under the switches: the bell does not count it.
+    {
+      name: "unsent-text-dark",
+      device: "phone",
+      theme: "dark",
+      show: async (page) => {
+        await page.eval(`import("/drafts.js").then((m) => {
+          m.writeDraft("message-gone", "Keep the retries at a day: a week fills the queue when the provider is down, and what matters is that nothing is charged twice. " + "Write it in the runbook too. ".repeat(6));
+          m.writeDraft("waits-web-shop/Renamed since", "the bank's approval");
+          return import("/state.js").then((s) => s.page.render());
+        })`);
+        await page.click("#alerts");
+        await page.waitFor(`!document.getElementById('alerts-menu').hidden && document.querySelector('#unsent [data-cut]') && ${STILL}`);
+      },
+    },
     ...desktop("session-agents", {
       show: async (page) => {
         await openCheckout(page, false);
-        await page.click("#session .pchips button.chip", "agents");
+        await allAgents(page);
         await page.waitFor("document.querySelectorAll('#session .atimeline .abar').length === 5");
       },
     }),
     ...desktop("session-branches", {
       show: async (page) => {
         await openCheckout(page, false);
-        await page.click("#session .pchips button.chip", "agents");
+        await allAgents(page);
         await page.waitFor("document.querySelectorAll('#session .branches-sec .brow').length === 4");
         await page.eval("document.querySelector('#session .branches-sec').scrollIntoView({ block: 'end' })");
       },
@@ -421,20 +447,33 @@ describe("what the page looks like", { skip: skipped() }, () => {
         await page.waitFor(STILL);
       },
     },
-    // Five local servers on the checkout session in its card's detail: two shown, the rest folded.
+    // The window: a card whose session asks, beside its conversation; one at work, with agents, previews and results;
+    // one no session holds; and on a phone its two tabs, the card's scrolled to its end.
+    ...desktop("window-asks", { boards: true, desk: "servers", show: (page) => openWindow(page, "Per-line VAT rounding") }),
+    ...desktop("window-busy", { boards: true, desk: "servers", show: (page) => openWindow(page, "Order summary beside the cart") }),
+    { name: "window-no-session-light", device: "desktop", theme: "light", boards: true, desk: "servers", show: (page) => openWindow(page, "Coupon field") },
+    { name: "phone-window", device: "phone", theme: "dark", boards: true, desk: "servers", show: (page) => openWindow(page, "Order summary beside the cart") },
     {
-      name: "phone-card-servers",
+      name: "phone-window-agents",
+      device: "phone",
+      theme: "light",
+      boards: true,
+      desk: "servers",
+      show: async (page) => {
+        await openWindow(page, "Order summary beside the cart");
+        await toCard(page);
+      },
+    },
+    {
+      name: "phone-window-card",
       device: "phone",
       theme: "dark",
       boards: true,
       desk: "servers",
       show: async (page) => {
-        const title = "document.querySelector(\".pv-card[data-title='Order summary beside the cart'] .pv-t > span\")";
-        await page.waitFor(title);
-        await page.eval(`${title}.scrollIntoView({ block: 'center' })`);
-        await page.tap(".pv-card[data-title='Order summary beside the cart'] .pv-t > span");
-        await page.waitFor(`document.querySelector('.pv-detail .s-svcs .svc-more') && ${STILL}`);
-        await page.eval("document.querySelector('.pv-detail .pvd-ses').scrollIntoView({ block: 'center' })");
+        await openWindow(page, "Order summary beside the cart");
+        await toCard(page);
+        await page.eval("(() => { const c = document.querySelector('#session .win-card'); c.scrollTop = c.scrollHeight; })()");
         await page.waitFor(STILL);
       },
     },
@@ -444,9 +483,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
       theme: "light",
       show: async (page) => {
         await openCheckout(page, true);
-        // Its agents told of their failure: their chip no longer leads the row, which scrolls sideways.
-        await page.eval("[...document.querySelectorAll('#session .pchips button.chip')].find((c) => c.textContent.includes('agents')).scrollIntoView({ inline: 'nearest', block: 'nearest' })");
-        await page.tap("#session .pchips button.chip", "agents");
+        await allAgents(page);
         await page.waitFor("document.querySelectorAll('#session .branches-sec .brow').length === 4");
         await page.eval("document.querySelector('#session .branches-sec').scrollIntoView({ block: 'end' })");
       },
@@ -524,7 +561,18 @@ describe("what the page looks like", { skip: skipped() }, () => {
     },
   ];
 
-  /** The checkout session's panel, opened from its chip in the line of projects off the board, by a tap or a click. */
+  /** The window on a board card, opened from its title. */
+  async function openWindow(page: Page, title: string): Promise<void> {
+    const at = `document.querySelector(".pv-card[data-title='${title}'] .pv-t > span")`;
+    await page.waitFor(`document.querySelector(".pv-board")`);
+    // On a phone its project may be folded.
+    await page.eval(`(() => { if (!${at}) for (const f of document.querySelectorAll(".pv-fold")) f.click(); })()`);
+    await page.waitFor(at);
+    await page.eval(`${at}.click()`);
+    await page.waitFor(`${arrived("session")} && (!document.querySelector('#session .session-body') || document.querySelector('#session .session-body').dataset.fetched === 'yes') && ${STILL}`);
+  }
+
+  /** The checkout session's window, opened from its chip in the line of projects off the board, by a tap or a click. */
   async function openCheckout(page: Page, touch: boolean): Promise<void> {
     if (touch) await page.tap(".pv-ses", "checkout redesign");
     else await page.click(".pv-ses", "checkout redesign");
@@ -551,16 +599,16 @@ describe("what the page looks like", { skip: skipped() }, () => {
     // The tab scrolls the conversation to its end at the next frame, which would undo a scroll made before it.
     const atEnd = "(() => { const b = document.querySelector('#session .session-body'); return b.scrollHeight - b.scrollTop - b.clientHeight < 2; })()";
     await page.waitFor(`${arrived("session")} && document.querySelector('#session .act-line') && ${atEnd} && ${STILL}`);
-    // At the end, the tab bar above and the question in the foot leave the line under the sticky chips: brought right under them.
-    const underChips = "(() => { const b = document.querySelector('#session .session-body'); b.scrollTop -= b.querySelector('.pchips-bar').getBoundingClientRect().bottom - b.querySelector('.act-line').getBoundingClientRect().top; })()";
-    await page.eval(underChips);
+    // At the end, the question in the foot leaves the line above what shows: brought to the top of it.
+    const toTop = "(() => { const b = document.querySelector('#session .session-body'); b.scrollTop -= b.getBoundingClientRect().top - b.querySelector('.act-line').getBoundingClientRect().top; })()";
+    await page.eval(toTop);
     await page.waitFor(STILL);
     if (unfoldLine) {
       await page.tap("#session .act-line");
       // Unfolded, it follows the end only if the line sat within NEAR_END of it (follow.js), which the store's heights decide:
-      // either way, once it rests, the line is brought back right under the chips.
+      // either way, once it rests, the line is brought back to the top.
       await page.waitFor(`!document.querySelector('#session .act-tl').inert && ${STILL}`);
-      await page.eval(underChips);
+      await page.eval(toTop);
       await page.waitFor(STILL);
     }
   }

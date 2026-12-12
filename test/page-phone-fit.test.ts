@@ -7,7 +7,7 @@ import { after, before, describe, it } from "node:test";
 import { type Page } from "./browser.ts";
 import { tempHome } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { arrived, base, browser, DRAWN, QUIET_OUT_OF_REACH, OFF_SCALE, pages, planWindows, sessionChipOf, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
+import { allAgents, arrived, base, browser, DRAWN, QUIET_OUT_OF_REACH, OFF_SCALE, pages, planWindows, sessionChipOf, setupPage, SKIP, STILL, store, toCard, toConversation } from "./page-harness.ts";
 
 const LONG = {
   id: "fit-long",
@@ -30,7 +30,9 @@ function seedLong(): { review: string; result: string; images: string[]; questio
   const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
   const sid = LONG.id;
   store.upsertSession({ id: sid, provider: "Claude Code", project: { name: LONG.project, dir: `/home/demo/Projects/${LONG.project}` }, title: LONG.title, terminal: "tmux", startedAt: ago(200), takesMessagesWhileWorking: true });
-  store.mergeMetrics({ sessionId: sid, model: "Opus 5.5", effort: "xhigh", branch: "feature/very-long-branch-name-for-the-mobile-review-redesign-2026", contextPercent: 93, costUsd: 18.7 });
+  // All the window can do: what the desk types in its terminal too.
+  store.updateSession(sid, (s) => ({ ...s, tmux: { socket: "/tmp/tmux-1000/default", pane: "%1", clients: [] }, compactInstructions: { text: "keep the plan, the decisions and what the reviewer still asks for", at: new Date().toISOString() } }));
+  store.mergeMetrics({ sessionId: sid, model: "Opus 5.5", effort: "xhigh", branch: "feature/very-long-branch-name-for-the-mobile-review-redesign-2026", contextPercent: 93, costUsd: 18.7, coldResume: { command: "/ahorro:handoff" } });
   const states = [undefined, "done", "failed", "waiting", "blocked", undefined, "done", "failed"] as const;
   states.forEach((state, i) =>
     store.upsertAgent(sid, `agent-${i}-with-an-unusually-long-name`, {
@@ -217,12 +219,11 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
 
   /** A phone whose drafts hold the long session's images. */
   const longPhone = (width: number, height: number) => phone(width, height, drafted(ids.images, ids.question));
-  /** The board on top: no menu or window over it, no card's detail open. */
+  /** The board on top: no menu or window over it. */
   const board = async (page: Page) => {
     if (await page.eval<boolean>("!!document.querySelector('header .menu:not([hidden])')")) await page.tap("header .brand");
     await page.eval("document.querySelector('dialog[open]')?.close()");
-    if (await page.eval<boolean>("!!document.querySelector('.pv-detail')")) await page.tap(".pvd-back");
-    await page.waitFor(`!document.querySelector('header .menu:not([hidden]), .pv-detail, dialog[open]') && ${STILL}`);
+    await page.waitFor(`!document.querySelector('header .menu:not([hidden]), dialog[open]') && ${STILL}`);
   };
   const route = (hash: string, dialog: string) => async (page: Page) => {
     await page.eval("document.querySelector('dialog[open]')?.close()");
@@ -236,14 +237,14 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
     await page.tap(".pv-ses", title);
     await page.waitFor(`${arrived("session")} && ${STILL}`);
   };
-  /** A card's detail, opened from its title on the board as a finger does, its project unfolded first. */
-  const detail = (project: string, title: string) => async (page: Page) => {
+  /** The window on a card, opened from its title on the board as a finger does, its project unfolded first. */
+  const card = (project: string, title: string) => async (page: Page) => {
     await board(page);
     await tapLines(page, ".pv-g.folded > .pv-fold", project);
     const name = `[...document.querySelectorAll('.pv-board .pv-card .pv-t > span')].find((e) => e.textContent.startsWith(${JSON.stringify(title)}))`;
     await page.eval(`${name}.scrollIntoView({ block: "center", behavior: "instant" })`);
     await page.tap(".pv-board .pv-card .pv-t > span", title);
-    await page.waitFor(`document.querySelector('.pv-detail h2')?.textContent.startsWith(${JSON.stringify(title)}) && ${STILL}`);
+    await page.waitFor(`${arrived("session")} && document.querySelector('#session h3').textContent.startsWith(${JSON.stringify(title)}) && ${STILL}`);
   };
   const menu = (button: string, id: string) => async (page: Page) => {
     await board(page);
@@ -258,11 +259,12 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
       name: "the board, every project unfolded",
       show: async (page) => (await board(page), await tapLines(page, ".pv-g.folded > .pv-fold"), await page.waitFor("document.querySelector('.pv-board .next.pv-open')"), await page.eval("scrollTo(0, 0)")),
     },
-    { name: "a card's detail", show: detail("web-shop", CHECKOUT_CARD) },
+    { name: "a card's conversation", show: card("web-shop", CHECKOUT_CARD) },
+    { name: "a card's part", show: async (page) => (await card("web-shop", CHECKOUT_CARD)(page), await toCard(page), await page.waitFor(STILL)) },
+    { name: "a card no session holds", show: card("web-shop", "Coupon field") },
     { name: "the display menu", show: menu("theme", "display-menu") },
     { name: "the alerts menu", show: menu("alerts", "alerts-menu") },
-    { name: "a session's status", show: session(LONG.title) },
-    { name: "a session's agents", show: async (page) => (await session(LONG.title)(page), await page.click("#session .pchips button.chip", "agents"), await page.waitFor(`document.querySelector('#session .ppart') && ${STILL}`)) },
+    { name: "a session's agents", show: async (page) => (await session(LONG.title)(page), await allAgents(page), await page.waitFor(STILL)) },
     { name: "a session's conversation", show: async (page) => (await session(LONG.title)(page), await toConversation(page), await page.waitFor(STILL)) },
     {
       name: "a correction on its way",
@@ -275,15 +277,6 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
         await page.waitFor(`document.querySelector('#msg-focus.open .mf-menu button') && ${STILL}`);
         await page.tap("#msg-focus .mf-menu button", "Send correction");
         await page.waitFor(`!document.getElementById('msg-focus').open && document.querySelector('#session .correction') && ${STILL}`);
-      },
-    },
-    {
-      name: "a session's tasks",
-      show: async (page) => {
-        await detail("web-shop", CHECKOUT_CARD)(page);
-        await page.eval("document.querySelector('.pvd-name').scrollIntoView({ block: 'center', behavior: 'instant' })");
-        await page.tap(".pvd-name", "checkout redesign");
-        await page.waitFor(`${arrived("session")} && ${STILL}`);
       },
     },
     { name: "a result", show: async (page) => route(`#r=${ids.result}`, "result")(page) },
@@ -368,10 +361,10 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
   it("on a phone, keeps a scroll area's faded end through a redraw that changes nothing", async () => {
     const page = await longPhone(390, 844);
     await session(LONG.title)(page);
-    const cut = "document.querySelector('#session .pchips').dataset.cut";
+    const cut = "document.querySelector('#session .win-acts').dataset.cut";
     await page.waitFor(`${cut} === 'end'`);
     // The panel's own redraw (renderPanel skips one that would draw the same), which morphs the row in place.
-    const redrawn = await page.eval<string | undefined>(`import("/session.js").then(async (m) => {
+    const redrawn = await page.eval<string | undefined>(`import("/window.js").then(async (m) => {
       m.openSession(${JSON.stringify(LONG.id)});
       for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r));
       return ${cut};

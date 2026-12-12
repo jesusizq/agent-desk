@@ -1,12 +1,12 @@
 // @ts-check
-// On a phone, a sideways swipe across the session panel's body opens the next (left) or previous
+// On a phone, a sideways swipe across the window's conversation opens the next (left) or previous
 // (right) session that asks the developer something, without going back to the board.
 import { dialog, h, inTextField } from "./dom.js";
 import { slideIn, springBack } from "./motion.js";
 import { TEXT } from "./text.js";
 import { ONE_COLUMN } from "./layout.js";
-import { openSession, renderPanel } from "./session.js";
-import { askingSessions, S, sessionName, ui } from "./state.js";
+import { askingSessions, S, sessionName, shownSession, ui } from "./state.js";
+import { openSession } from "./window.js";
 
 /** A touch that starts this close to the screen's left edge takes the panel back (app.js), not to another session. */
 export const EDGE_PX = 24;
@@ -79,7 +79,7 @@ export function sessionSwipe() {
       const t = e.touches[0];
       const from = e.target instanceof Element ? e.target : null;
       const body = from?.closest(".session-body");
-      const allowed = ONE_COLUMN.matches && e.touches.length === 1 && t && t.clientX >= EDGE_PX && !ui.panelPart && !selecting();
+      const allowed = ONE_COLUMN.matches && e.touches.length === 1 && t && t.clientX >= EDGE_PX && !selecting();
       if (!allowed || !from || !(body instanceof HTMLElement) || inTextField(from)) return;
       start = { x: t.clientX, y: t.clientY, at: e.timeStamp, from, body };
       mx = my = 0;
@@ -102,7 +102,7 @@ export function sessionSwipe() {
       dir = Math.sign(mx);
       if (Math.abs(mx) < 2 * Math.abs(my) || scrollsSideways(start.from, start.body, dir)) return stop();
       engaged = true;
-      to = target(ui.panelSession ?? "", dir < 0 ? 1 : -1);
+      to = target(shownSession() ?? "", dir < 0 ? 1 : -1);
       if (to) {
         tag.textContent = dir < 0 ? TEXT.swipe.next(sessionName(to)) : TEXT.swipe.previous(sessionName(to));
         tag.dataset.side = dir < 0 ? "right" : "left";
@@ -131,9 +131,7 @@ export function sessionSwipe() {
     // As opening it from the desk: its conversation fetched, marked read, shown from its end; the
     // finger has left, so the redraw need not wait for a scroll to rest.
     ui.panelTouchedAt = 0;
-    ui.panelHeard = null;
     openSession(next.id);
-    renderPanel();
     const body = d.querySelector(".session-body");
     if (body) slideIn(body, -dir * SLIDE_PX);
   };

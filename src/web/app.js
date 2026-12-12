@@ -1,7 +1,7 @@
 // @ts-check
 // The desk page: follows the store through the local server and renders it. All strings live in text.js.
 // This entry draws the view and wires the page; each area lives in its own module.
-import { byId, dialog, inTextField, onWindowChange, patch, WINDOWS } from "./dom.js";
+import { byId, dialog, inTextField, onWindowChange, patch, topDialog, WINDOWS } from "./dom.js";
 import { animateLists, fadeIn, stopLists } from "./motion.js";
 import { TEXT } from "./text.js";
 import { renderAlerts } from "./alerts.js";
@@ -9,10 +9,9 @@ import { pickOption } from "./answer.js";
 import { renderArrival } from "./arrivals.js";
 import { renderDisplay, renderHeader, renderStatus } from "./header.js";
 import { projectsView, skeleton } from "./projects-tab.js";
-import { closeCardOf } from "./card-detail.js";
 import { renderMoveBar } from "./moves.js";
 import { watchDrags } from "./drag.js";
-import { fitNewBoxes, followKeyboard, markCuts, ONE_COLUMN, showWhatWaits, watchCuts } from "./layout.js";
+import { fitNewBoxes, followKeyboard, markCuts, ONE_COLUMN, onConversation, showWhatWaits, watchCuts } from "./layout.js";
 import { noticeArrivals, remindWaiting } from "./notice.js";
 import { renewPush, watchPush } from "./push.js";
 import { headerMenu, inform, report } from "./pieces.js";
@@ -25,10 +24,11 @@ import { refresh, renderStatusOver } from "./server.js";
 import { loadReplies } from "./replies.js";
 import { loadDictation } from "./dictate.js";
 import { renderSentMenu } from "./sent.js";
-import { openSession, renderPanel } from "./session.js";
 import { EDGE_PX, sessionSwipe } from "./swipe.js";
 import { keepSavedDesk } from "./saved.js";
 import { data, inFlight, itemKey, page, restoreProjects, S, ui } from "./state.js";
+import { renderUnsent } from "./unsent.js";
+import { openSession, renderPanel } from "./window.js";
 
 const TICK_MS = 30_000;
 
@@ -69,21 +69,21 @@ function renderView({ instant = false } = {}) {
 /**
  * Answered with the keys, the question that takes the answered one's place (in its card, or the next
  * card open in Waiting on you) is ready to type in, once drawn (the answered card stays a moment first),
- * unless the developer went elsewhere. Answered in a card's detail, the next is one of that session's there, never another's.
+ * unless the developer went elsewhere; answered in the window, the one that takes its place is there (window.js).
  * @param {Element} view
  */
 function focusNextCard(view) {
-  const after = ui.focusAfter;
-  if (after === null) return;
-  const cards = [...view.querySelectorAll(".next:not([data-leaving])")].filter((c) => c instanceof HTMLElement && (c.closest(".pv-detail") !== null) === after.inDetail);
-  const answered = data.questions.find((q) => q.id === after.id);
+  const id = ui.focusAfter;
+  if (id === null || document.querySelector("dialog[open]")) return;
+  const cards = [...view.querySelectorAll(".next:not([data-leaving])")];
+  const answered = data.questions.find((q) => q.id === id);
   // Still the answered one: its box, or its item answered in full. Questions asked together share one card.
   const still = answered && cards.find((c) => c instanceof HTMLElement && c.dataset.item === itemKey(answered));
-  if (still && (still.classList.contains("resolved") || still.querySelector(`textarea[data-key="answer-${CSS.escape(after.id)}"]`))) return;
+  if (still && (still.classList.contains("resolved") || still.querySelector(`textarea[data-key="answer-${CSS.escape(id)}"]`))) return;
   ui.focusAfter = null;
   // The answered item's part still open first, then the next item's.
   const box = [still, ...cards].map((c) => c?.querySelector("textarea:not([readonly])")).find((b) => b);
-  if (box instanceof HTMLElement && document.activeElement === document.body && !document.querySelector("dialog[open]")) box.focus({ preventScroll: true });
+  if (box instanceof HTMLElement && document.activeElement === document.body) box.focus({ preventScroll: true });
 }
 
 /** @param {{ instant?: boolean }} [how] */
@@ -97,8 +97,9 @@ function render(how) {
   renderSentMenu();
   renderStatusOver();
   renderMoveBar();
+  renderUnsent();
 }
-Object.assign(page, { render, renderView, renderPanel, noticeArrivals, renewPush, closeCardOf });
+Object.assign(page, { render, renderView, renderPanel, noticeArrivals, renewPush });
 
 // ---------- Wiring ----------
 watchCuts();
@@ -130,13 +131,14 @@ renderAlerts();
 headerMenu("theme", "display-menu", renderDisplay);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderDisplay);
 
-// 1–9 pick an option of the first open question of the card open in Waiting on you, or of the card's detail
-// open on a session that asks, never send it: its box takes the focus, and Enter sends. The board's other keys
-// are its cards' and the page's scroll.
+// 1–9 pick an option of the first open question of the card open in Waiting on you, or of the one the window on
+// top shows unfolded, never send it: its box takes the focus, and Enter sends. The board's other keys are its
+// cards' and the page's scroll.
 document.addEventListener("keydown", (e) => {
-  if (document.querySelector("dialog[open]") || inTextField(document.activeElement) || !/^[1-9]$/.test(e.key)) return;
-  const scope = document.querySelector(".pv-detail .next") ? ".pv-detail" : ".pv-board";
-  const box = document.querySelector(`${scope} .next .answer:has(> .opts) > .compose > textarea`);
+  if (e.ctrlKey || e.metaKey || e.altKey || inTextField(document.activeElement) || !/^[1-9]$/.test(e.key)) return;
+  const top = topDialog();
+  const asks = !top ? ".pv-board .next" : top.id === "session" && onConversation() ? "#session .panel-question:not(.folded)" : null;
+  const box = asks && document.querySelector(`${asks} .answer:has(> .opts) > .compose > textarea`);
   if (box && pickOption(box, Number(e.key))) e.preventDefault();
 });
 // The browser asks before leaving only while something is on its way: a closed tab would lose it.
@@ -162,7 +164,7 @@ for (const id of WINDOWS) {
 for (const id of ["result", "session"]) edgeSwipe(dialog(id));
 sessionSwipe();
 /**
- * On a phone, a swipe from the screen's left edge takes a session or result back off to the right,
+ * On a phone, a swipe from the screen's left edge takes the window or a result back off to the right,
  * as a native screen; released early, it slides back. @param {HTMLDialogElement} d
  */
 function edgeSwipe(d) {
@@ -262,7 +264,7 @@ route(true);
 follow();
 followKeyboard();
 // A phone puts a hidden tab's timers to sleep: coming back, the desk is fetched at once, not at the next tick,
-// and drawn at once too, so what is seen only when shown (results in a card's detail) is seen now.
+// and drawn at once too, so what is seen only when shown (results in the window) is seen now.
 document.addEventListener("visibilitychange", () => document.hidden || (render(), refresh()));
 // Saved on another device meanwhile: fetched again when the desk comes back to the front, not at each change.
 addEventListener("focus", loadReplies);

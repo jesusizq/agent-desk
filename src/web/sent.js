@@ -3,10 +3,11 @@
 // to copy it, change or delete it while its session has not taken it, or correct it once it has.
 import { boxesOf, dialog, fill, h, holdable, icon, mdBlocks, svgEl } from "./dom.js";
 import { TEXT } from "./text.js";
-import { hm } from "./format.js";
+import { firstLine, hm } from "./format.js";
 import { copy, inform, report, SAID_MS, sayAloud, sheetError } from "./pieces.js";
-import { DeskError, postJson, refresh, run, saveDrafts } from "./server.js";
-import { data, page, ui } from "./state.js";
+import { bindDraft, draftKind, draftWent, dropDraft, putInBox, textOf } from "./drafts.js";
+import { DeskError, postJson, refresh, run } from "./server.js";
+import { absent, data, page, ui } from "./state.js";
 import { reducedMotion } from "./motion.js";
 import { enterAction } from "./layout.js";
 
@@ -82,7 +83,7 @@ export const dropCorrection = (key) => corrections.delete(key);
 /** The box a correction of a message goes into: its session's message box, never a question's. @param {string} sid */
 const messageKey = (sid) => `message-${sid}`;
 
-/** What the menus put in a session panel, for a panel that redraws only when what it shows changed. @param {string} sid */
+/** What the menus put in a window, for a panel that redraws only when what it shows changed. @param {string} sid */
 export function sentShows(sid) {
   return [
     data.undelivered.filter((u) => u.sessionId === sid),
@@ -255,8 +256,9 @@ export function renderSentMenu() {
   const f = focus;
   if (!f || f.closing) return;
   const now = currentOf(f);
-  if (!now) return closeMenu();
-  if (now.text !== f.m.text && f.mode !== "edit") preview(f, now.text);
+  // Deleted, or changed under the change being written: that one is unsent text, and a new one begins from what it says now.
+  if (!now || (f.mode === "edit" && now.editedAt !== f.m.editedAt)) return closeMenu();
+  if (now.text !== f.m.text) preview(f, now.text);
   f.m = now;
   if (f.mode === "menu") drawMenu(f);
 }
@@ -272,6 +274,7 @@ function closeMenu(after) {
   const done = () => {
     closeNow(f);
     after?.();
+    if (f.mode === "edit") page.render(); // with its bar gone, what was written there may be unsent text
   };
   if (reducedMotion()) return done();
   f.closing = true;
@@ -301,9 +304,13 @@ overlay().addEventListener("cancel", (e) => {
   closeMenu();
 });
 // Closed from elsewhere (back to the board, or by the browser at an Escape it would not let wait), or with
-// the session panel under it: its message shows again. An earlier closing's event arriving once it reopened is not.
-overlay().addEventListener("close", () => !overlay().open && focus && closeNow(focus));
-dialog("session").addEventListener("close", () => focus && closeNow(focus));
+// the window under it: its message shows again. An earlier closing's event arriving once it reopened is not.
+for (const d of [overlay(), dialog("session")])
+  d.addEventListener("close", () => {
+    if (!focus || (d === overlay() && d.open)) return;
+    closeNow(focus);
+    page.render();
+  });
 // The lift of a long press ends with a click on whatever the overlay put under the finger: only a click
 // that began on the overlay acts (or one from the keys, detail 0).
 layer.addEventListener("pointerdown", () => focus && (focus.armed = true), true);
@@ -321,10 +328,7 @@ layer.addEventListener(
 function correctIn(f, text, why) {
   const key = messageKey(f.m.sessionId);
   corrections.set(key, why ? { original: f.m.text, why } : { original: f.m.text });
-  if (text) {
-    ui.drafts.set(key, [text, ui.drafts.get(key)].filter(Boolean).join("\n"));
-    saveDrafts();
-  }
+  if (text) putInBox(key, text);
   ui.panelTouchedAt = 0; // the developer's own action, not a scroll to wait out
   page.render();
   const box = boxesOf(key)[0];
@@ -337,7 +341,12 @@ function correctIn(f, text, why) {
 function correct() {
   const f = focus;
   if (!f) return;
-  closeMenu(() => correctIn(f, ""));
+  closeMenu(() => {
+    // A change begun and left before its session took the message goes on here.
+    const begun = textOf(changeOf(f.m));
+    dropDraft(changeOf(f.m));
+    correctIn(f, begun);
+  });
 }
 
 function copyIt() {
@@ -383,6 +392,24 @@ function setBusy(f, on) {
   for (const b of layer.querySelectorAll(".mf-edit .mf-plain, .mf-cancel")) if (b instanceof HTMLButtonElement) b.disabled = on;
 }
 
+/** A change to a message as it was then: changed since (`editedAt`), an older one never replaces it. */
+const changeKey = draftKind("edit", {
+  open: (rest) => (focus?.mode === "edit" && changeOf(focus.m) === changeKey(rest)) || data.undelivered.some((u) => u.messageId !== undefined && changeRest(u.sessionId, u.messageId, u.editedAt) === rest) || absent(),
+  about: (rest) => {
+    const m = messageOf(rest);
+    return m && TEXT.unsent.edit(firstLine(m.text));
+  },
+  went: (rest, { text }) => messageOf(rest)?.text === text,
+});
+/** @param {string} sid @param {string} id @param {string} [editedAt] */
+const changeRest = (sid, id, editedAt = "") => `${sid}/${id}/${editedAt}`;
+/** @param {ConversationEntry} m */
+const changeOf = (m) => changeKey(changeRest(m.sessionId, m.id, m.editedAt));
+/** The message a change was begun on, as it says now. @param {string} rest */
+function messageOf(rest) {
+  const [sid = "", id] = rest.split("/");
+  return ui.conversations.get(sid)?.find((m) => m.id === id);
+}
 /** The message stays lifted; a bar rises from the bottom with its text to change, the lifted copy showing it as typed. */
 function startEdit() {
   const f = focus;
@@ -403,11 +430,11 @@ function startEdit() {
       if (action === "send") save(f, box);
     },
   });
-  box.value = f.m.text;
+  bindDraft(box, changeOf(f.m), f.m.text);
   const bar = h(
     "form",
     { class: "mf-edit", onsubmit: (e) => (e.preventDefault(), save(f, box)) },
-    h("div", { class: "mf-edit-head" }, h("span", {}, t.editTitle), h("button", { type: "button", class: "linkish faint mf-plain", title: t.cancel, "aria-label": t.cancel, onclick: () => closeMenu() }, icon("x"))),
+    h("div", { class: "mf-edit-head" }, h("span", {}, t.editTitle), h("button", { type: "button", class: "linkish faint mf-plain", title: t.cancel, "aria-label": t.cancel, onclick: () => (dropDraft(changeOf(f.m)), closeMenu()) }, icon("x"))),
     h("div", { class: "mf-edit-row" }, box, h("button", { type: "submit", class: "primary mf-round", title: t.save, "aria-label": t.save }, icon("check"))),
     sheetError(""),
   );
@@ -417,7 +444,8 @@ function startEdit() {
   d.classList.add("editing");
   box.focus({ preventScroll: true });
   box.setSelectionRange(box.value.length, box.value.length);
-  placeAboveBar(f);
+  if (box.value === f.m.text) placeAboveBar(f);
+  else preview(f, box.value);
   resized.observe(bar);
 }
 /** @param {Focus} f @param {string} text */
@@ -445,6 +473,7 @@ function save(f, box) {
   editError("");
   postJson(route(u.questionId, "edit"), { text })
     .then(() => {
+      draftWent(changeOf(f.m), text);
       const list = ui.conversations.get(f.m.sessionId);
       if (list) ui.conversations.set(f.m.sessionId, list.map((x) => (x.id === f.m.id ? { ...x, text, editedAt: new Date().toISOString() } : x)));
       closeNow(f);
@@ -467,6 +496,7 @@ function raced(f, text) {
   const box = boxesOf(messageKey(f.m.sessionId)).length > 0;
   if (!box && focus === f) return editError(TEXT.sent.racedNoBox);
   closeNow(f);
+  draftWent(changeOf(f.m), text);
   correctIn(f, text, TEXT.sent.raced);
   if (!box) inform(TEXT.sent.racedAway); // closed from elsewhere meanwhile: kept as its session's draft
 }

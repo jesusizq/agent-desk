@@ -86,7 +86,7 @@ function contentOf(scroller) {
 const layerOf = (el) => el.closest(OVER);
 /**
  * Whether a scroll area's scroll carries `el`: inside it, with no area between them that scrolls it instead
- * (a desktop column's own, within the document), and not in a layer over the page (an open session panel
+ * (a desktop column's own, within the document), and not in a layer over the page (an open window
  * over a phone's page) unless the area is too.
  * @param {Element} scroller @param {Element} el
  */

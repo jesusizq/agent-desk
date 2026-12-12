@@ -1,18 +1,16 @@
 // @ts-check
-// Talking to the desk server: the state fetched, writes with the secret, and the drafts kept on this device.
-import { DEVICE_KEYS, DRAFTS_KEY, h, icon, patch, topDialog, windowHead } from "./dom.js";
+// Talking to the desk server: the state fetched, writes with the secret.
+import { forgetDevice, h, icon, patch, topDialog, windowHead } from "./dom.js";
 import { LOCKED_HEADER, SAVED_AT_HEADER, SECRET_HEADER, UNLOCK_ENDS_HEADER } from "./headers.js";
 import { TEXT } from "./text.js";
 import { stamp } from "./format.js";
-import { SEND_ID } from "./input-rules.js";
 import { logRequestError, passOver } from "./errors.js";
 import { placeOf, report, saidLine, saidNow, sayAt } from "./pieces.js";
-import { boardWrites, data, ID, ON_THIS_MACHINE, page, S, secret, setData, ui } from "./state.js";
+import { boardWrites, data, ID, ON_THIS_MACHINE, page, secret, setData, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").DeskState} DeskState */
 /** @typedef {import("../core/protocol.ts").DeskHistory} DeskHistory */
 /** @typedef {import("../core/protocol.ts").LiveState} LiveState */
-/** @typedef {import("./state.js").Outgoing} Outgoing */
 
 /** Longer than the service worker's wait (sw.js), so its saved copy arrives first when there is one. */
 const NO_ANSWER_MS = 8000;
@@ -21,53 +19,6 @@ const BODY_MS = 60_000;
 
 /** Set once a device behind the PIN learns its unlock ended (endUnlock): nothing is kept on the device after. */
 export let unlockEnded = false;
-/** What is being written stays on this device: a phone may close the app, and the desk may reload it. */
-export function saveDrafts() {
-  if (unlockEnded) return; // the reload to the PIN page must not write them back
-  const drafts = [...ui.drafts].filter(([, text]) => text);
-  const images = [...ui.draftImages].filter(([, ids]) => ids.length);
-  // What could not be sent is kept too, until it is sent again or taken back into its box.
-  const unsent = [...ui.outbox.values()].filter((o) => o.state === "failed").map(({ id, key, sid, text, images, error }) => ({ id, key, sid, text, images, error }));
-  if (drafts.length || images.length || unsent.length) localStorage.setItem(DRAFTS_KEY, JSON.stringify({ drafts, images, unsent }));
-  else localStorage.removeItem(DRAFTS_KEY);
-}
-/** A message kept as not sent, as saveDrafts wrote it. @param {unknown} v @returns {v is Omit<Outgoing, "state">} */
-function isUnsent(v) {
-  if (typeof v !== "object" || v === null) return false;
-  const o = /** @type {Record<string, unknown>} */ (v);
-  const strings = ["id", "key", "sid", "text", "error"].every((k) => typeof o[k] === "string");
-  return strings && Array.isArray(o.images) && o.images.every((i) => typeof i === "string") && ID.test(String(o.sid)) && routeOf(String(o.key)) !== null;
-}
-const savedDrafts = localStorage.getItem(DRAFTS_KEY);
-if (savedDrafts !== null) {
-  try {
-    const kept = /** @type {{ drafts: [string, string][], images: [string, string[]][], unsent?: unknown[] }} */ (JSON.parse(savedDrafts));
-    const unsent = kept.unsent ?? [];
-    const bad = unsent.find((o) => !isUnsent(o));
-    if (bad !== undefined) throw new Error(`a message not sent is unreadable: ${JSON.stringify(bad)}`);
-    ui.drafts = new Map(kept.drafts);
-    ui.draftImages = new Map(kept.images);
-    // One kept before sends carried a random id has a counter's, which the desk refuses (and another device may share).
-    for (const o of unsent.filter(isUnsent)) {
-      const id = SEND_ID.test(o.id) ? o.id : crypto.randomUUID();
-      ui.outbox.set(id, { ...o, id, state: "failed" });
-    }
-  } catch (error) {
-    localStorage.removeItem(DRAFTS_KEY);
-    report(TEXT.pageError(`saved drafts unreadable, dropped: ${/** @type {Error} */ (error).message}`), error);
-  }
-}
-/** Drafts for a question already closed or a session already gone have nowhere to go. */
-function dropStaleDrafts() {
-  for (const key of [...ui.drafts.keys(), ...ui.draftImages.keys()]) {
-    const alive = data.questions.some((q) => q.status === "open" && key === `answer-${q.id}`) || data.sessions.some((s) => key === `message-${s.id}`);
-    if (alive) continue;
-    ui.drafts.delete(key);
-    ui.draftImages.delete(key);
-  }
-  for (const [id, o] of ui.outbox) if (!S(o.sid)) ui.outbox.delete(id);
-  saveDrafts();
-}
 
 /** The unlock ended: the reload brings the PIN page, and the same view after it. @param {Response} res */
 const needsPin = (res) => res.status === 401 && res.headers.has(LOCKED_HEADER);
@@ -75,7 +26,7 @@ const needsPin = (res) => res.status === 401 && res.headers.has(LOCKED_HEADER);
 /** Nothing written on a device behind the PIN outlives its unlock: drafts, unsent messages and review changes go with the saved desk. */
 function endUnlock() {
   unlockEnded = true;
-  for (const key of DEVICE_KEYS) localStorage.removeItem(key);
+  forgetDevice();
   location.reload();
 }
 
@@ -164,7 +115,7 @@ function offlineNotice(cls) {
 /**
  * The one status line, in the status bar under the header or a window that covers it: the desk out of reach with Reconnect, and
  * the last failure or notice no element of the page stands for. A window that draws it marks the element
- * it is drawn in `data-status-line`. @param {string} cls
+ * it is drawn in `data-status-line`; in a part it hides, it does not count. @param {string} cls
  */
 export const statusLine = (cls) => [ui.offline ? offlineNotice(cls) : null, saidLine(cls)];
 
@@ -175,7 +126,7 @@ export const statusLine = (cls) => [ui.offline ? offlineNotice(cls) : null, said
  */
 export function renderStatusOver() {
   const top = topDialog();
-  const over = top && !top.querySelector("[data-status-line]") ? top : null;
+  const over = top && !top.querySelector("[data-status-line]:not([hidden] *)") ? top : null;
   for (const old of document.querySelectorAll(".status-over")) if (old.parentElement !== over) old.remove();
   if (!over) return;
   const line = statusLine("over-status");
@@ -384,11 +335,8 @@ async function load() {
   }
   page.renewPush();
   if (next) {
-    if (loadedBuild === null) {
-      loadedBuild = next.build;
-      setData(next);
-      dropStaleDrafts();
-    } else if (next.build !== loadedBuild) return location.reload(); // the desk restarted, maybe with new code
+    if (loadedBuild === null) loadedBuild = next.build;
+    else if (next.build !== loadedBuild) return location.reload(); // the desk restarted, maybe with new code
     setData(next);
     ui.loaded = true;
     page.noticeArrivals();

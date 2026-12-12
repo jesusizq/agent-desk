@@ -264,6 +264,7 @@ function readAnswer(value: unknown, where: string): Answer {
     images: optional(f.images, `${where}.images`, imageIds),
     probable: optional(f.probable, `${where}.probable`, bool),
     editedAt: optional(f.editedAt, `${where}.editedAt`, isoTime),
+    sendId: optional(f.sendId, `${where}.sendId`, sendId),
   });
 }
 

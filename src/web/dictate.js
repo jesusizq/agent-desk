@@ -1,11 +1,12 @@
 // @ts-check
 // Dictation: the mic in a reply box records what the developer says, the desk's local speech engine
 // makes it text, and the text goes into the box at the caret, to read and send as anything typed.
-import { boxesOf, h, icon, onKept } from "./dom.js";
+import { boxesOf, h, icon, inSight, onKept } from "./dom.js";
 import { TEXT } from "./text.js";
 import { loadConversation } from "./conversation.js";
 import { COARSE } from "./layout.js";
 import { inform, report, sayUnderBox } from "./pieces.js";
+import { textOf, writeDraft } from "./drafts.js";
 import { getJson, OfflineError, postForm, postJson } from "./server.js";
 import { data, metricsOf, page, S, ui } from "./state.js";
 import { HIDDEN } from "./input-rules.js";
@@ -79,13 +80,25 @@ let take = null;
 
 /** What the mics show, for a view that redraws only when what it shows changed: their time and level are written in place. */
 export const shownMic = () => [engine.available, engine.slow, take?.key, take?.phase];
-/** A take records or is written into the box `key` now. @param {string} key */
-export const takingInto = (key) => take?.key === key;
+/**
+ * A take runs only while its box shows: one whose box a drawing of `root` puts out of sight (the card's tab, a fold,
+ * something else in its place) ends and is written, though the same box shows elsewhere, behind `root`. Read before
+ * the drawing; the function returned ends the take after it.
+ * @param {Element} root
+ */
+export function keepTake(root) {
+  const t = take;
+  const shown = () => t !== null && [...partsOf(t.key)].some((part) => root.contains(part) && inSight(part));
+  const before = shown();
+  return () => {
+    if (before && t?.phase === "recording" && !shown()) t.finish();
+  };
+}
 
 /** The elapsed time as the recording shows it. @param {number} ms */
 const clock = (ms) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
-/** The part of the page an element is in (the desk, the session panel…), the same across redraws. @param {Element} el */
+/** The part of the page an element is in (the desk, the window…), the same across redraws. @param {Element} el */
 const idPlaceOf = (el) => el.closest("[id]")?.id ?? "";
 
 /** The mic of the box `key`, or the parts of the row that records it, wherever the page shows that box. @param {string} key */
@@ -330,7 +343,7 @@ function bounded(ms, outer, run) {
 /**
  * Records from the microphone until its ✓ is tapped (or the longest recording is reached), then
  * has it transcribed. The engine is warmed at the tap, while the developer starts speaking. A take whose
- * box goes before it is transcribed is dropped; one whose microphone does not start in time, given up.
+ * box goes while it records ends there and is written (insert); one whose microphone does not start in time is given up.
  * @param {string} key @param {string} sid @param {string} place
  */
 async function record(key, sid, place) {
@@ -391,10 +404,11 @@ async function record(key, sid, place) {
   // One clock for the take: its box still there, its start bounded, its length, its time and its waves' room (flow moves them).
   const watch = window.setInterval(() => {
     if (take !== t) return clearInterval(watch);
-    if (t.phase === "transcribing") return; // its text, the box gone meanwhile, is said on the status line (insert)
+    if (t.phase === "transcribing") return; // its text, the box gone meanwhile, is kept for it (insert)
     const parts = [...partsOf(key)];
     // Shown, not only in the document: a closed panel keeps its content.
     if (!parts.some((b) => b.getClientRects().length > 0)) {
+      if (t.phase === "recording") return t.finish();
       t.cancel();
       inform(TEXT.dictation.gone);
     } else if (t.phase === "starting" && Date.now() - t.started > START_MS) {
@@ -532,22 +546,34 @@ function boxOf(t, place = t.place) {
   return boxes.find((b) => idPlaceOf(b) === place) ?? boxes.find((b) => b === document.activeElement) ?? boxes[0];
 }
 
-/** The text put in the box at its caret, spaced from what is around it, as if typed: never sent. @param {Take} t @param {string} text */
+/**
+ * The text put in the box at its caret, spaced from what is around it, as if typed: never sent. With no box that takes it
+ * now, it goes at the draft's end, which its box shows when drawn (or the unsent text, its box gone). @param {Take} t @param {string} text
+ */
 function insert(t, text) {
   const box = boxOf(t);
-  if (!box) return inform(TEXT.dictation.noBox(text)); // never logged: a transcript stays in memory only
+  const draft = textOf(t.key);
+  if (!box || !inSight(box)) inform(TEXT.dictation.kept(text)); // never logged: a transcript stays on this page and device only
+  if (box) writeAtCaret(box, text);
+  else writeDraft(t.key, draft + spaceAfter(draft) + text);
+}
+
+/** @param {HTMLInputElement | HTMLTextAreaElement} box @param {string} text */
+function writeAtCaret(box, text) {
   const start = box.selectionStart ?? box.value.length;
   const end = box.selectionEnd ?? start;
   const before = box.value.slice(0, start);
   const after = box.value.slice(end);
-  const lead = before !== "" && !/\s$/.test(before) ? " " : "";
   const trail = after !== "" && !/^[\s.,;:!?)]/.test(after) ? " " : "";
-  box.setRangeText(lead + text + trail, start, end, "end");
+  box.setRangeText(spaceAfter(before) + text + trail, start, end, "end");
   // As typing does: the draft is kept and the box grows to fit (answer.js).
   box.dispatchEvent(new Event("input", { bubbles: true }));
   // Under a finger the focus would raise the keyboard over what was just written.
   if (!COARSE.matches) box.focus();
 }
+
+/** The space a text needs after what is before it. @param {string} before */
+const spaceAfter = (before) => (before !== "" && !/\s$/.test(before) ? " " : "");
 
 /**
  * The recording as the desk takes it: 16 kHz mono 16-bit PCM WAV. Each sample out averages the samples

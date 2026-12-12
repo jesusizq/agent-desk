@@ -3,12 +3,13 @@
 // it ended, each after a confirming click.
 import { dialog, h, icon } from "./dom.js";
 import { TEXT } from "./text.js";
-import { copy, copyClicked } from "./pieces.js";
+import { bar, copy, copyClicked } from "./pieces.js";
 import { post, run } from "./server.js";
-import { asksOf, data, isLive, ON_THIS_MACHINE, ui } from "./state.js";
+import { asksOf, data, isLive, shownSession, ui } from "./state.js";
 import { stamp } from "./format.js";
 import { COARSE } from "./layout.js";
 import { SHELL_LINE_MAX, shellLineProblem } from "./input-rules.js";
+import { suggestionOf } from "./suggest.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Metrics} Metrics */
@@ -63,7 +64,7 @@ function runnableCommand(s, shell, redraw, key) {
       if (holding(shown.at, performance.now())) setTimeout(release, Math.max(1, Math.ceil(HOLD_MS - (performance.now() - shown.at))));
       else redraw();
     };
-    // A hidden tab gets no frames: it closes the confirmation instead (session.js).
+    // A hidden tab gets no frames: it closes the confirmation instead (window.js).
     requestAnimationFrame(() => requestAnimationFrame(() => ui.confirmShell === shown && ((shown.at = performance.now()), setTimeout(release, HOLD_MS))));
     redraw();
     // The first click's "Copied" goes: the block now asks to run the command, shown whole.
@@ -140,16 +141,26 @@ function markedCommand(shell) {
 }
 
 /**
+ * Why the desk cannot type into the session's terminal, and what would let it; null when it can.
+ * @param {Session} s @returns {{ why: string, how?: string } | null}
+ */
+export function cannotType(s) {
+  const t = TEXT.control.blocked;
+  // A session that is over first: tmux would not help it.
+  if (s.state === "ended") return { why: t.ended };
+  if (!isLive(s)) return { why: t.gone };
+  return s.tmux ? null : { why: t.tmux, how: t.tmuxHow };
+}
+
+/**
  * Why the desk cannot type `line`, a one-line `! ` block of the session's last reply, into its terminal; null
  * when nothing on the page tells why (the session no longer asks for it, or its tool never says it asks).
  * @param {Session} s @param {string} line @returns {{ why: string, how?: string } | null}
  */
 function shellBlocked(s, line) {
   const t = TEXT.control.blocked;
-  // A session that is over first: tmux would not help it.
-  if (s.state === "ended") return { why: t.ended };
-  if (!isLive(s)) return { why: t.gone };
-  if (!s.tmux) return { why: t.tmux, how: t.tmuxHow };
+  const blocked = cannotType(s);
+  if (blocked) return blocked;
   const problem = shellLineProblem(line);
   if (problem) return { why: problem === "long" ? t.long(SHELL_LINE_MAX) : t[problem] };
   if (s.state !== "waiting") return { why: t.waiting };
@@ -236,7 +247,8 @@ export function armedButton({ key, id, text, ask, act, redraw, cls = "secondary"
       return redraw();
     }
     ui.armed = null;
-    fire(key, act, redraw, e.currentTarget instanceof Element ? e.currentTarget : null);
+    // Under the row of the window's head, when it is one of its actions: a note inside it would scroll away with them.
+    fire(key, act, redraw, e.currentTarget instanceof Element ? (e.currentTarget.closest(".win-acts") ?? e.currentTarget) : null);
   };
   const on = armed();
   const fired = ui.fired?.key === key ? ui.fired.state : null;
@@ -295,37 +307,40 @@ function fire(key, act, redraw, at) {
 /**
  * Forgetting a session that ended or whose process is gone: it leaves the desk at once, what it
  * asked dismissed, its results and decisions kept in the store. Never offered for a live session.
- * @param {Session} s @param {() => void} redraw @param {string} cls
+ * @param {Session} s @param {() => void} redraw
  */
-export function forgetButton(s, redraw, cls) {
+export function forgetButton(s, redraw) {
   if (isLive(s)) return null;
   const t = TEXT.control;
-  // Forgotten, it leaves the desk: its card goes, and its panel closes.
+  // Forgotten, it leaves the desk: its card goes, and its window closes.
   const act = () =>
     post(`/api/sessions/${encodeURIComponent(s.id)}/forget`, {}).then(() => {
-      if (ui.panelSession === s.id) dialog("session").close();
+      if (shownSession() === s.id) dialog("session").close();
     });
-  return armedButton({ key: `${s.id} forget`, id: "forget", text: t.forget, ask: t.forgetConfirm, act, redraw, cls, title: t.forgetHint });
+  return armedButton({ key: `${s.id} forget`, id: "forget", text: t.forget, ask: t.forgetConfirm, act, redraw, title: t.forgetHint });
 }
 
 /**
- * Keys the desk may send a session that runs inside tmux, and ending the session's process, each
- * after a confirming click.
- * @param {Session} s @param {Metrics | undefined} m @param {() => void} redraw redraws the panel that shows them
+ * A tmux key of the fixed list as a button, sent after its confirming click.
+ * @param {Session} s @param {() => void} redraw @param {string} action @param {string} text @param {{ ask?: string, title?: string }} [how]
  */
-export function controlSection(s, m, redraw) {
-  const endable = Boolean(s.process?.start);
-  if ((!s.tmux && !endable) || !isLive(s)) return null;
-  /** @param {string} id @param {string} text @param {string} ask the armed button's question @param {() => Promise<unknown>} act @param {string} [cls] */
-  const confirmed = (id, text, ask, act, cls) => armedButton({ key: `${s.id} ${id}`, id, text, ask, act, redraw, cls });
-  /** @param {string} action @param {string} text @param {string} [ask] */
-  const key = (action, text, ask = TEXT.control.confirm(text)) => confirmed(action, text, ask, () => post(`/api/sessions/${s.id}/keys`, { action }));
+const keyButton = (s, redraw, action, text, { ask = TEXT.control.confirm(text), title } = {}) =>
+  armedButton({ key: `${s.id} ${action}`, id: action, text, ask, title, redraw, act: () => post(`/api/sessions/${s.id}/keys`, { action }) });
+
+/**
+ * What the desk types into a live session's terminal at the developer's word, each after a confirming click:
+ * /compact, the command its adapter says starts it afresh, and Interrupt. None when the desk cannot type there (cannotType).
+ * @param {Session} s @param {Metrics | undefined} m @param {() => void} redraw redraws what shows them
+ */
+export function typedCommands(s, m, redraw) {
+  if (cannotType(s)) return null;
   // With the instructions the session suggested, the button shows the start of what it types; the
   // server types them only while they are still these.
   const instructions = s.compactInstructions?.text ?? "";
   const compacted = sentOf(s, "compact");
   // A bare /compact is marked after any: the instructions are dropped once the context is compacted.
   const compactSentAt = compacted && (!instructions || compacted.text === instructions) ? compacted.at : undefined;
+  const cls = "secondary mono";
   const compactKey = instructions
     ? armedButton({
         key: `${s.id} compact ${s.compactInstructions?.at}`,
@@ -336,59 +351,65 @@ export function controlSection(s, m, redraw) {
         idle: h("span", { class: "compact-with" }, h("span", {}, "/compact"), h("span", { class: "compact-preview" }, instructions)),
         act: () => post(`/api/sessions/${s.id}/keys`, { action: "compact", instructions }),
         redraw,
+        cls,
         sentAt: compactSentAt,
       })
-    : armedButton({ key: `${s.id} compact`, id: "compact", text: "/compact", ask: TEXT.control.confirm("/compact"), redraw, sentAt: compactSentAt, act: () => post(`/api/sessions/${s.id}/keys`, { action: "compact" }) });
+    : armedButton({ key: `${s.id} compact`, id: "compact", text: "/compact", ask: TEXT.control.confirm("/compact"), redraw, cls, sentAt: compactSentAt, act: () => post(`/api/sessions/${s.id}/keys`, { action: "compact" }) });
   // What its adapter says starts the session afresh (a handoff), when it is not /compact itself; the server types it only while it is still this one.
   const fresh = m?.coldResume?.command;
   const freshSent = sentOf(s, "fresh");
   const freshKey =
     fresh && fresh !== "/compact"
-      ? armedButton({ key: `${s.id} fresh ${fresh}`, id: "fresh", text: fresh, ask: TEXT.control.confirm(fresh), title: TEXT.control.freshHint, redraw, sentAt: freshSent?.text === fresh ? freshSent.at : undefined, act: () => post(`/api/sessions/${s.id}/keys`, { action: "fresh", command: fresh }) })
+      ? armedButton({ key: `${s.id} fresh ${fresh}`, id: "fresh", text: fresh, ask: TEXT.control.confirm(fresh), title: TEXT.control.freshHint, redraw, cls, sentAt: freshSent?.text === fresh ? freshSent.at : undefined, act: () => post(`/api/sessions/${s.id}/keys`, { action: "fresh", command: fresh }) })
       : null;
-  // The terminal shows a dialog (a permission prompt, a question with options) only while the
-  // session has one open; the keys that answer it are offered only then.
-  const asksInDialog = asksOf(s.id).some((q) => q.kind === "permission" || q.kind === "question");
-  return [
-    s.tmux
-      ? h(
-          "div",
-          { class: "rsec" },
-          h("h4", {}, TEXT.control.title),
-          h(
-            "div",
-            { class: "row wt-actions" },
-            compactKey,
-            freshKey,
-            key("interrupt", TEXT.control.interrupt),
-            asksInDialog ? [h("span", { class: "faint" }, TEXT.control.dialog), ...[1, 2, 3, 4, 5].map((n) => key(`option-${n}`, String(n), TEXT.control.confirmShort(String(n)))), key("enter", "Enter", TEXT.control.confirmShort("Enter"))] : null,
-          ),
-          !ON_THIS_MACHINE ? attachLine(s.tmux) : null,
-        )
-      : null,
-    endable
-      ? h(
-          "div",
-          { class: "rsec" },
-          h("h4", {}, TEXT.control.session),
-          h(
-            "div",
-            { class: "row wt-actions" },
-            armedButton({ key: `${s.id} end`, id: "end", text: TEXT.control.end, ask: TEXT.control.endConfirm, act: () => post(`/api/sessions/${s.id}/end`, {}), redraw, cls: "secondary danger", done: TEXT.control.ending }),
-            h("span", { class: "faint" }, TEXT.control.endHint),
-          ),
-        )
-      : null,
-  ];
+  return [compactKey, freshKey, keyButton(s, redraw, "interrupt", TEXT.control.interrupt, { title: TEXT.control.interruptHint })];
+}
+
+/**
+ * How full the session's context is, and what its state calls for now (suggest.js) with why; the command to copy only where
+ * no button beside it types it (typedCommands). Null when neither is known. @param {Session} s @param {Metrics | undefined} m
+ */
+export function contextGauge(s, m) {
+  const suggestion = suggestionOf(m, isLive(s));
+  const percent = m?.contextPercent;
+  if (!m || (percent === undefined && !suggestion)) return null;
+  return h("span", { class: "ctx" }, percent === undefined ? null : bar(percent), suggestion ? suggested(s, m, suggestion) : TEXT.context(percent ?? 0));
+}
+
+/** @param {Session} s @param {Metrics} m @param {import("../core/protocol.ts").Suggestion} suggestion */
+function suggested(s, m, suggestion) {
+  const { reason, command } = suggestion;
+  const says = TEXT.suggestSays(suggestion, m);
+  const why = TEXT.suggest[reason](m);
+  if (!cannotType(s) && (command === "/compact" || command === m.coldResume?.command)) return h("span", { class: "chip warn", title: `${why} ${command}` }, says);
+  return h("button", { class: "chip warn", title: why, onclick: (/** @type {Event} */ e) => e.currentTarget instanceof Element && copy(command, e.currentTarget) }, icon("copy"), `${says} · ${command}`);
+}
+
+/**
+ * The keys that answer the dialog open in the session's terminal (a permission prompt, a question with options),
+ * offered only while it has one open and the desk can type there. @param {Session} s @param {() => void} redraw
+ */
+export function dialogKeys(s, redraw) {
+  if (cannotType(s) || !asksOf(s.id).some((q) => q.kind === "permission" || q.kind === "question")) return null;
+  const keys = [.../** @type {const} */ ([1, 2, 3, 4, 5]).map((n) => ({ action: `option-${n}`, text: String(n) })), { action: "enter", text: "Enter" }];
+  return h("div", { class: "row wt-actions" }, h("span", { class: "faint" }, TEXT.control.dialog), keys.map(({ action, text }) => keyButton(s, redraw, action, text, { ask: TEXT.control.confirmShort(text) })));
+}
+
+/** Ending a live session's process, after a confirming click; none while its process is not known. @param {Session} s @param {() => void} redraw */
+export function endButton(s, redraw) {
+  if (!s.process?.start || !isLive(s)) return null;
+  const t = TEXT.control;
+  return armedButton({ key: `${s.id} end`, id: "end", text: t.end, ask: t.endConfirm, act: () => post(`/api/sessions/${s.id}/end`, {}), redraw, cls: "secondary danger", done: t.ending });
 }
 const ARM_MS = 3000;
 
 /**
  * The command that opens the session's terminal from another one (an SSH client on a phone). The
- * socket is a path the session reported: shown only when it cannot carry shell syntax.
- * @param {{ socket: string, pane: string }} where
+ * socket is a path the session reported: shown only when it cannot carry shell syntax. @param {Session} s
  */
-function attachLine({ socket, pane }) {
+export function attachLine(s) {
+  if (!s.tmux || !isLive(s)) return null;
+  const { socket, pane } = s.tmux;
   const plain = /\/tmux-\d+\/default$/.test(socket);
   if (!plain && !/^[\w./-]+$/.test(socket)) return null;
   const command = `tmux ${plain ? "" : `-S ${socket} `}attach -t ${pane}`;

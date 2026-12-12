@@ -78,6 +78,10 @@ export function setupPage(): void {
   });
 }
 
+/** The drafts the device keeps for the page (draft-store.js) by the key of their box, « aside» after it for one that lost it; that it keeps none, though it says which went; and that it keeps nothing of them at all. */
+export const KEPT_DRAFTS = "Object.fromEntries(Object.entries(localStorage).flatMap(([k, v]) => (k.startsWith('agent-desk:drafts:') ? Object.values(JSON.parse(v).texts).map((d) => [k.slice('agent-desk:drafts:'.length) + (d.aside ? ' aside' : ''), d]) : [])))";
+export const NO_DRAFT_KEPT = `(localStorage.getItem('agent-desk:drafts') === null && !Object.keys(${KEPT_DRAFTS}).length)`;
+export const DRAFTS_FORGOTTEN = "!Object.keys(localStorage).some((k) => k.startsWith('agent-desk:drafts'))";
 /** The desk's first data drawn: the board, no longer the placeholder. */
 export const DRAWN = "document.querySelector('.pv-page:not([aria-busy])')";
 
@@ -281,15 +285,27 @@ export async function takeErrors(page: Page, text: string, count: number): Promi
   return taken;
 }
 
-/** The open session panel on its Conversation tab, drawn: a session opens on its Status tab. */
+/** The window open on its conversation, drawn and at its end: where it opens, and on a phone one of its two tabs. */
 export async function toConversation(page: Page): Promise<void> {
-  await page.click("#session .ptab[data-tab='conversation']");
-  await page.waitFor("document.querySelector('#session .ptab[data-tab=\"conversation\"]')?.getAttribute('aria-selected') === 'true' && document.querySelector('#session .session-body[data-part=\"conversation\"] .conversation.chat')");
-  // The tab goes to the conversation's end in the frame after it is drawn: a tap before it lands on the old scroll.
+  await page.eval(`document.querySelector("#session .ptab[data-tab='conversation'][aria-selected='false']")?.click()`);
+  await page.waitFor("document.querySelector('#session .win-conv:not([hidden]) .session-body')");
+  // It goes to the conversation's end in the frame after it is drawn: a tap before it lands on the old scroll.
   await page.eval("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
 }
+/** The window open on its card's part: beside the conversation on a computer, its tab on a phone. */
+export async function toCard(page: Page): Promise<void> {
+  await page.eval(`document.querySelector("#session .ptab[data-tab='card']")?.click()`);
+  await page.waitFor("document.querySelector('#session .win-card:not([hidden])')");
+}
 
-/** A phone held by a finger, the checkout session's panel open on its latest message: on `page`, else on a new one of the shared desk. */
+/** The window open on its session's agents: all of them on a time axis, with their flow and branches. */
+export async function allAgents(page: Page): Promise<void> {
+  await toCard(page);
+  await page.click("#session [data-key='agents'] > .linkish", "on a time axis");
+  await page.waitFor("document.querySelector('#session [data-key=\"agents\"] > .linkish[aria-expanded=\"true\"]')");
+}
+
+/** A phone held by a finger, the window open on the checkout session's latest message: on `page`, else on a new one of the shared desk. */
 export async function touchPanel(page?: Page): Promise<Page> {
   page ??= await open(390, 640);
   await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
@@ -297,33 +313,30 @@ export async function touchPanel(page?: Page): Promise<Page> {
   await page.click(".pv-ses", "checkout redesign");
   await page.waitFor(arrived("session"));
   await toConversation(page);
-  await page.waitFor(`document.querySelector('#session .pchips button.chip') && document.querySelector('#session .session-body').scrollTop > 0 && ${STILL}`);
+  await page.waitFor(`document.querySelector('#session .session-body').scrollTop > 0 && ${STILL}`);
   return page;
 }
 
-/**
- * A question chosen to answer on the board, as from its session's panel: «See it on the desk» closes the panel
- * and opens the question whole in its session's card, the only one open, at rest.
- */
-export async function pickQuestion(page: Page, session: string, text: string): Promise<void> {
-  await page.click(".pv-ses", session);
-  await page.waitFor(arrived("session"));
-  await toConversation(page);
-  const asks = "document.querySelector('#session .panel-question')";
-  // The panel shows one of the session's questions at a time; Next brings the following one.
-  for (let i = 0; i < 10 && !(await page.eval<boolean>(`!!${asks}?.textContent.includes(${JSON.stringify(text)})`)); i++) {
-    const key = await page.eval<string>(`${asks}.dataset.key`);
-    await page.click("#session .panel-question .meta button", "Next");
-    await page.waitFor(`${asks}?.dataset.key !== ${JSON.stringify(key)}`);
+/** In the page: puts on the board the open question of `session` (its name) that asks `text`, once the page has it, with nothing over it, as its notification does. */
+export const showOnBoard = (session: string, text: string) => `(async (session, text) => {
+  const [{ showQuestion }, state] = await Promise.all([import("/layout.js"), import("/state.js")]);
+  const asked = () => state.data.questions.find((x) => x.status === "open" && x.text.includes(text) && state.sessionName(state.S(x.sessionId)).includes(session));
+  for (let i = 0; !asked(); i++) {
+    if (i === 100) throw new Error("no open question of " + session + " asks " + text);
+    await new Promise((r) => setTimeout(r, 50));
   }
-  await page.click("#session .panel-question button", "See it on the desk");
-  await page.waitFor(`!document.getElementById('session').open && document.querySelectorAll('.next').length === 1 && document.querySelector('.next').textContent.includes(${JSON.stringify(text)}) && !document.querySelector('.next').getAnimations({ subtree: true }).length`);
+  showQuestion(asked().sessionId, state.itemKey(asked()));
+})(${JSON.stringify(session)}, ${JSON.stringify(text)})`;
+/** A question chosen to answer on the board: whole in its session's card, the only one open, at rest. */
+export async function pickQuestion(page: Page, session: string, text: string): Promise<void> {
+  await page.eval(showOnBoard(session, text));
+  await page.waitFor(`document.querySelectorAll('.next').length === 1 && document.querySelector('.next').textContent.includes(${JSON.stringify(text)}) && !document.querySelector('.next').getAnimations({ subtree: true }).length`);
 }
 
-/** Opens a board card's detail as a click on its title does. */
-export async function openDetail(page: Page, title: string): Promise<void> {
+/** Opens the window on a board card as a click on its title does. */
+export async function openCard(page: Page, title: string): Promise<void> {
   await page.eval(`document.querySelector(${JSON.stringify(`.pv-board .pv-card[data-title=${JSON.stringify(title)}] .pv-t > span`)}).click()`);
-  await page.waitFor(`document.querySelector('.pv-detail h2')?.textContent.startsWith(${JSON.stringify(title)})`);
+  await page.waitFor(`${arrived("session")} && document.querySelector('#session h3')?.textContent.startsWith(${JSON.stringify(title)})`);
 }
 
 /** Folds or unfolds a project on the board, as a click on its line in Waiting on you does, whatever it was drawn as. */
@@ -335,14 +348,29 @@ export async function setFolded(page: Page, project: string, fold: boolean): Pro
   await page.waitFor(done);
 }
 
-/** Runs `test` with the desk reading these project boards, as it reads them at each request. */
-export async function withBoards(boards: Record<string, string>, test: () => Promise<void>): Promise<void> {
+/** Waits for what the desk stores, in steps of 50 ms. */
+export async function until(is: () => boolean, what: string): Promise<void> {
+  for (const end = Date.now() + 5000; !is(); ) {
+    assert.ok(Date.now() < end, `${what}, within 5 s`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+/**
+ * Runs `test` with the desk reading these project boards, as it reads them at each request; `change` writes one of them
+ * anew, or, given null, leaves it unreadable.
+ */
+export async function withBoards(boards: Record<string, string>, test: (change: (project: string, text: string | null) => void) => Promise<void>): Promise<void> {
   const saved = process.env.AGENT_DESK_BOARDS;
   const root = path.join(tempHome(), "boards");
   writeBoards(root, boards);
   process.env.AGENT_DESK_BOARDS = root;
   try {
-    await test();
+    await test((project, text) => {
+      const file = path.join(root, project, "board.md");
+      fs.chmodSync(file, text === null ? 0o000 : 0o600);
+      if (text !== null) fs.writeFileSync(file, text);
+    });
   } finally {
     if (saved === undefined) delete process.env.AGENT_DESK_BOARDS;
     else process.env.AGENT_DESK_BOARDS = saved;

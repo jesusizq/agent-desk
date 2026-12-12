@@ -1,6 +1,6 @@
 // @ts-check
-// What a board card carries of the session that holds it, the same on the board and in the card's detail
-// (card-detail.js): what it asks, its reviews, its failures, its results not seen yet, its new message.
+// What a board card carries of the session that holds it, the same on the board and in the window
+// (card-part.js): what it asks, its reviews, its failures, its results not seen yet, its new message.
 import { h } from "./dom.js";
 import { TEXT } from "./text.js";
 import { sessionAgents, spoken, standWord } from "./agents.js";
@@ -10,7 +10,6 @@ import { badge, dot, kindOf, newChip } from "./pieces.js";
 import { dismissResult, openResult } from "./result.js";
 import { reviewCardLine } from "./review.js";
 import { imageUrl } from "./server.js";
-import { openConversation, openSession } from "./session.js";
 import { endedUnseen, heldFor, nameOf, unread } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Agent} Agent */
@@ -24,9 +23,6 @@ import { endedUnseen, heldFor, nameOf, unread } from "./state.js";
 
 /** What a card carries when it holds no session. @type {Held} */
 export const NOTHING_HELD = { items: [], reviews: [], failures: [], failedAgents: [], results: [] };
-
-/** What a card's tags ask of the page: the session holding it, and what an ended one did. */
-export const PANEL = { openSession, openConversation };
 
 /** A click on something of its own inside a card, or one that ends selecting its text, which the card itself must not take. @param {Event} e */
 export const onControl = (e) => (e.target instanceof Element && e.target.closest("button, a, input, textarea, label, [role=button], .answer, .qbefore, .qafter") !== null) || !!getSelection()?.toString();

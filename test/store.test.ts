@@ -2069,7 +2069,7 @@ describe("a message the page posts again with its send id", () => {
   const SEND = "0b6f3c1e-8f4a-4d2b-9c7e-1a2b3c4d5e6f";
   const OTHER = "7d1e2f3a-4b5c-4d6e-8f70-0123456789ab";
   const working = (store: Store) => store.upsertSession({ id: "s1", provider: "Test", project: { name: "shop", dir: "/work/shop" }, state: "working", takesMessagesWhileWorking: true });
-  const sentAgain = (sent: { id: string }) => (e: Error) => e instanceof AlreadySent && e.sent.id === sent.id && e.sent.sendId === SEND;
+  const sentAgain = (sent: { id: string }) => (e: Error) => e instanceof AlreadySent && e.sent?.id === sent.id && e.sent.sendId === SEND;
 
   it("delivers a message once per send id, also once its session took it or stopped taking messages, and keeps the id on its message", () => {
     const store = testStore();
@@ -2087,6 +2087,38 @@ describe("a message the page posts again with its send id", () => {
     store.messageFromDesk("s1", "use pnpm", [], { sendId: OTHER });
     assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), ["use pnpm"], "the same words with another id are another message");
     assert.equal(store.listMessages("s1").length, 2);
+  });
+
+  it("delivers once a message or an answer gone from the conversation's latest, also one set aside since", () => {
+    const store = testStore();
+    working(store);
+    store.messageFromDesk("s1", "use pnpm", [], { sendId: SEND });
+    const q = store.ask({ sessionId: "s1", kind: "waiting", text: "Which?" });
+    store.answerFromDesk(q.id, "B", [], { sendId: OTHER });
+    assert.equal(store.takeInbox("s1").length, 2);
+    store.unanswered("s1", q.id);
+    for (let i = 0; i < 500; i++) store.addMessage({ sessionId: "s1", from: "session", text: `step ${i}` });
+    assert.equal(store.listMessages("s1").some((m) => m.sendId), false, "neither is in it any more");
+    const gone = (e: Error) => e instanceof AlreadySent && e.sent === undefined && /already in session s1's history/.test(e.message);
+    assert.throws(() => store.messageFromDesk("s1", "use pnpm", [], { sendId: SEND }), gone);
+    assert.throws(() => store.answerFromDesk(q.id, "B", [], { sendId: OTHER }), gone);
+    assert.deepEqual(store.takeInbox("s1"), []);
+    store.upsertSession({ id: "s2", provider: "Test", project: { name: "shop", dir: "/work/shop" }, state: "working", takesMessagesWhileWorking: true });
+    store.addMessage({ sessionId: "s2", from: "session", text: "another session" });
+    store.messageFromDesk("s2", "use pnpm", [], { sendId: SEND });
+    assert.equal(store.takeInbox("s2").length, 1, "another session never got it");
+  });
+
+  it("delivers again what an item says was sent when its conversation, reaching back to it, does not hold it: that delivery was cut short", () => {
+    const store = testStore();
+    working(store);
+    store.addMessage({ sessionId: "s1", from: "session", text: "before it" });
+    store.messageFromDesk("s1", "use pnpm", [], { sendId: SEND });
+    const [, message] = store.listMessages("s1");
+    fs.rmSync(path.join(store.paths.messageDir("s1"), `${message?.id}.json`));
+    store.takeInbox("s1");
+    store.messageFromDesk("s1", "use pnpm", [], { sendId: SEND });
+    assert.equal(store.takeInbox("s1").length, 1);
   });
 
   it("answers a question once per send id: posted again it is sent already, not refused as answered", () => {

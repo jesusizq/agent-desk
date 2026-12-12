@@ -9,7 +9,7 @@ import { type Page } from "./browser.ts";
 import { Store } from "../src/store/store.ts";
 import { pushWhatNeedsYou } from "../src/server/server.ts";
 import { type Push } from "../src/server/push.ts";
-import { arrived, base, browser, DRAWN, fetchNow, OFF_SCALE, open, openDetail, ownDesk, pages, pickQuestion, sessionChipOf, setupPage, sickMachine, SKIP, STILL, store, toConversation, withBoards } from "./page-harness.ts";
+import { allAgents, arrived, base, browser, DRAWN, fetchNow, OFF_SCALE, open, openCard, ownDesk, pages, pickQuestion, sessionChipOf, setupPage, sickMachine, SKIP, STILL, store, toConversation, withBoards } from "./page-harness.ts";
 import { gitIn, landedRepo, runScript, serve, tempHome, waitingScript } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD } from "./board-fixtures.ts";
 import { procInfo } from "../src/core/proc.ts";
@@ -130,7 +130,6 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
     await page.click(".pv-ses", "stuck agents");
     await page.waitFor(arrived("session"));
     await toConversation(page);
-    await page.click("#session .agents-fold > summary");
     const row = (goal: string, what = ".astuck") => `[...document.querySelectorAll('#session .arow')].find((r) => r.textContent.includes('${goal}'))?.querySelector('${what}')`;
     const stuck = (goal: string) => page.eval<string>(`${row(goal)}?.textContent ?? ''`);
     assert.equal(await stuck("Silent agent"), "no activity for 8 min");
@@ -222,8 +221,7 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
       await page.click(".pv-ses", "agents at the gate");
       await page.waitFor(arrived("session"));
       await toConversation(page);
-      await page.click("#session .agents-fold > summary");
-      const row = "[...document.querySelectorAll('#session .arow')].find((r) => r.textContent.includes('Test agent'))";
+        const row = "[...document.querySelectorAll('#session .arow')].find((r) => r.textContent.includes('Test agent'))";
       await page.waitFor(row);
       assert.deepEqual(
         await page.eval(`({ doing: ${row}.querySelector('.adoing').textContent, waiting: ${row}.querySelector('.dot').classList.contains('st-waiting'), stuck: ${row}.querySelector('.astuck') !== null })`),
@@ -258,14 +256,10 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
     assert.equal(await page.eval<boolean>("raised.some((t) => t.includes('Profile agent'))"), false, "a failure its session has told of calls for no notice");
     await page.eval("localStorage.removeItem('agent-desk:failures')");
     await page.click(".pv-ses", "told of its failure");
-    const chip = await page.eval<{ text: string; bad: boolean; mark: boolean }>(`(() => {
-      const chip = [...document.querySelectorAll('#session .pchips > .chip')].find((c) => c.textContent.includes('agents'));
-      return { text: chip.textContent, bad: chip.classList.contains('bad'), mark: !!chip.querySelector('.dot') };
-    })()`);
-    assert.deepEqual([chip.text.replace("▾", ""), chip.bad, chip.mark], ["2 agents · 1 failed", false, false], "its chip counts it, with no red");
-    await page.click("#session .pchips button.chip", "agents");
-    await page.waitFor("document.querySelector('#session .ppart .arow.failed')");
-    assert.match(await page.eval<string>("document.querySelector('#session .ppart .arow.failed').textContent"), /Profile agent.*Did not start: Permission to use Agent denied/, "it stays a failed row in the session's agents");
+    await page.waitFor("document.querySelector('#session .win-card .arow.failed')");
+    assert.equal(await page.eval<string>("document.querySelector('#session [data-key=agents] .cw-h').textContent"), "Agents · 1 working · 1 failed");
+    assert.equal(await page.eval<boolean>("!!document.querySelector('#session .pv-need.failed')"), false, "no line of what waits for the developer");
+    assert.match(await page.eval<string>("document.querySelector('#session .win-card .arow.failed').textContent"), /Profile agent.*Did not start: Permission to use Agent denied/, "it stays a failed row in the session's agents");
     await page.press("Escape");
     for (const id of ["told", "fresh"]) store.upsertSession({ id, provider: "Test", project, state: "ended" });
   });
@@ -298,10 +292,10 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
     const chip = sessionChipOf("every state");
     await page.waitFor(`${chip}?.querySelector('.dot.st-needs')`);
     await page.click(".pv-ses", "every state");
-    await page.click("#session .pchips button.chip", "agents");
-    await page.waitFor("document.querySelectorAll('#session .ppart .arow .dot').length === 6");
+    await allAgents(page);
+    await page.waitFor("document.querySelectorAll('#session .win-card .arow .dot').length === 6");
     const marks = await page.eval<{ mark: string; mask: string }[]>(
-      "[...document.querySelectorAll('#session .ppart .arow .dot')].map((d) => ({ mark: `${d.className.replace('dot st-', '')} ${d.getBoundingClientRect().width}`, mask: getComputedStyle(d, '::before').maskImage }))",
+      "[...document.querySelectorAll('#session .win-card .arow .dot')].map((d) => ({ mark: `${d.className.replace('dot st-', '')} ${d.getBoundingClientRect().width}`, mask: getComputedStyle(d, '::before').maskImage }))",
     );
     assert.deepEqual(marks.map((m) => m.mark), ["failed 16", "blocked 16", "idle 16", "working 16", "waiting 16", "done 16"]);
     assert.equal(new Set([...marks.map((m) => m.mask), await page.eval<string>(`getComputedStyle(${chip}.querySelector('.dot.st-needs'), '::before').maskImage`)]).size, 7, "no two states share a shape, the session's needing the developer among them");
@@ -325,7 +319,7 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
     for (const [name, activity, min] of agents) store.upsertAgent("timeline", name, { goal: `Goal ${name}`, activity, startedAt: ago(min) });
     const page = await open();
     await page.click(".pv-ses", "agents on a timeline");
-    await page.click("#session .pchips button.chip", "agents");
+    await allAgents(page);
     await page.waitFor("document.querySelectorAll('#session .atimeline .abar').length === 5");
     const progress = await page.eval<Record<string, string | null>>(
       "Object.fromEntries([...document.querySelectorAll('#session .atimeline .atrack[data-key]')].map((t) => [t.dataset.key, t.querySelector('.aprog')?.textContent ?? null]))",
@@ -352,10 +346,10 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
   it("on a phone, keeps a session's agents and their bars inside the screen", async () => {
     const page = await open(390, 844);
     await page.click(".pv-ses", "checkout redesign");
-    await page.click("#session .pchips button.chip", "agents");
+    await allAgents(page);
     await page.waitFor("document.querySelectorAll('#session .atimeline .abar').length");
     const [scroll, client, widest, bars] = await page.eval<[number, number, number, number]>(`(() => {
-      const body = document.querySelector('#session .session-body');
+      const body = document.querySelector('#session .win-card');
       const edge = body.getBoundingClientRect().right;
       const rows = [...document.querySelectorAll('#session .atimeline > .arow')];
       return [body.scrollWidth, body.clientWidth, Math.max(...rows.map((r) => r.getBoundingClientRect().right - edge)), document.querySelectorAll('#session .atimeline .abar').length];
@@ -376,7 +370,7 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
   it("shows where the session's branches stand under its agents, with how old the reading is", async () => {
     const page = await open();
     await page.click(".pv-ses", "checkout redesign");
-    await page.click("#session .pchips button.chip", "agents");
+    await allAgents(page);
     await page.waitFor("document.querySelectorAll('#session .branches-sec .brow').length === 4");
     const rows = await page.eval<string[]>("[...document.querySelectorAll('#session .branches-sec .brow')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())");
     assert.match(rows[0] ?? "", /^main clean vite main checkout · this session · «Merge the cart redesign» · 1 h 3\d min ago$/);
@@ -406,7 +400,7 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
     try {
       const page = await open();
       await page.click(".pv-ses", "integrated work");
-      await page.click("#session .pchips button.chip", "agents");
+      await allAgents(page);
       await page.waitFor("document.querySelector('#session .branches-sec .bgone')");
       assert.equal(await page.eval<string>("document.querySelector('#session .bgone').textContent"), "3 finished agents: branch already gone, integrated or deleted");
       const missing = await page.eval<string[]>("[...document.querySelectorAll('#session .brow')].filter((r) => r.textContent.includes('branch not found')).map((r) => r.querySelector('.bname').textContent)");
@@ -448,7 +442,7 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
       await browser.send("Browser.grantPermissions", { origin: base, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
       const page = await open();
       await page.click(".pv-ses", "landed work");
-      await page.click("#session .pchips button.chip", "1 agent");
+      await allAgents(page);
       const tags = (branch: string) => `[...document.querySelectorAll('#session .brow')].find((r) => r.querySelector('.bname').textContent === ${JSON.stringify(branch)})?.querySelectorAll('.chip')`;
       await page.waitFor(`${tags("agent/picked")}?.length`);
       assert.deepEqual(await page.eval<string[]>(`[...${tags("agent/picked")}].map((t) => t.textContent)`), ["clean", "landed by cherry-pick"]);
@@ -459,7 +453,6 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
       store.putProjectScan({ ...scan, id: demo.id });
       await fetchNow(page);
 
-      await page.click("#session .pchips .chip", "More");
       await page.click("#session .linkish", "already merged");
       await page.waitFor("document.querySelector('#result .wt-actions button')");
       assert.match(await page.eval<string>("[...document.querySelectorAll('#result .wt-list .arow')].find((r) => r.textContent.startsWith('agent/picked')).textContent"), /picked · landed by cherry-pick/);
@@ -636,7 +629,7 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
     }
   });
 
-  it("draws the board, a card's detail, a session's panel, a review and the menus in the identity's four sizes and two weights", () =>
+  it("draws the board, the window, a review and the menus in the identity's four sizes and two weights", () =>
     withBoards({ "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD }, () => ownDesk(
       async (page) => {
         const off: string[] = [];
@@ -653,17 +646,17 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
           await page.press("Escape");
           await page.waitFor(`document.getElementById('${menu}').hidden`);
         }
-        await openDetail(page, "Order summary beside the cart");
-        await sweep("a card's detail");
-        await page.click(".pv-detail .pvd-name", "checkout redesign");
-        await page.waitFor(arrived("session"));
-        await sweep("a session's status");
-        await toConversation(page);
-        await sweep("a session's conversation");
+        await openCard(page, "Order summary beside the cart");
+        await sweep("a card beside its session's conversation");
+        await allAgents(page);
+        await sweep("all its agents");
         await page.press("Escape");
         await page.waitFor("!document.getElementById('session').open");
-        if (await page.eval<boolean>("!!document.querySelector('.pv-detail')")) await page.click(".pv-detail .pvd-close");
-        await page.click(".rv-sline", "Checkout copy proposals");
+        await openCard(page, "Coupon field");
+        await sweep("a card no session holds");
+        await page.press("Escape");
+        await page.waitFor("!document.getElementById('session').open");
+        await page.click(".pv-board .rv-sline", "Checkout copy proposals");
         await page.waitFor(`${arrived("review")} && document.querySelector('#review iframe') && document.querySelector('.rv-saved')`);
         await sweep("a review");
         await page.click(".rv-send");

@@ -1,10 +1,10 @@
 // @ts-check
 // The PIN page a device sees when it reaches the desk through the tailnet and has not unlocked it.
-import { byId, DEVICE_KEYS, fill, h } from "./dom.js";
+import { byId, fill, forgetDevice, h } from "./dom.js";
 import { TEXT } from "./text.js";
 
 // Shown only to a device whose unlock is over: what it kept of the desk went with it.
-for (const key of DEVICE_KEYS) localStorage.removeItem(key);
+forgetDevice();
 
 const form = /** @type {HTMLFormElement} */ (byId("unlock"));
 const input = h("input", { type: "password", inputmode: "numeric", autocomplete: "current-password", "aria-label": TEXT.unlock.label, placeholder: TEXT.unlock.placeholder, required: true });

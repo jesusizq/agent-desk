@@ -5,10 +5,11 @@ import { LIVE_ROW } from "./answer-parts.js";
 import { TEXT } from "./text.js";
 import { hm } from "./format.js";
 import { SAVED_AT_HEADER } from "./headers.js";
+import { SENT } from "./draft-store.js";
+import { draftKind, draftsOf, draftWent, dropDraft, keepSend, putInBox } from "./drafts.js";
 import { report } from "./pieces.js";
-import { imageDeleted, imageUrl, OfflineError, post, routeOf, run, saveDrafts } from "./server.js";
-import { data, page, ui } from "./state.js";
-import { ATTACHED_IMAGES_MAX } from "./image-rules.js";
+import { imageDeleted, imageUrl, OfflineError, post, routeOf, run } from "./server.js";
+import { absent, data, label, onDesk, page, S, shownSession, ui } from "./state.js";
 import { zoom } from "./zoom.js";
 import { holdsMenu, liftedNow, sentMeta, ticks } from "./sent.js";
 
@@ -32,77 +33,85 @@ export function markSending(key, sending) {
   }
 }
 
-/** A draft whose text is in the conversation on its way: its box shows empty meanwhile, the draft kept until it is delivered. @param {string} key */
-export const leftTheBox = (key) => [...ui.outbox.values()].some((o) => o.key === key && o.state === "sending" && o.fromBox);
+/** Whether a session's window is open, or can be from the desk, with what was sent or written there; `undefined`, the desk does not say. @param {string} sid */
+const opens = (sid) => {
+  const s = S(sid);
+  return s ? onDesk(s) || shownSession() === sid : absent();
+};
+/** @param {string} sid */
+const toSession = (sid) => {
+  const s = S(sid);
+  return s && TEXT.unsent.message(label(s));
+};
+draftKind("message", { open: opens, about: toSession });
+/** Whether a message kept as not sent is on its way from here. @param {string} id */
+const onItsWay = (id) => ui.outbox.get(id)?.state === "sending";
+/** A message sent from a conversation: kept on the device as not sent until it is delivered, so nothing that stops the page loses it. */
+const sentKey = draftKind(SENT, {
+  open: (id, { send }) => onItsWay(id) || opens(send?.sid ?? ""),
+  about: (_id, { send }) => toSession(send?.sid ?? ""),
+});
 /**
  * Sends `out` from the session's conversation, where it shows at once; delivered, `onSent` runs. On
- * failure it stays in the conversation with the error, its text kept on the device.
- * @param {Outgoing} out @param {() => void} [onSent]
+ * failure it stays in the conversation with the error. What it takes from its box, `own` (a saved reply, nothing) and
+ * its images, is its own from now on: the box is free for what comes next.
+ * @param {Outgoing} out @param {() => void} [onSent] @param {string} [own]
  */
-export function deliver(out, onSent) {
+export function deliver(out, onSent, own = "") {
   const route = routeOf(out.key);
   if (!route || ui.sending.has(out.key)) return;
-  out.state = "sending";
-  delete out.error;
-  delete out.held;
-  ui.outbox.set(out.id, out);
-  ui.sending.add(out.key);
-  markSending(out.key, true);
-  if (ui.panelSession === out.sid) {
+  const { id, key, sid, text, images } = out;
+  keepSend(sentKey(id), text, images, { key, sid, error: TEXT.conversation.interrupted });
+  draftWent(key, own, images);
+  ui.outbox.set(id, out);
+  ui.sending.add(key);
+  markSending(key, true);
+  if (shownSession() === sid) {
     ui.panelToEnd = true; // as a chat app, what is sent shows at the conversation's end
     ui.panelTouchedAt = 0; // now: the developer's own action is not a scroll to wait out
   }
-  saveDrafts();
   page.renderPanel();
   const sent = () => {
     out.state = "sent";
     out.sentAt = Date.now();
-    saveDrafts();
+    dropDraft(sentKey(id));
     onSent?.();
   };
   // Its id goes with it: posted again (Retry) after an answer lost on the way back, the desk does not deliver it twice.
-  post(route, { text: out.text, ...(out.images.length ? { images: out.images } : {}), sendId: out.id })
+  post(route, { text, ...(images.length ? { images } : {}), sendId: id })
     .then(
       sent,
       (/** @type {Error} */ e) => {
         // Its answer lost on the way back: the conversation fetched meanwhile holds this very message.
         if (out.held && e instanceof OfflineError) return sent();
-        out.state = "failed";
-        out.error = e.message;
-        delete out.held; // shown with its error; a conversation fetched holding it drops it
-        // Its text is the failed message's now, kept on the device with it: the box is free for the next one.
-        // A saved reply never left the box, so a draft that merely equals it stays.
-        if (out.fromBox) {
-          if (ui.drafts.get(out.key) === out.text) ui.drafts.delete(out.key);
-          if (out.images.length && (ui.draftImages.get(out.key) ?? []).join() === out.images.join()) ui.draftImages.delete(out.key);
-        }
-        out.fromBox = false;
-        saveDrafts();
+        ui.outbox.delete(id);
+        keepSend(sentKey(id), text, images, { key, sid, error: e.message });
       },
     )
     .catch((/** @type {Error} */ e) => report(e.message, e))
     .finally(() => {
-      ui.sending.delete(out.key);
-      markSending(out.key, false);
+      ui.sending.delete(key);
+      markSending(key, false);
       page.render();
     });
 }
 /** Once delivered: the panel shows the conversation with it, and an answered card says it is answered. @param {string} key @param {string} sid */
 export function landed(key, sid) {
-  if (ui.panelSession === sid) {
+  if (shownSession() === sid) {
     ui.panelHeard = null; // the panel fetches the conversation again, with this message
     ui.panelTouchedAt = 0; // and shows it now: the developer's own action is not a scroll to wait out
   }
   if (key.startsWith("answer-")) resolve(key.slice("answer-".length));
 }
-/** A message not sent goes back into its box, before what is there, to be changed or sent again. @param {Outgoing} out */
+/** Messages not sent, kept on the device: those of session `sid`, with what stopped each. @param {string} sid @returns {Outgoing[]} */
+export const notSent = (sid) =>
+  draftsOf(SENT).flatMap(([id, { text, images, send }]) => (send?.sid === sid && !onItsWay(id) ? [{ id, key: send.key, sid, text, images, state: "failed", error: send.error }] : []));
+/** The developer takes a message not sent back into its box, or its session's, to change it or send it again. @param {Outgoing} out */
 function editUnsent(out) {
-  // An answer whose question closed meanwhile has no box: it becomes a message to its session.
-  const key = boxesOf(out.key).length ? out.key : `message-${out.sid}`;
-  ui.outbox.delete(out.id);
-  ui.drafts.set(key, [out.text, ui.drafts.get(key)].filter(Boolean).join("\n"));
-  if (out.images.length) ui.draftImages.set(key, [...out.images, ...(ui.draftImages.get(key) ?? [])].slice(0, ATTACHED_IMAGES_MAX));
-  saveDrafts();
+  // With neither on the page (its question closed, another in its place), it is its question's unsent text.
+  const key = [out.key, `message-${out.sid}`].find((k) => boxesOf(k).length) ?? out.key;
+  putInBox(key, out.text, out.images);
+  dropDraft(sentKey(out.id));
   page.render();
   const box = boxesOf(key).at(-1);
   if (box && !box.readOnly) box.focus();
@@ -151,16 +160,12 @@ export function loadConversation(sid, then) {
         // messages only). The desk writes it before answering the send: one still sending only hides, its box
         // and draft kept until then.
         const holds = new Set(list.flatMap((m) => m.sendId ?? []));
-        let failedGone = false;
         for (const [id, o] of ui.outbox) {
           if (o.sid !== sid) continue;
           if (holds.has(id) && o.state === "sending") o.held = true;
-          else if (holds.has(id) || (o.state === "sent" && asked > (o.sentAt ?? Infinity))) {
-            failedGone ||= o.state === "failed";
-            ui.outbox.delete(id);
-          }
+          else if (holds.has(id) || (o.state === "sent" && asked > (o.sentAt ?? Infinity))) ui.outbox.delete(id);
         }
-        if (failedGone) saveDrafts(); // a failed one is kept on the device: forget it there too
+        for (const o of notSent(sid)) if (holds.has(o.id)) dropDraft(sentKey(o.id));
         then(true);
       }),
   );
@@ -332,8 +337,7 @@ export function conversationView(list, whileWorking = new Set()) {
  * sending, delivered, or not sent, with the error, Retry and Edit. @param {string} sid
  */
 export function outgoingView(sid) {
-  return [...ui.outbox.values()]
-    .filter((o) => o.sid === sid && !o.held)
+  return [...notSent(sid), ...[...ui.outbox.values()].filter((o) => o.sid === sid && !o.held)]
     .map((o) =>
       h(
         "div",
@@ -351,7 +355,7 @@ export function outgoingView(sid) {
               "div",
               { class: "unsent", role: "alert" },
               h("span", { class: "unsent-why" }, TEXT.conversation.notSent(o.error ?? "")),
-              h("span", { class: "unsent-do" }, h("button", { class: "linkish", onclick: () => deliver(o, () => landed(o.key, o.sid)) }, TEXT.conversation.retry), h("button", { class: "linkish", onclick: () => editUnsent(o) }, TEXT.conversation.edit)),
+              h("span", { class: "unsent-do" }, h("button", { class: "linkish", onclick: () => deliver({ ...o, state: "sending" }, () => landed(o.key, o.sid)) }, TEXT.conversation.retry), h("button", { class: "linkish", onclick: () => editUnsent(o) }, TEXT.conversation.edit)),
             )
           : null,
       ),
@@ -363,7 +367,7 @@ export function outgoingView(sid) {
  * (a day after the session it was sent to ended) as a placeholder of the thumbnail's height.
  * @param {string[]} ids
  */
-function attachedImages(ids) {
+export function attachedImages(ids) {
   const kept = ids.filter((id) => !ui.deletedImages.has(id));
   const gallery = kept.map((id) => ({ src: imageUrl(id), caption: "" }));
   return h(

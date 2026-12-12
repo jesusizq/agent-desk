@@ -5,7 +5,7 @@ import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD } from "./board-fixtures.ts";
-import { arrived, base, browser, DRAWN, elsewhere, QUIET_OUT_OF_REACH, open, openPhone, openResultOf, ownPhone, pages, pickQuestion, sessionChipOf, setFolded, setupPage, SKIP, STILL, store, toConversation, withBoards } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, elsewhere, NO_DRAFT_KEPT, QUIET_OUT_OF_REACH, open, openPhone, openResultOf, ownDesk, ownPhone, pages, pickQuestion, sessionChipOf, setFolded, setupPage, SKIP, STILL, store, toCard, toConversation, withBoards } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 describe("page: arrivals, forgetting and the question's card", SKIP, () => {
@@ -217,7 +217,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       }
     });
 
-    it("on a phone, in a project folded to a line or under a card's detail, is out of sight: a bubble tells of it", () =>
+    it("on a phone, in a project folded to a line or under the window, is out of sight: a bubble tells of it", () =>
       ownPhone(async (page, own) => {
         own.upsertSession({ id: "arrive-folded", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "asks while folded", state: "waiting" });
         const stop = own.listen("arrive-folded");
@@ -231,16 +231,31 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
           // Below invoices-api, whose question is the oldest: a tap lands only on what is on screen.
           await page.eval("document.querySelector('.pv-waiting .pv-g[data-key=\"n-web-shop\"]').scrollIntoView({ block: 'start' })");
           await page.tap(".pv-waiting .pv-card .pv-t > span", "checkout redesign");
-          await page.waitFor("document.querySelector('.pv-detail')");
-          own.ask({ sessionId: "arrive-folded", kind: "question", text: "Asked under a card's detail?" });
-          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes("Asked under a card's detail?")`);
+          await page.waitFor(arrived("session"));
+          own.ask({ sessionId: "arrive-folded", kind: "question", text: "Asked under the window?" });
+          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes("Asked under the window?")`);
         } finally {
           stop();
         }
       }),
     );
 
-    it("on a phone, under a card's detail whose session lets the card go as it asks, is out of sight: a bubble tells of it", () =>
+    for (const [where, width, height] of [["on a computer", 1400, 900], ["on a phone", 390, 844]] as const)
+      it(`${where}, over the window, comes in under its head and tabs, within its edges`, () =>
+        ownDesk(async (page, own) => {
+          await page.resize(width, height);
+          await page.eval("location.hash = '#s=demo-checkout'");
+          await page.waitFor(arrived("session"));
+          await toCard(page);
+          own.ask({ sessionId: "demo-pagos", kind: "question", text: "Retry for a day or a week?" });
+          await page.waitFor(`${bubble}.matches(':popover-open') && ${STILL}`);
+          const [top, left, right, head, from, to] = await page.eval<[number, number, number, number, number, number]>(
+            `(() => { const r = ${bubble}.getBoundingClientRect(), w = document.getElementById('session').getBoundingClientRect(), p = document.querySelector('#session .win-parts').getBoundingClientRect(); return [r.top, r.left, r.right, p.top, w.left, w.right]; })()`,
+          );
+          assert.ok(top >= head && left > from && right < to, JSON.stringify({ top, head, left, from, right, to }));
+        }));
+
+    it("on a phone, on the window's card tab, is out of sight: a bubble tells of it; on its conversation, it comes in there, though its session lets the card go as it asks", () =>
       withBoards({ "web-shop": "# web-shop\n\n## Doing\n- Receipt emails [lock] arrive-held\n" }, async () => {
         const done = listening("arrive-held", "holds the receipt card");
         try {
@@ -250,11 +265,19 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
           await page.waitFor("document.querySelector('.pv-card[data-title=\"Receipt emails\"]')");
           await page.eval("document.querySelector('.pv-card[data-title=\"Receipt emails\"]').scrollIntoView({ block: 'center' })");
           await page.tap(".pv-card[data-title='Receipt emails'] .pv-t > span");
-          await page.waitFor("document.querySelector('.pv-detail')?.textContent.includes('holds the receipt card')");
-          // Read by the same fetch: the card let go, and the question its detail no longer shows.
+          await page.waitFor(arrived("session"));
+          await toCard(page);
+          const under = store.ask({ sessionId: "arrive-held", kind: "question", text: "Asked under its card?" });
+          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked under its card?')`);
+          await toConversation(page);
+          await page.waitFor(`!${bubble}.matches(':popover-open') && document.querySelector('#session .panel-question')?.textContent.includes('Asked under its card?')`);
+          store.dismiss(under.id);
+          await page.waitFor("!document.querySelector('#session .panel-question')");
+          // Read by the same fetch: the card let go, and the question, which the window still shows.
           fs.writeFileSync(path.join(process.env.AGENT_DESK_BOARDS ?? "", "web-shop", "board.md"), "# web-shop\n\n## Doing\n- Receipt emails\n");
           store.ask({ sessionId: "arrive-held", kind: "question", text: "Asked as the card goes?" });
-          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked as the card goes?')`);
+          await page.waitFor("document.querySelector('#session .panel-question')?.textContent.includes('Asked as the card goes?')");
+          assert.equal(await page.eval<boolean>(`${bubble}.matches(':popover-open')`), false);
         } finally {
           done();
         }
@@ -428,7 +451,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
     await page.click("#session .msg.out.failed button", "Retry");
     await page.waitFor("[...document.querySelectorAll('#session .msg.from-developer')].some((m) => m.textContent.includes('deploy after lunch') && m.querySelector('.delivered')) && !document.querySelector('#session .msg.out.failed')");
     assert.deepEqual(store.takeInbox("unsent").map((e) => e.answer), ["deploy after lunch"], "sent once, as written");
-    await page.waitFor("localStorage.getItem('agent-desk:drafts') === null");
+    await page.waitFor(NO_DRAFT_KEPT);
     await page.press("Escape");
   });
 
@@ -462,7 +485,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       store.upsertSession({ id: "to-forget", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "ended and forgotten", state: "ended", endedAt: at, endedAsking: true, lastMessage: { text: "Shall I go on?", at } });
       const result = store.addResult({ sessionId: "to-forget", title: "Left behind by the ended session", url: "http://localhost:5173/left" });
       const page = await open();
-      const forget = "document.querySelector('#session .pchips [data-key=forget]')";
+      const forget = "document.querySelector('#session [data-key=forget]')";
       await page.click(".pv-ses", "payment webhooks");
       await page.waitFor(arrived("session"));
       assert.equal(await page.eval<boolean>(`!!${forget}`), false, "a running session does not offer it");
@@ -471,7 +494,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       const chip = sessionChipOf("ended and forgotten");
       await page.click(".pv-ses", "ended and forgotten");
       await page.waitFor(`${arrived("session")} && ${forget}`);
-      await page.click("#session .pchips [data-key=forget]");
+      await page.click("#session [data-key=forget]");
       assert.equal(await page.eval<string>(`${forget}.getAttribute('aria-label')`), "Forget it?");
       assert.equal(store.getSession("to-forget")?.endedAsking, true, "one click does nothing yet");
       // Its 3 s countdown runs as a transform, which page.click waits out: the second click comes at once, as a person's does.
@@ -489,9 +512,10 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
       const page = await open();
       await page.click(".pv-ses", "gone while asking");
       await page.waitFor(arrived("session"));
-      assert.match(await page.eval<string>("document.querySelector('#session .pchips').textContent"), /its process is gone\s*Forget/);
-      await page.click("#session .pchips [data-key=forget]");
-      await page.eval("document.querySelector('#session .pchips [data-key=forget]').click()");
+      assert.match(await page.eval<string>("document.querySelector('#session .dhead .meta').textContent"), /its process is gone/);
+      assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('#session .win-card .wt-actions button')].map((b) => b.getAttribute('aria-label'))"), ["Forget"], "nothing to end: its process is gone");
+      await page.click("#session [data-key=forget]");
+      await page.eval("document.querySelector('#session [data-key=forget]').click()");
       await page.waitFor("!document.getElementById('session').open");
       await page.waitFor("![...document.querySelectorAll('.pv-ses, .pv-card')].some((c) => c.textContent.includes('gone while asking') || c.textContent.includes('Asked before its process'))");
       assert.equal(store.getQuestion(q.id)?.status, "dismissed");

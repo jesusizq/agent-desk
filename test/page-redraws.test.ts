@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { execFileSync } from "node:child_process";
 import { Store } from "../src/store/store.ts";
-import { arrived, base, browser, DRAWN, open, openDetail, openPhone, ownDesk, pages, pickQuestion, setupPage, SKIP, STILL, store, toConversation, underFinger, withBoards } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, open, openCard, openPhone, ownDesk, pages, pickQuestion, setupPage, showOnBoard, SKIP, STILL, store, toCard, toConversation, underFinger, withBoards } from "./page-harness.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { serve, tempHome } from "./helpers.ts";
 import { type Page } from "./browser.ts";
@@ -123,15 +123,14 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       // A desk of its own: what earlier tests leave open on the shared desk would decide which question is open first.
       await ownDesk(async (page) => {
         await page.waitFor(STILL);
-        // Picked from its session's panel, frozen mid-way: the one card open is the picked one, which nothing covers; the one open before folds away.
-        const midway = async (session: string) => {
+        // Picked over its session's window, frozen mid-way: the one card open is the picked one, which nothing covers; the one open before folds away.
+        const midway = async (session: string, text: string) => {
           await page.click(".pv-ses", session);
           await page.waitFor(arrived("session"));
-          await toConversation(page);
-          return page.eval<Record<string, boolean>>(`(() => {
+          return page.eval<Record<string, boolean>>(`(async () => {
             const old = document.querySelector('.next').dataset.key;
             const ends = (a) => a.effect?.getComputedTiming().iterations !== Infinity;
-            [...document.querySelectorAll('#session .panel-question button')].find((b) => b.textContent.includes('See it on the desk')).click();
+            await ${showOnBoard(session, text)};
             for (const a of document.getAnimations().filter(ends)) (a.pause(), (a.currentTime = 140));
             const next = document.querySelector('.next:not([data-leaving])');
             const box = next.getBoundingClientRect();
@@ -143,8 +142,8 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
           })()`);
         };
         const clean = { one: true, picked: true, oldClosed: true, newOnTop: true };
-        assert.deepEqual(await midway("checkout redesign"), clean, "picked");
-        assert.deepEqual(await midway("VAT rounding"), clean, "and back");
+        assert.deepEqual(await midway("checkout redesign", "Shall I delete the 4 agent worktrees"), clean, "picked");
+        assert.deepEqual(await midway("VAT rounding", "Should VAT be rounded"), clean, "and back");
       });
     });
 
@@ -210,7 +209,6 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         await page.waitFor("document.querySelector('#session .mini.warn')");
         assert.equal(await page.eval<boolean>("bar === document.querySelector('#session .mini i')"), true, "the same bar");
         assert.equal(await page.eval<boolean>("bar.getAnimations().some((a) => a.transitionProperty === 'width')"), true, "its width slides");
-        await page.click("#session .pchips .chip", "More");
         await page.click("#session .danger");
         const armed = await page.eval<string>("document.querySelector('#session .danger').innerText");
         assert.notEqual(armed, "End session", "the first click asks for a second");
@@ -393,11 +391,15 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         assert.equal(await page.eval<boolean>(`!!${confirming}`), false, "nor one left in another session the window showed meanwhile");
         await page.click(`${block} [data-key=shell]`, "Run in its terminal");
         await page.waitFor(confirming);
-        await page.click("#session .pchips button.chip", "More");
-        await page.waitFor("document.querySelector('#session .ppart')");
-        await page.click("#session .ppart .back");
+        // Too narrow for both parts, the card's tab takes the conversation's place.
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 800, height: 900, deviceScaleFactor: 1, mobile: false });
+        await page.waitFor("document.querySelector('#session .ptabs')");
+        await toCard(page);
+        await toConversation(page);
         await page.waitFor(`document.querySelector('${block}')`);
-        assert.equal(await page.eval<boolean>(`!!${confirming}`), false, "nor one a part of the session took the place of");
+        assert.equal(await page.eval<boolean>(`!!${confirming}`), false, "nor one the card's tab took the place of");
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+        await page.waitFor("!document.querySelector('#session .ptabs')");
         await page.click(`${block} [data-key=shell]`, "Run in its terminal");
         await page.waitFor(confirming);
         await page.eval("(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); })()");
@@ -623,7 +625,6 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       try {
         const page = await open();
         await page.click(".pv-ses", "suggests a compaction");
-        await page.click("#session .pchips .chip", "More");
         const button = "document.querySelector('#session [data-key=compact]')";
         await page.waitFor(button);
         assert.equal(await page.eval<string>(`${button}.innerText`), "/compact", "no suggestion: /compact alone");
@@ -678,14 +679,15 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         await page.eval(`${fresh}.click()`);
         await page.waitFor(`${fresh}.classList.contains('failed')`);
         assert.equal(await page.eval<string>(`${fresh}.innerText`), "Not sent");
-        await page.waitFor(`${fresh}.nextElementSibling?.matches('.said-note.bad') && ${fresh}.nextElementSibling.textContent.includes('the pane is gone')`);
+        const row = "document.querySelector('#session .win-acts')";
+        await page.waitFor(`${row}.nextElementSibling?.matches('.said-note.bad') && ${row}.nextElementSibling.textContent.includes('the pane is gone')`);
         await page.press("Escape");
       } finally {
         store.updateSession("suggests", (s) => ({ ...s, state: "ended" }));
       }
     });
 
-    it("shows each agent's cost beside its tokens and their sum on the agents chip, and over a large context's cold cache what resuming costs, with the command that starts afresh", async () => {
+    it("shows each agent's cost beside its tokens and their sum over them all, and over a large context's cold cache what resuming costs, with the command that starts afresh", async () => {
       const project = { name: "web-shop", dir: "/home/demo/Projects/web-shop" };
       store.upsertSession({ id: "cold", provider: "Test", project, title: "cold cache session", state: "waiting" });
       store.upsertAgent("cold", "pay", { goal: "Fix pay", state: "done", tokens: 1_200_000, costUsd: 1.5 });
@@ -696,37 +698,26 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       try {
         await withBoards({ "web-shop": "# web-shop\n\n## Doing\n- Warm the cache [lock] cold\n" }, async () => {
           const page = await open();
-          await openDetail(page, "Warm the cache");
-          const detail = "document.querySelector('.pv-detail')";
-          await page.waitFor(`${detail}?.querySelector('.chip.warn')`);
-          const chip = await page.eval<{ text: string; title: string }>(`(() => { const c = ${detail}.querySelector('.chip.warn'); return { text: c.textContent, title: c.title }; })()`);
-          assert.equal(chip.text, "Cold cache ≈ $1.44 · /ahorro:handoff");
-          assert.match(chip.title, /prompt cache has expired.*≈ \$1\.44/);
-          await page.click(".pv-detail .pvd-name", "cold cache session");
-          await page.waitFor("document.querySelector('#session .pchips .chip.warn')");
-          assert.equal(await page.eval<string>("document.querySelector('#session .pchips .chip.warn').textContent"), "/ahorro:handoff");
-          const agents = await page.eval<string>("[...document.querySelectorAll('#session .pchips > .chip')].find((c) => c.textContent.includes('agents')).textContent");
-          assert.equal(agents.replace("▾", ""), "3 agents · $1.75");
-          await page.click("#session .pchips button.chip", "agents");
-          await page.waitFor("document.querySelectorAll('#session .ppart .arow[data-key^=agent-]').length === 3");
-          assert.deepEqual((await page.eval<string[]>("[...document.querySelectorAll('#session .ppart .arow[data-key^=agent-]')].map((r) => r.title)")).sort(), ["1.2M tokens · $1.50", "40k tokens · $0.25", "900 tokens · <$0.01"], "a cheap agent never reads as free");
-          await page.click("#session .pchips .chip", "More");
-          await page.waitFor("[...document.querySelectorAll('#session .faint')].some((d) => d.textContent.includes('cache expired'))");
-          assert.match(await page.eval<string>("[...document.querySelectorAll('#session .faint')].find((d) => d.textContent.includes('cache expired')).textContent"), /cache expired, resuming ≈ \$1\.44/);
+          await openCard(page, "Warm the cache");
+          // Once in the window: beside its context, in its head.
+          const chip = "document.querySelector('#session .dhead .chip.warn')";
+          await page.waitFor(chip);
+          assert.equal(await page.eval<string>(`${chip}.textContent`), "Cold cache ≈ $1.44 · /ahorro:handoff");
+          assert.match(await page.eval<string>(`${chip}.title`), /prompt cache has expired.*≈ \$1\.44/);
+          const agents = "document.querySelector('#session [data-key=agents]')";
+          assert.equal(await page.eval<string>(`${agents}.querySelector('.cw-h').textContent`), "Agents · 3");
+          await page.click("#session [data-key=agents] > .linkish", "All 3 on a time axis · $1.75");
+          await page.waitFor(`${agents}.querySelectorAll('.arow[data-key^=agent-]').length === 3`);
+          assert.deepEqual((await page.eval<string[]>(`[...${agents}.querySelectorAll('.arow[data-key^=agent-]')].map((r) => r.title)`)).sort(), ["1.2M tokens · $1.50", "40k tokens · $0.25", "900 tokens · <$0.01"], "a cheap agent never reads as free");
+          assert.match(await page.eval<string>("document.querySelector('#session .cw-facts').textContent"), /cache expired, resuming ≈ \$1\.44/);
           // A small context resumes cheaply: nothing to suggest.
           store.mergeMetrics({ sessionId: "cold", contextTokens: 40_000, contextPercent: 4 });
-          await page.waitFor("!document.querySelector('#session .pchips .chip.warn')");
-          await page.press("Escape");
-          // Ended (kept on the desk by the question it ended on), nothing can run the command: its card's detail
-          // suggests none, and leads to what it did.
+          await page.waitFor(`!${chip} && document.querySelector('#session .dhead .meta').textContent.endsWith('Context 4%')`);
+          // Ended (kept on the desk by the question it ended on), nothing can run the command: none is suggested.
           store.mergeMetrics({ sessionId: "cold", contextTokens: 180_000, contextPercent: 18 });
-          await page.waitFor(`${detail}?.querySelector('.chip.warn')`);
+          await page.waitFor(chip);
           store.updateSession("cold", (s) => ({ ...s, state: "ended", endedAsking: true, lastMessage: { text: "Shall I go on?", at: new Date().toISOString() } }));
-          await page.waitFor(`${detail}?.querySelector('.pvd-ses .chip.ended') && !${detail}.querySelector('.chip.warn')`);
-          // Nor does its panel.
-          await page.click(".pv-detail .pvd-ses .chip.ended");
-          await page.waitFor("document.getElementById('session').open && document.querySelector('#session .pchips')?.textContent.includes('agents')");
-          assert.equal(await page.eval<number>("document.querySelectorAll('#session .pchips .chip.warn').length"), 0);
+          await page.waitFor(`!${chip} && document.querySelector('#session .dhead .meta').textContent.includes('Ended')`);
           await page.press("Escape");
         });
       } finally {

@@ -3,9 +3,9 @@
 import { dialog, h, icon, md } from "./dom.js";
 import { TEXT } from "./text.js";
 import { firstLine, stamp } from "./format.js";
-import { badge, dialogHead, dot, goLink, localLink, projectMark, where } from "./pieces.js";
+import { badge, dialogHead, dot, goLink, localLink, where } from "./pieces.js";
 import { imageUrl, postJson, refresh, run } from "./server.js";
-import { isNew, label, S, ui } from "./state.js";
+import { isNew, label, S } from "./state.js";
 import { zoom } from "./zoom.js";
 import { SEEN_IDS_MAX } from "./input-rules.js";
 
@@ -56,25 +56,16 @@ export function dismissResult(r) {
   return h("button", { class: "linkish faint rdismiss", title: TEXT.dismissResult, onclick: (/** @type {Event} */ e) => (e.stopPropagation(), run(markResultsSeen([r]), undefined, e.currentTarget instanceof Element ? e.currentTarget.parentElement : null)) }, TEXT.dismiss);
 }
 
-/**
- * A result as a tile: its first picture (or a plain mark and its summary's first line) and its title; with
- * `dismiss`, × marks it seen without opening it. @param {Result} r @param {{ dismiss: boolean }} how
- */
-export function resultTile(r, { dismiss }) {
+/** A result as a tile: its first picture (or a plain mark and its summary's first line), its title and when, a failed one saying so. @param {Result} r */
+export function resultTile(r) {
   const first = r.images[0];
-  const s = S(r.sessionId);
+  const failed = r.status === "failed";
   return h(
-    "div",
-    { class: "rtile-wrap", "data-key": `r-${r.id}` },
-    h(
-      "button",
-      { class: "rtile", onclick: () => openResult(r), title: `${r.title}\n${label(s)} · ${stamp(r.at)}` },
-      first ? h("img", { src: imageUrl(first.id), alt: "" }) : h("span", { class: "ph" }, dot("done"), r.summary ? h("span", {}, firstLine(r.summary)) : null),
-      h("span", { class: "rt" }, r.title),
-      // Where it comes from, as on every other card, unless one project is already picked.
-      h("span", { class: "rm" }, ui.projects.size !== 1 && s ? projectMark(s.project.name) : null, h("span", { class: "num" }, stamp(r.at))),
-    ),
-    dismiss ? dismissResult(r) : null,
+    "button",
+    { class: "rtile", "data-key": `r-${r.id}`, onclick: () => openResult(r), title: `${r.title}\n${label(S(r.sessionId))} · ${stamp(r.at)}` },
+    first ? h("img", { src: imageUrl(first.id), alt: "" }) : h("span", { class: "ph" }, dot(failed ? "failed" : "done"), r.summary ? h("span", {}, firstLine(r.summary)) : null),
+    h("span", { class: "rt" }, r.title),
+    h("span", { class: "rm" }, failed ? badge("failed") : null, h("span", { class: "num" }, stamp(r.at))),
   );
 }
 
