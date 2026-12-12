@@ -62,9 +62,10 @@ Hooks, the CLI and the server write the same files from different processes.
   one waiter.
 - Answering from the page closes the question first and writes the inbox entry second; if the
   second step fails, the question is reopened.
-- An answer or message posted with a `sendId` is checked against the session's conversation and
-  delivered under one lock per session, `messages/.<session>.sends.lock`, so two posts of it deliver
-  it once; a delivery that fails takes its message, and with it the id, back out of the conversation.
+- An answer or message posted with a `sendId` is checked against the session's conversation and, for one
+  older than all it keeps, the answers of its items (`answer.sendId`), and delivered under one lock per
+  session, `messages/.<session>.sends.lock`, so two posts of it deliver it once; a delivery that fails
+  takes the id back out of both.
 - A process reads each record once: a later read of the same folder (`Store.readAll`) reuses it,
   frozen, while its file keeps the same inode, size and modification time to the nanosecond, which
   every write changes, being a new file renamed over the old. A folder read with no failure whose
@@ -246,19 +247,14 @@ it; a root that cannot be listed is a problem, a missing one lists nothing. Each
 | `{ project, exists: false, title, columns }` | no board yet (nor, maybe, a boards root): the four columns empty, no problem |
 | `{ project, unreadable }` | the board or its root was refused or did not parse (`loadBoard`'s reason); `problems` names it with its file |
 
-The page finds a session's board by its `project.name`, its card by `lock` equal to the session's id,
+The page finds a session's board by its `project.name`, its card by `lock` equal to the session's id
+(`cardCarrying`, `src/web/board-status.js`: its first, In progress first, then Waiting, To do and Done),
 and whether the work of the checkout the session works in is pushed by that worktree's `unpushed` and
-`noUpstream` in `projects` (`projectOf`, `src/web/projects.js`). The session panel opens on its Status
-tab, which draws the board's columns one to one as Waiting on you, In progress, To do and Done, the
-order of the board too (`COLUMN_ORDER` and `statusOf`, `src/web/board-status.js`): a Doing card whose session has an open question also under
-Waiting on you, the session's open reviews there too, its running agents under the card it holds in
-Doing (else on a Running row), its questions answerable in place (a digit key picks an option of the
-first one there too), and in place of the groups a line saying there is no board yet, or why it cannot be
-read; what of the checkout is not pushed goes on Done's head, or on How the work stands' head when no
-Done group shows; a card's lock is tagged This session, the running session holding it (its title,
-opening it) or "Its session ended" when its session is not running (ended, gone, or one the desk does not
-know: the lock rules count it ended, so any session may take the card), which opens that session's
-conversation while the desk still has the session, the last also on the board; board text is drawn as text, and `[[path]]` links as plain text. The desk's state only reads boards: it writes nothing under the
+`noUpstream` in `projects` (`projectOf`, `src/web/projects.js`), said beside its branch in the window. A
+card's lock is tagged with the running session holding it (its title, opening it) or "Its session ended"
+when its session is not running (ended, gone, or one the desk does not know: the lock rules count it
+ended, so any session may take the card), which opens the card beside that session's conversation while
+the desk still has the session; board text is drawn as text, and `[[path]]` links as plain text. The desk's state only reads boards: it writes nothing under the
 boards root, makes no missing root or folder, and runs no process (`loadBoard`, `src/board/file.ts`).
 Every state reads each board again with all of `loadBoard`'s checks, so any change (an edit in place
 within one mtime tick, a permission, a `.git` put in its folder) shows at the next state: at the latest the 1.5 s check of How
@@ -361,24 +357,33 @@ in Waiting on you instead, each of those a line inside it, with the session's na
 it stays in as a tag; board.md never changes, and the card goes back once nothing waits. Waiting on you
 holds those cards first, in the same order (`needRank`), so the oldest open question leads it, then under a "Waiting" line the board's Waiting cards,
 which wait on something else. The oldest open question of the projects shown (or the one chosen: from a
-notification, the arrival bubble or a session's panel) is open in its card, answerable there (options,
+notification or the arrival bubble) is open in its card, answerable there (options,
 its own words, dictation, "Earlier in this session", Dismiss); a digit key 1–9 picks an option of its
-first open question (of the card's detail open, when it shows one), its box taking the focus, and Enter
+first open question (of the one the window shows, when it is open), its box taking the focus, and Enter
 sends it (`src/web/app.js`). A push notification tapped, and `#needs` (what it opens with no window of
-the desk open), show the board with no window nor card's detail over it, the project unfolded and in
+the desk open), show the board with no window over it, the project unfolded and in
 view: the oldest question open, else the first review round or failure that waits, its project's cards
 in Waiting on you; with nothing waiting in the projects shown, the first that waits elsewhere, its
 project chosen (`showWhatWaits`, `src/web/layout.js`; `route`, `src/web/app.js`). A desktop
-notification of a question, the arrival bubble's Go and "See it on the desk" show that question so
+notification of a question and the arrival bubble's Go show that question so
 (`showQuestion`). A session of the project
 the board shows that holds none of its cards (needing the developer, with results not seen, or in
 `noCard`) gets a dotted card: in Waiting on you while it needs the developer, else In progress; the
-column heads count board cards only. A click on a card (or Space) opens its detail beside the board,
-full screen on a phone (`src/web/card-detail.js`): its column, its note and links, the question it is
-parked on open to answer, what it waits for, its reviews and failures, its subtasks, the session
-holding it (how it stands and runs, its agents and last message; one that ended leads to its
-conversation) and that session's results; opening it marks those results seen, a failure staying until
-dismissed; Escape closes it. Enter on a card opens «Move to…», as its ⋯ does. With nothing chosen in the
+column heads count board cards only. A click on a card (or Space) opens the window on it, as every way to
+a session does (its name, its chip, "Open session", "Its session ended"; `src/web/window.js`): nearly the
+whole screen on a computer, all of it on a phone. Its head has the card's title and subtasks done (the
+session's name when it holds no card), its project and column, how the session stands and its context, and
+what the desk types in its terminal while it can (`/compact`, the adapter's fresh command, Interrupt), Go
+to session, find and close. At the left, the session's conversation, what it asks at its foot to answer
+there, or the box to write to it (`src/web/chat.js`); at the right, the card (`src/web/card-part.js`): its
+note and links, what it waits for, its session's reviews and failures, its subtasks, the agents not
+finished, the first eight until unfolded, trouble first (all of them on a time axis, with their flow and branches, on demand), live previews, results and
+the session itself. Where both do not fit side by side (`TABBED`, `src/web/layout.js`) they are two tabs,
+the conversation first. A card no session holds opens alone, in a small window. The window stays on the
+session it opened on, whoever holds the card later, and on the card it opened on; opened on a session, it shows
+the card that session carries now. While its board cannot be read, it keeps the card and says why. What it shows is read and seen: the session's message
+(`src/web/seen.js`) and its results, a failed one staying until dismissed. Escape closes it, the focus back
+on the card, what was being written kept. Enter on a card opens «Move to…», as its ⋯ does. With nothing chosen in the
 filter, what a card waits for is cut to one line, Done shows only each project's latest card (the end of
 its list: `board move` appends, and cards carry no date), and a line above names the projects with no
 board yet or a board that cannot be read, and why. With projects chosen, only those show, each under a
@@ -404,7 +409,7 @@ project not chosen calls and is brought up again as any other, and Waiting on yo
 other projects" while the filter hides N of them (`waiting`), which adds the project of the first
 (a question, else a review, else a failure) to the choice and shows it unfolded, a question open in its
 card, else its project's cards in Waiting on you (`showWaitingElsewhere`, `src/web/layout.js`). Going to a question from a project not chosen (that line,
-the arrival bubble, a notification, a session's panel) adds its project to the choice.
+the arrival bubble, a notification, the window) adds its project to the choice.
 
 ## Machine health
 
@@ -448,7 +453,7 @@ that is a list whose items ask, or that opens and ends asking, is the title whol
 A question reads in the order it was written, wherever it is drawn: what the message says before it
 (`context`), the question, what the message says after it (`after`), then its options, each button with
 its description under its label. A context past 60 lines folds at its start, and one in a box of its
-own (the session panel, the arrival bubble) opens scrolled to its end: the part beside the question
+own (the window, the arrival bubble) opens scrolled to its end: the part beside the question
 stays in sight. What a message or a check says once the question was asked goes in `after` too: the
 message that ends the turn of a question asked with `agent-desk ask`, when nothing is said around it
 yet. A question stored without `after` and `optionDescriptions` holds all that was said around it in
@@ -473,14 +478,14 @@ it?", two questions) leaves the question with a free answer, as before. A questi
 `agent-desk ask` during the turn is kept instead, with its own options.
 
 A turn that ends with a report is kept as the session's last message and shown quietly
-on the card its session holds (its first line, marked New, while unread); the session panel always shows it in full, also after its item was dismissed, and can
-reply to it while the session takes messages (see below). In the panel, an open question's box
+on the card its session holds (its first line, marked New, while unread); the window always shows it in full, also after its item was dismissed, and can
+reply to it while the session takes messages (see below). In the window, an open question's box
 leaves out what its conversation already shows above it (`context` or `after`, when every paragraph
-of it is in one of its messages) and takes at most half the window.
+of it is in one of its messages) and takes at most two thirds of the screen's height.
 
 A check is a hook the provider runs when a turn ends that can refuse the end and send the session
 back to work (the repository's tests, say). While one keeps refusing, the session is working, with
-`checkReopened` on it: its card and panel say "A check sent it back to work 2 times" and the first
+`checkReopened` on it: its card and the window say "A check sent it back to work 2 times" and the first
 line of the latest refusal, as plain text, also while the session waits on an end the checks are
 running on again, as long as its waiter reads them (`checks` on its listener: dropped once it has
 read them or cannot). Any prompt drops the count, also one typed while the session
@@ -781,6 +786,40 @@ sent the moment it is clicked, verbatim, through the same route as typed text; a
 several options sends the ticked ones, joined by `, `, with Send. A digit key only picks an option;
 Enter sends it.
 
+What the developer writes anywhere on the page lives in one store (`src/web/drafts.js`), kept in the
+device's `localStorage` as it is typed, for every tab, and dropped with the unlock on a device behind the PIN:
+the reply boxes, a sent message being changed, what a card moved to Waiting on you waits for, a review's
+note, the saved replies' editor, and a message sent from a conversation until it is delivered. Each field is
+bound to its draft by a key (`bindDraft`): typing writes the draft, and a write from anywhere (another box, a
+take, another tab) shows in every field of it. The page never moves nor drops a draft. It goes once
+sent or saved, with the Cancel of its editor, with Discard, or 30 days after the status line said its
+box is gone, if nothing was written in it since. A draft the device refuses (its storage is full)
+stays on the page, which says so, and is tried again with the next write; sending goes on without it.
+
+On the device each box has its entry (`agent-desk:drafts:<key>`), which `src/web/draft-store.js` alone reads
+and writes. Tabs share that storage without a lock: each hears of the others' writes later (much later when
+it is full) and may write over one it has not heard of. So an entry keeps each text under the write it is
+(`tab.ms`) and the last write of each tab its writer had seen, and one rule joins any two entries, at load,
+at each write and at each one heard of: a text goes only where one that had seen it has it no more. A text
+written over, sent or discarded never comes back from an older copy, and no text goes unseen: of two written
+in two tabs, neither having seen the other, the newer stays in the box and the other is unsent text. What
+was sent or discarded leaves an entry with no text, taken out a day later once its box is gone. What an
+older page kept, all in one value (`agent-desk:drafts`), is read as it is at each load; a draft leaves it
+when it is written or goes; what a tab of an older page, still open, writes after that in the same box is not
+read. `test/drafts.test.ts` runs tabs at random over such a storage and checks after
+each step that nothing typed is lost unsaid, comes back, or is sent as another message.
+
+A draft whose box cannot show (its question closed, its message deleted or changed elsewhere since, its card
+renamed or gone, the replies saved elsewhere, its session off the desk, a newer text of another tab in it)
+is **unsent text**, listed in the bell's menu with what it was for, its images, Copy and Discard
+(`src/web/unsent.js`); the status line says so once, and the bell does not count it. Nothing is stored about
+being listed but that it was said: each drawing asks the draft's kind (`draftKind`) whether its box can show
+now, so one only not listed for a while (a question held while its turn's end is checked, a board or a
+record that cannot be read) is found there meanwhile, unsaid and with no end date, and is back in its box
+with it. Options only picked, and what the answer already says, are not listed. `test/page-drafts.test.ts`
+lists every field that takes typing and fails for one it does not know; find in the conversation and the PIN
+keep none.
+
 If the developer types in the terminal while the session waits, before the waiter has taken an
 answer, the adapter withdraws it from the inbox and records the typed text as its probable answer;
 typed while it works, both reach the session. When the session ends, the question is dismissed.
@@ -830,8 +869,11 @@ that one module, not the endpoints or the page.
    bars gliding left a bar's step per 100 ms. Under reduced motion it stands still and only its
    newest bar follows the voice, and the light does not pass. ✓ stops, and so does the 120th second, and the samples
    still on their way from the audio thread are kept; ✕ drops the take at any point. A microphone
-   not started within 30 s is given up, and a recording whose box closes (the panel shut, the
-   question answered elsewhere) is dropped.
+   not started within 30 s is given up, and so is one whose box closes before it starts. A recording
+   whose box goes out of sight (its window closed, the card's tab, a fold, another question or the message
+   box in its place) ends there and is written all the same: into that box, or, with none on the page or
+   one that takes nothing now, at the end of its draft, shown by its box when it is drawn again or, its box
+   gone for good, with the unsent text; the status line says what was written (`keepTake`, `insert`).
    The browser keeps the microphone's permission, and the page its `localStorage`, per origin, so
    the desk is always the same one on each device: `http://127.0.0.1:7420` on the computer (unless
    `--port` or `AGENT_DESK_PORT` says otherwise; `localhost` is another origin, with a permission of
@@ -983,9 +1025,9 @@ Tailscale host and login (`SECURITY.md`).
 | `POST /api/questions/<id>/dismiss` | close without answering |
 | `POST /api/questions/<id>/edit` `{ "text": "…" }` | new text for the question's answer or message from the desk while its session has not taken it (images stay; empty text only when it has images); 409 `{ error, delivered: true }` once taken; 409 `{ error }` without `delivered` while another device edits or deletes it or a take is under way (try again: it may still be undelivered); 400 for a missing text, a permission prompt, a dialog or a review, or an entry set aside unreadable when its session took it (it never reached the session) |
 | `POST /api/questions/<id>/delete` | takes back the question's answer or message from the desk while its session has not taken it: the question opens again, a message's item is dismissed; the same 409 and 400 answers as an edit |
-| `POST /api/sessions/<id>/message` `{ "text": "…", "images"?: ["<id>"], "sendId"?: "<uuid>" }` | message to a session that asked nothing: a reply while it waits, or a message while it works; kept in the history against its last message. `sendId`, here and in an answer: the id the page gave what it sends from a session's conversation, a random lowercase UUID v4 (`crypto.randomUUID()`; 400 `{ error }` for any other), kept on its message in the conversation; posted again with an id the session's conversation already holds (its answer was lost on the way back), nothing is delivered and it returns `{ alreadySent: true, message }`, the message the first post delivered, whatever the session or question still in the store is doing now. A card's box sends none: it keeps no stand-in to post again |
+| `POST /api/sessions/<id>/message` `{ "text": "…", "images"?: ["<id>"], "sendId"?: "<uuid>" }` | message to a session that asked nothing: a reply while it waits, or a message while it works; kept in the history against its last message. `sendId`, here and in an answer: the id the page gave what it sends from a session's conversation, a random lowercase UUID v4 (`crypto.randomUUID()`; 400 `{ error }` for any other), kept on its message in the conversation; posted again with an id the session already got (its answer was lost on the way back), nothing is delivered and it returns `{ alreadySent: true, message? }`, the message the first post delivered while the conversation keeps it, whatever the session or question still in the store is doing now. A card's box sends none: it keeps no stand-in to post again |
 | `POST /api/results/<id>/seen` | mark one result seen; 404 `{ error }` when the store holds no such result. The page does not use it: it sends even one result to `POST /api/results/seen`, which takes a result gone since it was drawn as done |
-| `POST /api/results/seen` `{ "ids": ["<id>"] }` | mark just these results seen (5000 at most, the page sends more in several requests), each under its own lock: a card's detail opened sends the results not seen yet (failures aside) of the session it carries (`openCard`, `src/web/card-detail.js`), a result's × or its opened window that one result; returns `{ seen, missing: ["<id>"], failed: [{ id, error }] }`, one the store no longer holds named in `missing`, one that could not be marked (unreadable) in `failed` with its reason, while the others are marked |
+| `POST /api/results/seen` `{ "ids": ["<id>"] }` | mark just these results seen (5000 at most, the page sends more in several requests), each under its own lock: the window sends those of its session it shows, not seen yet, failures aside (`seeResults`, `src/web/seen.js`), a result's × or its opened window that one result; returns `{ seen, missing: ["<id>"], failed: [{ id, error }] }`, one the store no longer holds named in `missing`, one that could not be marked (unreadable) in `failed` with its reason, while the others are marked |
 | `POST /api/boards/<project>/move` `{ "card", "from", "to", "before"?, "waits"? }`, `POST /api/boards/<project>/undo` `{ "token" }` | the developer moves a card on the desk, and undoes that move within 30 s (Project boards › The developer moves a card): 200 `{ token, board }` / `{ board }`, 404 no such card or board, 409 `{ error, redraw: true }` the board is not as the page saw it, 503 the board is busy, 400 naming what failed |
 | `GET /review/<id>`, `GET /review/<id>/raw` | a review's latest page, with the shim or without, only with `reviewHeaders` (see Reviews) |
 | `GET /api/reviews/<id>/state` | `{ data, summary?, options?, rev }` (`options`: what the options marked in the page read as) |

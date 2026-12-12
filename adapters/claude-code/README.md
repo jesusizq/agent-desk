@@ -66,8 +66,8 @@ settings, wrapping the current status-line command:
 ```
 
 The status line's session name, when Claude Code has one, becomes the session's title on the desk.
-When the context passes 80 %, the metrics carry a suggestion to run `/compact`, shown with a copy
-button in the session panel. They also carry what resuming costs once the prompt cache has expired
+When the context passes 80 %, the metrics carry a suggestion to run `/compact`, shown beside
+the context in the head of the session's window (to copy, where no button there types it). They also carry what resuming costs once the prompt cache has expired
 (`coldResume`): the context's tokens at the model's cache-write price for the cache's lifetime
 (`prompt_cache.ttl`), and the command that starts afresh: `/ahorro:handoff` when the `ahorro` plugin
 is on in `enabledPlugins` of Claude Code's user settings (`settings.json` in `CLAUDE_CONFIG_DIR`,

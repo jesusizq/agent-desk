@@ -41,8 +41,8 @@ and step away. When you come back, one browser tab shows:
   short of memory or at 95 °C, a plan window running out before its reset, worktrees piling
   up (how much each takes, which are already merged into the main branch or landed there by
   cherry-pick, and the commands to remove them and their branches, copied, never run), each a row
-  of the bell menu, whose bell counts them; a session's context nearly full shows in its panel and
-  in its card's detail.
+  of the bell menu, whose bell counts them; a session's context nearly full shows in the head
+  of its window.
 - **From your phone,** through your own Tailscale tailnet, behind a PIN.
 
 It costs almost nothing: a short set of instructions per session; everything else is done
@@ -242,9 +242,9 @@ settings instead:
 Sessions started either way from then on take what the desk types; one already running outside tmux
 does not.
 
-A session in tmux gets a **Terminal** section in its window, under **More**. Its buttons send
-`/compact`, Escape, Enter and 1–5 to the session's terminal, which answers the dialogs that only the
-terminal can answer. Each button asks for a second click before it sends anything, then says on
+A session in tmux can be typed to from its window. The buttons in its head send `/compact` and Escape
+(**Interrupt**) to the session's terminal; while it has a dialog open, those under **Session** send 1–5 and
+Enter, which answer the dialogs that only the terminal can answer. Each button asks for a second click before it sends anything, then says on
 itself whether it went, and why not under it. When the
 session suggested instructions for its compaction (a code block of its reply that starts with
 `/compact `), the `/compact` button shows their start and types them after `/compact`, as one line
@@ -323,7 +323,9 @@ this computer adds neither, so the desk cannot tell it apart.
 While the unlock lasts, the phone keeps the last desk it saw and shows it, read only, when the
 computer does not answer, under an Offline line that says since when; its **Reconnect** asks the
 desk again at once. When the unlock ends the phone deletes that copy, even if it is offline
-then: a lost phone holds the desk for 24 hours at most. The computer itself keeps its copy.
+then: a lost phone holds the desk for 24 hours at most. What you wrote there and did not send goes at
+that moment too, if the desk is open on it; closed, the phone's browser keeps that text until the desk
+is next opened from it, which deletes it before asking for the PIN. The computer itself keeps its copy.
 
 From the phone you can answer questions, allow or deny permission prompts, and send keys to tmux
 sessions. "Go to session" is hidden, and local previews (`localhost` URLs) are named, not linked,
@@ -357,8 +359,8 @@ For anything the desk cannot do, open the session's terminal from an SSH app suc
    time.
 2. In Termius, add a host: the address is `<machine>.<tailnet>.ts.net` and the username is your user
    on the computer. Leave the password and key empty: Tailscale authenticates the connection.
-3. On the phone, the session's window shows the command that opens its terminal, under **More**, then
-   **Terminal** (for example `tmux attach -t %7`). Run it in Termius; detach with `Ctrl-b d`. The
+3. On the phone, the session's window shows the command that opens its terminal, on its
+   **Card** tab, under **Session** (for example `tmux attach -t %7`). Run it in Termius; detach with `Ctrl-b d`. The
    terminal takes the size of the screen used last, so it shrinks to the phone's width while you
    use it there.
 
