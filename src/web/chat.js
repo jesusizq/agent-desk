@@ -11,7 +11,7 @@ import { firstLine } from "./format.js";
 import { dot } from "./pieces.js";
 import { statusLine } from "./server.js";
 import { quietNote, turnNow } from "./status.js";
-import { asksOf, data, itemsOf, midTurn, ui } from "./state.js";
+import { asksOf, data, inTurn, itemsOf, midTurn, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("./state.js").Item} Item */
@@ -112,9 +112,9 @@ function messageBox(s) {
   const working = midTurn(s);
   const canReply = (s.state === "waiting" && data.listening.includes(s.id)) || working;
   return replyBox(`message-${s.id}`, [], s.id, {
-    placeholder: canReply ? (working ? TEXT.workingPlaceholder : undefined) : s.state === "working" ? TEXT.workingNoMessages : TEXT.notListeningShort,
+    placeholder: canReply ? (working ? TEXT.workingPlaceholder : undefined) : inTurn(s) ? TEXT.workingNoMessages : TEXT.notListeningShort,
     hint: working ? TEXT.sendHintWorking : undefined,
-    off: canReply ? null : s.state === "working" ? TEXT.conversation.working : TEXT.notListening,
+    off: canReply ? null : inTurn(s) ? TEXT.conversation.working : TEXT.notListening,
   });
 }
 

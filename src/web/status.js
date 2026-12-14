@@ -6,7 +6,7 @@ import { TEXT } from "./text.js";
 import { agentRows, agentsAtWork, agentsLeft, sessionQuiet } from "./agents.js";
 import { ago, firstLine } from "./format.js";
 import { dot } from "./pieces.js";
-import { asksOf, checksAgain, compactingNow, isLive, S, sessionName, turnAtWork } from "./state.js";
+import { asksOf, checksAgain, compactingNow, inTurn, isLive, leftSince, S, sessionName, turnAtWork } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Worktree} Worktree */
@@ -27,9 +27,14 @@ export const deskSessions = {
     const s = S(id);
     return s !== undefined && (turnAtWork(s) || agentsAtWork(id));
   },
+  /** What a session that runs no more left: since when (leftSince; not known of one the desk does not have), and its agents not finished. @param {string} id */
+  left: (id) => {
+    const s = S(id);
+    return { since: s ? leftSince(s) : null, unfinished: agentsLeft(id).length };
+  },
 };
 
-/** @param {"doing" | "wait" | "you" | "todo" | "done" | "none"} kind "none": a session at work holding no card */
+/** @param {"doing" | "left" | "wait" | "you" | "todo" | "done" | "none"} kind "left": a card In progress no running session works; "none": a session at work holding no card */
 export const mark = (kind) => h("i", { class: `st-m ${kind}`, "aria-hidden": "true" });
 /** The mark of each board column's head. @type {Record<ColumnName, "you" | "doing" | "todo" | "done">} */
 export const HEAD_MARK = { Waiting: "you", Doing: "doing", Todo: "todo", Done: "done" };
@@ -46,6 +51,21 @@ export function lockTag(lock, open) {
   const s = S(lock.sessionId);
   if (lock.kind === "ended" || !s) return s ? h("button", { class: "chip ended", title: TEXT.work.seeWhatItDid(sessionName(s)), onclick: open }, TEXT.work.sessionEnded) : h("span", { class: "chip ended" }, TEXT.work.sessionEnded);
   return h("button", { class: "chip other", title: TEXT.work.openSession(sessionName(s)), onclick: open }, sessionName(s));
+}
+
+/**
+ * What a card In progress no running session works says instead of work under way: since when its session left
+ * it (that it ended, when the desk cannot tell; that no session holds it, with none), and that session's agents
+ * that did not finish. @param {Lock | null} lock @param {import("./board-status.js").Left} left
+ */
+export function leftLine(lock, left) {
+  const t = TEXT.work;
+  return h(
+    "div",
+    { class: "pv-left" },
+    h("b", {}, left.since ? t.left(ago(left.since)) : lock ? t.sessionEnded : t.noSession),
+    left.unfinished ? h("span", { class: "chip warn" }, t.unfinished(left.unfinished)) : null,
+  );
 }
 
 /** What of a checkout is not pushed, as its last scan read it: none once all of it is. @param {Worktree} w */
@@ -70,7 +90,7 @@ export function runView(s) {
  */
 export function turnNow(s, list) {
   if (!turnAtWork(s)) return null;
-  const turn = s.state === "working";
+  const turn = inTurn(s);
   // Only its checks' waiter reads how they end; once none does, the count stays until the next prompt, and says nothing now.
   const checking = !turn && checksAgain(s);
   // Compacting, asked for while it waited or by its provider mid-turn, it is at work on that alone.

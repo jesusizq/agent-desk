@@ -16,6 +16,7 @@ import { agentsAtLoadGate } from "../project/busy.ts";
 import { OPTIONS_TEXT_MAX, optionsText } from "../core/options.ts";
 import { liveServices } from "../core/ports.ts";
 import { endProcess, sessionFinished } from "../core/proc.ts";
+import { stoppedAt } from "../web/board-status.js";
 import { DICTATION_BODY_MAX, DICTATION_SECONDS_MAX, DictationError, NO_SPEECH, NOT_INSTALLED, ON_DEMAND, readDictation, readWav, type SpeechEngine } from "./dictation.ts";
 import { NO_PIN, Push, subscription } from "./push.ts";
 import { whisperEngine, whisperHome } from "./whisper.ts";
@@ -138,7 +139,7 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
   const gated = new Set(branches.flatMap(({ s, scan, shown }) => atLoadGate(s, shown, scan, snap.problems).map((name) => `${s.id}/${name}`)));
   return {
     ...snap,
-    agents: gated.size === 0 ? snap.agents : snap.agents.map((a) => (gated.has(`${a.sessionId}/${a.name}`) ? { ...a, waitingFor: "machine-load" as const } : a)),
+    agents: stoppedWithSession(gated.size === 0 ? snap.agents : snap.agents.map((a) => (gated.has(`${a.sessionId}/${a.name}`) ? { ...a, waitingFor: "machine-load" as const } : a)), snap.sessions),
     services: liveServices(snap.services, snap.sessions, snap.problems),
     // The page shows what was said around a question only while it is open; the history needs no more.
     questions: snap.questions.filter((q) => !held.has(q.id)).map((q) => (q.status === "open" ? q : questionAlone(q))),
@@ -159,6 +160,22 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
     reviewAlertsSince: store.reviewAlertsSince(snap.problems),
     build: BUILD,
   };
+}
+
+/**
+ * A session that ended, or whose process is gone, runs no agent: one its record still says at work is given
+ * as idle, stopped when its session was (when that is known), so nothing draws it as work under way. Its
+ * record stays as the adapter left it: resumed, the session's agents are its adapter's to settle.
+ */
+function stoppedWithSession(agents: Agent[], sessions: readonly Session[]): Agent[] {
+  const stopped = new Map(sessions.filter(sessionFinished).map((s) => [s.id, stoppedAt(s)]));
+  const cut = (a: Agent) => stopped.has(a.sessionId) && (a.state === "working" || a.state === "waiting");
+  if (!agents.some(cut)) return agents;
+  return agents.map((a) => {
+    if (!cut(a)) return a;
+    const endedAt = a.endedAt ?? stopped.get(a.sessionId);
+    return { ...a, state: "idle" as const, ...(endedAt === undefined ? {} : { endedAt }) };
+  });
 }
 
 /**

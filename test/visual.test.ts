@@ -38,7 +38,7 @@ type Renderer = { chrome: string; fonts: string[] };
 type Device = "desktop" | "phone";
 type Theme = "light" | "dark";
 /** The demo desk a screen opens, as `before` prepares each: `busy` unless it says otherwise. */
-type Desk = "busy" | "marked" | "sent" | "activity" | "servers" | "moving" | "sick" | "asking";
+type Desk = "busy" | "marked" | "sent" | "activity" | "servers" | "moving" | "sick" | "asking" | "left";
 /** `moving`: on boards of its own, which its show moves cards of. */
 type Screen = { name: string; device: Device; theme: Theme; desk?: Desk; boards?: boolean; show?: (page: Page) => Promise<void> };
 const SIZES: Record<Device, { width: number; height: number; deviceScaleFactor: number; mobile: boolean }> = {
@@ -180,12 +180,15 @@ describe("what the page looks like", { skip: skipped() }, () => {
     for (const q of asking.openQuestions()) asking.dismiss(q.id);
     asking.addMessage({ sessionId: "demo-checkout", from: "session", text: LONG_ASK.message });
     asking.ask({ sessionId: "demo-checkout", kind: "waiting", ...LONG_ASK.question });
+    // The busy desk two days after the session on the webhooks card ended, its agents never finished.
+    const left = demoStore();
+    left.updateSession("demo-pagos", (s) => ({ ...s, state: "ended", endedAt: new Date(Date.parse(NOW) - 2 * 24 * 3_600_000).toISOString() }));
     const desk = async (store: Store, machine?: Parameters<typeof serve>[3]) => {
       const served = await serve(store, undefined, undefined, machine);
       closers.push(served.close);
       return { store, base: served.base };
     };
-    desks = { busy: await desk(busy), marked: await desk(marked), sent: await desk(sent), activity: await desk(activity), servers: await desk(withServers), moving: await desk(moving), sick: await desk(sick, sickMachine()), asking: await desk(asking) };
+    desks = { busy: await desk(busy), marked: await desk(marked), sent: await desk(sent), activity: await desk(activity), servers: await desk(withServers), moving: await desk(moving), sick: await desk(sick, sickMachine()), asking: await desk(asking), left: await desk(left) };
     boards = mockBoards();
     browser = await Browser.launch(chrome ?? "");
     lab = await browser.newPage(64, 64);
@@ -313,6 +316,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
   const screens: Screen[] = [
     // The page as it opens: on the boards, the oldest question open in its session's card in Waiting on you.
     ...desktop("board", { boards: true }),
+    // A card In progress whose session ended, with agents that did not finish: left, since when; under it, one of a session the desk does not know.
+    ...desktop("board-left", { boards: true, desk: "left", show: (page) => showProjects(page, ["web-shop"]) }),
     // Without boards: the line of projects off the board with their sessions, and the sessions as dotted cards.
     { name: "board-no-boards-light", device: "desktop", theme: "light" },
     ...desktop("projects-two", { boards: true, show: (page) => showProjects(page, ["invoices-api", "web-shop"]) }),

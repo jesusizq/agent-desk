@@ -71,11 +71,11 @@ describe("page: the window of a card and its session", SKIP, () => {
       await openCard(page, "Order summary beside the cart");
       assert.equal(await page.eval<number>("document.querySelectorAll('#session :is([data-key=compact], [data-key=fresh], [data-key=interrupt], [data-key^=option-], .attach)').length"), 0);
       assert.match(await page.eval<string>("document.querySelector('#session .win-card .cw-why').textContent"), /^This session is not in tmux, so the desk cannot type into it\. Start the session inside tmux/);
-      // Moved into tmux, they come; ended, they go again, with no reason needed: it says it ended.
+      // Moved into tmux, they come; ended, they go again, with no reason needed: it says it left its card In progress.
       typable(own);
       await page.waitFor(`${key("compact")} && ${key("fresh")} && ${key("interrupt")} && !document.querySelector('#session .cw-why')`);
       own.updateSession("demo-checkout", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
-      await page.waitFor(`!${key("compact")} && !${key("interrupt")} && document.querySelector('#session .dhead .meta').textContent.includes('Ended')`);
+      await page.waitFor(`!${key("compact")} && !${key("interrupt")} && document.querySelector('#session .dhead .meta').textContent.includes('Left just now')`);
     }));
 
   it("offers the keys of a dialog only while the session has one open", () =>

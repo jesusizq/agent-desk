@@ -1,5 +1,6 @@
 // @ts-check
 // What the page knows: the desk's state as last fetched, the page's own state, and the lookups on them.
+import { stoppedAt } from "./board-status.js";
 import { PROJECTS_KEY } from "./dom.js";
 import { color, distinctColors } from "./format.js";
 import { TEXT } from "./text.js";
@@ -281,8 +282,12 @@ const COMPACTING_SHOWN_MS = 10 * 60_000;
 export const compactingNow = (s) => (s.compacting && isLive(s) && Date.now() - Date.parse(s.compacting.since) < COMPACTING_SHOWN_MS ? s.compacting : null);
 /** A turn's end a check refused before, its checks running again: the turn is not over yet. @param {Session} s */
 export const checksAgain = (s) => !!s.checkReopened && isLive(s) && data.checking.includes(s.id);
-/** The session's own turn at work: working, its checks running again, or compacting. @param {Session} s */
-export const turnAtWork = (s) => s.state === "working" || checksAgain(s) || !!compactingNow(s);
+/** In a turn of its own, by its record, while it still runs: one whose process is gone works on nothing, whatever its record says. @param {Session} s */
+export const inTurn = (s) => s.state === "working" && isLive(s);
+/** The session's own turn at work: in its turn, its checks running again, or compacting. @param {Session} s */
+export const turnAtWork = (s) => inTurn(s) || checksAgain(s) || !!compactingNow(s);
+/** Since when a session that runs no more left its work (stoppedAt); null when that is not known. @param {Session} s */
+export const leftSince = (s) => (isLive(s) ? null : (stoppedAt(s) ?? null));
 /** Ended with a question open and not looked at since: its question must not vanish unseen. @param {Session} s */
 export const endedUnseen = (s) => s.state === "ended" && s.endedAsking === true && unread(s);
 
@@ -296,7 +301,7 @@ export const needsYou = (r) => reviewNeedsYou(r, data.reviewAlertsSince);
 /** @param {Review} a @param {Review} b */
 const byLatestRound = (a, b) => latestRoundAt(a).localeCompare(latestRoundAt(b));
 /** At work, a session whose adapter delivers mid-turn gets a message from the desk at its next step. @param {Session} s */
-export const midTurn = (s) => s.state === "working" && s.takesMessagesWhileWorking === true && isLive(s);
+export const midTurn = (s) => inTurn(s) && s.takesMessagesWhileWorking === true;
 /** A message from the desk reaches the session now: it listens for one, or takes them while it works. @param {Session} s */
 export const takesMessages = (s) => data.listening.includes(s.id) || midTurn(s);
 

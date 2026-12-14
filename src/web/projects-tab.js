@@ -9,7 +9,7 @@ import { h } from "./dom.js";
 import { TEXT } from "./text.js";
 import { standDot, standWord } from "./agents.js";
 import { askKind, openAsk, waitAge } from "./answer.js";
-import { COLUMN_ORDER, drawnAs, holderOf, needsNow, projectStatusOf } from "./board-status.js";
+import { COLUMN_ORDER, drawnAs, holderOf, markOf, needsNow, projectStatusOf } from "./board-status.js";
 import { NOTHING_HELD, needLines, newMessage, newResults, onControl, sessionWords, standTag } from "./cards.js";
 import { ago } from "./format.js";
 import { folded, ONE_COLUMN, showWaitingElsewhere } from "./layout.js";
@@ -18,7 +18,7 @@ import { forgetGoneFolds } from "./services.js";
 import { inToReview } from "./review-rules.js";
 import { moving } from "./moves.js";
 import { openMoves } from "./move-menu.js";
-import { count, deskSessions, HEAD_MARK, lockTag, mark, pushState, runView } from "./status.js";
+import { count, deskSessions, HEAD_MARK, leftLine, lockTag, mark, pushState, runView } from "./status.js";
 import { data, heldFor, holdsAny, inSelected, isLive, nameOf, needRank, onDesk, openItems, page, projectNames, S, selectedItem, sessionName, ui, waitingOnYou, waitsSince } from "./state.js";
 import { openCard, openSession } from "./window.js";
 
@@ -299,14 +299,16 @@ const ownLead = (lead, sid) => (lead !== undefined && sid !== undefined && lead.
  * item shown open whole, to answer there), its results not seen, who it is and the column the card stays
  * in. Elsewhere: what it waits for, who holds it (outside In progress, only a session that ended, which
  * leads to what it did), and on the card that carries a session at work its stand, its new message, its
- * results not seen and its agents. It carries its project, its board column and exact title, which say
+ * results not seen and its agents. In progress with no running session on it, it is drawn as left, not as
+ * work under way: since when, and the agents that did not finish (leftLine). It carries its project, its board column and exact title, which say
  * which card it is; a click (or Space) opens the window on it, and it moves: dragged, from its ⋯ (a phone) or
  * from Enter or the context-menu key.
  * @param {string} project @param {ColumnName} drawnIn @param {TaskRow} r @param {string} key @param {Item | undefined} lead
  */
 function taskCard(project, drawnIn, r, key, lead) {
   const column = r.rose ?? drawnIn;
-  const slim = r.rose === null && (column === "Todo" || column === "Done");
+  const face = markOf(r, drawnIn);
+  const slim = face === null;
   const title = r.card.title;
   const holder = r.carries ? r.card.lock : undefined;
   const s = holder === undefined ? undefined : S(holder);
@@ -331,7 +333,7 @@ function taskCard(project, drawnIn, r, key, lead) {
   const top = h(
     "div",
     { class: "pv-t" },
-    slim ? null : mark(r.rose !== null ? "you" : column === "Doing" ? "doing" : "wait"),
+    face === null ? null : mark(face),
     h("span", {}, title, count(r.count)),
     since ? waitAge(since) : null,
     // A click with no presses counted (detail 0) came from Enter or Space on the ⋯: the keyboard's.
@@ -347,14 +349,16 @@ function taskCard(project, drawnIn, r, key, lead) {
   }
   const waits = column === "Waiting" && r.detail?.kind === "waits" ? TEXT.projects.waits(r.detail.text) : column === "Waiting" && r.detail?.kind === "note" ? r.detail.text : null;
   const whole = ui.projects.size > 0;
-  // Who holds it: In progress, or on the card that carries it, a session running and how it stands; anywhere, one that ended.
+  // Who holds it: In progress, or on the card that carries it, a session running and how it stands; anywhere, one that
+  // ended; left In progress, since when instead (the card opens what its session did).
   const lock = r.lock;
-  const who = lock === null ? [] : lock.kind === "ended" ? [lockTag(lock, open)] : column === "Doing" || r.carries ? [lockTag(lock, () => openSession(lock.sessionId)), r.carries && s ? standTag(s) : null] : [];
+  const who = r.left !== null || lock === null ? [] : lock.kind === "ended" ? [lockTag(lock, open)] : column === "Doing" || r.carries ? [lockTag(lock, () => openSession(lock.sessionId)), r.carries && s ? standTag(s) : null] : [];
   return h(
     "div",
     { ...attrs, class: `pv-card${slim ? " slim" : ""}${marks}` },
     top,
     waits ? h("div", { class: `pv-s${whole ? "" : " cut"}`, title: whole ? null : waits }, waits) : null,
+    r.left ? leftLine(lock, r.left) : null,
     who.length ? h("div", { class: "st-t-tags" }, who) : null,
     // Not risen, it may still carry a review the developer opened, which waits at their pace.
     r.carries ? needLines(held) : null,

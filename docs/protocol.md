@@ -248,13 +248,21 @@ it; a root that cannot be listed is a problem, a missing one lists nothing. Each
 | `{ project, unreadable }` | the board or its root was refused or did not parse (`loadBoard`'s reason); `problems` names it with its file |
 
 The page finds a session's board by its `project.name`, its card by `lock` equal to the session's id
-(`cardCarrying`, `src/web/board-status.js`: its first, In progress first, then Waiting, To do and Done),
+(`cardCarrying`, `src/web/board-status.js`: its first, In progress first, then Waiting, To do and Done;
+in the desk's state each lock names the session that holds the card today, the one its conversation went
+on as when it continued under another id: `heldToday`, docs/board.md › Locks),
 and whether the work of the checkout the session works in is pushed by that worktree's `unpushed` and
 `noUpstream` in `projects` (`projectOf`, `src/web/projects.js`), said beside its branch in the window. A
 card's lock is tagged with the running session holding it (its title, opening it) or "Its session ended"
 when its session is not running (ended, gone, or one the desk does not know: the lock rules count it
 ended, so any session may take the card), which opens the card beside that session's conversation while
-the desk still has the session; board text is drawn as text, and `[[path]]` links as plain text. The desk's state only reads boards: it writes nothing under the
+the desk still has the session. A card In progress no running session works is drawn as left, never as
+work under way: a pause mark in place of the ring, since when its session left it (`endedAt`, else
+`goneSince`; "Its session ended" when the desk cannot tell, "No session works it" with no lock) and how
+many of that session's agents did not finish (`markOf`, `Left`, `src/web/board-status.js`). In the
+desk's state the agents a session that ended, or whose process is gone, left at work are `idle`, stopped
+when their session was (`stoppedWithSession`, `src/server/server.ts`): the store's records are not
+changed. Board text is drawn as text, and `[[path]]` links as plain text. The desk's state only reads boards: it writes nothing under the
 boards root, makes no missing root or folder, and runs no process (`loadBoard`, `src/board/file.ts`).
 Every state reads each board again with all of `loadBoard`'s checks, so any change (an edit in place
 within one mtime tick, a permission, a `.git` put in its folder) shows at the next state: at the latest the 1.5 s check of How

@@ -12,12 +12,19 @@
  * kept, the way to what that session did when the desk still has it.
  * @typedef {{ kind: "running", sessionId: string } | { kind: "ended", sessionId: string }} Lock
  */
+/**
+ * What a session that runs no more left of a card it worked: since when (null: not known), and how many of
+ * its agents did not finish.
+ * @typedef {{ since: string | null, unfinished: number }} Left
+ */
 /** What a task's line under its title says: its first note, or what it waits for. @typedef {{ kind: "note" | "waits", text: string }} Detail */
 /**
  * A card as its column shows it: its subtasks ticked of all (`count`); `agents`, the running agents of the
  * session that holds it go under it; `carries`, the session holding it is shown in it (cardCarrying); `rose`, the
- * column it stays in on the board while it shows in Waiting on you, its session needing the developer.
- * @typedef {{ kind: "task", card: Card, lock: Lock | null, count: { done: number, total: number } | null, detail: Detail | null, agents: boolean, carries: boolean, rose: ColumnName | null }} TaskRow
+ * column it stays in on the board while it shows in Waiting on you, its session needing the developer; `left`,
+ * a card In progress no running session works, so not work under way: what its session left (nothing known
+ * with no session on it), null anywhere else.
+ * @typedef {{ kind: "task", card: Card, lock: Lock | null, count: { done: number, total: number } | null, detail: Detail | null, agents: boolean, carries: boolean, rose: ColumnName | null, left: Left | null }} TaskRow
  */
 /** A session of the project that holds none of its cards: a dotted card of its own. @typedef {{ kind: "loose", sessionId: string }} LooseRow */
 /** @typedef {TaskRow | LooseRow} Row */
@@ -56,22 +63,28 @@ export const countOf = (card) => (card.subtasks.length ? { done: card.subtasks.f
  * else In progress while it runs, else Done (In progress would claim it works). Waiting on you holds those
  * first, the one that needs the developer most first, then the board's Waiting cards. `whole`: Done complete, latest first; else
  * only Done's latest (its list's end: `board move` appends).
- * @param {{ board: DeskBoard | undefined, live: (id: string) => boolean, atWork: (id: string) => boolean, needs: (id: string) => string | null, shown: readonly string[], whole: boolean }} of
+ * `left`: what a session that runs no more left (Left), asked only of a lock that ended.
+ * @param {{ board: DeskBoard | undefined, live: (id: string) => boolean, atWork: (id: string) => boolean, left: (id: string) => Left, needs: (id: string) => string | null, shown: readonly string[], whole: boolean }} of
  * @returns {Group[]}
  */
-export function projectStatusOf({ board, live, atWork, needs, shown, whole }) {
-  /** @param {Card} card @param {Detail | null} [detail] @returns {TaskRow} */
-  const task = (card, detail = note(card)) => {
+export function projectStatusOf({ board, live, atWork, left, needs, shown, whole }) {
+  /** @param {ColumnName} name @param {Card} card @returns {TaskRow} */
+  const task = (name, card) => {
     const carries = card.lock !== undefined && cardCarrying(board, card.lock)?.card === card;
+    /** @type {Lock | null} */
+    const lock = card.lock === undefined ? null : { kind: live(card.lock) ? "running" : "ended", sessionId: card.lock };
+    const running = lock?.kind === "running";
     return {
       kind: "task",
       card,
-      lock: card.lock === undefined ? null : { kind: live(card.lock) ? "running" : "ended", sessionId: card.lock },
+      lock,
       count: countOf(card),
-      detail,
-      agents: carries && card.lock !== undefined && atWork(card.lock),
+      detail: name === "Waiting" && card.waits !== undefined ? { kind: "waits", text: card.waits } : note(card),
+      // Only a session running has agents at work, whatever the record of one that ended says.
+      agents: carries && running && atWork(lock.sessionId),
       carries,
       rose: null,
+      left: name !== "Doing" || running ? null : lock ? left(lock.sessionId) : NOBODY,
     };
   };
   /** @type {{ row: Row, rank: string }[]} */
@@ -83,12 +96,14 @@ export function projectStatusOf({ board, live, atWork, needs, shown, whole }) {
     rising.push({ row: { ...row, rose: name }, rank });
     return [];
   };
-  const waiting = cardsIn(board, "Waiting").flatMap((card) => stays("Waiting", task(card, card.waits !== undefined ? { kind: "waits", text: card.waits } : note(card))));
-  const doing = cardsIn(board, "Doing").flatMap((card) => stays("Doing", task(card)));
-  const todo = cardsIn(board, "Todo").flatMap((card) => stays("Todo", task(card)));
+  /** @param {ColumnName} name */
+  const staying = (name) => cardsIn(board, name).flatMap((card) => stays(name, task(name, card)));
+  const waiting = staying("Waiting");
+  const doing = staying("Doing");
+  const todo = staying("Todo");
   // Any Done card may rise, the latest drawn or not; those that stay are drawn as Done draws.
-  const left = new Set(cardsIn(board, "Done").flatMap((card) => stays("Done", task(card))).map((r) => r.card));
-  const done = inDrawnOrder(cardsIn(board, "Done"), drawnAs("Done", whole)).filter((card) => left.has(card)).map((card) => task(card));
+  const stayed = new Map(staying("Done").map((r) => [r.card, r]));
+  const done = inDrawnOrder(cardsIn(board, "Done"), drawnAs("Done", whole)).flatMap((card) => stayed.get(card) ?? []);
   /** @type {LooseRow[]} */
   const idle = [];
   /** @type {LooseRow[]} */
@@ -104,6 +119,25 @@ export function projectStatusOf({ board, live, atWork, needs, shown, whole }) {
   const rows = { Waiting: [...risen, ...waiting], Doing: [...doing, ...idle], Todo: todo, Done: [...done, ...over] };
   return COLUMN_ORDER.map((name) => ({ name, rows: rows[name] }));
 }
+
+/**
+ * The mark beside a card's title, drawn in column `drawnIn`: it needs the developer; In progress, work under
+ * way or left by a session that runs no more; it waits on something else; none on the slim cards of To do and Done.
+ * @param {TaskRow} r @param {ColumnName} drawnIn @returns {"you" | "doing" | "left" | "wait" | null}
+ */
+export function markOf(r, drawnIn) {
+  if (r.rose !== null) return "you";
+  if (drawnIn === "Doing") return r.left ? "left" : "doing";
+  return drawnIn === "Waiting" ? "wait" : null;
+}
+
+/**
+ * Since when a session runs no more, for whoever asks (the store's archive, the desk's state, a left card):
+ * when it ended, by its record (`endedAt`, only on a session `ended`: one that ran again after an end keeps no
+ * end), else when the desk first found its process gone (`goneSince`); undefined while neither is known.
+ * @param {Pick<import("../core/protocol.ts").Session, "state" | "endedAt" | "goneSince">} s
+ */
+export const stoppedAt = (s) => (s.state === "ended" ? s.endedAt : undefined) ?? s.goneSince;
 
 /** The session a row shows: a dotted card's, or the one its card carries. @param {Row} r */
 export const holderOf = (r) => (r.kind === "loose" ? r.sessionId : r.carries ? r.card.lock : undefined);
@@ -164,6 +198,9 @@ export function without(titles, card) {
   const i = titles.indexOf(card);
   return i === -1 ? titles : [...titles.slice(0, i), ...titles.slice(i + 1)];
 }
+
+/** A card In progress no session took: nothing was left on it. @type {Left} */
+const NOBODY = { since: null, unfinished: 0 };
 
 /** A card's first note, its line under the title. @param {Card} card @returns {Detail | null} */
 const note = (card) => (card.notes[0] !== undefined ? { kind: "note", text: card.notes[0] } : null);

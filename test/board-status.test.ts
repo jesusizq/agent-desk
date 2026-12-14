@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { boardView, parseBoard } from "../src/board/board.ts";
 import type { DeskBoard } from "../src/core/protocol.ts";
 import { UNDO_MS as SERVER_UNDO_MS } from "../src/server/board-moves.ts";
-import { beforeAt, cardCarrying, cardTitled, COLUMN_ORDER, drawnAs, needsNow, projectStatusOf, staysPut, stepped, UNDO_MS, without } from "../src/web/board-status.js";
+import { beforeAt, cardCarrying, cardTitled, COLUMN_ORDER, drawnAs, markOf, needsNow, projectStatusOf, stoppedAt, staysPut, stepped, UNDO_MS, without } from "../src/web/board-status.js";
 
 /** A board as the desk's state gives it, read from `text` by the board's own parser. */
 const board = (text: string): DeskBoard => ({ ...boardView("shop", true, parseBoard(text).board), exists: true, updatedAt: "2026-12-04T10:00:00.000Z" });
@@ -60,10 +60,19 @@ describe("a card found on its board", () => {
   });
 });
 
+describe("since when a session runs no more", () => {
+  it("is its end when it ended, else when its process was found gone, and never an end it ran again after", () => {
+    assert.equal(stoppedAt({ state: "ended", endedAt: "2026-12-02T09:00:00.000Z", goneSince: "2026-12-03T09:00:00.000Z" }), "2026-12-02T09:00:00.000Z");
+    assert.equal(stoppedAt({ state: "working", endedAt: "2026-12-02T09:00:00.000Z", goneSince: "2026-12-03T09:00:00.000Z" }), "2026-12-03T09:00:00.000Z", "it ran again after that end, then its process died");
+    assert.equal(stoppedAt({ state: "ended", goneSince: "2026-12-03T09:00:00.000Z" }), "2026-12-03T09:00:00.000Z");
+    assert.equal(stoppedAt({ state: "waiting", endedAt: "2026-12-02T09:00:00.000Z" }), undefined);
+  });
+});
+
 describe("a project's columns in the Projects view", () => {
   const SHOP_DONE = SHOP.replace("- Old drawer removed", "- Older fix [lock] s3\n- Old drawer removed");
   type POf = Parameters<typeof projectStatusOf>[0];
-  const pof = (more: Partial<POf> = {}): POf => ({ board: board(SHOP_DONE), live: (id) => id === "s1" || id === "s2", atWork: () => true, needs: () => null, shown: [], whole: false, ...more });
+  const pof = (more: Partial<POf> = {}): POf => ({ board: board(SHOP_DONE), live: (id) => id === "s1" || id === "s2", atWork: () => true, left: () => ({ since: null, unfinished: 0 }), needs: () => null, shown: [], whole: false, ...more });
   /** Since when each session waits on the developer, by id: the rest wait on nothing. */
   const waits = (since: Record<string, string>) => (id: string) => since[id] ?? null;
 
@@ -100,10 +109,30 @@ describe("a project's columns in the Projects view", () => {
 
   it("shows each session in the first card it holds, In progress first, its agents under it with every project in view, while it works", () => {
     const twice = board(SHOP_DONE.replace("- Rebase [lock] gone", "- Rebase [lock] s1").replace("- Logo", "- Logo [lock] s4"));
-    const st = projectStatusOf(pof({ board: twice, atWork: (id) => id === "s1" || id === "s4" }));
+    const st = projectStatusOf(pof({ board: twice, live: (id) => id !== "gone", atWork: (id) => id === "s1" || id === "s4" }));
     assert.deepEqual(rows(st, "Doing").map((r) => r.kind === "task" && [r.card.title, r.carries, r.agents]), [["Pay button", true, true], ["Webhooks", true, false], ["Rebase", false, false]]);
     assert.deepEqual([row(st, "Waiting", "Logo").carries, row(st, "Waiting", "Logo").agents], [true, true], "a session holding only a Waiting card is shown in it");
     assert.equal(row(projectStatusOf(pof({ board: twice, whole: true })), "Doing", "Pay button").agents, true, "the same with projects chosen");
+    // A session that ended has no agents at work, whatever is still recorded of them.
+    assert.equal(row(projectStatusOf(pof({ board: twice, live: (id) => id === "s1" })), "Waiting", "Logo").agents, false);
+  });
+
+  it("says a card In progress no running session works was left, since when and with how many agents unfinished, and marks it so", () => {
+    const left = (id: string) => (id === "gone" ? { since: "2026-12-02T09:00:00.000Z", unfinished: 2 } : assert.fail(`asked of ${id}, which runs`));
+    const st = projectStatusOf(pof({ board: board(SHOP_DONE.replace("- Rebase [lock] gone", "- Rebase [lock] gone\n- Unheld").replace("- Logo", "- Logo [lock] gone")), left }));
+    assert.deepEqual(rows(st, "Doing").map((r) => r.kind === "task" && [r.card.title, r.left, markOf(r, "Doing")]), [
+      ["Pay button", null, "doing"],
+      ["Webhooks", null, "doing"],
+      ["Rebase", { since: "2026-12-02T09:00:00.000Z", unfinished: 2 }, "left"],
+      ["Unheld", { since: null, unfinished: 0 }, "left"],
+    ]);
+    assert.equal(row(st, "Doing", "Rebase").agents, false, "no work under way is drawn under it");
+    // Only In progress claims work: a card waiting, to do or done whose session ended is not left, it says who held it.
+    assert.deepEqual([row(st, "Waiting", "Logo").left, markOf(row(st, "Waiting", "Logo"), "Waiting")], [null, "wait"]);
+    assert.deepEqual([markOf(row(st, "Todo", "Coupons"), "Todo"), markOf(row(st, "Done", "Old drawer removed"), "Done")], [null, null], "slim cards carry no mark");
+    // Its session ended asking: risen, it is marked as what needs the developer.
+    const risen = row(projectStatusOf(pof({ left, needs: waits({ gone: "2026-12-04T10:05:00.000Z" }) })), "Waiting", "Rebase");
+    assert.deepEqual([risen.rose, markOf(risen, "Waiting")], ["Doing", "you"]);
   });
 
   it("raises to Waiting on you the card of a session that needs the developer, naming the column it stays in, and leaves it there once nothing waits", () => {

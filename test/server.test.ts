@@ -601,6 +601,31 @@ describe("server", () => {
     const data = (await (await fetch(base + "/api/state")).json()) as { gone: string[] };
     assert.ok(data.gone.includes("s9"));
   });
+
+  it("gives as idle, stopped with its session, the agent a session that ended or is gone left at work; its record stays", () => {
+    const own = testStore();
+    for (const id of ["runs", "ended", "gone"]) addSession(own, id);
+    for (const id of ["runs", "ended", "gone"]) own.upsertAgent(id, "busy", { state: "working", activity: "Run the suite" });
+    own.upsertAgent("ended", "on-its-job", { state: "waiting" });
+    own.upsertAgent("ended", "failed", { state: "failed" });
+    own.upsertAgent("ended", "finished", { state: "done" });
+    own.updateSession("ended", (s) => ({ ...s, state: "ended", endedAt: "2026-10-26T08:00:00.000Z" }));
+    own.updateSession("gone", (s) => ({ ...s, process: { pid: 2 ** 31 - 1, ancestors: [] } }));
+    // It ran again after an end, then its process died: stopped when it was found gone, not at that earlier end.
+    addSession(own, "again");
+    own.upsertAgent("again", "busy", { state: "working" });
+    own.updateSession("again", (s) => ({ ...s, state: "working", endedAt: "2026-10-01T08:00:00.000Z", goneSince: "2026-10-26T08:00:00.000Z", process: { pid: 2 ** 31 - 1, ancestors: [] } }));
+    const shown = () => deskState(own, new Date(), QUIET_MACHINE).agents.map((a) => [`${a.sessionId}/${a.name}`, a.state, a.endedAt === undefined ? null : a.endedAt === "2026-10-26T08:00:00.000Z"]);
+    const of = (id: string) => shown().filter(([name]) => String(name).startsWith(`${id}/`)).sort();
+    assert.deepEqual(of("runs"), [["runs/busy", "working", null]]);
+    assert.deepEqual(of("ended"), [["ended/busy", "idle", true], ["ended/failed", "failed", false], ["ended/finished", "done", false], ["ended/on-its-job", "idle", true]], "what was over keeps its own end");
+    assert.deepEqual(of("gone"), [["gone/busy", "idle", null]], "found gone at no recorded time: stopped, no end said");
+    assert.deepEqual(of("again"), [["again/busy", "idle", true]]);
+    assert.deepEqual(own.listAgents("ended").map((a) => a.state).sort(), ["done", "failed", "waiting", "working"], "read as it stands, never written");
+    // Resumed, its agents are its adapter's to settle: shown as recorded.
+    own.updateSession("ended", ({ endedAt: _ended, ...s }) => ({ ...s, state: "waiting" }));
+    assert.deepEqual(of("ended").map(([, state]) => state), ["working", "failed", "done", "waiting"]);
+  });
 });
 
 describe("saved replies", () => {

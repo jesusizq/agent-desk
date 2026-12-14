@@ -23,7 +23,8 @@ import { askAgain, markRead, seeResults } from "./seen.js";
 import { sentShows } from "./sent.js";
 import { renderStatusOver, statusShows } from "./server.js";
 import { count } from "./status.js";
-import { asksOf, data, heldFor, isLive, metricsOf, needsYou, page, S, sessionName, shownSession, ui } from "./state.js";
+import { ago } from "./format.js";
+import { asksOf, data, heldFor, isLive, leftSince, metricsOf, needsYou, page, S, sessionName, shownSession, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("./board-status.js").Placed} Placed */
@@ -144,10 +145,11 @@ function focusNextBox() {
 
 // ---------- Its head and its tabs ----------
 
-/** Where the card is and how its session stands, and how full the session's context is. @param {Now} w */
+/** Where the card is and how its session stands (since when it left a card In progress, as the board says it), and how full the session's context is. @param {Now} w */
 function where({ project, s, at, unreadable }) {
   const t = TEXT.window;
-  const stands = s === undefined ? null : !isLive(s) ? (s.state === "ended" ? TEXT.projects.stands.ended : TEXT.gone) : asksOf(s.id).length ? h("span", { class: "win-asks" }, t.waitsAnswer) : standWord(s);
+  const left = s !== undefined && at?.column === "Doing" && at.card.lock === s.id ? leftSince(s) : null;
+  const stands = s === undefined ? null : !isLive(s) ? (left ? TEXT.work.left(ago(left)) : s.state === "ended" ? TEXT.projects.stands.ended : TEXT.gone) : asksOf(s.id).length ? h("span", { class: "win-asks" }, t.waitsAnswer) : standWord(s);
   const says = [projectMark(project), at ? TEXT.projects.columns[at.column] : unreadable !== null ? t.boardUnread : t.noCard, stands, s ? contextGauge(s, metricsOf(s.id)) : null].filter((x) => x !== null);
   // Each with the dot after it, so a line that wraps starts with words.
   return says.map((x, i) => h("span", { class: "win-fact" }, x, i < says.length - 1 ? h("span", { class: "sep" }, "·") : null));

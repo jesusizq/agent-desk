@@ -6,6 +6,7 @@ import { bool, compact, fields, InputError, int, isoTime, list, oneOf, optional,
 import { ID_PATTERN, id, newId, sendId, slug } from "../core/ids.ts";
 import { addSamples, type PlanHistory } from "../core/limits.ts";
 import { isAlive, procInfo, sessionFinished } from "../core/proc.ts";
+import { stoppedAt } from "../web/board-status.js";
 import { continuedFrom, lockHolder } from "../core/continued.ts";
 import {
   type Agent,
@@ -273,7 +274,7 @@ function cannotTellWhatShows(notDone: string, unreadable: readonly UnreadableSho
  * gone, from when the desk first found it gone (`goneSince`); never from its last write (`updatedAt`).
  */
 function endedBefore(s: Session, before: string): boolean {
-  const at = (s.state === "ended" ? s.endedAt : undefined) ?? s.goneSince;
+  const at = stoppedAt(s);
   return sessionFinished(s) && at !== undefined && at < before;
 }
 

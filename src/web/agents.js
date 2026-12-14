@@ -5,7 +5,7 @@ import { TEXT } from "./text.js";
 import { ago, hm } from "./format.js";
 import { dot } from "./pieces.js";
 import { openProject } from "./projects.js";
-import { agentOf, asksOf, compactingNow, data, waitingOn } from "./state.js";
+import { agentOf, asksOf, compactingNow, data, inTurn, turnAtWork, waitingOn } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Agent} Agent */
@@ -36,7 +36,7 @@ export function sessionDot(s) {
 /** How a session stands at a glance: it asks, it works (its turn, a compaction or an agent of its), or neither. @param {Session} s @returns {"needs" | "working" | "still"} */
 export function sessionStand(s) {
   if (asksOf(s.id).length > 0) return "needs";
-  return compactingNow(s) || s.state === "working" || sessionAgents(s.id).some((a) => a.state === "working") ? "working" : "still";
+  return turnAtWork(s) || sessionAgents(s.id).some((a) => a.state === "working") ? "working" : "still";
 }
 /** How a session stands (sessionStand) in a word: Needs you, Working, Waiting for you; Ended once it ended. @param {Session} s */
 export function standWord(s) {
@@ -101,7 +101,7 @@ function stuckNote(a) {
  * Never while it, or one of its working agents, waits on a job of its own. @param {Session} s
  */
 export function sessionQuiet(s) {
-  if (s.state !== "working" || !s.activityAt || onItsJob(s) || compactingNow(s)) return 0;
+  if (!inTurn(s) || !s.activityAt || onItsJob(s) || compactingNow(s)) return 0;
   const working = sessionAgents(s.id).filter((a) => a.state === "working");
   if (working.some((a) => !a.activityAt || waitingAside(a))) return 0; // an agent that cannot be timed may well be busy
   const last = [s.activityAt, ...working.map((a) => a.activityAt ?? "")].sort().at(-1);

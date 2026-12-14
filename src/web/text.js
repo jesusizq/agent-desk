@@ -5,6 +5,8 @@
 export const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 const NOW = "now";
+/** How long ago, of a time said as `ago` says it: "3 min ago", and "just now" under a minute. @param {string} t */
+const past = (t) => (t === NOW ? "just now" : `${t} ago`);
 /** @param {number} c */
 const contextAt = (c) => `Context ${Math.round(c)}%`;
 /** A cost in US dollars, to the cent; one under half a cent is not shown as nothing. @param {number} v */
@@ -375,7 +377,7 @@ export const TEXT = {
   worktrees: {
     title: "Worktrees",
     /** @param {string} size @param {string} grew @param {string} t */
-    summary: (size, grew, t) => `${size} on disk${grew ? ` · ${grew} more than this morning` : ""} · measured ${t} ago`,
+    summary: (size, grew, t) => `${size} on disk${grew ? ` · ${grew} more than this morning` : ""} · measured ${past(t)}`,
     /** @param {string} base @param {number} n @param {string} size */
     merged: (base, n, size) => `Already in ${base}, safe to remove · ${n} · ${size}`,
     /** @param {number} n */
@@ -394,7 +396,7 @@ export const TEXT = {
   branches: {
     title: "Branches",
     /** @param {string} t */
-    read: (t) => `read from git ${t} ago`,
+    read: (t) => `read from git ${past(t)}`,
     /** @param {string} t */
     stale: (t) => `read from git ${t} ago · may have changed since`,
     main: "main checkout",
@@ -417,7 +419,7 @@ export const TEXT = {
     /** @param {string} names */
     inUse: (names) => `in use: ${names}`,
     /** @param {string} subject @param {string} t */
-    last: (subject, t) => `«${subject}» · ${t} ago`,
+    last: (subject, t) => `«${subject}» · ${past(t)}`,
     /** @param {number} ahead @param {number} behind @param {string} base */
     counts: (ahead, behind, base) => `${plural(ahead, "commit", "commits")} ahead of ${base}, ${behind} behind`,
     missing: "branch not found",
@@ -515,7 +517,7 @@ export const TEXT = {
     noBoard: "no board yet",
     unreadable: "its board can't be read:",
     /** @param {string} t how long ago its file changed */
-    updated: (t) => `board updated ${t === NOW ? "just now" : `${t} ago`}`,
+    updated: (t) => `board updated ${past(t)}`,
     /** @param {string} text */
     waits: (text) => `waits: ${text}`,
     noSession: "No session open",
@@ -658,6 +660,12 @@ export const TEXT = {
     counted: (name, n) => `${name} · ${n}`,
     /** A card whose lock names a session no longer running: any session may take it. */
     sessionEnded: "Its session ended",
+    /** A card In progress no session took. */
+    noSession: "No session works it",
+    /** Since when the session that worked a card In progress left it. @param {string} t */
+    left: (t) => `Left ${past(t)}`,
+    /** The agents a session that left did not see finish. @param {number} n */
+    unfinished: (n) => plural(n, "agent unfinished", "agents unfinished"),
     /** @param {string} title */
     seeWhatItDid: (title) => `See what «${title}» did: its conversation`,
     /** @param {string} title */

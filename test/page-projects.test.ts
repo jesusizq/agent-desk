@@ -98,7 +98,11 @@ describe("page: the board", SKIP, () => {
     assert.deepEqual(await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Stripe webhooks'] .st-t-tags .chip")), ["payment webhooks", "Working"]);
     assert.ok((await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Stripe webhooks'] .pv-agents .agoal"))).includes("Partial refunds"));
     // A lock whose session is not running (one the desk does not know counts as ended) says so, in Waiting too: any session may take the card.
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Search over the guides'] .chip")), ["Its session ended"]);
+    // In progress it is drawn as left, not as work under way: no ring, and that its session ended in place of who holds it.
+    const guides = ".pv-doing .pv-card[data-title='Search over the guides']";
+    assert.deepEqual(await page.eval<string[]>(texts(`${guides} .pv-left`)), ["Its session ended"]);
+    assert.deepEqual(await page.eval(`[".st-m.left", ".st-m.doing", ".chip", ".pv-agents"].map((q) => document.querySelectorAll(${JSON.stringify(guides)} + " " + q).length)`), [1, 0, 0, 0]);
+    assert.equal(await page.eval<number>("document.querySelectorAll(\".pv-doing .pv-card[data-title='Stripe webhooks'] .st-m.doing\").length"), 1, "work under way keeps its ring");
     assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-card[data-title='Credit notes rounding'] .chip")), ["Its session ended"]);
     assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-card[data-title='Try the new checkout on staging'] .chip")), [], "an unlocked Waiting card names no one");
     // Each card carries what a later move needs: its project, its board column and its exact title.
@@ -120,6 +124,38 @@ describe("page: the board", SKIP, () => {
     assert.match(off[0] ?? "", /^data-pipeline\s*no board yet\s*nightly import retries\s*Working$/);
     assert.match(off[1] ?? "", /^infra\s*its board can't be read: board\.md line 3: unknown column "Blocked"/);
   });
+
+  it("draws a card In progress whose session ended as left: since when, its agents that did not finish, and none of them at work", () =>
+    ownDesk(async (page, own) => {
+      const card = ".pv-doing .pv-card[data-title='Stripe webhooks']";
+      await page.waitFor(`document.querySelector(${JSON.stringify(`${card} .pv-agents`)})`);
+      const unfinished = own.listAgents("demo-pagos").filter((a) => a.state !== "done").length;
+      assert.ok(unfinished > 0, "the demo's session has agents at work");
+      own.updateSession("demo-pagos", (s) => ({ ...s, state: "ended", endedAt: new Date(Date.now() - 2 * 24 * 3_600_000).toISOString() }));
+      await page.waitFor(`document.querySelector(${JSON.stringify(`${card} .pv-left`)})`);
+      assert.deepEqual(await page.eval<string[]>(texts(`${card} .pv-left > *`)), ["Left 2 d ago", `${unfinished} ${unfinished === 1 ? "agent" : "agents"} unfinished`]);
+      assert.deepEqual(await page.eval(`[".st-m.left", ".st-m.doing", ".pv-agents", ".st-t-tags", ".live"].map((q) => document.querySelectorAll(${JSON.stringify(card)} + " " + q).length)`), [1, 0, 0, 0, 0]);
+      // Its window says the same in its head, and its conversation shows no work under way.
+      await page.eval(`document.querySelector(${JSON.stringify(`${card} .pv-t > span`)}).click()`);
+      await page.waitFor(arrived("session"));
+      assert.ok((await page.eval<string[]>(texts("#session .win-fact"))).some((t) => t.startsWith("Left 2 d ago")));
+      assert.equal(await page.eval<number>("document.querySelectorAll('#session .working-now, #session .live').length"), 0);
+    }));
+
+  it("draws no work under way for a session whose process died mid-turn, on its card or in its window", () =>
+    ownDesk(async (page, own) => {
+      const card = ".pv-doing .pv-card[data-title='Stripe webhooks']";
+      await page.waitFor(`document.querySelector(${JSON.stringify(`${card} .pv-agents`)})`);
+      // Mid-turn by its record, and its process gone: no pid this high runs.
+      own.updateSession("demo-pagos", (s) => ({ ...s, state: "working", process: { pid: 2 ** 31 - 1, ancestors: [] } }));
+      await page.waitFor(`document.querySelector(${JSON.stringify(`${card} .pv-left`)})`);
+      assert.deepEqual(await page.eval(`[".st-m.left", ".st-m.doing", ".pv-agents", ".live"].map((q) => document.querySelectorAll(${JSON.stringify(card)} + " " + q).length)`), [1, 0, 0, 0]);
+      await page.eval(`document.querySelector(${JSON.stringify(`${card} .pv-t > span`)}).click()`);
+      await page.waitFor(arrived("session"));
+      assert.equal(await page.eval<number>("document.querySelectorAll('#session .working-now, #session .live').length"), 0);
+      // Its box to write to it: off as for a session that is not listening, never as one at work.
+      assert.deepEqual(await page.eval("(b => [b.placeholder, b.readOnly])(document.querySelector('#session .chat-footer textarea'))"), ["Answer in its terminal", true]);
+    }));
 
   it("keeps one multi-select filter on this device until All clears it", async () => {
     const page = await open();
