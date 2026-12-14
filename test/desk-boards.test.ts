@@ -105,6 +105,28 @@ describe("project boards in the desk's state", () => {
     assert.deepEqual(tree(root), before, "nothing written under the root");
   });
 
+  it("names in a card's lock the session its conversation went on as, which holds the card", () => {
+    const store = storeWith("shop");
+    markRoot();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Doing" }));
+    changeBoard(root, "shop", (p) => lockCard(p, "Pay button", "s1"));
+    const lock = () => {
+      const board = boardOf(stateRunningNothing(store));
+      return board !== undefined && "columns" in board ? board.columns.find((c) => c.name === "Doing")?.cards[0]?.lock : undefined;
+    };
+    assert.equal(lock(), "s1");
+    // Sent to the background, it goes on as s2: the file keeps s1, the desk shows the card held by s2.
+    store.upsertSession({ id: "s2", provider: "Test", project: { name: "shop", dir: "/work/shop" } });
+    store.updateSession("s2", (s) => ({ ...s, workedWithoutCardAt: "2026-10-28T08:00:00.000Z" }));
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T08:00:00.000Z", continuedAs: "s2" }));
+    assert.equal(lock(), "s2");
+    assert.match(fs.readFileSync(path.join(root, "shop", "board.md"), "utf8"), /^- Pay button \[lock\] s1$/m);
+    assert.deepEqual(stateRunningNothing(store).noCard, [], "s2 holds a card: it is not shown as working without one");
+    // Ended in its turn, nothing going on as it: the lock names it, an ended session.
+    store.updateSession("s2", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T09:00:00.000Z" }));
+    assert.equal(lock(), "s2");
+  });
+
   it("keeps an unchanged board's object and version, and changes both when the board is edited", async () => {
     const store = storeWith("shop");
     markRoot();
@@ -353,7 +375,7 @@ describe("project boards in the desk's state", () => {
 describe("who may change a board", () => {
   // Only the CLI and the desk's move of a card (one module, at the developer's action) write boards; the rest of
   // the desk and the adapters read them, tell their refusals apart and keep notices. Names outside this list are refused by default.
-  const READS = new Set(["BOARDS_ROOT_MARK", "boardView", "boardFile", "boardLabel", "boardsRoot", "projectBoard", "isBoardProject", "loadBoard", "AmbiguousName", "BoardChanged", "BoardMissing", "heldBy", "freeCards", "BOARD_WRITES", "UnknownName", "noticeLine", "noticeText", "noCardText", "leftCardsText", "NO_CARD_OPENING"]);
+  const READS = new Set(["BOARDS_ROOT_MARK", "boardView", "boardFile", "boardLabel", "boardsRoot", "projectBoard", "isBoardProject", "loadBoard", "AmbiguousName", "BoardChanged", "BoardMissing", "heldBy", "heldToday", "freeCards", "BOARD_WRITES", "UnknownName", "noticeLine", "noticeText", "noCardText", "leftCardsText", "NO_CARD_OPENING"]);
   const WRITERS = ["src/cli/", "src/board/", "src/server/board-moves.ts"];
 
   // The store keeps the desk's notices of moved cards (src/board/notice.ts) with these, which touch no board.

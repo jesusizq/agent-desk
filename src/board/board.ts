@@ -2,9 +2,11 @@
 // hand (notes, blank lines, other indented text) survives every write untouched.
 import { compact, InputError } from "../core/check.ts";
 import { ID_PATTERN } from "../core/ids.ts";
+import type { LockRules } from "../core/continued.ts";
 import { BOARD_COLUMNS, type Board, type BoardView, type Card, type ColumnName } from "../core/protocol.ts";
 
 export type { Board, BoardView, Card, Column, ColumnName, Subtask } from "../core/protocol.ts";
+export type { LockRules } from "../core/continued.ts";
 
 /** A board larger than this is refused: it is read whole into an agent's context and on every write. */
 export const BOARD_MAX_CHARS = 1024 * 1024;
@@ -110,11 +112,23 @@ export class OpenSubtasks extends InputError {
   }
 }
 
+/** The session a command was identified as, writing, with the lock rules it keeps. Absent (the desk, or a command no session runs), no lock is taken or kept. */
+export type BoardWriter = LockRules & { readonly session: string };
+
 /**
- * The session a command was identified as, writing, and the sessions still running: a lock whose holder
- * is not among them has ended. Absent (the desk, or a command no session runs), no lock is taken or kept.
+ * Who holds a card locked as `lock`, as `session` meets it: itself (its conversation, under whichever of its
+ * ids either names), another session still running, or none (its holder ended).
  */
-export type BoardWriter = { readonly session: string; readonly live: ReadonlySet<string> };
+function heldAs(lock: string, session: string, rules: LockRules): "own" | "other" | "ended" {
+  const holder = rules.holder(lock);
+  return holder === rules.holder(session) ? "own" : rules.live.has(holder) ? "other" : "ended";
+}
+
+/** The refusal of a card another session holds: it names the session that holds it today, the one to ask, and the id the lock was taken under when that differs. */
+function lockedBy(title: string, lock: string, rules: LockRules | undefined): CardLocked {
+  const holder = rules?.holder(lock) ?? lock;
+  return new CardLocked(`${title} is locked by session ${holder}${holder === lock ? "" : ` (taken as ${lock})`}${rules === undefined ? "" : ", which is still running"}`, holder);
+}
 
 // ATX headings, their optional closing hashes left out ("## Doing ##").
 const HEADING = /^##[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
@@ -372,10 +386,10 @@ export type FreeCard = { column: ColumnName; title: string; waits?: string; ende
 
 /**
  * The cards of `columns`, in the board's order, that no running session holds: unlocked, or locked by a
- * session not in `writer.live` (ended, as the lock rules count it); never one `writer.session` holds.
+ * session that ended, as the lock rules count it (heldAs); never one `writer.session` holds.
  */
 export function freeCards(board: Pick<Board, "columns">, writer: BoardWriter, columns: readonly ColumnName[]): FreeCard[] {
-  const free = (lock: string | undefined) => lock === undefined || (lock !== writer.session && !writer.live.has(lock));
+  const free = (lock: string | undefined) => lock === undefined || heldAs(lock, writer.session, writer) === "ended";
   return board.columns.filter((c) => columns.includes(c.name)).flatMap((c) => c.cards.filter((card) => free(card.lock)).map((card) => compact({ column: c.name, title: card.title, waits: card.waits, ended: card.lock })));
 }
 
@@ -441,8 +455,8 @@ export function moveCard(parsed: ParsedBoard, ref: string, column: ColumnName, {
   const rows = rowsOf(parsed);
   const release = (column === "Done" || column === "Todo") && at.column !== column && at.card.lock !== undefined;
   if (release || lock !== undefined) rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", at.card.title, lock) };
-  // Any holder left is not the writer, and not running: refuseHeld let the change through.
-  const taken = at.card.lock === undefined ? "" : ` (was ${at.card.lock}, which has ended)`;
+  // Any lock left is another id: of a session that ended, or the one the writer took it under (refuseHeld let the change through).
+  const taken = at.card.lock === undefined || writer === undefined ? "" : ` (was ${at.card.lock}${heldAs(at.card.lock, writer.session, writer) === "own" ? "" : ", which has ended"})`;
   if (why !== undefined) setWaits(rows, parsed, at, why);
   else if (at.column === "Waiting" && column !== "Waiting" && at.waitsLine !== undefined) rows.splice(at.waitsLine, 1);
   const waitsThen = column === "Waiting" ? (why ?? at.card.waits) : undefined;
@@ -511,9 +525,19 @@ function followingIn(parsed: ParsedBoard, at: CardAt): CardAt | undefined {
   return cards[cards.indexOf(at) + 1];
 }
 
-/** Whether a card of the board is locked by `session`: the session holds a card. */
-export function heldBy(board: Pick<Board, "columns">, session: string): boolean {
-  return board.columns.some((c) => c.cards.some((card) => card.lock === session));
+/** Whether a card of the board is locked by `session`, as `holder` names each lock's session today: the session holds a card. */
+export function heldBy(board: Pick<Board, "columns">, session: string, holder: LockRules["holder"]): boolean {
+  return board.columns.some((c) => c.cards.some((card) => card.lock !== undefined && holder(card.lock) === session));
+}
+
+/** `board` with each lock naming the session that holds it today (`holder`), as the desk shows it; the same board when none differs. */
+export function heldToday<B extends Pick<Board, "columns">>(board: B, holder: LockRules["holder"]): B {
+  const today = (card: Card): Card => (card.lock === undefined || holder(card.lock) === card.lock ? card : { ...card, lock: holder(card.lock) });
+  const columns = board.columns.map((c) => {
+    const cards = c.cards.map(today);
+    return cards.every((card, i) => card === c.cards[i]) ? c : { ...c, cards };
+  });
+  return columns.every((c, i) => c === board.columns[i]) ? board : { ...board, columns };
 }
 
 /** A board's whole earlier text put back (the desk's undo of its move), read back first as any change is. */
@@ -537,15 +561,17 @@ export function tickSubtask(parsed: ParsedBoard, ref: string, subtaskRef: string
 
 /**
  * Marks the card as worked by `session` (`release`: unmarks it). A card another session holds is refused
- * with CardLocked unless `force`, or unless `live` (the sessions still running) says its holder has ended.
+ * with CardLocked unless `force`, or unless `rules` say its holder has ended; one locked under an id
+ * `session` continued from is its own, and is locked again under the id it has now.
  */
-export function lockCard(parsed: ParsedBoard, ref: string, session: string, { release = false, force = false, live }: { release?: boolean; force?: boolean; live?: ReadonlySet<string> } = {}): Change {
+export function lockCard(parsed: ParsedBoard, ref: string, session: string, { release = false, force = false, rules }: { release?: boolean; force?: boolean; rules?: LockRules } = {}): Change {
   sessionId(session);
   const at = findCard(parsed, ref);
   const holder = at.card.lock;
   const title = JSON.stringify(at.card.title);
-  const ended = holder !== undefined && live !== undefined && !live.has(holder) ? ", which has ended" : "";
-  if (holder !== undefined && holder !== session && !force && ended === "") throw new CardLocked(`${title} is locked by session ${holder}${live === undefined ? "" : ", which is still running"}`, holder);
+  const held = holder === undefined ? undefined : rules === undefined ? (holder === session ? "own" : "other") : heldAs(holder, session, rules);
+  const ended = held === "ended" ? ", which has ended" : "";
+  if (holder !== undefined && held === "other" && !force) throw lockedBy(title, holder, rules);
   if (release && holder === undefined) return { changed: false, why: `${title} is not locked; nothing changed` };
   if (!release && holder === session) return { changed: false, why: `${title} is already locked by session ${session}; nothing changed` };
   const rows = rowsOf(parsed);
@@ -563,7 +589,7 @@ function sessionId(session: string): string {
 /** Refuses a change by `writer` to a card a running other session holds, as `lockCard` refuses taking it. */
 function refuseHeld(at: CardAt, writer: BoardWriter | undefined): void {
   const holder = at.card.lock;
-  if (writer !== undefined && holder !== undefined && holder !== writer.session && writer.live.has(holder)) throw new CardLocked(`${JSON.stringify(at.card.title)} is locked by session ${holder}, which is still running`, holder);
+  if (writer !== undefined && holder !== undefined && heldAs(holder, writer.session, writer) === "other") throw lockedBy(JSON.stringify(at.card.title), holder, writer);
 }
 
 /**

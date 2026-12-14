@@ -3,7 +3,8 @@
 import { randomBytes } from "node:crypto";
 import { fields, InputError, oneOf, optional, text } from "../core/check.ts";
 import { BOARD_COLUMNS, type BoardView } from "../core/protocol.ts";
-import { BoardChanged, boardText, boardView, type Change, moveSeen, parseBoard, restoreBoard, type SeenMove } from "../board/board.ts";
+import { BoardChanged, boardText, boardView, type Change, heldToday, moveSeen, parseBoard, restoreBoard, type SeenMove } from "../board/board.ts";
+import { lockHolders } from "../core/continued.ts";
 import { BOARD_FILE, boardProject, boardSha, boardsRoot, changeBoard } from "../board/file.ts";
 import type { DeskMove } from "../board/notice.ts";
 import { reasonOf } from "../store/error-log.ts";
@@ -76,7 +77,7 @@ export class BoardMoves {
       });
       if (!change.changed) throw new InputError(change.why);
       if (moved === undefined) throw new Error(`the desk's move "${change.what}" was written without its undo: a bug of changeBoard's written`);
-      return moved;
+      return { ...moved, board: this.heldToday(moved.board) };
     } catch (error) {
       if (moved === undefined) throw error;
       throw new MoveWritten(error, moved);
@@ -125,7 +126,26 @@ export class BoardMoves {
       if (error instanceof BoardChanged) this.undoable.delete(token); // it can never apply now; a busy board may be tried again
       throw error;
     }
-    return { board: boardView(project, true, parseBoard(entry.before, BOARD_FILE).board) };
+    return { board: this.heldToday(boardView(project, true, parseBoard(entry.before, BOARD_FILE).board)) };
+  }
+
+  /**
+   * The board a move or its undo wrote, as the desk's state gives it: each lock naming the session that holds it
+   * today (deskBoards). Sessions that cannot be listed are reported and the board answered as written: the move
+   * is done, and the next state names the holders.
+   */
+  private heldToday(board: BoardView): BoardView {
+    const problems: string[] = [];
+    let holder: (lock: string) => string;
+    try {
+      holder = lockHolders(this.store.listSessions(problems));
+    } catch (error) {
+      this.store.errors.report("server", `the sessions could not be listed to name who holds the cards of ${board.project} today, so its board was answered as written`, error);
+      return board;
+    } finally {
+      for (const p of problems) this.store.errors.report("server", p);
+    }
+    return heldToday(board, holder);
   }
 
   /**

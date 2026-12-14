@@ -1,6 +1,7 @@
 // Process ancestry, read from /proc on Linux. Used to tie a session to its terminal and the CLI to its session.
 import * as fs from "node:fs";
 import { isCode } from "../store/fsx.ts";
+import { type LockRules, lockHolders } from "./continued.ts";
 import type { Session } from "./protocol.ts";
 
 export type ProcInfo = { pid: number; ppid: number; name: string; start: string };
@@ -66,9 +67,12 @@ export function sessionFinished(s: Pick<Session, "state" | "process">): boolean 
   return s.state === "ended" || (s.process !== undefined && !isAlive(s.process.pid, s.process.start));
 }
 
-/** The ids of `sessions` still running (not `sessionFinished`): a board lock whose holder is not among them has ended. */
-export function runningSessions(sessions: readonly Pick<Session, "id" | "state" | "process">[]): Set<string> {
-  return new Set(sessions.filter((s) => !sessionFinished(s)).map((s) => s.id));
+/**
+ * What a board's lock rules ask of `sessions`: `holder`, the session a lock names today (lockHolder), and
+ * `live`, the ids of those still running (not `sessionFinished`). A lock whose holder is not among them has ended.
+ */
+export function lockRules(sessions: readonly Pick<Session, "id" | "state" | "process" | "continuedAs">[]): LockRules {
+  return { live: new Set(sessions.filter((s) => !sessionFinished(s)).map((s) => s.id)), holder: lockHolders(sessions) };
 }
 
 /** True when pid runs and, if a start time is known, is still the same process (pids get reused). */

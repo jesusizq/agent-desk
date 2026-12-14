@@ -12,10 +12,10 @@ import { reviewStatus } from "../src/core/model.ts";
 import { inToReview } from "../src/web/review-rules.js";
 import type { Store } from "../src/store/store.ts";
 import { boldSpans } from "../src/web/mark-rules.js";
-import { LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, tempHome, testStore } from "./helpers.ts";
+import { LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, running, tempHome, testStore } from "./helpers.ts";
 import { addCard, lockCard } from "../src/board/board.ts";
 import { changeBoard } from "../src/board/file.ts";
-import { leftCardsText, noCardText } from "../src/board/notice.ts";
+import { leftCardsText, noCardText, noticeKey } from "../src/board/notice.ts";
 import { deskState } from "../src/server/server.ts";
 
 const MAIN = path.join(import.meta.dirname, "..", "adapters", "claude-code", "main.ts");
@@ -1255,6 +1255,8 @@ describe("Claude Code hooks", () => {
     write("elsewhere", turn, moved);
     other("elsewhere");
     store.upsertAgent("old", "stuck", { state: "working" });
+    // The developer moved its card on the desk, and it has not been told yet.
+    store.noteBoardMove({ project: "shop", card: "Pay button", from: "Doing", to: "Todo", lock: undefined }, "old");
     const open = store.ask({ sessionId: "old", kind: "question", text: "Still there?" });
     handleHook(event("Stop", { last_assistant_message: "Done.", transcript_path: path.join(dir, "cc-1.jsonl") }), ctx(store));
     assert.equal(store.getSession("old")?.state, "ended");
@@ -1265,6 +1267,16 @@ describe("Claude Code hooks", () => {
     assert.equal(store.getSession("unnamed")?.continuedAs, "cc-1", "no valid id named: the one whose hook found it");
     assert.equal(store.listAgents("old")[0]?.state, "done");
     assert.equal(store.listQuestions().find((q) => q.id === open.id)?.status, "dismissed");
+    // What it was still to be told about its card, the session it went on as is told.
+    assert.deepEqual([store.pendingNotices("old"), store.pendingNotices("cc-1").map((n) => [n.sessionId, n.card, n.to])], [[], [["cc-1", "Pay button", "Todo"]]]);
+    // One that could not pass then is still under the old id when its terminal is closed: it passes, it is not dropped.
+    const [told] = store.takeNotices("cc-1", undefined, []);
+    assert.ok(told);
+    const left = store.paths.notice("old", noticeKey("shop", "Pay button"));
+    fs.mkdirSync(path.dirname(left), { recursive: true });
+    fs.writeFileSync(left, JSON.stringify({ ...told, sessionId: "old" }));
+    handleHook(event("SessionEnd", { session_id: "old", reason: "other" }), ctx(store));
+    assert.deepEqual([fs.existsSync(path.dirname(left)), store.pendingNotices("cc-1").map((n) => [n.sessionId, n.card])], [false, [["cc-1", "Pay button"]]]);
     for (const id of ["resumed", "plain", "no-transcript", "elsewhere"]) assert.notEqual(store.getSession(id)?.state, "ended", id);
   });
 
@@ -3113,8 +3125,8 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     assert.doesNotMatch(contextOf(handleHook(event("SessionStart", { source: "startup" }), c)), /no running session working them/);
     store.upsertSession({ id: "other", provider: "Claude Code", project: { name: "shop", dir: "/work/shop" }, process: { pid: process.pid, ancestors: [] } });
     store.upsertSession({ id: "done-1", provider: "Claude Code", project: { name: "shop", dir: "/work/shop" }, state: "ended" });
-    changeBoard(root, "shop", (p) => addCard(p, { title: "Theirs", column: "Doing" }, { session: "other", live: new Set(["other"]) }));
-    changeBoard(root, "shop", (p) => addCard(p, { title: "Mine", column: "Doing" }, { session: "cc-1", live: new Set(["cc-1"]) }));
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Theirs", column: "Doing" }, { session: "other", ...running("other") }));
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Mine", column: "Doing" }, { session: "cc-1", ...running("cc-1") }));
     changeBoard(root, "shop", (p) => addCard(p, { title: "Coupons", column: "Todo" }));
     assert.doesNotMatch(contextOf(handleHook(event("SessionStart", { source: "startup" }), c)), /no running session working them/, "calm: Todo is not offered, and held cards are not free");
     // An ended session's cards, and an unlocked one in Doing: listed, quoted, after the desk's other context.
@@ -3139,7 +3151,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     store.upsertSession({ id: "other", provider: "Claude Code", project: { name: "shop", dir: "/work/shop" }, process: { pid: process.pid, ancestors: [] } });
     changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Waiting", waits: "the owner's pick" }));
     changeBoard(root, "shop", (p) => lockCard(p, "Pay button", "done-1"));
-    changeBoard(root, "shop", (p) => addCard(p, { title: "Webhooks", column: "Doing" }, { session: "other", live: new Set(["other"]) }));
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Webhooks", column: "Doing" }, { session: "other", ...running("other") }));
     changeBoard(root, "shop", (p) => addCard(p, { title: "Coupons", column: "Todo" }));
     changeBoard(root, "shop", (p) => addCard(p, { title: "Old", column: "Done" }));
     const c = ctx(store, { AGENT_DESK_BOARDS: root });
@@ -3150,12 +3162,48 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     assert.match(told.reason ?? "", /^- Waiting: "Pay button", waits: "the owner's pick", its session ended\n- Todo: "Coupons"\nIf this work is one of them, take that card: agent-desk board move "<card>" Doing/m);
   });
 
+  it("counts the card a session took under the id it continued from as its own: not offered to it at its start, and no reminder of a card", () => {
+    const store = testStore();
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    store.upsertSession({ id: "before", provider: "Claude Code", project: { name: "shop", dir: "/work/shop" } });
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Rebase", column: "Doing" }, { session: "before", ...running("before") }));
+    const c = ctx(store, { AGENT_DESK_BOARDS: root });
+    handleHook(event("SessionStart", { source: "startup" }), c);
+    store.updateSession("before", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString(), continuedAs: "cc-1" }));
+    const start = JSON.parse(handleHook(event("SessionStart", { source: "resume" }), c).stdout ?? "{}").hookSpecificOutput.additionalContext as string;
+    assert.doesNotMatch(start, /no running session working them/, "its own card is not a card left");
+    const file = transcript([rows.prompt("go on with the rebase", at(1)), { ...base, type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t2", name: "Edit", input: { file_path: "/work/shop/pay.ts" } }] }, timestamp: at(2) }]);
+    assert.equal(handleHook(event("Stop", { transcript_path: file, last_assistant_message: "Done." }), c).stdout, undefined, "it holds a card: its turn ends");
+    assert.equal(store.getSession("cc-1")?.workedWithoutCardAt, undefined);
+    // Without the id it went on from, the same turn is reminded: the join is what holds the card.
+    store.updateSession("before", ({ continuedAs: _went, ...s }) => s);
+    assert.match(handleHook(event("Stop", { transcript_path: file, last_assistant_message: "Done." }), c).stdout ?? "", /"decision":"block"/);
+  });
+
+  it("keeps nothing of a session's last end once a prompt runs it again: the id it went on as no longer holds its cards", () => {
+    const store = testStore();
+    const c = ctx(store);
+    handleHook(event("SessionStart", { source: "startup" }), c);
+    store.updateSession("cc-1", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString(), endedAsking: true, continuedAs: "cc-2" }));
+    // Typed into its terminal, still open: it works again as itself, and its next end says nothing of the earlier one.
+    handleHook(event("UserPromptSubmit", { prompt: "one more thing" }), c);
+    const again = store.getSession("cc-1");
+    assert.deepEqual([again?.state, again?.endedAt, again?.endedAsking, again?.continuedAs], ["working", undefined, undefined, undefined]);
+    handleHook(event("SessionEnd", {}), c);
+    const ended = store.getSession("cc-1");
+    assert.deepEqual([ended?.state, ended?.continuedAs, ended?.endedAsking], ["ended", undefined, undefined], "ended on its own: a card it holds is left, not the other session's");
+    // Woken by a background task's notification, the same.
+    store.updateSession("cc-1", (s) => ({ ...s, continuedAs: "cc-2" }));
+    handleHook(event("UserPromptSubmit", { prompt: "<task-notification>done</task-notification>" }), c);
+    assert.deepEqual([store.getSession("cc-1")?.state, store.getSession("cc-1")?.continuedAs, store.getSession("cc-1")?.endedAt], ["working", undefined, undefined]);
+  });
+
   it("counts a session whose process is gone, its state never ended, as ended: its card is offered to a starting session and in the no-card reminder", () => {
     const store = testStore();
     const root = path.join(fs.realpathSync(tempHome()), "boards");
     const gone = spawnSync(process.execPath, ["--version"]).pid; // a fixed pid may belong to anything on this machine
     store.upsertSession({ id: "gone-1", provider: "Claude Code", project: { name: "shop", dir: "/work/shop" }, state: "working", process: { pid: gone, ancestors: [] } });
-    changeBoard(root, "shop", (p) => addCard(p, { title: "Rebase", column: "Doing" }, { session: "gone-1", live: new Set(["gone-1"]) }));
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Rebase", column: "Doing" }, { session: "gone-1", ...running("gone-1") }));
     const c = ctx(store, { AGENT_DESK_BOARDS: root });
     const start = JSON.parse(handleHook(event("SessionStart", { source: "startup" }), c).stdout ?? "{}").hookSpecificOutput.additionalContext as string;
     assert.equal(start.split("\n\n").at(-1), leftCardsText("shop", [{ column: "Doing", title: "Rebase", ended: "gone-1" }]));

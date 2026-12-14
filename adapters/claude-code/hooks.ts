@@ -8,7 +8,7 @@ import { type Agent, CHECK_REASON_MAX, type CheckReopened, type CompactionTrigge
 import { simpleCommands, UnreadableCommandLine } from "../../src/core/shell-words.ts";
 import { fitText, statusLines } from "../../src/core/status.ts";
 import { outerTerminal } from "../../src/core/tmux.ts";
-import { runningSessions } from "../../src/core/proc.ts";
+import { lockRules } from "../../src/core/proc.ts";
 import { checkedOutBranch, locateProject } from "../../src/project/locate.ts";
 import { sessionStatus } from "../../src/project/refresh.ts";
 import { failureText, reasonOf } from "../../src/store/error-log.ts";
@@ -94,7 +94,8 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
       // Started again (resumed, or the plugins reloaded): what its last end left no longer holds, the
       // shell command its last reply asked for included. Once compacted, its suggested instructions too.
       const compacted = optional(f.source, "hook input.source", (v, w) => text(v, w, 100)) === "compact";
-      store.endCompaction(sid, { compacted }, ({ endedAt: _endedAt, endedAsking: _endedAsking, continuedAs: _continuedAs, shellSuggestion: _shell, compactInstructions, ...s }) => {
+      store.endCompaction(sid, { compacted }, (was) => {
+        const { shellSuggestion: _shell, compactInstructions, ...s } = runningAgain(was);
         // An automatic compaction comes mid-turn, and the turn goes on after it; one the developer asked for comes while it waits.
         const midTurn = compacted && s.state === "working" && s.compacting?.trigger !== "manual";
         return compact({ ...s, state: midTurn ? ("working" as const) : ("waiting" as const), compactInstructions: compacted ? undefined : compactInstructions });
@@ -115,7 +116,7 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
         // session like a prompt: it works again, but nothing was said by the developer and nothing they
         // were asked is answered. Only messages join the conversation, as their sender's. A new turn
         // starts, with no refusals of its end yet.
-        store.updateSession(sid, ({ checkReopened: _reopened, ...s }) => ({ ...s, state: "working", activityAt: new Date().toISOString() }));
+        store.updateSession(sid, ({ checkReopened: _reopened, ...s }) => ({ ...runningAgain(s), state: "working", activityAt: new Date().toISOString() }));
         if (sent) store.addMessage(compact({ sessionId: sid, from: sent.from, sender: senderOf(store, sid, sent), text: sent.text }));
         settleAgents(input, ctx, problems);
         return withNotices(input, store, problems);
@@ -128,7 +129,7 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
       // until one is done or a newer one replaces it: it is offered once, and compacting may come turns later.
       store.updateSession(sid, ({ checkReopened: _reopened, shellSuggestion: _shell, ...s }) =>
         compact({
-          ...s,
+          ...runningAgain(s),
           state: "working" as const,
           activityAt: at,
           title: s.title ?? (titleFrom(prompt) || undefined),
@@ -218,7 +219,7 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
 
     case "SessionEnd":
       store.withdrawInbox(sid, undefined, problems);
-      store.dropNotices(sid);
+      store.settleNotices(sid, problems);
       const asking = store.openQuestions(sid, problems).length > 0;
       store.closeOpen(sid, { status: "dismissed", problems });
       syncPermissionMarker(store, problems);
@@ -229,6 +230,15 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
     default:
       return { code: 0 };
   }
+}
+
+/**
+ * A session's record once it runs again (started, resumed, or given a prompt in a terminal left open after
+ * its end): without what its last end left, the id its conversation went on as included, so a card it takes
+ * from here on is its own (lockHolder).
+ */
+function runningAgain<S extends { endedAt?: string; endedAsking?: boolean; continuedAs?: string }>({ endedAt: _endedAt, endedAsking: _endedAsking, continuedAs: _continuedAs, ...s }: S) {
+  return s;
 }
 
 /**
@@ -246,12 +256,13 @@ function retireContinued(input: Common, ctx: HookContext, problems: string[]): v
     const continuedAs = continuedElsewhere(path.join(path.dirname(transcript), `${s.id}.jsonl`), input.sessionId);
     if (continuedAs === undefined) continue;
     store.withdrawInbox(s.id, undefined, problems);
-    store.dropNotices(s.id);
     store.closeOpen(s.id, { status: "dismissed", problems });
     for (const agent of store.listAgents(s.id)) {
       if (agent.state === "working") store.updateAgent(s.id, agent.name, { state: "done", activity: "The session continued elsewhere" });
     }
     store.updateSession(s.id, (old) => ({ ...old, state: "ended", endedAt: new Date().toISOString(), continuedAs }));
+    // Once it names the id it went on as: a desk move from here on tells that session, and what this one was still to be told passes to it.
+    store.passNotices(s.id, problems);
   }
 }
 
@@ -427,7 +438,7 @@ function remindOfCard(input: Common, ctx: HookContext, changed: boolean, problem
   const project = session.project.name;
   const read = readBoard(ctx, project, sid, "to tell whether this session holds a card, so it is not reminded of one", problems);
   if (read === undefined) return { code: 0 };
-  if (heldBy(read.board, sid)) {
+  if (read.held) {
     if (session.workedWithoutCardAt !== undefined) store.updateSession(sid, ({ workedWithoutCardAt: _gone, ...s }) => s);
     return { code: 0 };
   }
@@ -451,8 +462,8 @@ function leftCards(input: Common, ctx: HookContext, problems: string[]): string 
 }
 
 /**
- * The board of `project` as session `sid` sees it, with the cards of `columns` no running session but `sid`
- * holds (freeCards); undefined when it cannot be read, said in `problems` with what is not done for it
+ * The board of `project` as session `sid` sees it: whether it holds a card there (`held`: heldBy), and the
+ * cards of `columns` no running session but `sid` holds (freeCards); undefined when it cannot be read, said in `problems` with what is not done for it
  * (`unread`). An unreadable session file is said in `problems` too, and the readable ones still count.
  */
 function readBoard(ctx: HookContext, project: string, sid: string, unread: string, problems: string[]) {
@@ -463,7 +474,8 @@ function readBoard(ctx: HookContext, project: string, sid: string, unread: strin
     problems.push(`could not read the board of ${project} ${unread}: ${reasonOf(error)}`);
     return undefined;
   }
-  return { board, free: (columns: readonly ColumnName[]) => freeCards(board, { session: sid, live: runningSessions(ctx.store.listSessions(problems)) }, columns) };
+  const rules = lockRules(ctx.store.listSessions(problems));
+  return { board, held: heldBy(board, sid, rules.holder), free: (columns: readonly ColumnName[]) => freeCards(board, { session: sid, ...rules }, columns) };
 }
 
 /**

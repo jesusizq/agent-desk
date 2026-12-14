@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import * as path from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { compact, InputError, int, localUrl, nonEmpty, oneOf } from "../core/check.ts";
-import { addCard, addSubtask, AmbiguousName, type Board, type BoardWriteCommand, type BoardWriter, boardView, type Card, CardLocked, type Change, columnName, editCard, findCard, lockCard, moveCard, OpenSubtasks, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../board/board.ts";
+import { addCard, addSubtask, AmbiguousName, type Board, type BoardWriteCommand, type BoardWriter, boardView, type Card, CardLocked, type Change, columnName, editCard, findCard, heldToday, lockCard, moveCard, OpenSubtasks, parseBoard, type LockRules, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../board/board.ts";
 import { noticeText } from "../board/notice.ts";
 import { BOARD_FILE, boardFile, boardProject, boardsRoot, changeBoard, loadBoard, onBoard, projectOfDir } from "../board/file.ts";
 import { ID_PATTERN, id } from "../core/ids.ts";
@@ -15,7 +15,8 @@ import { AGENT_STATES, type Review, type ReviewProgress, reviewReason, reviewSta
 import type { Session } from "../core/protocol.ts";
 import { optionsText } from "../core/options.ts";
 import { sessionListeners, urlPort } from "../core/ports.ts";
-import { ancestors, runningSessions, sessionFinished } from "../core/proc.ts";
+import { lockHolders } from "../core/continued.ts";
+import { ancestors, lockRules, sessionFinished } from "../core/proc.ts";
 import { locateProject } from "../project/locate.ts";
 import { keepCrashes, reasonOf, sayOnStderr } from "../store/error-log.ts";
 import { storeHome } from "../store/paths.ts";
@@ -411,9 +412,14 @@ const BOARD_COMMANDS: Record<"show" | BoardWriteCommand, Command> = {
     // Several sessions running it with --project read the board as the CLI's: none of them is told.
     const caller = found.length === 1 ? found[0] : undefined;
     if (caller !== undefined) sayPendingNotices(store, caller);
-    if (values.json) return print(JSON.stringify({ ...boardView(project, exists, parsed.board), file }, null, 2));
+    // As the desk's state gives it: each lock names the session that holds the card today. A session file that
+    // cannot be read is said, and its locks shown as written: a read refuses nothing for it.
+    const unread: string[] = [];
+    const board = heldToday(parsed.board, lockHolders(store.listSessions(unread)));
+    for (const p of unread) warn("board", p);
+    if (values.json) return print(JSON.stringify({ ...boardView(project, exists, board), file }, null, 2));
     if (!exists) return print(`No board for ${project} yet (${file}); agent-desk board add "<title>" starts it.`);
-    print(describeBoard(parsed.board, project, file));
+    print(describeBoard(board, project, file));
   },
 
   add(args, store) {
@@ -457,7 +463,7 @@ const BOARD_COMMANDS: Record<"show" | BoardWriteCommand, Command> = {
     const { values, positionals } = parse(args, { ...PROJECT_OPTION, release: { type: "boolean" }, force: { type: "boolean" } }, 1);
     const card = nonEmpty(positionals[0], "card", 4096);
     const session = resolveSession(store, values.session);
-    writeBoard(store, values, (p, writer) => lockCard(p, card, session, compact({ release: values.release, force: values.force, live: writer?.live })), { session, card, takeOver: "pass --force to take it over" });
+    writeBoard(store, values, (p, writer) => lockCard(p, card, session, compact({ release: values.release, force: values.force, rules: writer })), { session, card, takeOver: "pass --force to take it over" });
   },
 };
 
@@ -503,13 +509,14 @@ function writeBoard(store: Store, flags: BoardFlags, operation: (parsed: ParsedB
   // Without --project the caller names the board, so several are refused, as callingSession does.
   const caller = flags.project === undefined ? onlyCaller(found) : found.length === 1 ? found[0] : undefined;
   const { project, file } = boardOf(store, flags.project, () => caller);
-  const writer = caller === undefined ? undefined : { session: caller, live: runningSessions(sessions) };
+  const rules = lockRules(sessions);
+  const writer = caller === undefined ? undefined : { session: caller, ...rules };
   const { change } = onBoard(project, file, () =>
     changeBoard(boardsRoot(), project, (parsed) => {
       // Under the board's lock, as the desk writes a move and its notice: none can slip in between.
       if (caller !== undefined && card !== undefined) refuseUntold(store, caller, project, parsed, card);
       return hinted(() => operation(parsed, writer), takeOver);
-    }, { by: caller === undefined ? { cli: true } : { session: caller }, written: (done) => noteWrite(store, project, done) }),
+    }, { by: caller === undefined ? { cli: true } : { session: caller }, written: (done) => noteWrite(store, project, done, rules.holder) }),
   );
   if (!change.changed) return print(change.why);
   print(`board(${project}): ${change.what}`);
@@ -520,12 +527,12 @@ function writeBoard(store: Store, flags: BoardFlags, operation: (parsed: ParsedB
  * moves the sessions' notices of the card to its new title (Store.renameBoardNotices); a card left locked by a
  * session is given back by the desk's later moves to no other session (Store.noteBoardLock).
  */
-function noteWrite(store: Store, project: string, change: Change & { changed: true }): void {
+function noteWrite(store: Store, project: string, change: Change & { changed: true }, holder: LockRules["holder"]): void {
   if (change.card === undefined) return;
   const problems: string[] = [];
   if (change.was !== undefined) store.renameBoardNotices(project, change.was, change.card, problems);
   const lock = parseBoard(change.text, BOARD_FILE).cards.find((c) => c.card.title === change.card)?.card.lock;
-  if (lock !== undefined) store.noteBoardLock(project, change.card, lock, problems);
+  if (lock !== undefined) store.noteBoardLock(project, change.card, holder(lock), problems);
   for (const p of problems) warn("board", p);
 }
 

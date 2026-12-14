@@ -1,7 +1,8 @@
 // The project boards (docs/board.md) in the desk's state: only read, never written, and no git run.
 // Read whole at every state, so any change is seen at the next; an unchanged outcome keeps its object.
 import * as fs from "node:fs";
-import { boardView } from "../board/board.ts";
+import { boardView, heldToday } from "../board/board.ts";
+import { lockHolders } from "../core/continued.ts";
 import { BOARDS_ROOT_MARK, boardFile, boardLabel, boardsRoot, isBoardProject, loadBoard } from "../board/file.ts";
 import type { DeskBoard, Session } from "../core/model.ts";
 import { reasonOf } from "../store/error-log.ts";
@@ -15,7 +16,8 @@ const shown = new Map<string, Shown>();
 
 /**
  * Every board under the boards root and the board of each project the sessions work in, one per project,
- * sorted by name; what cannot be read goes to `problems` too.
+ * sorted by name, each lock naming the session that holds it today (heldToday); what cannot be read goes to
+ * `problems` too.
  */
 export function deskBoards(sessions: readonly Session[], problems: string[]): DeskBoard[] {
   const named = sessions.map((s) => s.project.name).filter(isBoardProject);
@@ -41,7 +43,8 @@ export function deskBoards(sessions: readonly Session[], problems: string[]): De
     return read.board;
   });
   for (const file of shown.keys()) if (!files.has(file)) shown.delete(file);
-  return boards;
+  const holder = lockHolders(sessions);
+  return boards.map((board) => ("columns" in board ? heldToday(board, holder) : board));
 }
 
 /**

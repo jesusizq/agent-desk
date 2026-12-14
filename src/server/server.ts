@@ -170,7 +170,8 @@ function withoutCard(sessions: readonly Session[], boards: readonly DeskBoard[])
     if (s.workedWithoutCardAt === undefined || sessionFinished(s)) return [];
     const board = boards.find((b) => b.project === s.project.name);
     if (board !== undefined && !("columns" in board)) return [];
-    return board !== undefined && heldBy(board, s.id) ? [] : [s.id];
+    // The boards of the state name each lock's holder of today (deskBoards).
+    return board !== undefined && heldBy(board, s.id, (lock) => lock) ? [] : [s.id];
   });
 }
 
@@ -728,7 +729,7 @@ export function tidyStore(store: Store, now = Date.now()): void {
     for (const problem of problems) store.errors.report("server", what, problem);
   };
   // A session that ended without its end hook (its process gone), or a move told as it ended, leaves notices nobody takes.
-  pass("dropping the board notices of ended sessions", () => store.dropEndedNotices());
+  pass("settling the board notices of ended sessions", (problems) => store.dropEndedNotices(problems));
   const daysAgo = (days: number) => new Date(now - days * 86_400_000);
   // A session archived and then deleted from the archive ended before this.
   const deletedBefore = daysAgo(ARCHIVE_AFTER_DAYS + ARCHIVE_KEEP_DAYS);

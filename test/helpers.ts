@@ -46,6 +46,9 @@ export function testStore(home = tempHome()): Store {
   return new Store(home, () => new Date((t += 1000)));
 }
 
+/** The board's lock rules with `live` running and no conversation continued under another id: each lock names its own session. */
+export const running = (...live: string[]) => ({ live: new Set(live), holder: (lock: string) => lock });
+
 export function addSession(store: Store, id = "s1"): void {
   store.upsertSession({ id, provider: "Test", project: { name: "shop", dir: "/work/shop" } });
 }

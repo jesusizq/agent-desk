@@ -6,12 +6,12 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, editCard, emptyBoard, findCard, freeCards, lockCard, moveCard, moveSeen, OpenSubtasks, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../src/board/board.ts";
+import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, editCard, emptyBoard, findCard, freeCards, heldBy, heldToday, lockCard, moveCard, moveSeen, OpenSubtasks, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../src/board/board.ts";
 import { FREE_CARDS_SHOWN, leftCardsText, noCardText } from "../src/board/notice.ts";
 import { BOARDS_ROOT_MARK, changeBoard, type HistoryEntry, loadBoard } from "../src/board/file.ts";
 import { BoardMoves } from "../src/server/board-moves.ts";
 import { Store } from "../src/store/store.ts";
-import { gitIn, tempHome, withFsMock } from "./helpers.ts";
+import { gitIn, running, tempHome, withFsMock } from "./helpers.ts";
 
 const CLI = path.join(import.meta.dirname, "..", "src", "cli", "main.ts");
 const WORKER = path.join(import.meta.dirname, "fixtures", "worker.ts");
@@ -164,13 +164,13 @@ describe("board format", () => {
   });
 
   it("keeps the lock rules for a writer: locks in Doing, takes an ended lock, refuses a running one's card", () => {
-    const writer = (session: string, ...live: string[]) => ({ session, live: new Set([session, ...live]) });
+    const writer = (session: string, ...live: string[]) => ({ session, ...running(session, ...live) });
     const board = "## Doing\n- Held [lock] s2\n  - [ ] wire\n\n## Waiting\n\n## Todo\n- Free\n\n## Done\n";
     const p = parseBoard(board);
     assert.match(apply(board, (b) => addCard(b, { title: "New", column: "Doing" }, writer("s1"))), /^- New \[lock\] s1$/m);
     assert.match(apply(board, (b) => addCard(b, { title: "New", column: "Todo" }, writer("s1"))), /^- New$/m);
     assert.match(apply(board, (b) => moveCard(b, "free", "Doing", {}, writer("s1"))), /^## Doing\n- Held \[lock\] s2\n  - \[ \] wire\n- Free \[lock\] s1$/m);
-    for (const op of [() => moveCard(p, "held", "Todo", {}, writer("s1", "s2")), () => tickSubtask(p, "held", "wire", true, writer("s1", "s2")), () => addSubtask(p, "held", "more", writer("s1", "s2")), () => lockCard(p, "held", "s1", { live: new Set(["s1", "s2"]) })]) {
+    for (const op of [() => moveCard(p, "held", "Todo", {}, writer("s1", "s2")), () => tickSubtask(p, "held", "wire", true, writer("s1", "s2")), () => addSubtask(p, "held", "more", writer("s1", "s2")), () => lockCard(p, "held", "s1", { rules: running("s1", "s2") })]) {
       assert.throws(op, (e: unknown) => e instanceof CardLocked && e.holder === "s2" && /"Held" is locked by session s2, which is still running/.test(e.message));
     }
     // s2 ended (not among the running): its card is changed, and taken by a move to Doing or a lock.
@@ -178,7 +178,7 @@ describe("board format", () => {
     const taken = moveCard(p, "held", "Doing", {}, writer("s1"));
     assert.ok(taken.changed);
     assert.equal(taken.what, 'lock "Held" for session s1 (was s2, which has ended)');
-    assert.equal(changed(lockCard(p, "held", "s1", { live: new Set(["s1"]) })), board.replace("[lock] s2", "[lock] s1"));
+    assert.equal(changed(lockCard(p, "held", "s1", { rules: running("s1") })), board.replace("[lock] s2", "[lock] s1"));
     // Without a writer (the desk, the developer's own command), no lock is taken or kept.
     assert.equal(apply(board, (b) => tickSubtask(b, "held", "wire", true)), board.replace("[ ] wire", "[x] wire"));
     assert.match(apply(board, (b) => moveCard(b, "free", "Doing")), /^- Free$/m);
@@ -189,9 +189,38 @@ describe("board format", () => {
     assert.match(apply("## Todo\n- Free\n  waits: the owner\n\n## Waiting\n", (b) => moveCard(b, "free", "Waiting")), /^## Waiting\n- Free\n  waits: the owner$/m);
   });
 
+  it("counts a card locked under an id its session continued from as that session's own, and as held while it runs", () => {
+    const board = "## Doing\n- Held [lock] s1\n  - [ ] wire\n\n## Waiting\n\n## Todo\n\n## Done\n";
+    const p = parseBoard(board);
+    // s1 ended, its conversation going on as s2.
+    const went = (session: string, ...live: string[]) => ({ session, live: new Set(live), holder: (lock: string) => (lock === "s1" ? "s2" : lock) });
+    assert.equal(apply(board, (b) => tickSubtask(b, "held", "wire", true, went("s2", "s2"))), board.replace("[ ] wire", "[x] wire"), "its own card");
+    assert.deepEqual(freeCards(p.board, went("s2", "s2"), ["Doing"]), [], "not offered to itself");
+    assert.deepEqual(freeCards(p.board, went("s3", "s2", "s3"), ["Doing"]), [], "nor to another: its holder runs");
+    // Refused to another, naming the session that holds it today, the one to ask, and the id it was taken under.
+    for (const op of [() => tickSubtask(p, "held", "wire", true, went("s3", "s2", "s3")), () => lockCard(p, "held", "s3", { rules: went("s3", "s2", "s3") })]) {
+      assert.throws(op, (e: unknown) => e instanceof CardLocked && e.holder === "s2" && /^"Held" is locked by session s2 \(taken as s1\), which is still running$/.test(e.message));
+    }
+    // Named by the id it took the card under, it is the same conversation: its own card still.
+    assert.equal(apply(board, (b) => tickSubtask(b, "held", "wire", true, went("s1", "s2"))), board.replace("[ ] wire", "[x] wire"));
+    assert.deepEqual(freeCards(p.board, went("s3", "s3"), ["Doing"]).map((c) => c.title), ["Held"], "s2 ended too: free");
+    // Locked, or moved to In progress, by the session it went on as: under the id it has now.
+    const again = lockCard(p, "held", "s2", { rules: went("s2", "s2") });
+    assert.equal(changed(again), board.replace("[lock] s1", "[lock] s2"));
+    assert.equal(again.changed && again.what, 'lock "Held" for session s2 (was s1)');
+    const moved = moveCard(p, "held", "Doing", {}, went("s2", "s2"));
+    assert.equal(changed(moved), board.replace("[lock] s1", "[lock] s2"));
+    assert.equal(moved.changed && moved.what, 'lock "Held" for session s2 (was s1)', "its own earlier id, not a session that ended");
+    assert.equal(heldBy(p.board, "s2", went("s2").holder), true);
+    assert.equal(heldBy(p.board, "s1", went("s2").holder), false);
+    // As the desk shows it: each lock by the session that holds it today, an unchanged board the same object.
+    assert.deepEqual(heldToday(p.board, went("s2").holder).columns[0]?.cards.map((c) => c.lock), ["s2"]);
+    assert.equal(heldToday(p.board, running().holder), p.board);
+  });
+
   it("finds the free cards: unlocked, or locked by a session that ended; never one a running session holds, the caller included", () => {
     const board = parseBoard("## Doing\n- Mine [lock] s1\n- Theirs [lock] s2\n- Orphan [lock] s0\n- Loose\n\n## Waiting\n- Paused [lock] s0\n  waits: the owner\n- Held paused [lock] s2\n  waits: the designer\n\n## Todo\n- Next\n\n## Done\n- Old\n").board;
-    const writer = { session: "s1", live: new Set(["s1", "s2"]) };
+    const writer = { session: "s1", ...running("s1", "s2") };
     assert.deepEqual(freeCards(board, writer, ["Doing", "Waiting"]), [
       { column: "Doing", title: "Orphan", ended: "s0" },
       { column: "Doing", title: "Loose" },
@@ -199,9 +228,9 @@ describe("board format", () => {
     ]);
     assert.deepEqual(freeCards(board, writer, ["Doing", "Waiting", "Todo"]).map((c) => c.title), ["Orphan", "Loose", "Paused", "Next"], "Todo when asked, Done never");
     // The caller's own lock is not free even when the running set leaves it out.
-    assert.deepEqual(freeCards(board, { session: "s1", live: new Set(["s2"]) }, ["Doing"]).map((c) => c.title), ["Orphan", "Loose"]);
+    assert.deepEqual(freeCards(board, { session: "s1", ...running("s2") }, ["Doing"]).map((c) => c.title), ["Orphan", "Loose"]);
     // s2 ended too: its cards are free, said so.
-    assert.deepEqual(freeCards(board, { session: "s1", live: new Set(["s1"]) }, ["Waiting"]).map((c) => [c.title, c.ended]), [["Paused", "s0"], ["Held paused", "s2"]]);
+    assert.deepEqual(freeCards(board, { session: "s1", ...running("s1") }, ["Waiting"]).map((c) => [c.title, c.ended]), [["Paused", "s0"], ["Held paused", "s2"]]);
   });
 
   it("tells a session without a card the free cards, quoted and capped, to take one instead of adding a twin", () => {
@@ -270,7 +299,7 @@ describe("board format", () => {
     assert.throws(() => editCard(p, "coupons", { title: "x".repeat(301) }), /longer than 300 characters/);
     assert.throws(() => editCard(p, "coupons", { waits: "later" }), (e: unknown) => e instanceof WaitsOutsideWaiting && /"Coupons" is in Todo, and only a card in Waiting has a waits line/.test(e.message));
     assert.throws(() => editCard(p, "coupons", {}), /name what changes/);
-    const writer = (live: string[]) => ({ session: "s1", live: new Set(["s1", ...live]) });
+    const writer = (live: string[]) => ({ session: "s1", ...running("s1", ...live) });
     assert.throws(() => editCard(p, "pay", { title: "Pay now" }, writer(["s2"])), (e: unknown) => e instanceof CardLocked && e.holder === "s2");
     assert.match(changed(editCard(p, "pay", { title: "Pay now" }, writer([]))), /^- Pay now \[lock\] s2$/m, "an ended holder's card is edited, its lock left for a move to take");
   });
@@ -278,7 +307,7 @@ describe("board format", () => {
   it("refuses a session's move to Done of a card with open subtasks unless it leaves them open; the developer's moves never", () => {
     const board = "## Doing\n- Pay [lock] s1\n  - [x] wire\n  - [ ] test\n  - [ ] docs\n\n## Todo\n- Coupons\n  - [x] field\n\n## Done\n";
     const p = parseBoard(board);
-    const writer = { session: "s1", live: new Set(["s1"]) };
+    const writer = { session: "s1", ...running("s1") };
     assert.throws(() => moveCard(p, "pay", "Done", {}, writer), (e: unknown) => e instanceof OpenSubtasks && e.message === '"Pay" would go to Done with 2 of its 3 subtasks open: "test", "docs"' && e.open.join() === "test,docs");
     const left = moveCard(p, "pay", "Done", { leaveOpen: true }, writer);
     assert.ok(left.changed);
@@ -666,6 +695,24 @@ describe("board CLI", () => {
     const unnamed = await cli(env, ["add", "x"], spaced);
     assert.equal(unnamed.code, 2);
     assert.match(unnamed.stderr, /the project of .*my shop \(pass --project <name> to name it\): expected a project name/);
+  });
+
+  it("gives a session the card it took under the id it continued from: shown as its own, changed by it, refused to another by its name of today", async () => {
+    const { env, file, store } = deskEnv({ AGENT_DESK_SESSION: "s1" });
+    const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
+    assert.equal((await run("add", "Pay button", "--column", "Doing", "--subtask", "wire")).code, 0);
+    store.upsertSession({ id: "s3", provider: "Test", project: { name: "shop", dir: "/work/shop" } });
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString(), continuedAs: "s2" }));
+    assert.match(fs.readFileSync(file(), "utf8"), /^- Pay button \[lock\] s1$/m);
+    assert.match((await run("show", "--session", "s2")).stdout, /^- Pay button · locked by s2 · 0\/1 done$/m);
+    const json = JSON.parse((await run("show", "--json", "--session", "s3")).stdout) as { columns: { name: string; cards: { lock?: string }[] }[] };
+    assert.equal(json.columns.find((c) => c.name === "Doing")?.cards[0]?.lock, "s2", "as the desk's state gives it");
+    const refused = await run("tick", "pay", "wire", "--session", "s3");
+    assert.equal(refused.code, 2);
+    assert.match(refused.stderr, /"Pay button" is locked by session s2 \(taken as s1\), which is still running/);
+    assert.equal((await run("tick", "pay", "wire", "--session", "s2")).code, 0);
+    assert.match(fs.readFileSync(file(), "utf8"), /^- Pay button \[lock\] s1\n {2}- \[x\] wire$/m, "its lock stays as taken until it locks or moves the card");
+    assert.equal((await run("lock", "pay", "--session", "s2")).stdout, 'board(shop): lock "Pay button" for session s2 (was s1)\n');
   });
 
   it("locks for the calling session, refusing a card another session holds unless --force", async () => {

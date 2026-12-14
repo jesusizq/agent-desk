@@ -2936,17 +2936,143 @@ describe("board notices", () => {
     assert.equal(fs.existsSync(path.join(dir, `.${noticeKey("shop", "Pay")}.json.rejected`)), true);
   });
 
-  it("is dropped when its session ends or is forgotten, and by the tidy pass for one that ended without saying", () => {
+  it("passes to the session its conversation went on as, once, one that session already has of the same card standing", () => {
     const store = testStore();
-    for (const id of ["s1", "s2", "s3"]) addSession(store, id);
-    for (const id of ["s1", "s2", "s3"]) store.noteBoardMove(move(`Card of ${id}`, "Doing", "Todo"), id);
-    store.dropNotices("s1");
+    for (const id of ["s1", "s2"]) addSession(store, id);
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    store.noteBoardMove(move("Logo", "Doing", "Waiting", "the designer", "s1"), "s1");
+    store.noteBoardMove(move("Logo", "Doing", "Todo"), "s2");
+    const problems: string[] = [];
+    assert.equal(store.passNotices("s1", problems), false);
+    assert.equal(store.pendingNotices("s1").length, 2, "while it runs, they are its own");
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
+    assert.equal(store.boardKeeper("shop", "Pay"), undefined, "under the retired id it gives the card back to no session");
+    assert.equal(store.passNotices("s1", problems), false, "none stays");
+    assert.deepEqual(problems, []);
     assert.deepEqual(store.pendingNotices("s1"), []);
-    store.updateSession("s2", (s) => ({ ...s, state: "ended" }));
-    store.forgetSession("s2");
-    assert.deepEqual(store.pendingNotices("s2"), []);
+    assert.deepEqual(store.pendingNotices("s2").map((n) => [n.sessionId, n.card, n.to, n.yours]).sort(), [["s2", "Logo", "Todo", true], ["s2", "Pay", "Todo", true]], "its own notice of Logo stands");
+    assert.equal(store.boardKeeper("shop", "Pay"), "s2", "a desk move back gives the card to the session that goes on");
+    assert.deepEqual(store.takeNotices("s2", undefined, problems).length, 2, "taken as its own");
+    assert.equal(store.passNotices("s1", problems), false);
+    assert.deepEqual([store.pendingNotices("s2"), problems], [[], []], "nothing left to pass twice");
+  });
+
+  it("passes only to a session that runs today, the last of the conversation's ids: else it is dropped by the tidy pass", () => {
+    const store = testStore();
+    for (const id of ["s1", "s2", "s3", "s4", "s5"]) addSession(store, id);
+    for (const id of ["s1", "s4", "s5"]) store.noteBoardMove(move(`Card of ${id}`, "Doing", "Todo"), id);
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
+    store.updateSession("s2", (s) => ({ ...s, state: "ended", continuedAs: "s3" }));
+    store.updateSession("s4", (s) => ({ ...s, state: "ended", continuedAs: "never-seen" }));
+    store.updateSession("s5", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
     store.updateSession("s3", (s) => ({ ...s, state: "ended" }));
-    assert.equal(store.dropEndedNotices(), 1);
+    const problems: string[] = [];
+    assert.deepEqual(["s1", "s4", "s5"].map((id) => store.passNotices(id, problems)), [false, false, false]);
+    assert.deepEqual(["s1", "s4", "s5"].map((id) => store.pendingNotices(id).length), [1, 1, 1], "no session runs to be told: nothing moves");
+    assert.equal(fs.existsSync(store.paths.sessionNotices("never-seen")), false, "never left where no session reads it");
+    store.updateSession("s3", (s) => ({ ...s, state: "waiting" }));
+    assert.equal(store.dropEndedNotices(problems), 3);
+    assert.deepEqual([store.pendingNotices("s3").map((n) => [n.sessionId, n.card]), problems], [[["s3", "Card of s1"], ["s3", "Card of s5"]], []]);
+    assert.deepEqual(["s1", "s4", "s5"].map((id) => fs.existsSync(store.paths.sessionNotices(id))), [false, false, false], "passed or dropped, the folders go");
+  });
+
+  it("keeps for the next pass a notice it could not pass, sets aside one it cannot read, and passes one a dead taker left claimed", () => {
+    const store = testStore();
+    for (const id of ["s1", "s2"]) addSession(store, id);
+    for (const card of ["Pay", "Logo", "Search"]) store.noteBoardMove(move(card, "Doing", "Todo"), "s1");
+    store.noteBoardMove(move("Other", "Doing", "Todo"), "s2"); // its folder exists
+    const from = store.paths.sessionNotices("s1");
+    const to = store.paths.sessionNotices("s2");
+    const file = (card: string) => store.paths.notice("s1", noticeKey("shop", card));
+    fs.writeFileSync(file("Logo"), "{");
+    fs.renameSync(file("Search"), path.join(from, `.${path.basename(file("Search"))}.${2 ** 30}.${Date.now()}.c0ffee00.taken`));
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
+    fs.chmodSync(to, 0o500);
+    const problems: string[] = [];
+    try {
+      assert.equal(store.dropEndedNotices(problems), 1);
+    } finally {
+      fs.chmodSync(to, 0o700);
+    }
+    assert.equal(problems.length, 3, problems.join("\n"));
+    assert.match(problems.join("\n"), /board notice \S+ could not be read, so it does not pass to session s2, which the conversation of s1 went on as: set aside as \S+\.rejected/);
+    assert.equal(problems.filter((p) => /could not pass to session s2, which the conversation of s1 went on as, so it stays with s1 until the next pass/.test(p)).length, 2);
+    assert.deepEqual(store.pendingNotices("s1").map((n) => [n.sessionId, n.card, n.yours]).sort(), [["s1", "Pay", true], ["s1", "Search", false]], "kept as they were, the one recovered from its dead taker too");
+    assert.deepEqual(store.pendingNotices("s2").map((n) => n.card), ["Other"]);
+    const again: string[] = [];
+    assert.equal(store.dropEndedNotices(again), 1);
+    assert.deepEqual(again, []);
+    assert.deepEqual(store.pendingNotices("s2").map((n) => [n.sessionId, n.card, n.yours]).sort(), [["s2", "Other", true], ["s2", "Pay", true], ["s2", "Search", false]]);
+    assert.equal(fs.existsSync(from), false, "all passed: the folder goes, with what was set aside");
+    // Without a list for the problems, one is raised.
+    store.noteBoardMove(move("Late", "Doing", "Todo"), "s2");
+    store.updateSession("s2", (s) => ({ ...s, state: "ended", continuedAs: "s1" }));
+    store.updateSession("s1", (s) => ({ ...s, state: "waiting" }));
+    fs.writeFileSync(store.paths.notice("s2", noticeKey("shop", "Late")), "{");
+    assert.throws(() => store.passNotices("s2"), /could not be read, so it does not pass to session s1/);
+  });
+
+  it("keeps the notices of a session while one is still claimed or its conversation's records cannot be read, telling the others all the same", () => {
+    const store = testStore();
+    for (const id of ["s1", "s2", "s3", "s9"]) addSession(store, id);
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    const file = store.paths.notice("s1", noticeKey("shop", "Pay"));
+    const claim = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${Date.now()}.c0ffee00.held`);
+    fs.renameSync(file, claim); // as another pass of this process holds it
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
+    const problems: string[] = [];
+    assert.equal(store.passNotices("s1", problems), true, "what is claimed may still pass");
+    assert.equal(store.dropEndedNotices(problems), 1);
+    assert.deepEqual([fs.existsSync(claim), problems], [true, []], "the folder is not removed under a claim");
+    // A session with a notice of the card whose record cannot be read: said, its notices kept, and the holder told.
+    store.noteBoardMove(move("Logo", "Doing", "Todo"), "s9");
+    fs.writeFileSync(store.paths.session("s9"), "{");
+    store.noteBoardMove(move("Logo", "Todo", "Doing", undefined, "s3"), undefined, problems);
+    assert.equal(problems.length, 2, "before the move's notices and after them");
+    assert.match(problems[0] ?? "", /^the board notices of session s9 stay with it: a record of its conversation could not be read to know which session it went on as; repair or delete that file: /);
+    assert.deepEqual(store.pendingNotices("s3").map((n) => [n.card, n.to]), [["Logo", "Doing"]]);
+    assert.equal(fs.existsSync(store.paths.notice("s9", noticeKey("shop", "Logo"))), true);
+    assert.throws(() => store.passNotices("s9"), /the board notices of session s9 stay with it/);
+  });
+
+  it("leaves no notice under an id whose conversation went on when the desk moves a card, were it retired as the move is told", () => {
+    let retire = () => {};
+    let t = Date.parse("2026-10-28T08:00:00.000Z");
+    const store = new Store(tempHome(), () => (retire(), new Date((t += 1000))));
+    for (const id of ["s1", "s2"]) addSession(store, id);
+    // Left under the retired id by a pass that failed: the next move of the card passes it first, so the session that goes on is told once, from where it knew the card.
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    store.noteBoardMove(move("Logo", "Doing", "Todo"), "s1");
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
+    const problems: string[] = [];
+    // The session that receives it by this move is told of the move too, though it neither holds nor locks the card.
+    store.noteBoardMove(move("Logo", "Todo", "Done"), undefined, problems);
+    assert.deepEqual([store.pendingNotices("s2").map((n) => [n.card, n.from, n.to]).sort(), problems], [[["Logo", "Doing", "Done"], ["Pay", "Doing", "Todo"]], []]);
+    store.noteBoardMove(move("Pay", "Todo", "Doing", undefined, "s1"), undefined, problems);
+    assert.deepEqual([store.pendingNotices("s1"), store.pendingNotices("s2").map((n) => [n.sessionId, n.card]), problems], [[], [["s2", "Logo"]], []], "Pay is back where it knew it, locked by it: nothing to tell");
+    // Retired between the move's reading of its record and its writing of the notice: the move looks again and passes it.
+    store.updateSession("s1", ({ continuedAs: _continuedAs, endedAt: _endedAt, ...s }) => ({ ...s, state: "waiting" }));
+    retire = () => {
+      retire = () => {};
+      store.updateSession("s1", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
+    };
+    store.noteBoardMove(move("Search", "Doing", "Todo"), "s1", problems);
+    assert.deepEqual([store.pendingNotices("s1"), store.pendingNotices("s2").map((n) => [n.sessionId, n.card]).sort(), problems], [[], [["s2", "Logo"], ["s2", "Search"]], []]);
+  });
+
+  it("is settled when its session ends or is forgotten, and by the tidy pass for one that ended without saying", () => {
+    const store = testStore();
+    for (const id of ["s1", "s2", "s3", "s4"]) addSession(store, id);
+    for (const id of ["s1", "s2", "s3"]) store.noteBoardMove(move(`Card of ${id}`, "Doing", "Todo"), id);
+    const problems: string[] = [];
+    store.settleNotices("s1", problems);
+    assert.deepEqual(store.pendingNotices("s1"), []);
+    store.updateSession("s2", (s) => ({ ...s, state: "ended", continuedAs: "s4" }));
+    store.forgetSession("s2");
+    assert.deepEqual([store.pendingNotices("s2"), store.pendingNotices("s4").map((n) => n.card)], [[], ["Card of s2"]], "forgotten, its conversation still goes on");
+    store.updateSession("s3", (s) => ({ ...s, state: "ended" }));
+    assert.equal(store.dropEndedNotices(problems), 1);
+    assert.deepEqual([store.pendingNotices("s3"), problems], [[], []]);
   });
 
   it("frames the move in the desk's words: a hostile title stays quoted, the meaning comes from the column", () => {

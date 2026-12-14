@@ -6,6 +6,7 @@ import { bool, compact, fields, InputError, int, isoTime, list, oneOf, optional,
 import { ID_PATTERN, id, newId, sendId, slug } from "../core/ids.ts";
 import { addSamples, type PlanHistory } from "../core/limits.ts";
 import { isAlive, procInfo, sessionFinished } from "../core/proc.ts";
+import { continuedFrom, lockHolder } from "../core/continued.ts";
 import {
   type Agent,
   type BoardNotice,
@@ -413,7 +414,7 @@ export class Store {
       ...this.withdrawInbox(sessionId, undefined, problems),
       ...this.closeOpen(sessionId, { status: "dismissed", which: (q) => before(q.askedAt) }),
     ];
-    this.dropNotices(sessionId);
+    this.settleNotices(sessionId, problems);
     const unseen = this.listResults().filter((r) => r.sessionId === sessionId && !r.seenAt && before(r.at));
     for (const r of unseen) this.markResultSeen(r.id);
     return { session, dismissed: dismissed.length, seen: unseen.length };
@@ -916,7 +917,7 @@ export class Store {
    * The developer moved a card on the desk: the notice of each session to be told is updated (nextNotice),
    * removed when the card is back where that session knew it, locked by it. Told: `holder`, the session that
    * held the card before the move, and `move.lock`, the one that holds it after (an undo puts a lock back),
-   * while they run; and any session with a notice of that card still pending (a move after a release, an
+   * each as its lock names it today (lockHolder), while they run; and any session with a notice of that card still pending (a move after a release, an
    * undo), one a taker has claimed but not yet removed included: takers do not hold the board's lock, so
    * the one taking it may have read it before this move. Called under the board's lock, so the moves of one
    * card reach its notices in order.
@@ -927,9 +928,20 @@ export class Store {
       const file = this.paths.notice(sid, key);
       return fs.existsSync(file) || claimsIn(path.dirname(file), listNames(path.dirname(file)), CLAIMS).some((c) => c.file === file);
     };
+    // No notice waits under an id whose conversation went on: passed before this move's are written, and after,
+    // for a session retired meanwhile (its hook retires, then passes; this writes, then looks again: one sees the other's).
+    const passOn = (sids: Iterable<string>) => {
+      for (const sid of sids) this.passNotices(sid, problems);
+    };
+    passOn(this.noticeSessions().filter(pending));
     const told = new Set(this.noticeSessions().filter(pending));
-    for (const sid of [holder, move.lock]) {
-      const s = sid === undefined ? undefined : this.getSession(sid);
+    // The holder's and the lock's records, read as getSession reads them: one that cannot be read fails the telling.
+    const session = this.readOnce();
+    const today = (id: string | undefined) => (id === undefined ? undefined : lockHolder(id, session));
+    const lock = today(move.lock);
+    const held = today(holder);
+    for (const sid of [held, lock]) {
+      const s = sid === undefined ? undefined : session(sid);
       if (s !== undefined && !sessionFinished(s)) told.add(s.id);
     }
     if (told.size === 0) return;
@@ -946,13 +958,14 @@ export class Store {
         if (!problems) throw new Error(problem, { cause: error });
         problems.push(problem);
       }
-      const next = nextNotice(existing, sessionId, move, holder, at);
+      const next = nextNotice(existing, sessionId, { ...move, lock }, held, at);
       if (next === undefined) fs.rmSync(file, { force: true });
       else {
         ensureDir(path.dirname(file));
         writeJson(file, next);
       }
     }
+    passOn(told);
   }
 
   /**
@@ -1131,9 +1144,9 @@ export class Store {
     }
     if (notice.yours) writeJson(claim, { ...notice, yours: false });
     try {
-      fs.linkSync(claim, c.file); // never over a newer notice, which a rename would replace
+      linkUnlessThere(claim, c.file);
     } catch (error) {
-      if (!isCode(error, "EEXIST")) throw new Error(`board notice ${c.file}, left claimed by process ${c.pid}, could not be put back: ${reasonOf(error)}`, { cause: error });
+      throw new Error(`board notice ${c.file}, left claimed by process ${c.pid}, could not be put back: ${reasonOf(error)}`, { cause: error });
     }
     fs.rmSync(claim);
     return true;
@@ -1147,21 +1160,91 @@ export class Store {
   }
 
   /**
-   * The session ended: what it was to be told about its cards no longer concerns anyone. A desk move told
-   * while it ended may write one after this, unlocked: no hook takes it, and the tidy pass drops it (dropEndedNotices).
+   * The session ended (or the store no longer knows it): no hook of its own takes what it was still to be told
+   * about its cards. Passed to the session its conversation went on as (passNotices), else dropped: it concerns
+   * nobody. What could not pass stays for the next pass. A desk move told while it ended may write one after
+   * this, unlocked: the tidy pass settles it (dropEndedNotices).
    */
-  dropNotices(sessionId: string): void {
-    fs.rmSync(this.paths.sessionNotices(sessionId), { recursive: true, force: true });
+  settleNotices(sessionId: string, problems?: string[]): void {
+    if (!this.passNotices(sessionId, problems)) fs.rmSync(this.paths.sessionNotices(sessionId), { recursive: true, force: true });
   }
 
-  /** Drops the notices of every session that has ended (or that the store no longer knows), which no hook of theirs will take; returns how many sessions. */
-  dropEndedNotices(): number {
+  /**
+   * The conversation of `from` went on as another session that runs today (lockHolder): what `from` was still
+   * to be told about its cards, that one is told, each notice claimed while it passes, so it reaches one
+   * session once. One the receiver already has of the same card stands: a move told it since. One a taker of
+   * `from` holds is told there; one that cannot be read is set aside as `.<name>.rejected`; one that cannot
+   * pass, or is still claimed, stays with `from` for the next pass (a desk move, the tidy pass), which is what
+   * true answers; so do all when a record of the conversation cannot be read. All said in `problems` (raised
+   * without them). Nothing passes, and nothing stays for a pass, while no such session runs.
+   */
+  passNotices(from: string, problems?: string[]): boolean {
+    const said = problems ?? [];
+    const session = this.readOnce();
+    let to: string;
+    let receiver: Session | undefined;
+    try {
+      to = lockHolder(from, session);
+      receiver = session(to);
+    } catch (error) {
+      const problem = `the board notices of session ${from} stay with it: a record of its conversation could not be read to know which session it went on as; repair or delete that file: ${reasonOf(error)}`;
+      if (!problems) throw new Error(problem, { cause: error });
+      problems.push(problem);
+      return true;
+    }
+    if (to === from || receiver === undefined || sessionFinished(receiver)) return false;
+    const dir = this.paths.sessionNotices(from);
+    this.recoverClaims(claimsIn(dir, listNames(dir), CLAIMS), said, (c) => this.recoverNotice(c));
+    let stays = false;
+    for (const name of listJson(dir)) {
+      const file = path.join(dir, name);
+      const target = path.join(this.paths.sessionNotices(to), name);
+      try {
+        const claim = this.claim(file, HELD);
+        if (claim === undefined) continue; // none now, or a taker of `from` has it
+        let notice: BoardNotice;
+        try {
+          notice = readBoardNotice(readJson(claim), file);
+        } catch (error) {
+          fs.renameSync(claim, rejectedPath(file));
+          said.push(`board notice ${file} could not be read, so it does not pass to session ${to}, which the conversation of ${from} went on as: set aside as ${rejectedPath(file)} while ${from} keeps its notices: ${reasonOf(error)}`);
+          continue;
+        }
+        try {
+          writeJson(claim, { ...notice, sessionId: to });
+          ensureDir(path.dirname(target));
+          linkUnlessThere(claim, target);
+        } catch (error) {
+          stays = true;
+          said.push(`board notice ${file} could not pass to session ${to}, which the conversation of ${from} went on as, so it stays with ${from} until the next pass (a desk move, or the tidy pass); check that the store's folder is writable and has space: ${reasonOf(error)}`);
+          this.restoreNotice(claim, notice, said);
+          putBackClaim(claim, file);
+          continue;
+        }
+        fs.rmSync(claim);
+      } catch (error) {
+        stays = true;
+        said.push(`board notice ${file} could not be passed on to session ${to}, which the conversation of ${from} went on as: it stays with ${from}, claimed until it is recovered, and the next pass (a desk move, or the tidy pass) tries again: ${reasonOf(error)}`);
+      }
+    }
+    if (!problems && said.length > 0) throw new Error(said.join("; "));
+    return stays || claimsIn(dir, listNames(dir), CLAIMS).length > 0; // a claim another process holds, or one not recovered yet
+  }
+
+  /** The tidy pass: settles the notices of every session that has ended or that the store no longer knows (settleNotices); returns how many sessions. */
+  dropEndedNotices(problems: string[]): number {
     const ended = this.noticeSessions().filter((sid) => {
       const s = this.getSession(sid);
       return s === undefined || sessionFinished(s);
     });
-    for (const sid of ended) fs.rmSync(path.join(this.paths.noticesDir, sid), { recursive: true, force: true });
+    for (const sid of ended) this.settleNotices(sid, problems);
     return ended.length;
+  }
+
+  /** getSession, each record read once: one view of a conversation's records for a whole decision. */
+  private readOnce(): (id: string) => Session | undefined {
+    const read = new Map<string, Session | undefined>();
+    return (id) => (read.has(id) ? read.get(id) : read.set(id, this.getSession(id)).get(id));
   }
 
   /**
@@ -2773,17 +2856,14 @@ export class Store {
     // Listed after the reading: a session archived or registered meanwhile is one of them, so it is not taken as gone.
     const filed = new Set([...recordIds(dir), ...recordIds(this.paths.archived(dir))]);
     const over = (s: Session): boolean => {
-      const seen = new Set<string>();
-      for (let at = s; !seen.has(at.id); ) {
-        if (!endedBefore(at, before)) return false;
-        seen.add(at.id);
-        if (at.continuedAs === undefined) return true;
-        const next = byId.get(at.continuedAs);
+      let last = s;
+      for (const { id, known } of continuedFrom(s.id, (i) => byId.get(i))) {
         // Unreadable, it may run; missing, it ended if it may have been deleted from the archive.
-        if (next === undefined) return !filed.has(at.continuedAs) && deletedBefore !== undefined && endedBefore(at, deletedBefore.toISOString());
-        at = next;
+        if (known === undefined) return !filed.has(id) && deletedBefore !== undefined && endedBefore(last, deletedBefore.toISOString());
+        if (!endedBefore(known, before)) return false;
+        last = known;
       }
-      return true; // a cycle, all of it ended
+      return true; // to its last, or round a cycle: all of it ended
     };
     return new Set(sessions.filter(over).map((s) => s.id));
   }
@@ -3398,6 +3478,15 @@ function putBackClaim(claim: string, file: string): void {
     fs.renameSync(claim, file);
   } catch (error) {
     if (!isCode(error, "ENOENT") || fs.existsSync(path.dirname(file))) throw new Error(`${file} could not be put back from its claim ${claim}, which stays until it is recovered: ${reasonOf(error)}`, { cause: error });
+  }
+}
+
+/** Links a claimed notice to `file`, never over one written there meanwhile, which a rename would replace: that one stands. */
+function linkUnlessThere(claim: string, file: string): void {
+  try {
+    fs.linkSync(claim, file);
+  } catch (error) {
+    if (!isCode(error, "EEXIST")) throw error;
   }
 }
 

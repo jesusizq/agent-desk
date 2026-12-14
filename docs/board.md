@@ -125,6 +125,15 @@ process runs the command. When a command finds one:
   writing nothing: `"Pay button" is locked by session s2, which is still running; …`. `lock --force`
   takes it over.
 
+A lock names the session that holds the card today: when the conversation that took it went on under
+another session id (the store's `continuedAs`), that session holds it, as its own, and the card is
+held while it runs. The file keeps the id that took the lock until that session locks the card or
+moves it to Doing again, which writes its own (`lock "Pay button" for session s2 (was s1)`); the desk
+and `board show` give the holder of today, and a refusal names it, the session to ask, with the id the
+lock was taken under: `"Pay button" is locked by session s2 (taken as s1), which is still running`. A
+session that runs again after its conversation went on elsewhere (a prompt in its terminal, a resume)
+is itself again: what it takes from then on is its own.
+
 A session the command names (`--session`, `AGENT_DESK_SESSION`) must be a valid id in the store, or
 the command is refused, exit 2, writing nothing. A command no session runs (the developer's own, in a
 terminal), or run by several registered sessions with `--project` given (without it, refused: the

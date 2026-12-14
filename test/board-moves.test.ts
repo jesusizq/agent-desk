@@ -8,7 +8,7 @@ import { type HistoryEntry, changeBoard, projectBoard } from "../src/board/file.
 import type { DeskBoard } from "../src/core/protocol.ts";
 import { BoardMoves, MoveWritten } from "../src/server/board-moves.ts";
 import type { Store } from "../src/store/store.ts";
-import { addSession, serve, tempHome, testStore, tree } from "./helpers.ts";
+import { addSession, running, serve, tempHome, testStore, tree } from "./helpers.ts";
 
 const BOARD = ["Pay button", "Search", "Refunds"];
 
@@ -26,7 +26,7 @@ describe("the desk moves a card", () => {
     addSession(store, "s1");
     addSession(store, "s2");
     for (const title of BOARD) changeBoard(root, "shop", (p) => addCard(p, { title, column: "Todo" }));
-    changeBoard(root, "shop", (p) => moveCard(p, "Pay button", "Doing", {}, { session: "s1", live: new Set(["s1"]) }));
+    changeBoard(root, "shop", (p) => moveCard(p, "Pay button", "Doing", {}, { session: "s1", ...running("s1") }));
     secret = store.secret();
     server = await serve(store);
   });
@@ -157,7 +157,7 @@ describe("the desk moves a card", () => {
       assert.match(board(), /## Doing\n- Pay button \[lock\] s1\n/, `back from ${away}: locked for s1 again`);
       assert.match(history().at(-1)?.what ?? "", /locked again for session s1, which held it before the desk's moves$/);
       assert.deepEqual(store.pendingNotices("s1"), [], "the board is as s1 knew it, so nothing to tell");
-      assert.equal(heldBy(projectBoard(root, "shop"), "s1"), true, "s1 holds a card: no no-card reminder");
+      assert.equal(heldBy(projectBoard(root, "shop"), "s1", running().holder), true, "s1 holds a card: no no-card reminder");
     }
   });
 
@@ -170,9 +170,21 @@ describe("the desk moves a card", () => {
     assert.match(noticeText(notice ?? assert.fail("no notice")), /it stays yours/);
   });
 
+  it("tells of a move the session its holder's conversation went on as, and shows the card held by it", async () => {
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T08:00:00.000Z", continuedAs: "s2" }));
+    const moved = await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Waiting", waits: "the owner" });
+    assert.equal(moved.status, 200);
+    assert.match(board(), /## Waiting\n- Pay button \[lock\] s1\n/, "the file keeps the id that took it");
+    const shown = ((await moved.json()) as { board: { columns: { name: string; cards: { lock?: string }[] }[] } }).board.columns.find((c) => c.name === "Waiting")?.cards[0]?.lock;
+    assert.equal(shown, "s2", "as the next state shows it");
+    assert.deepEqual(store.pendingNotices("s1"), [], "s1 ended: nothing to tell it");
+    const [notice] = store.pendingNotices("s2");
+    assert.deepEqual(notice && [notice.from, notice.to, notice.yours], ["Doing", "Waiting", true]);
+  });
+
   it("tells a session its card is no longer its own once another session took it after the desk released it", async () => {
     assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Todo" })).status, 200);
-    changeBoard(root, "shop", (p) => moveCard(p, "Pay button", "Doing", {}, { session: "s2", live: new Set(["s1", "s2"]) }));
+    changeBoard(root, "shop", (p) => moveCard(p, "Pay button", "Doing", {}, { session: "s2", ...running("s1", "s2") }));
     assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Waiting", waits: "the owner" })).status, 200);
     assert.match(board(), /- Pay button \[lock\] s2\n/, "not taken from s2");
     const [s1] = store.pendingNotices("s1");
@@ -206,6 +218,12 @@ describe("the desk moves a card", () => {
     assert.match(((await res.json()) as { error: string }).error, /the board changed since that move: move it back/);
     assert.equal(board(), after);
     assert.equal((await post("/api/boards/shop/undo", { token })).status, 409, "and it stays refused");
+  });
+
+  it("says the session was not told when the record of the one holding the card cannot be read, the move standing", () => {
+    fs.writeFileSync(store.paths.session("s1"), "{ not json");
+    assert.throws(() => new BoardMoves(store).move("shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => e instanceof MoveWritten && /the session holding "Pay button" was not told of the move \(.+\); tell it in its terminal$/.test(String(e)));
+    assert.match(board(), /## Todo\n- Search\n- Refunds\n- Pay button\n/);
   });
 
   it("says the board was written but the session not told when its notice cannot be written, keeping the history and the undo", async () => {

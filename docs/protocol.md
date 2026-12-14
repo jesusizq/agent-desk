@@ -340,7 +340,11 @@ calling session's pending notices on stderr without taking them, so a sub-agent'
 swallow one, and `board show --json` keeps one JSON document on stdout. A card renamed with `board edit`
 takes its pending notices to its new title (`Store.renameBoardNotices`, under the board's lock), so they
 still refuse once and still give the card back. A notice is dropped when its
-session ends or is forgotten.
+session ends or is forgotten; when its conversation went on under another id (`continuedAs`), it passes
+to the session that runs it today instead, which holds the card (`Store.passNotices`: when the session is
+retired, and before and after a desk move writes its notices, so none waits under a retired id), unless
+that session already has a notice of the same card. One that cannot pass stays for the next pass (a desk
+move, the tidy pass) and is reported.
 
 The board, the page's main screen (`src/web/projects-tab.js`, columns from `projectStatusOf`), draws every project's
 board in one kanban, Waiting on you, In progress, To do, Done, each column's cards grouped under their
