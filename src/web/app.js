@@ -9,6 +9,7 @@ import { pickOption } from "./answer.js";
 import { renderArrival } from "./arrivals.js";
 import { renderDisplay, renderHeader, renderStatus } from "./header.js";
 import { projectsView, skeleton } from "./projects-tab.js";
+import { watchAdds } from "./adds.js";
 import { renderMoveBar } from "./edits.js";
 import { watchDrags } from "./drag.js";
 import { fitNewBoxes, followKeyboard, markCuts, ONE_COLUMN, onConversation, showWhatWaits, watchCuts } from "./layout.js";
@@ -104,6 +105,7 @@ Object.assign(page, { render, renderView, renderPanel, noticeArrivals, renewPush
 // ---------- Wiring ----------
 watchCuts();
 watchDrags();
+watchAdds();
 onWindowChange(renderStatusOver);
 // A page error is shown, never left in the console only.
 // Browsers inject scripts of their own (Firefox and Brave for iOS: reader mode), and WebKit reports

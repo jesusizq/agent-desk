@@ -81,7 +81,7 @@ describe("page: the board", SKIP, () => {
 
   it("draws one kanban of every project with nothing chosen: Waiting on you first, cards grouped by project, each task in brief", async () => {
     const page = await open();
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 5", "In progress · 3", "To do · 8", "Done · latest"], "board cards counted, a dotted card not");
+    assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 5", "In progress · 3", "To do · 8+Add", "Done · latest"], "board cards counted, a dotted card not; To do's head carries «+ Add»");
     // The same order in every column: who needs the developer most first, then who has cards in Waiting on you, then by name.
     assert.deepEqual(await page.eval<string[]>(projectsIn("doing")), ["web-shop", "docs-site"], "invoices-api's only card In progress shows in Waiting on you");
     // invoices-api first: its VAT question is the oldest open, and a question leads web-shop's older failure.
@@ -109,7 +109,7 @@ describe("page: the board", SKIP, () => {
     assert.deepEqual(await page.eval(`(() => { const c = document.querySelector('.pv-todo .pv-card[data-project="web-shop"]'); return [c.dataset.project, c.dataset.column, c.dataset.title]; })()`), ["web-shop", "Todo", "Coupon field"]);
     assert.equal(await page.eval<string>(`document.querySelector('.pv-waiting .pv-card[data-title="Order summary beside the cart"]').dataset.column`), "Doing", "a card risen keeps its board column");
     // Board text is text: the markup in a card's title is shown, never run, and no link leaves the desk.
-    assert.ok((await page.eval<string[]>(texts(".pv-todo .pv-card"))).includes('<img src=x onerror="window.pwned=1"> & <b>bold</b>'));
+    assert.ok((await page.eval<string[]>(texts(".pv-todo .pv-card .pv-tt"))).includes('<img src=x onerror="window.pwned=1"> & <b>bold</b>'));
     assert.deepEqual(await page.eval("[document.querySelectorAll('.pv-card[data-title*=onerror] :is(img, b, a)').length, window.pwned ?? null]"), [0, null]);
     // Its window too: the title and its file link shown as text.
     await page.eval("document.querySelector('.pv-card[data-title*=onerror] .pv-t > span').click()");
@@ -184,7 +184,7 @@ describe("page: the board", SKIP, () => {
     await page.waitFor("document.querySelectorAll('.pv-ph').length === 2");
     const shop = await page.eval<string[]>(texts(".pv-ph[data-key='ph-web-shop'] .pv-ph-2 > *"));
     assert.deepEqual(shop, ["main", "/home/demo/Projects/web-shop", "3 not pushed"]);
-    assert.match(await page.eval<string>("document.querySelector('.pv-ph[data-key=\"ph-web-shop\"] .pv-ph-1').textContent"), /^web-shop\s*board updated (just now|\d+ min ago)$/);
+    assert.match(await page.eval<string>("document.querySelector('.pv-ph[data-key=\"ph-web-shop\"] .pv-ph-1').textContent"), /^web-shop\s*board updated (just now|\d+ min ago)\+Add$/);
     assert.deepEqual(await page.eval<string[]>(texts(".pv-ph[data-key='ph-web-shop'] .pv-ses")), ["checkout redesignNeeds you", "payment webhooksWorking"]);
     assert.equal(await page.eval<boolean>("!document.querySelector('.pv-ph[data-key=\"ph-invoices-api\"] .pv-ph-2')"), true, "no scan of it: no branch nor folder, never a guessed one");
     assert.deepEqual(await page.eval<string[]>(texts(".pv-ph[data-key='ph-invoices-api'] .pv-ses")), ["VAT roundingNeeds you"]);
@@ -195,7 +195,7 @@ describe("page: the board", SKIP, () => {
     assert.deepEqual(await page.eval<string[]>(agentsOf("Cart rebase on the new summary")), []);
     assert.equal(await page.eval<number>("document.querySelectorAll('.pv-waiting .pv-s.cut').length"), 0, "what each waits for, whole");
     assert.deepEqual(await page.eval<string[]>(texts(".pv-done .pv-g[data-key='g-web-shop'] .pv-card")), ["Price formatting per locale", "Remove the old cart drawer (4f2a9c1)"], "Done complete, latest first");
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 4", "In progress · 2", "To do · 5", "Done · 4"]);
+    assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 4", "In progress · 2", "To do · 5+Add", "Done · 4"]);
   });
 
   it("shows the context of the session a card holds once, in the window's head, never on its card", async () => {
@@ -247,14 +247,14 @@ describe("page: the board", SKIP, () => {
       assert.ok((await keys(true)).length > 0 && (await keys(true)).every((k) => !k.includes(" n-")), "the rest folded to a line");
       assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.pv-card')].map((c) => c.closest('.pv-g').dataset.key)"), ["n-invoices-api", "n-web-shop", "n-web-shop", "n-data-pipeline"], "invoices-api's card, web-shop's card and dotted card, data-pipeline's dotted card");
       assert.equal(await page.eval<boolean>("document.querySelector('.pv-waiting .pv-card').matches('.next.pv-open') && !!document.querySelector('.pv-waiting .next .answer')"), true, "the oldest question first, open to answer there");
-      assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 5", "In progress · 3", "To do · 8", "Done · latest"], "the four columns in their order, Waiting on you first");
+      assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 5", "In progress · 3", "To do · 8+Add", "Done · latest"], "the four columns in their order, Waiting on you first");
       const lefts = await page.eval<number[]>("[...document.querySelectorAll('.pv-col')].map((c) => Math.round(c.getBoundingClientRect().left))");
       assert.equal(new Set(lefts).size, 1, "the columns stacked");
       // A tap on a folded line unfolds its project in every column; a tap on its name folds it everywhere, what needs the developer too.
       await page.eval("document.querySelector(\".pv-todo .pv-g[data-key='g-web-shop'] .pv-fold\").scrollIntoView({ block: 'center' })");
       await page.tap(".pv-todo .pv-g[data-key='g-web-shop'] .pv-fold");
       await page.waitFor("document.querySelectorAll('.pv-g[data-key$=\"-web-shop\"].folded').length === 0");
-      assert.ok((await page.eval<string[]>(texts(".pv-todo .pv-g[data-key='g-web-shop'] .pv-card"))).includes("Saved cards"), "unfolded everywhere by one tap");
+      assert.ok((await page.eval<string[]>(texts(".pv-todo .pv-g[data-key='g-web-shop'] .pv-card .pv-tt"))).includes("Saved cards"), "unfolded everywhere by one tap");
       assert.equal(await page.eval<number>("document.querySelectorAll('.pv-g[data-key$=\"-invoices-api\"].folded').length"), 3, "the others as they were");
       // Its name in another column folds it back to the default: what needs the developer stays drawn.
       await page.eval("document.querySelector(\".pv-doing .pv-g[data-key='g-web-shop'] > .pv-gl\").scrollIntoView({ block: 'center' })");

@@ -262,7 +262,8 @@ work under way: a pause mark in place of the ring, since when its session left i
 many of that session's agents did not finish (`markOf`, `Left`, `src/web/board-status.js`). In the
 desk's state the agents a session that ended, or whose process is gone, left at work are `idle`, stopped
 when their session was (`stoppedWithSession`, `src/server/server.ts`): the store's records are not
-changed. Board text is drawn as text, and `[[path]]` links as plain text. The desk's state only reads boards: it writes nothing under the
+changed. To do is drawn as a list: one line a card, its title cut (whole in its tooltip and in its window)
+after its place in its project's To do, which is its priority. Board text is drawn as text, and `[[path]]` links as plain text. The desk's state only reads boards: it writes nothing under the
 boards root, makes no missing root or folder, and runs no process (`loadBoard`, `src/board/file.ts`).
 Every state reads each board again with all of `loadBoard`'s checks, so any change (an edit in place
 within one mtime tick, a permission, a `.git` put in its folder) shows at the next state: at the latest the 1.5 s check of How
@@ -270,13 +271,27 @@ the page follows the store, as the boards root is not watched. An entry stays th
 was read is the same (the same reason it is unreadable, or the same text and mtime), so an unchanged
 board leaves the state's version as it was.
 
-### The developer moves a card
+### The developer edits a board
 
-The desk writes a board only at the developer's own action on the page, moving a card or undoing that
-move (`src/server/board-moves.ts`, the one module of the server that writes a board): through the
-board writer (`changeBoard`, `src/board/file.ts`) as `{"desk": true}` in the history, with `create:
-false`, so it never makes a root, a project's folder or a board, and a board another writer holds is
-waited for 250 ms at most (the wait blocks the server), then refused with 503. It runs no process.
+The desk writes a board only at the developer's own action on the page: moving a card, adding one, or
+undoing the last of those (`src/server/board-moves.ts`, the one module of the server that writes a
+board). Each kind of edit is an entry of `BOARD_EDITS`, named as its route ends, which reads
+its own body; all are written through the board writer (`changeBoard`, `src/board/file.ts`) as
+`{"desk": true}` in the history, with `create: false`, so the desk never makes a root, a project's folder
+or a board, and a board another writer holds is waited for 250 ms at most (the wait blocks the server),
+then refused with 503. It runs no process.
+
+| On the page | Route | Who is told |
+| --- | --- | --- |
+| a card dragged, or moved from «Move to…» | `move` | the session holding the card before or after (What the session learns) |
+| «+ Add» in To do's head, or in a chosen project's header: one line at the top of To do, Enter adds and the line stays for the next, Escape or a press outside closes it; with several projects shown, a chip in the line picks the project, among those whose board exists | `add` | nobody: no session holds a new card |
+| «Undo» on the bar that says what was done, for 30 s | `undo` | as a move back, for a move; nobody else |
+
+Every edit answers `{ token, board }` (`BoardView` as written) and refuses alike: 404 no board or no
+boards root; 503 the board is busy; 400 naming the field or the line that failed; 500 `{ error, token,
+board }` when the edit was written but what follows failed (a session not told, its history line not
+written): the edit stands, its undo registered before anything that may fail after the write. The next
+state shows it.
 
 - `POST /api/boards/<project>/move` `{ card, from, to, before?, waits? }`: `card`, the exact title the
   page shows (no prefix, no other case); `from`, the column the page saw it in; `before`, the exact
@@ -286,19 +301,22 @@ waited for 250 ms at most (the wait blocks the server), then refused with 503. I
   and an unlocked card reaching Doing or Waiting is locked again for its keeper (`Store.boardKeeper`):
   the one running session whose untold notice says the desk released the card from it and no other
   session has held it since, decided under the board's lock in the same write.
-  Answers `{ token, board }` (`BoardView` as written); 404 no such card, no board or no boards root;
-  409 `{ error, redraw: true }` when the card is not in `from` or `before` is not in `to`; 400 naming
-  what failed (a column, an empty title, Waiting without a reason, a move to where the card already
-  is, two cards with that title: a redraw shows them still, so the message says to rename one in the
-  file); 503 the board is busy; 500 `{ error, token, board }` when the move was written but what follows
-  failed (a session not told, its history line not written): the move stands, its undo registered before
-  the sessions were told. The next state shows it.
-- `POST /api/boards/<project>/undo` `{ token }`: the server keeps the board's text before each move in
-  memory, under a random token, for 30 s (`UNDO_MS`), once; it writes that text back only while
-  board.md's sha256 still equals the move's `after`, else 409 "the board changed since that move: move
-  it back" (a token past its time, used or unknown is 409 too).
+  Also 404 no such card; 409 `{ error, redraw: true }` when the card is not in `from` or `before` is
+  not in `to`; 400 for Waiting without a reason, a move to where the card already is, or two cards with
+  that title (a redraw shows them still, so the message says to rename one in the file).
+- `POST /api/boards/<project>/add` `{ title }`: a card at the end of Todo, never locked. `title` is
+  validated as a board line before the board is read (`boardLine`: trimmed, not empty, one line of at
+  most 300 characters without control characters) and as `board add` validates a title (not ending in
+  `[lock]` and a word, not a subtask box, not only dashes): 400 naming which. 422 when a card of the
+  board has that title, in any case and any column (`TitleTaken`): the page says so under its line,
+  which keeps what was typed. The page draws it as text, as every title.
+- `POST /api/boards/<project>/undo` `{ token }`: the server keeps the board's text before each edit in
+  memory, under a random token, for 30 s (`UNDO_MS`), once; it writes that text back, byte for byte,
+  only while board.md's sha256 still equals what the edit wrote, else 409 "the board changed since that
+  edit, so its undo would take the later change away: put the board back by hand" (a token past its
+  time, used or unknown is 409 too).
 
-Both take the guards of every write (the secret, the exact `Origin`, the PIN from the tailnet) and a
+All take the guards of every write (the secret, the exact `Origin`, the PIN from the tailnet) and a
 project that `isBoardProject` accepts.
 
 **What the session learns.** A move is told to the session that held the card before it and to the
@@ -1040,7 +1058,7 @@ Tailscale host and login (`SECURITY.md`).
 | `POST /api/sessions/<id>/message` `{ "text": "…", "images"?: ["<id>"], "sendId"?: "<uuid>" }` | message to a session that asked nothing: a reply while it waits, or a message while it works; kept in the history against its last message. `sendId`, here and in an answer: the id the page gave what it sends from a session's conversation, a random lowercase UUID v4 (`crypto.randomUUID()`; 400 `{ error }` for any other), kept on its message in the conversation; posted again with an id the session already got (its answer was lost on the way back), nothing is delivered and it returns `{ alreadySent: true, message? }`, the message the first post delivered while the conversation keeps it, whatever the session or question still in the store is doing now. A card's box sends none: it keeps no stand-in to post again |
 | `POST /api/results/<id>/seen` | mark one result seen; 404 `{ error }` when the store holds no such result. The page does not use it: it sends even one result to `POST /api/results/seen`, which takes a result gone since it was drawn as done |
 | `POST /api/results/seen` `{ "ids": ["<id>"] }` | mark just these results seen (5000 at most, the page sends more in several requests), each under its own lock: the window sends those of its session it shows, not seen yet, failures aside (`seeResults`, `src/web/seen.js`), a result's × or its opened window that one result; returns `{ seen, missing: ["<id>"], failed: [{ id, error }] }`, one the store no longer holds named in `missing`, one that could not be marked (unreadable) in `failed` with its reason, while the others are marked |
-| `POST /api/boards/<project>/move` `{ "card", "from", "to", "before"?, "waits"? }`, `POST /api/boards/<project>/undo` `{ "token" }` | the developer moves a card on the desk, and undoes that move within 30 s (Project boards › The developer moves a card): 200 `{ token, board }` / `{ board }`, 404 no such card or board, 409 `{ error, redraw: true }` the board is not as the page saw it, 503 the board is busy, 400 naming what failed |
+| `POST /api/boards/<project>/move` `{ "card", "from", "to", "before"?, "waits"? }`, `POST /api/boards/<project>/add` `{ "title" }`, `POST /api/boards/<project>/undo` `{ "token" }` | the developer moves a card on the desk or adds one to Todo, and undoes that edit within 30 s (Project boards › The developer edits a board): 200 `{ token, board }` / `{ board }`, 404 no such card or board, 409 `{ error, redraw: true }` the board is not as the page saw it, 422 a card already has the title added, 503 the board is busy, 400 naming what failed |
 | `GET /review/<id>`, `GET /review/<id>/raw` | a review's latest page, with the shim or without, only with `reviewHeaders` (see Reviews) |
 | `GET /api/reviews/<id>/state` | `{ data, summary?, options?, rev }` (`options`: what the options marked in the page read as) |
 | `POST /api/reviews/<id>/state` `{ "ops": [{ "op": "set", "key", "value" } \| { "op": "remove", "key" } \| { "op": "clear" }], "progress"?: "12/97", "summary"?: "…" }` | applies the page's changes; returns `{ rev }`; 5 MB body at most |

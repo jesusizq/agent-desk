@@ -535,7 +535,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       req.pipe(out);
     });
     await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
-    const keys = JSON.stringify(["agent-desk:drafts", "agent-desk:drafts:message-gone", "agent-desk:reviews", "agent-desk:projects"]);
+    const keys = JSON.stringify(["agent-desk:drafts", "agent-desk:drafts:message-gone", "agent-desk:reviews", "agent-desk:projects", "agent-desk:projects:added"]);
     try {
       const page = await browser.newPage(390, 800);
       pages.push(page);
@@ -544,7 +544,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       await page.eval(`${keys}.forEach((k) => localStorage.setItem(k, "kept"))`);
       await page.goto(await page.eval<string>("location.href"));
       await page.waitFor("document.querySelector('#unlock input[type=password]')");
-      assert.deepEqual(await page.eval<(string | null)[]>(`${keys}.map((k) => localStorage.getItem(k))`), [null, null, null, null]);
+      assert.deepEqual(await page.eval<(string | null)[]>(`${keys}.map((k) => localStorage.getItem(k))`), [null, null, null, null, null]);
       await page.close();
       pages.splice(pages.indexOf(page), 1);
       assert.deepEqual(page.errors, []);

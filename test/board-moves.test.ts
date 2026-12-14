@@ -6,13 +6,13 @@ import { addCard, BoardChanged, heldBy, lockCard, moveCard } from "../src/board/
 import { noticeText } from "../src/board/notice.ts";
 import { type HistoryEntry, changeBoard, projectBoard } from "../src/board/file.ts";
 import type { DeskBoard } from "../src/core/protocol.ts";
-import { BOARD_EDITS, BoardMoves, MoveWritten } from "../src/server/board-moves.ts";
+import { BOARD_EDITS, type BoardEditKind, BoardMoves, EditWritten } from "../src/server/board-moves.ts";
 import type { Store } from "../src/store/store.ts";
 import { addSession, running, serve, tempHome, testStore, tree } from "./helpers.ts";
 
 const BOARD = ["Pay button", "Search", "Refunds"];
 
-describe("the desk moves a card", () => {
+describe("the developer's edits of a board on the desk", () => {
   let root = "";
   let saved: string | undefined;
   let store: Store;
@@ -106,10 +106,19 @@ describe("the desk moves a card", () => {
     assert.equal(fs.existsSync(process.env.AGENT_DESK_BOARDS), false, "no root made");
   });
 
-  it("routes each kind of BOARD_EDITS and the undo, and answers any other name as no route", async () => {
+  it("routes each kind of BOARD_EDITS to its own reader and the undo, and answers any other name as no route", async () => {
     const before = tree(root);
-    // A body with no field is refused by the kind itself: it was routed.
-    for (const kind of Object.keys(BOARD_EDITS)) assert.equal((await post(`/api/boards/shop/${kind}`, {})).status, 400, kind);
+    // A body only its own kind refuses so: read as another kind's, each would be refused for another field, or written.
+    const own: Record<BoardEditKind, [body: unknown, status: number, error: RegExp]> = {
+      move: [{ card: "Search", from: "Todo" }, 400, /^to: expected one of Doing, Waiting, Todo, Done, got undefined$/],
+      add: [{}, 400, /^title: expected text, got undefined$/],
+    };
+    assert.deepEqual(Object.keys(BOARD_EDITS).sort(), Object.keys(own).sort());
+    for (const [kind, [body, status, error]] of Object.entries(own)) {
+      const res = await post(`/api/boards/shop/${kind}`, body);
+      assert.equal(res.status, status, kind);
+      assert.match(((await res.json()) as { error: string }).error, error, kind);
+    }
     assert.equal((await post("/api/boards/shop/undo", {})).status, 400);
     for (const name of ["Move", "moves", "nothing", "constructor", "toString", "__proto__"]) {
       const res = await post(`/api/boards/shop/${name}`, { card: "Pay button", from: "Doing", to: "Todo" });
@@ -239,14 +248,14 @@ describe("the desk moves a card", () => {
     const after = board();
     const res = await post("/api/boards/shop/undo", { token });
     assert.equal(res.status, 409);
-    assert.match(((await res.json()) as { error: string }).error, /the board changed since that move: move it back/);
+    assert.equal(((await res.json()) as { error: string }).error, "the board changed since that edit, so its undo would take the later change away: put the board back by hand");
     assert.equal(board(), after);
     assert.equal((await post("/api/boards/shop/undo", { token })).status, 409, "and it stays refused");
   });
 
   it("says the session was not told when the record of the one holding the card cannot be read, the move standing", () => {
     fs.writeFileSync(store.paths.session("s1"), "{ not json");
-    assert.throws(() => new BoardMoves(store).edit("move", "shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => e instanceof MoveWritten && /the session holding "Pay button" was not told of the move \(.+\); tell it in its terminal$/.test(String(e)));
+    assert.throws(() => new BoardMoves(store).edit("move", "shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => e instanceof EditWritten && /the session holding "Pay button" was not told of the move \(.+\); tell it in its terminal$/.test(String(e)));
     assert.match(board(), /## Todo\n- Search\n- Refunds\n- Pay button\n/);
   });
 
@@ -255,18 +264,18 @@ describe("the desk moves a card", () => {
     fs.mkdirSync(notices, { recursive: true });
     fs.chmodSync(notices, 0o500);
     const moves = new BoardMoves(store);
-    let written: MoveWritten | undefined;
+    let written: EditWritten | undefined;
     assert.throws(() => moves.edit("move", "shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => {
-      written = e instanceof MoveWritten ? e : undefined;
-      return /^MoveWritten: board\.md was written \(move "Pay button" to Todo, released from session s1\), but what follows the write failed: the session holding "Pay button" was not told of the move \(.+\); tell it in its terminal$/.test(String(e));
+      written = e instanceof EditWritten ? e : undefined;
+      return /^EditWritten: board\.md was written \(move "Pay button" to Todo, released from session s1\), but what follows the write failed: the session holding "Pay button" was not told of the move \(.+\); tell it in its terminal$/.test(String(e));
     });
     assert.match(board(), /## Todo\n- Search\n- Refunds\n- Pay button\n/);
     assert.equal(history().at(-1)?.what, 'move "Pay button" to Todo, released from session s1', "its history line written all the same");
     assert.equal(fs.readFileSync(path.join(root, "shop", "board.last"), "utf8"), board());
     // The move stands, and is undone as any other: its undo was registered before the session was told.
-    assert.deepEqual(written?.moved.board.columns.find((c) => c.name === "Todo")?.cards.map((c) => c.title), ["Search", "Refunds", "Pay button"]);
+    assert.deepEqual(written?.edited.board.columns.find((c) => c.name === "Todo")?.cards.map((c) => c.title), ["Search", "Refunds", "Pay button"]);
     fs.chmodSync(notices, 0o700);
-    moves.undo("shop", { token: written?.moved.token });
+    moves.undo("shop", { token: written?.edited.token });
     assert.match(board(), /## Doing\n- Pay button \[lock\] s1\n/);
     // Through the server: a 500 that carries the undo, and the failure in the log.
     fs.chmodSync(notices, 0o500);
@@ -283,7 +292,7 @@ describe("the desk moves a card", () => {
   it("tells the session even when the board's history line cannot be written", () => {
     fs.chmodSync(path.join(root, "shop", "history.jsonl"), 0o400);
     const moves = new BoardMoves(store);
-    assert.throws(() => moves.edit("move", "shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => e instanceof MoveWritten && /board\.md was written, but its line in history\.jsonl could not be/.test(e.message) && /^[0-9a-f]{32}$/.test(e.moved.token));
+    assert.throws(() => moves.edit("move", "shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => e instanceof EditWritten && /board\.md was written, but its line in history\.jsonl could not be/.test(e.message) && /^[0-9a-f]{32}$/.test(e.edited.token));
     assert.deepEqual(store.pendingNotices("s1").map((n) => [n.from, n.to]), [["Doing", "Todo"]]);
   });
 
@@ -292,7 +301,58 @@ describe("the desk moves a card", () => {
     const moves = new BoardMoves(store, { undoMs: 30_000, now: () => now });
     const { token } = moves.edit("move", "shop", { card: "Search", from: "Todo", to: "Done" });
     now += 30_000;
-    assert.throws(() => moves.undo("shop", { token }), (e: unknown) => e instanceof BoardChanged && /can no longer be undone \(an undo lasts 30 s, once\)/.test(e.message));
+    assert.throws(() => moves.undo("shop", { token }), (e: unknown) => e instanceof BoardChanged && e.message === "that edit of the board can no longer be undone (an undo lasts 30 s, once): put the board back by hand");
     assert.match(board(), /## Done\n- Search\n/);
+    assert.throws(() => moves.undo("shop", { token: "x" }), /^InputError: token: expected the 32 hex characters an edit of the board answered with$/);
+  });
+
+  it("adds a card at the end of To do as the developer, telling nobody, and its undo takes it away", async () => {
+    const before = board();
+    const res = await post("/api/boards/shop/add", { title: "  Gift cards  " });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { token: string; board: DeskBoard };
+    assert.match(body.token, /^[0-9a-f]{32}$/);
+    assert.equal(board(), "# shop\n\n## Doing\n- Pay button [lock] s1\n\n## Waiting\n\n## Todo\n- Search\n- Refunds\n- Gift cards\n\n## Done\n", "trimmed, last in Todo");
+    assert.deepEqual("columns" in body.board && body.board.columns.find((c) => c.name === "Todo")?.cards.map((c) => c.title), ["Search", "Refunds", "Gift cards"]);
+    assert.deepEqual([history().at(-1)?.by, history().at(-1)?.what], [{ desk: true }, 'add "Gift cards" to Todo']);
+    assert.equal(fs.existsSync(store.paths.noticesDir), false, "nobody is told");
+    assert.equal((await post("/api/boards/shop/undo", { token: body.token })).status, 200);
+    assert.equal(board(), before);
+    assert.deepEqual([history().at(-1)?.by, history().at(-1)?.what], [{ desk: true }, 'undo the desk\'s add of "Gift cards" to Todo']);
+    assert.equal((await post("/api/boards/shop/undo", { token: body.token })).status, 409, "once");
+    assert.equal(fs.existsSync(store.paths.noticesDir), false, "nor of its undo");
+  });
+
+  it("refuses to add a title a card has, an empty or long one, one of two lines or that reads as a lock, and to a project without a board, writing nothing", async () => {
+    const before = tree(root);
+    const cases: [string, unknown, number, RegExp][] = [
+      ["shop", { title: "search" }, 422, /^a card titled "Search" is already in Todo; a title names one card$/],
+      ["shop", { title: " Pay button " }, 422, /^a card titled "Pay button" is already in Doing; a title names one card$/],
+      ["shop", { title: "   " }, 400, /^title: must not be empty$/],
+      ["shop", { title: "x".repeat(301) }, 400, /^title: longer than 300 characters/],
+      ["shop", { title: "Gift\ncards" }, 400, /^title: one line, without line breaks, tabs or other control characters$/],
+      ["shop", { title: "Gift\tcards" }, 400, /^title: one line/],
+      ["shop", { title: "Gift\u2028cards" }, 400, /^title: one line/],
+      ["shop", { title: "Gift cards [lock] s2" }, 400, /^title: ends in "\[lock\]"/],
+      ["shop", { title: "[ ] Gift cards" }, 400, /^title: begins like a subtask/],
+      ["shop", { title: ["Gift cards"] }, 400, /^title: expected text, got/],
+      ["shop", { title: "x".repeat(5000) }, 400, /^title: text longer than 4096 characters$/],
+      ["shop", "Gift cards", 400, /^body: expected an object/],
+      ["nothing", { title: "Gift cards" }, 404, /nothing/],
+      ["..%2F..%2Fetc", { title: "Gift cards" }, 400, /^project: expected a board's project name/],
+    ];
+    for (const [project, body, status, error] of cases) {
+      const res = await post(`/api/boards/${project}/add`, body);
+      assert.equal(res.status, status, `${project} ${JSON.stringify(body).slice(0, 80)}`);
+      assert.match(((await res.json()) as { error: string }).error, error);
+    }
+    assert.equal((await post("/api/boards/shop/add", { title: "Gift cards" }, { "X-Agent-Desk-Secret": "0".repeat(64) })).status, 403);
+    assert.equal((await post("/api/boards/shop/add", { title: "Gift cards" }, { Origin: "http://evil.example" })).status, 403);
+    assert.deepEqual(tree(root), before, "nothing written under the boards root");
+    assert.equal(fs.existsSync(path.join(root, "nothing")), false, "no board made");
+    // No root at all: refused, and none is made.
+    process.env.AGENT_DESK_BOARDS = path.join(fs.realpathSync(tempHome()), "boards");
+    assert.equal((await post("/api/boards/shop/add", { title: "Gift cards" })).status, 404);
+    assert.equal(fs.existsSync(process.env.AGENT_DESK_BOARDS), false, "no root made");
   });
 });

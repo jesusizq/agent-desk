@@ -85,6 +85,11 @@ export class AmbiguousName extends InputError {
   override name = "AmbiguousName";
 }
 
+/** A title refused, of a card added or renamed, because another card of the board carries it, in any case. */
+export class TitleTaken extends InputError {
+  override name = "TitleTaken";
+}
+
 /** A move made on a board as someone saw it, refused because the board is no longer so (the card or the one it goes before moved). */
 export class BoardChanged extends InputError {
   override name = "BoardChanged";
@@ -310,7 +315,7 @@ export function boardLine(value: string, where: string): string {
 }
 
 /**
- * Adds a card at the end of `column`, with its waits line and subtasks. Its title must name no other card;
+ * Adds a card at the end of `column`, with its waits line and subtasks. Its title must name no other card (TitleTaken);
  * one added to Waiting needs its waits line (WaitsMissing). Added to Doing by a `writer`, it is locked for that session.
  * A writer's add to Done with subtasks, every one added open, is refused unless `leaveOpen` (OpenSubtasks), as its move there.
  */
@@ -345,7 +350,7 @@ function cardTitle(parsed: ParsedBoard, value: string, self?: CardAt): string {
   if (CHECKBOX.test(`- ${title}`)) throw new InputError(`title: begins like a subtask ("[ ]"); reword it`);
   if (THEMATIC.test(`- ${title}`)) throw new InputError(`title: only dashes, so its line reads as a Markdown thematic break, not a card; reword it`);
   const twin = parsed.cards.find((c) => c !== self && c.card.title.toLowerCase() === title.toLowerCase());
-  if (twin) throw new InputError(`a card titled ${JSON.stringify(twin.card.title)} is already in ${twin.column}; a title names one card`);
+  if (twin) throw new TitleTaken(`a card titled ${JSON.stringify(twin.card.title)} is already in ${twin.column}; a title names one card`);
   return title;
 }
 

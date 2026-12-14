@@ -1,16 +1,19 @@
-// The page in a real headless Chrome, over the demo store and the Projects mock's boards: moving cards on
-// the board (a drag on a computer, «Move to…» from the keyboard or a phone's ⋯), the bar that says
-// what moved with its Undo, the Waiting window, what stops a move, and a session at work without a card.
+// The page in a real headless Chrome, over the demo store and the Projects mock's boards: the developer's edits
+// of a board. Moving cards (a drag on a computer, «Move to…» from the keyboard or a phone's ⋯), the bar that says
+// what moved with its Undo, the Waiting window, what stops a move, and a session at work without a card; then
+// To do as a list and quick add from «+ Add».
 import * as fs from "node:fs";
 import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { tempHome } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { arrived, browser, DRAWN, pages, setupPage, SKIP, STILL, store, base } from "./page-harness.ts";
+import { arrived, browser, DRAWN, loggedErrors, openCard, pages, setupPage, SKIP, STILL, store, base, takeErrors } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const KEY = "agent-desk:projects";
+/** The project last added to, kept beside the projects chosen. */
+const ADDED_KEY = `${KEY}:added`;
 /** A board card, as the page marks it. */
 const card = (project: string, title: string) => `document.querySelector('.pv-board .pv-card[data-project="${project}"][data-title=${JSON.stringify(title).replaceAll('"', '\\"')}]')`;
 /** A project's group in a column. */
@@ -51,10 +54,10 @@ const RECORD = `window.moves = []; window.stubs = []; window.held = []; window.h
     return real(url, init);
   }; }`;
 
-describe("page: moving cards on the board", SKIP, () => {
+describe("page: the developer's edits of a board", SKIP, () => {
   afterEach(async () => {
     const page = pages.at(-1);
-    if (page) await page.eval(`localStorage.removeItem('${KEY}')`);
+    if (page) await page.eval(`localStorage.removeItem('${KEY}'); localStorage.removeItem('${ADDED_KEY}')`);
   });
   setupPage();
   let saved: string | undefined;
@@ -102,6 +105,10 @@ describe("page: moving cards on the board", SKIP, () => {
     for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}) });
   };
   const focused = (page: Page) => page.eval<[string | undefined, string | undefined]>("[document.activeElement?.dataset.column, document.activeElement?.dataset.title]");
+  /** Keeps what the page sends to the desk's error log from now on (loggedErrors), for `logged` to read. */
+  const keepLog = (page: Page) => page.eval(loggedErrors(""));
+  /** What the page sent to the desk's error log since `keepLog`, what still gathered sent first, as a page going away sends it. */
+  const logged = (page: Page) => page.eval<string[]>(`(dispatchEvent(new Event("pagehide")), window.logged)`);
 
   it("drags a card to another column: its project outlined, the others dimmed, the board drawn as written, and the bar says who is told", async () => {
     const page = await openBoard();
@@ -534,5 +541,284 @@ describe("page: moving cards on the board", SKIP, () => {
     await page.eval(`${group("doing", "docs-site")}.querySelector('.pv-gl').click()`);
     await page.waitFor(`${group("doing", "docs-site")}?.classList.contains('folded')`);
     assert.equal(await page.eval(`${group("doing", "docs-site")}.querySelector('.pv-fold-t').textContent`), "typo sweep is working without a card");
+  });
+
+  // ---------- To do as a list, and quick add ----------
+
+  const LONG = "Migrate every checkout email template to the new renderer, the receipts and the abandoned cart reminders included, before the old one is switched off";
+  const glowing = "[...document.querySelectorAll('.pv-board .pv-card.mv-flash')].map((c) => [c.dataset.project, c.dataset.column, c.dataset.title])";
+  /** The quick-add line: its box, its project chip, its list of projects and the reason under it. */
+  const add = {
+    box: "document.querySelector('.pv-todo > .pv-add input')",
+    focused: "document.activeElement === document.querySelector('.pv-todo > .pv-add input')",
+    chip: "document.querySelector('.pv-add .pv-add-p')",
+    listed: "[...document.querySelectorAll('.pv-add .pv-add-list button')].map((b) => b.textContent)",
+    why: "(document.querySelector('.pv-add .pv-add-why')?.textContent ?? null)",
+  };
+  /** Presses «+ Add» of the To do column, and waits for its line to take the focus. */
+  async function openAdd(page: Page): Promise<void> {
+    await page.click(".pv-todo > .pv-ch .pv-add-open");
+    await page.waitFor(add.focused);
+  }
+  const chooseProject = async (page: Page, name: string) => {
+    await page.eval(`document.querySelector('#projects button[data-key="${name}"]').click()`);
+    await page.waitFor(`document.querySelector('.pv-ph[data-key="ph-${name}"]')`);
+  };
+
+  it("draws To do as a list: one line a card, numbered in its project, the title cut and whole in its tooltip and its window", async () => {
+    fs.writeFileSync(path.join(root, "docs-site", "board.md"), DOCS_BOARD.replace("- Versioned docs for 2.x\n", `- ${LONG}\n`).replace("Dark mode for code blocks", "Dark mode"));
+    const page = await openBoard();
+    const lines = (project: string) =>
+      page.eval<{ n: string; title: string; tip: string | null; lines: number; cut: boolean }[]>(`[...(${group("todo", project)}).querySelectorAll('.pv-card')].map((c) => {
+        const t = c.querySelector('.pv-tt');
+        return { n: c.querySelector('.pv-n').textContent, title: t.textContent, tip: t.getAttribute('title'), lines: Math.round(t.getBoundingClientRect().height / parseFloat(getComputedStyle(t).lineHeight)), cut: t.scrollWidth > t.clientWidth };
+      })`);
+    assert.deepEqual(await lines("docs-site"), [
+      { n: "1", title: "Dark mode", tip: "Dark mode", lines: 1, cut: false },
+      { n: "2", title: LONG, tip: LONG, lines: 1, cut: true },
+      { n: "3", title: "Broken links check", tip: "Broken links check", lines: 1, cut: false },
+    ]);
+    // Each project counts its own; a title is text, whatever it holds.
+    const img = '<img src=x onerror="window.pwned=1"> & <b>bold</b>';
+    assert.deepEqual((await lines("web-shop")).map((l) => [l.n, l.title]), [["1", "Coupon field"], ["2", "Saved cards"], ["3", img]]);
+    assert.equal(await page.eval("window.pwned"), undefined);
+    assert.equal(await page.eval(`${card("web-shop", "Coupon field")}.querySelector('.st-prog').textContent`), "1/2", "its subtasks beside it");
+    const heights = await page.eval<number[]>("[...document.querySelectorAll('.pv-todo .pv-card')].map((c) => Math.round(c.getBoundingClientRect().height))");
+    assert.equal(new Set(heights).size, 1, `every card as high as one line: ${heights.join()}`);
+    assert.ok(await page.eval("[...document.querySelectorAll('.pv-col:not(.pv-todo) .pv-card')].every((c) => !c.querySelector('.pv-n') && !c.classList.contains('listed'))"), "only To do");
+    await openCard(page, LONG);
+    assert.equal(await page.eval("document.querySelector('#session h3 > span').textContent"), LONG, "whole in its window");
+  });
+
+  it("«+ Add» opens one line at the top of To do, focused: Enter adds the card to the end of its project's To do, glowing, and the line stays, empty, for the next", async () => {
+    const page = await openBoard();
+    assert.equal(await page.eval("document.querySelector('.pv-add')"), null, "closed until asked");
+    await openAdd(page);
+    assert.ok(await page.eval("document.querySelector('.pv-todo > .pv-ch').nextElementSibling === document.querySelector('.pv-todo > .pv-add')"), "at the top of To do, over its cards");
+    // With every project shown, a chip says which one it adds to: the first, with none added to yet.
+    assert.equal(await page.eval(`${add.chip}.textContent`), "docs-site");
+    await page.click(".pv-add .pv-add-p");
+    assert.deepEqual(await page.eval(add.listed), ["docs-site", "invoices-api", "web-shop"]);
+    await page.click(".pv-add .pv-add-list button", "web-shop");
+    await page.waitFor(`${add.chip}.textContent === 'web-shop' && !document.querySelector('.pv-add-list') && ${add.focused}`);
+    await page.type("  Gift cards ");
+    await page.press("Enter");
+    await page.waitFor(`${barText}.includes('Added')`);
+    assert.deepEqual(await moves(page), [{ route: "/api/boards/web-shop/add", body: { title: "Gift cards" } }]);
+    assert.equal(await page.eval(barText), 'Added "Gift cards" to To do. Undo30 s');
+    assert.equal(await page.eval(`${titles("todo", "web-shop")}.at(-1)`), "Gift cards", "last in its project");
+    assert.equal(inFile("Todo").at(-1), "Gift cards");
+    assert.deepEqual(await page.eval(glowing), [["web-shop", "Todo", "Gift cards"]]);
+    assert.deepEqual(await page.eval(`[${add.box}.value, ${add.focused}]`), ["", true], "open and empty for the next");
+    await page.type("Wishlist");
+    await page.press("Enter");
+    await page.waitFor(`${barText}.includes('Wishlist')`);
+    assert.deepEqual(inFile("Todo").slice(-2), ["Gift cards", "Wishlist"]);
+    assert.deepEqual(await page.eval(`[${add.box}.value, ${add.focused}]`), ["", true]);
+    // Its Undo, as a move's: the card leaves the board. Pressed outside the line, which closes.
+    await page.click("#move-bar .mv-act", "Undo");
+    await page.waitFor(`${barText}.includes('off the board')`);
+    assert.equal(await page.eval(barText), '"Wishlist" is off the board again. ');
+    assert.equal(inFile("Todo").at(-1), "Gift cards");
+    assert.equal((await moves(page)).at(-1)?.route, "/api/boards/web-shop/undo");
+    assert.equal(await page.eval("document.querySelector('.pv-add')"), null);
+    // Opened again, it starts on the project last added to, which its list names.
+    await openAdd(page);
+    assert.equal(await page.eval(`${add.chip}.textContent`), "web-shop");
+    await page.click(".pv-add .pv-add-p");
+    assert.deepEqual(await page.eval(add.listed), ["docs-site", "invoices-api", "web-shoplast used"]);
+  });
+
+  it("Escape or a press outside closes the line and what it held; an empty title adds nothing", async () => {
+    const page = await openBoard();
+    await openAdd(page);
+    await page.press("Enter");
+    await page.type("   ");
+    await page.press("Enter");
+    assert.ok(await page.eval(add.focused), "still open");
+    await page.type("Half typed");
+    // Its list open, Escape closes the list first.
+    await page.click(".pv-add .pv-add-p");
+    await page.waitFor("document.querySelector('.pv-add-list')");
+    await page.press("Escape");
+    await page.waitFor(`!document.querySelector('.pv-add-list') && ${add.focused}`);
+    assert.equal(await page.eval(`${add.box}.value`), "   Half typed");
+    await page.press("Escape");
+    await page.waitFor("!document.querySelector('.pv-add')");
+    assert.ok(await page.eval("document.activeElement === document.querySelector('.pv-todo > .pv-ch .pv-add-open')"), "the focus back on «+ Add»");
+    await openAdd(page);
+    assert.equal(await page.eval(`${add.box}.value`), "", "what it held was dropped");
+    await page.type("Half typed again");
+    // A press on its own «+ Add» keeps the line and what it holds; one anywhere else closes it.
+    await page.click(".pv-todo > .pv-ch .pv-add-open");
+    assert.equal(await page.eval(`${add.focused} && ${add.box}.value`), "Half typed again");
+    await page.click(".top .brand");
+    await page.waitFor("!document.querySelector('.pv-add')");
+    assert.deepEqual(await moves(page), [], "nothing was sent");
+    assert.deepEqual(inFile("Todo"), ["Coupon field", "Saved cards", '<img src=x onerror="window.pwned=1"> & <b>bold</b>']);
+  });
+
+  it("the line's list of projects closes once the developer is past it: its box pressed, or the focus tabbed on to it", async () => {
+    const page = await openBoard();
+    await openAdd(page);
+    const listOpen = "document.querySelector('.pv-add .pv-add-list') !== null";
+    await page.click(".pv-add .pv-add-p");
+    await page.waitFor(listOpen);
+    await page.click(".pv-todo > .pv-add input");
+    await page.waitFor(`!(${listOpen}) && ${add.focused}`);
+    // The same where a pressed button takes no focus (Safari), so the box had it all along: the chip clicked without a press.
+    await page.eval(`${add.chip}.click()`);
+    await page.waitFor(`${listOpen} && ${add.focused}`);
+    await page.click(".pv-todo > .pv-add input");
+    await page.waitFor(`!(${listOpen}) && ${add.focused}`);
+    await page.click(".pv-add .pv-add-p");
+    await page.waitFor(listOpen);
+    // From its chip, through its three projects, to the box.
+    for (let i = 0; i < 3; i++) await page.press("Tab");
+    assert.deepEqual(await page.eval(`[${listOpen}, document.activeElement.textContent]`), [true, "web-shop"], "open while the focus is in it");
+    await page.press("Tab");
+    await page.waitFor(`!(${listOpen}) && ${add.focused}`);
+    assert.equal(await page.eval(`${add.chip}.textContent`), "docs-site", "none was picked");
+  });
+
+  it("a title a card has is refused under the line, which keeps what was typed; with a project chosen, no chip, and its header adds to it", async () => {
+    const page = await openBoard();
+    await chooseProject(page, "web-shop");
+    await page.click('.pv-ph[data-key="ph-web-shop"] .pv-add-open');
+    await page.waitFor(add.focused);
+    assert.equal(await page.eval(add.chip), null, "one project to add to: no chip");
+    await keepLog(page);
+    await page.type("saved CARDS");
+    await page.press("Enter");
+    await page.waitFor(`${add.why} !== null`);
+    // The desk's own refusal: the browser logs its failed request.
+    assert.equal((await takeErrors(page, "422", 1)).length, 1);
+    assert.equal(await page.eval(add.why), "A card with this title is already on the board");
+    assert.deepEqual(await page.eval(`[${add.box}.value, ${add.focused}, ${add.box}.getAttribute('aria-invalid'), document.getElementById(${add.box}.getAttribute('aria-describedby')).textContent]`), ["saved CARDS", true, "true", "A card with this title is already on the board"]);
+    assert.ok(await page.eval("document.querySelector('.pv-add .pv-add-f.bad') && !document.querySelector('#move-bar .mv-bar')"), "said under the line, not on the bar");
+    assert.deepEqual(await logged(page), [], "said in place: not kept in the desk's errors");
+    assert.deepEqual(inFile("Todo"), ["Coupon field", "Saved cards", '<img src=x onerror="window.pwned=1"> & <b>bold</b>']);
+    // Typed on, the title is another: its reason leaves, and Enter adds it.
+    await page.type(" on file");
+    await page.waitFor(`${add.why} === null`);
+    assert.equal(await page.eval("document.querySelector('.pv-add .pv-add-f.bad')"), null);
+    await page.press("Enter");
+    await page.waitFor(`${barText}.includes('Added')`);
+    assert.equal(inFile("Todo").at(-1), "saved CARDS on file");
+    // A title that is no card's: the desk's reason, as text.
+    await stub(page, { status: 400, body: { error: 'title: ends in "[lock]" (and a word), <b>reword</b> it' } });
+    await page.type("Gift cards [lock] s2");
+    await page.press("Enter");
+    await page.waitFor(`${add.why} !== null`);
+    assert.equal(await page.eval(add.why), 'title: ends in "[lock]" (and a word), <b>reword</b> it');
+    assert.equal(await page.eval("document.querySelector('.pv-add-why').children.length"), 0, "plain text");
+    assert.equal(await page.eval(`${add.box}.value`), "Gift cards [lock] s2");
+  });
+
+  it("a title the desk refuses once the line no longer holds it is said on the bar: the line closed, or typed on", async () => {
+    const page = await openBoard();
+    await openAdd(page);
+    /** Types `title`, a card of the docs' board, and enters it, the desk's answer held. */
+    const enterHeld = async (title: string) => {
+      await stub(page, { hold: true });
+      await page.type(title);
+      await page.press("Enter");
+      await page.waitFor("window.held.length === 1");
+    };
+    await enterHeld("Broken links check");
+    await page.press("Escape");
+    await page.waitFor("!document.querySelector('.pv-add')");
+    await page.eval("window.held.shift()()");
+    await page.waitFor(`${barText}.includes("Couldn't add")`);
+    assert.equal((await takeErrors(page, "422", 1)).length, 1, "the desk's own refusal");
+    assert.equal(await page.eval(barText), `Couldn't add "Broken links check". a card titled "Broken links check" is already in Todo; a title names one card`);
+    assert.equal(await page.eval("document.querySelector('.pv-add')"), null, "the line stays closed");
+    // Typed on while the desk answered: the reason is of another title than the line holds.
+    await openAdd(page);
+    await enterHeld("Broken links check");
+    await page.type(" twice");
+    await page.eval("document.querySelector('#move-bar .mv-close').click()");
+    await page.eval("window.held.shift()()");
+    await page.waitFor(`${barText}.includes("Couldn't add")`);
+    assert.equal((await takeErrors(page, "422", 1)).length, 1);
+    assert.deepEqual(await page.eval(`[${add.box}.value, ${add.why}, ${add.box}.getAttribute('aria-invalid')]`), ["Broken links check twice", null, null]);
+  });
+
+  it("Enter never sends one title twice while the desk answers, and the line is emptied only if it still holds the title added", async () => {
+    const page = await openBoard();
+    await openAdd(page);
+    await stub(page, { hold: true });
+    await page.type("Gift cards");
+    await page.press("Enter");
+    await page.waitFor("window.held.length === 1 && document.querySelector('.pv-add[aria-busy]')");
+    await page.press("Enter");
+    await page.press("Enter");
+    assert.equal((await moves(page)).length, 1, "on its way: not sent again");
+    await page.type(" for the docs");
+    await page.eval("window.held.shift()()");
+    await page.waitFor(`${barText}.includes('Added')`);
+    assert.equal(await page.eval(barText), 'Added "Gift cards" to To do. Undo30 s');
+    assert.deepEqual(await page.eval(`[${add.box}.value, ${add.focused}]`), ["Gift cards for the docs", true], "typed on meanwhile: kept");
+    await page.press("Enter");
+    await page.waitFor(`${barText}.includes('for the docs')`);
+    assert.deepEqual((await moves(page)).map((m) => m.body), [{ title: "Gift cards" }, { title: "Gift cards for the docs" }]);
+    assert.equal(await page.eval(`${add.box}.value`), "");
+  });
+
+  it("opens on the first project to add to when the one last added to is no longer offered", async () => {
+    const page = await openBoard();
+    await page.eval(`localStorage.setItem('${ADDED_KEY}', 'a-project-gone')`);
+    await openAdd(page);
+    assert.equal(await page.eval(`${add.chip}.textContent`), "docs-site");
+    await page.click(".pv-add .pv-add-p");
+    assert.deepEqual(await page.eval(add.listed), ["docs-site", "invoices-api", "web-shop"], "none marked as last used");
+  });
+
+  it("with two projects chosen, each header's «+ Add» opens the line on its project, kept through what is typed; a project whose board cannot be read offers none", async () => {
+    fs.writeFileSync(path.join(root, "docs-site", "board.md"), "- a card before any column\n");
+    const page = await openBoard();
+    assert.ok(await page.eval(`document.querySelector('#projects button[data-key="docs-site"]')`), "a project of the desk");
+    await openAdd(page);
+    await page.click(".pv-add .pv-add-p");
+    assert.deepEqual(await page.eval(add.listed), ["invoices-api", "web-shop"], "only the projects whose board is there to add to");
+    await page.press("Escape");
+    await page.press("Escape");
+    await page.waitFor("!document.querySelector('.pv-add')");
+    await chooseProject(page, "invoices-api");
+    await chooseProject(page, "web-shop");
+    await page.click('.pv-ph[data-key="ph-web-shop"] .pv-add-open');
+    await page.waitFor(`${add.focused} && ${add.chip}.textContent === 'web-shop'`);
+    await page.type("Gift cards");
+    await page.click('.pv-ph[data-key="ph-invoices-api"] .pv-add-open');
+    await page.waitFor(`${add.focused} && ${add.chip}.textContent === 'invoices-api'`);
+    assert.equal(await page.eval(`${add.box}.value`), "Gift cards", "the same line, on the other project");
+    await page.press("Enter");
+    await page.waitFor(`${barText}.includes('Added')`);
+    assert.deepEqual((await moves(page)).map((m) => m.route), ["/api/boards/invoices-api/add"]);
+    assert.equal(await page.eval(`${titles("todo", "invoices-api")}.at(-1)`), "Gift cards");
+    await page.press("Escape");
+    await page.waitFor("!document.querySelector('.pv-add')");
+    assert.ok(await page.eval(`document.activeElement === document.querySelector('.pv-ph[data-key="ph-invoices-api"] .pv-add-open')`), "the focus back on the «+ Add» that opened the line, its project's");
+    await chooseProject(page, "docs-site");
+    assert.deepEqual(await page.eval(`[...document.querySelectorAll('.pv-ph')].filter((p) => p.querySelector('.pv-add-open')).map((p) => p.dataset.key)`), ["ph-invoices-api", "ph-web-shop"]);
+  });
+
+  it("an add the desk could not make says so on the bar, with Try again when its board was busy, and the line keeps the title", async () => {
+    const page = await openBoard();
+    await openAdd(page);
+    await stub(page, { status: 503, body: { error: "the board is being written by another command; try again" } });
+    await page.type("Gift cards");
+    await page.press("Enter");
+    await page.waitFor(`${barText}.includes('busy')`);
+    assert.equal(await page.eval(barText), `docs-site's board is busy: a session is writing it. "Gift cards" was not added.Try again`);
+    assert.deepEqual(await page.eval(`[${add.box}.value, ${add.why}]`), ["Gift cards", null]);
+    const board = { project: "docs-site", exists: true, title: "docs-site", columns: [{ name: "Doing", cards: [] }, { name: "Waiting", cards: [] }, { name: "Todo", cards: [{ title: "Gift cards", subtasks: [], links: [], notes: [] }] }, { name: "Done", cards: [] }] };
+    await stub(page, { status: 500, body: { error: "board.md was written, but its line in history.jsonl could not be", token: "a".repeat(32), board } });
+    // The same title goes again once the desk's refusal of it has settled: Enter never sends one twice.
+    await page.waitFor("!document.querySelector('.pv-add[aria-busy]')");
+    await page.press("Enter");
+    await page.waitFor(`${barText}.includes('Added')`);
+    assert.equal(await page.eval(barText), 'Added "Gift cards" to To do. It stands, but the desk could not finish recording it: see its errors.Undo30 s');
+    assert.equal(await page.eval(`${add.box}.value`), "", "written: the line is empty again");
   });
 });

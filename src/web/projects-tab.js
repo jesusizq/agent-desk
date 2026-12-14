@@ -4,9 +4,10 @@
 // developer the card shows in Waiting on you, the oldest question there open to answer. A click opens the
 // window on the card (window.js). With projects chosen in the filter, a header for each. The developer
 // moves cards: dragged on a computer (drag.js), from «Move to…» on a phone or from the keyboard
-// (move-menu.js), the desk's answers in edits.js.
+// (move-menu.js), and adds one to To do from «+ Add» (adds.js); the desk's answers in edits.js.
 import { h } from "./dom.js";
 import { TEXT } from "./text.js";
+import { addButton, addButtonOf, addLine } from "./adds.js";
 import { standDot, standWord } from "./agents.js";
 import { askKind, openAsk, waitAge } from "./answer.js";
 import { COLUMN_ORDER, drawnAs, holderOf, markOf, needsNow, projectStatusOf } from "./board-status.js";
@@ -19,7 +20,7 @@ import { inToReview } from "./review-rules.js";
 import { moving } from "./moves.js";
 import { openMoves } from "./move-menu.js";
 import { count, deskSessions, HEAD_MARK, leftLine, lockTag, mark, pushState, runView } from "./status.js";
-import { data, heldFor, holdsAny, inSelected, isLive, nameOf, needRank, onDesk, openItems, page, projectNames, S, selectedItem, sessionName, ui, waitingOnYou, waitsSince } from "./state.js";
+import { data, heldFor, holdsAny, inSelected, isLive, nameOf, needRank, onDesk, openItems, page, projectNames, readBoard, S, selectedItem, sessionName, ui, waitingOnYou, waitsSince } from "./state.js";
 import { openCard, openSession } from "./window.js";
 
 /** @typedef {import("../core/protocol.ts").DeskBoard} DeskBoard */
@@ -41,7 +42,7 @@ import { openCard, openSession } from "./window.js";
 function projectOf(name, whole) {
   const board = data.boards.find((b) => b.project === name);
   const sessions = data.sessions.filter((s) => s.project.name === name);
-  const readable = board !== undefined && "columns" in board && board.exists;
+  const readable = readBoard(name) !== undefined;
   // The sessions the board shows, by a card of their own if they hold none: needing the developer, with
   // results not seen, or at work without a card on a board they could take one from.
   const shown = new Set([
@@ -166,8 +167,8 @@ function sessionChip(s) {
 }
 
 /**
- * A chosen project's header: its board's time, its main checkout's branch, folder and what is not pushed
- * (from its last scan: none, none shown), and its sessions. @param {Project} p
+ * A chosen project's header: its board's time and «+ Add» to its To do, its main checkout's branch, folder and
+ * what is not pushed (from its last scan: none, none shown), and its sessions. @param {Project} p
  */
 function header(p) {
   const scan = data.projects.find((x) => x.name === p.name);
@@ -175,7 +176,7 @@ function header(p) {
   return h(
     "section",
     { class: "pv-ph", "data-key": `ph-${p.name}`, "aria-label": p.name },
-    h("div", { class: "pv-ph-1" }, projectMark(p.name), h("em", {}, boardWhen(p.board))),
+    h("div", { class: "pv-ph-1" }, projectMark(p.name), h("em", {}, boardWhen(p.board)), addButtonOf(p.name)),
     scan && main ? h("div", { class: "pv-ph-2" }, main.branch ? h("span", { class: "chip" }, main.branch) : null, h("code", { title: main.path }, main.path), pushState(main)) : null,
     h("div", { class: "pv-sessions" }, p.sessions.length ? p.sessions.map(sessionChip) : h("span", { class: "faint" }, TEXT.projects.noSession)),
   );
@@ -184,7 +185,7 @@ function header(p) {
 /**
  * One column: its head, then each project's cards under its name, in the projects' order. Waiting on you
  * holds first the cards that need the developer now, then, under a line of their own, the board's Waiting
- * cards, which wait on something else.
+ * cards, which wait on something else. To do's head carries «+ Add», whose line opens over its cards.
  * @param {ColumnName} name @param {Project[]} projects @param {boolean} whole @param {Item | undefined} lead
  */
 function column(name, projects, whole, lead) {
@@ -204,8 +205,9 @@ function column(name, projects, whole, lead) {
           ...projects.map((p) => group(p, name, whole, lead, "parked")),
         ]
       : projects.map((p) => group(p, name, whole, lead, "all"));
+  const adding = name === "Todo" ? addLine() : null;
   // With nothing under its head it gives its room to the others (style.css); a card dragged draws its place in each, which brings it back.
-  const bare = parts.every((part) => part === null);
+  const bare = adding === null && parts.every((part) => part === null);
   return h(
     "section",
     { class: `pv-col pv-${name.toLowerCase()}${bare ? " bare" : ""}`, "data-key": `col-${name}`, "data-column": name, "aria-label": label },
@@ -215,7 +217,9 @@ function column(name, projects, whole, lead) {
       mark(HEAD_MARK[name]),
       name === "Done" && !whole ? TEXT.projects.latestDone : TEXT.work.counted(label, n),
       elsewhere ? h("button", { class: "linkish elsewhere", onclick: showWaitingElsewhere }, TEXT.waitingElsewhere(elsewhere)) : null,
+      name === "Todo" ? addButton() : null,
     ),
+    adding,
     parts,
   );
 }
@@ -244,7 +248,7 @@ function group(p, name, whole, lead, part) {
     );
   }
   const tasks = /** @type {TaskRow[]} */ (rows.filter((r) => r.kind === "task"));
-  const cards = rows.map((r) => (r.kind === "task" ? taskCard(p.name, name, r, cardKey(tasks, tasks.indexOf(r)), lead) : looseCard(r, name, lead))).filter((c) => c !== null);
+  const cards = rows.map((r) => (r.kind === "task" ? taskCard(p.name, name, r, tasks.indexOf(r), cardKey(tasks, tasks.indexOf(r)), lead) : looseCard(r, name, lead))).filter((c) => c !== null);
   if (drag) {
     const left = cards.filter((c) => c.matches("[data-title]:not(.mv-lifted)"));
     const line = h("div", { class: "mv-ins", "data-key": "mv-ins", "aria-hidden": "true" });
@@ -300,15 +304,19 @@ const ownLead = (lead, sid) => (lead !== undefined && sid !== undefined && lead.
  * in. Elsewhere: what it waits for, who holds it (outside In progress, only a session that ended, which
  * leads to what it did), and on the card that carries a session at work its stand, its new message, its
  * results not seen and its agents. In progress with no running session on it, it is drawn as left, not as
- * work under way: since when, and the agents that did not finish (leftLine). It carries its project, its board column and exact title, which say
+ * work under way: since when, and the agents that did not finish (leftLine). In To do its title is one line, cut,
+ * after its place in its project's list, which is its priority: the title is whole in its tooltip and its window.
+ * It carries its project, its board column and exact title, which say
  * which card it is; a click (or Space) opens the window on it, and it moves: dragged, from its ⋯ (a phone) or
  * from Enter or the context-menu key.
- * @param {string} project @param {ColumnName} drawnIn @param {TaskRow} r @param {string} key @param {Item | undefined} lead
+ * @param {string} project @param {ColumnName} drawnIn @param {TaskRow} r @param {number} at its place among its project's cards drawn there, from 0
+ * @param {string} key @param {Item | undefined} lead
  */
-function taskCard(project, drawnIn, r, key, lead) {
+function taskCard(project, drawnIn, r, at, key, lead) {
   const column = r.rose ?? drawnIn;
   const face = markOf(r, drawnIn);
   const slim = face === null;
+  const listed = drawnIn === "Todo";
   const title = r.card.title;
   const holder = r.carries ? r.card.lock : undefined;
   const s = holder === undefined ? undefined : S(holder);
@@ -334,7 +342,7 @@ function taskCard(project, drawnIn, r, key, lead) {
     "div",
     { class: "pv-t" },
     face === null ? null : mark(face),
-    h("span", {}, title, count(r.count)),
+    listed ? [h("span", { class: "pv-n num" }, String(at + 1)), h("span", { class: "pv-tt", title }, title), count(r.count)] : h("span", {}, title, count(r.count)),
     since ? waitAge(since) : null,
     // A click with no presses counted (detail 0) came from Enter or Space on the ⋯: the keyboard's.
     h("button", { class: "secondary mv-more", title: TEXT.moves.more(title), "aria-label": TEXT.moves.more(title), "aria-haspopup": "dialog", onclick: (/** @type {Event} */ e) => (e.stopPropagation(), openMoves(project, column, title, /** @type {Element} */ (e.currentTarget).closest(".pv-card"), e instanceof MouseEvent && e.detail === 0)) }),
@@ -355,7 +363,7 @@ function taskCard(project, drawnIn, r, key, lead) {
   const who = r.left !== null || lock === null ? [] : lock.kind === "ended" ? [lockTag(lock, open)] : column === "Doing" || r.carries ? [lockTag(lock, () => openSession(lock.sessionId)), r.carries && s ? standTag(s) : null] : [];
   return h(
     "div",
-    { ...attrs, class: `pv-card${slim ? " slim" : ""}${marks}` },
+    { ...attrs, class: `pv-card${slim ? " slim" : ""}${listed ? " listed" : ""}${marks}` },
     top,
     waits ? h("div", { class: `pv-s${whole ? "" : " cut"}`, title: whole ? null : waits }, waits) : null,
     r.left ? leftLine(lock, r.left) : null,

@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { fields, InputError, oneOf, optional, text } from "../core/check.ts";
 import { BOARD_COLUMNS, type BoardView } from "../core/protocol.ts";
-import { BoardChanged, boardText, boardView, type Change, heldToday, moveSeen, type ParsedBoard, parseBoard, restoreBoard, type SeenMove } from "../board/board.ts";
+import { addCard, BoardChanged, boardLine, boardText, boardView, type Change, heldToday, moveSeen, type ParsedBoard, parseBoard, restoreBoard, type SeenMove } from "../board/board.ts";
 import { lockHolders } from "../core/continued.ts";
 import { BOARD_FILE, boardProject, boardSha, boardsRoot, changeBoard } from "../board/file.ts";
 import type { DeskMove } from "../board/notice.ts";
@@ -32,15 +32,16 @@ type Follows = { undoes: string; move?: DeskMove };
  * only describes: it runs before the undo is kept, so anything that could fail there would lose the Undo.
  */
 type BoardEdit = {
-  change: (parsed: ParsedBoard, project: string, store: Store) => Change;
+  change: (parsed: ParsedBoard, project: string) => Change;
   follows: (project: string, written: Written) => Follows;
 };
 
 /**
  * The kinds of edit, each under the name its route ends with (POST /api/boards/<project>/<kind>): it reads its
- * body, every field checked, into the edit it asks. "undo" is the route of every kind's undo, so never a kind.
+ * body, every field checked, into the edit it asks, with the store when its operation reads it. "undo" is the
+ * route of every kind's undo, so never a kind.
  */
-export const BOARD_EDITS = { move } as const satisfies Record<string, (body: unknown) => BoardEdit> & { undo?: never };
+export const BOARD_EDITS = { move, add } as const satisfies Record<string, (body: unknown, store: Store) => BoardEdit> & { undo?: never };
 export type BoardEditKind = keyof typeof BOARD_EDITS;
 /** Whether `kind`, the end of a route, names a kind of edit: its own key only, never one every object has. */
 export const isBoardEdit = (kind: string): kind is BoardEditKind => Object.hasOwn(BOARD_EDITS, kind);
@@ -49,18 +50,18 @@ export const isBoardEdit = (kind: string): kind is BoardEditKind => Object.hasOw
 type Undoable = { project: string; before: string; after: string; expires: number } & Follows;
 
 /** What an edit answers the page: the token its undo takes, and the board as written. */
-export type Moved = { token: string; board: BoardView };
+export type Edited = { token: string; board: BoardView };
 
 /**
  * An edit written whose follow-up failed (its sessions not told, its history line not written): it stands, and
- * `moved` carries its undo as an edit's answer does, registered before anything that may fail after the write.
+ * `edited` carries its undo as an edit's answer does, registered before anything that may fail after the write.
  */
-export class MoveWritten extends Error {
-  override name = "MoveWritten";
-  readonly moved: Moved;
-  constructor(cause: unknown, moved: Moved) {
+export class EditWritten extends Error {
+  override name = "EditWritten";
+  readonly edited: Edited;
+  constructor(cause: unknown, edited: Edited) {
     super(reasonOf(cause), { cause });
-    this.moved = moved;
+    this.edited = edited;
   }
 }
 
@@ -77,39 +78,39 @@ export class BoardMoves {
   /**
    * Makes the edit of `kind` its body asks, as the desk, and tells the sessions it concerns, all under the
    * board's lock. Refusals are typed: UnknownName (no such card), AmbiguousName (two cards of that title: one
-   * is renamed in the file), BoardChanged (the page redraws), BoardMissing (no board or root), LockBusy (busy);
-   * a failure after the write is MoveWritten, with the undo.
+   * is renamed in the file), BoardChanged (the page redraws), TitleTaken (a card added under a title the board
+   * has), BoardMissing (no board or root), LockBusy (busy); a failure after the write is EditWritten, with the undo.
    */
-  edit(kind: BoardEditKind, projectName: string, body: unknown): Moved {
+  edit(kind: BoardEditKind, projectName: string, body: unknown): Edited {
     const project = boardProject(projectName, "project");
-    const edit = BOARD_EDITS[kind](body);
+    const edit = BOARD_EDITS[kind](body, this.store);
     let before = "";
-    let moved: Moved | undefined;
+    let edited: Edited | undefined;
     try {
       const { change } = changeBoard(boardsRoot(), project, (parsed) => {
         before = boardText(parsed);
-        return edit.change(parsed, project, this.store);
+        return edit.change(parsed, project);
       }, {
         create: false,
         waitMs: this.waitMs,
         by: { desk: true },
         written: (done) => {
           const follows = edit.follows(project, done);
-          moved = this.remember(project, before, done, follows);
+          edited = this.remember(project, before, done, follows);
           if (follows.move !== undefined) this.tell(follows.move, done.held);
         },
       });
       if (!change.changed) throw new InputError(change.why);
-      if (moved === undefined) throw new Error(`the desk's ${kind} "${change.what}" was written without its undo: a bug of changeBoard's written`);
-      return { ...moved, board: this.heldToday(moved.board) };
+      if (edited === undefined) throw new Error(`the desk's ${kind} "${change.what}" was written without its undo: a bug of changeBoard's written`);
+      return { ...edited, board: this.heldToday(edited.board) };
     } catch (error) {
-      if (moved === undefined) throw error;
-      throw new MoveWritten(error, moved);
+      if (edited === undefined) throw error;
+      throw new EditWritten(error, edited);
     }
   }
 
   /** Registers the undo of an edit just written, before anything that may fail after it. */
-  private remember(project: string, before: string, change: Written, follows: Follows): Moved {
+  private remember(project: string, before: string, change: Written, follows: Follows): Edited {
     this.forgetExpired();
     const token = randomBytes(16).toString("hex");
     this.undoable.set(token, { project, before, after: boardSha(change.text), expires: this.now() + (this.options.undoMs ?? UNDO_MS), ...follows });
@@ -118,21 +119,21 @@ export class BoardMoves {
 
   /**
    * Writes back the text before the edit `token` names, only while board.md is still what that edit wrote
-   * (else BoardChanged), and reverses its notice (an undo of a move not yet told leaves none), told as a move
-   * from the session holding the card after the move to the lock the text puts back. A token past its time,
+   * (else BoardChanged), and reverses the notice of a move (its undo before it was told leaves none), told as a
+   * move from the session holding the card after the move to the lock the text puts back. A token past its time,
    * used, or of another project is BoardChanged too: the edit stays, to be put back by hand.
    */
   undo(projectName: string, body: unknown): { board: BoardView } {
     const project = boardProject(projectName, "project");
     const token = text(fields(body, "body").token, "token", 64);
-    if (!TOKEN.test(token)) throw new InputError("token: expected the 32 hex characters a move answered with");
+    if (!TOKEN.test(token)) throw new InputError("token: expected the 32 hex characters an edit of the board answered with");
     this.forgetExpired();
     const entry = this.undoable.get(token);
-    if (entry === undefined || entry.project !== project) throw new BoardChanged(`that move can no longer be undone (an undo lasts ${Math.round((this.options.undoMs ?? UNDO_MS) / 1000)} s, once): move the card back`);
+    if (entry === undefined || entry.project !== project) throw new BoardChanged(`that edit of the board can no longer be undone (an undo lasts ${Math.round((this.options.undoMs ?? UNDO_MS) / 1000)} s, once): put the board back by hand`);
     const back = entry.move === undefined ? undefined : { move: movedBack(entry.move, entry.before), held: entry.move.lock };
     try {
       changeBoard(boardsRoot(), project, (parsed) => {
-        if (boardSha(boardText(parsed)) !== entry.after) throw new BoardChanged("the board changed since that move: move it back");
+        if (boardSha(boardText(parsed)) !== entry.after) throw new BoardChanged("the board changed since that edit, so its undo would take the later change away: put the board back by hand");
         return restoreBoard(entry.before, entry.undoes, back === undefined ? {} : { card: back.move.card, from: back.move.from, to: back.move.to });
       }, {
         create: false,
@@ -202,10 +203,10 @@ export class BoardMoves {
  * A card moved as the page saw the board (`moveSeen`), given back to the session the desk's earlier moves
  * released it from (Store.boardKeeper); the session holding it before or after is told.
  */
-function move(body: unknown): BoardEdit {
+function move(body: unknown, store: Store): BoardEdit {
   const seen = seenMove(body);
   return {
-    change: (parsed, project, store) => {
+    change: (parsed, project) => {
       const problems: string[] = [];
       const keeper = store.boardKeeper(project, seen.card, problems);
       for (const p of problems) store.errors.report("server", p);
@@ -215,6 +216,18 @@ function move(body: unknown): BoardEdit {
       const told = deskMove(project, written);
       return { undoes: `undo the desk's move of ${JSON.stringify(told.card)} to ${told.to}`, move: told };
     },
+  };
+}
+
+/**
+ * A card added at the end of To do under the title the developer typed, one board line (boardLine) that
+ * `addCard` refuses when a card carries it (TitleTaken). No session holds it, so none is told.
+ */
+function add(body: unknown): BoardEdit {
+  const title = boardLine(text(fields(body, "body").title, "title", TITLE_MAX), "title");
+  return {
+    change: (parsed) => addCard(parsed, { title, column: "Todo" }),
+    follows: () => ({ undoes: `undo the desk's add of ${JSON.stringify(title)} to Todo` }),
   };
 }
 

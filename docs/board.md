@@ -101,7 +101,7 @@ in git: remove the `.git`), reading and writing nothing and exiting 2.
 | `board add "<title>" [--column C] [--waits "<why>"] [--subtask "<text>"]... [--leave-open]` | a card at the end of its column (default Todo), after a blank line when the column's last two cards are parted by one; refused when its title (any case) names another card, or a subtask is given twice, and in Waiting without `--waits` (as `move`); added to Doing by a session, locked for it (Locks); a session's add to Done with subtasks (each added open) is refused as its move there is, unless `--leave-open` (only with Done) |
 | `board add "<subtask>" --to "<card>"` | an open subtask after the card's last least-indented subtask and the lines nested under it, in that subtask's indentation (a card without subtasks: at its end, in its lines' indentation); refused when the card has that subtask (any case) |
 | `board move "<card>" <column> [--before "<card>"] [--waits "<why>"] [--leave-open]` | the card, with all its lines, to the end of the column (parted as `add` does), or just before the card `--before` names in that column (also within the card's own column: a reorder; parted from it when the cards around it are); `--waits` sets its waits line (also without moving it), which a card reaching Waiting must have, given or already on the card; leaving Waiting without `--waits` drops the waits line, and reaching Todo or Done releases its lock (nobody works a card waiting to be started, or finished); moved to Doing by a session, locked for it (Locks). A session's move to Done of a card with open subtasks is refused, exit 2, naming them (up to 30): tick them, or pass `--leave-open` (only with Done) when they were dropped or moved to another card, its history line then saying how many were left open; a command no session runs and a move on the desk are never refused for it |
-| `board edit "<card>" [--title "<new title>"] [--waits "<why>"]` | renames the card, its title validated as `add`'s (naming no other card in any case; its own in another case is a rename), and sets the waits line of a card in Waiting (outside Waiting refused, pointing at `move "<card>" Waiting --waits`), each line rewritten in place with its bullet, lock and indentation; at least one of the two. The pending notices of a renamed card (Moves made on the desk) follow it to its new title |
+| `board edit "<card>" [--title "<new title>"] [--waits "<why>"]` | renames the card, its title validated as `add`'s (naming no other card in any case; its own in another case is a rename), and sets the waits line of a card in Waiting (outside Waiting refused, pointing at `move "<card>" Waiting --waits`), each line rewritten in place with its bullet, lock and indentation; at least one of the two. The pending notices of a renamed card (Edits made on the desk) follow it to its new title |
 | `board tick "<card>" "<subtask>" [--undo]` | ticks the subtask (`--undo`: opens it again) |
 | `board lock "<card>" [--release] [--force] [--session ID]` | locks the card for the calling session, or `--release`s it; a card a running other session holds is refused unless `--force` (Locks) |
 
@@ -141,12 +141,16 @@ caller names the board), takes no lock and is refused for none; its history line
 (`src/board/board.ts`) get the session and the sessions still running from the CLI (`BoardWriter`),
 and keep these rules without reading anything themselves.
 
-## Moves made on the desk
+## Edits made on the desk
 
-The developer moves cards on the desk too (docs/protocol.md › Project boards › The developer moves a
-card): the server writes the board through the same writer, as `{"desk": true}`, only at that action,
-and never makes a root, a folder or a board. The session that held the card is told by a notice, kept
-in the desk's store, not on the board. A card the desk released (to Todo or Done) and then moves to Doing
+The developer edits a board on the desk too (docs/protocol.md › Project boards › The developer edits a
+board): moves a card, adds one at the end of Todo, and undoes the last of those for 30 s.
+The server writes the board through the same writer, as `{"desk": true}`, only at that action, and never
+makes a root, a folder or a board; its history lines read `add "Pay button" to Todo` and `undo the
+desk's add of "Pay button" to Todo`. A card added there takes a title as `board add` does.
+
+The session that held a card the developer moved is told by a notice, kept in the desk's store, not on
+the board. A card the desk released (to Todo or Done) and then moves to Doing
 or Waiting while that notice is still untold, and no other session has locked it since, is locked for
 that session again, so the card stays where the session knew it. Until it has taken it, that session's write to that card
 (`move`, `tick`, `add --to`, `edit`, `lock`) is refused once, exit 2, nothing written, with the notice on stderr:

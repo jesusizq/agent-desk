@@ -5,7 +5,7 @@ import { TEXT } from "./text.js";
 import { cardTitled } from "./board-status.js";
 import { draftKind, draftWent } from "./drafts.js";
 import { sendEdit } from "./edits.js";
-import { asksOf as asking, data, S, sessionName } from "./state.js";
+import { asksOf as asking, data, readBoard, S, sessionName } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").ColumnName} ColumnName */
 
@@ -24,6 +24,8 @@ import { asksOf as asking, data, S, sessionName } from "./state.js";
  */
 export const moving = { held: null, landed: null };
 const GLOW_MS = 2600;
+/** The card an edit just put on the board glows a moment where it is. @param {string} project @param {string} title */
+export const glow = (project, title) => void (moving.landed = { project, title, until: Date.now() + GLOW_MS });
 
 /** @param {ColumnName} c */
 export const columnLabel = (c) => TEXT.work.groups[c];
@@ -37,15 +39,10 @@ export const holderName = (lock, start = false) => {
 /** "It reads it after your answer", for a session that asks the developer something now. @param {string} lock */
 export const later = (lock) => (asking(lock).length ? ` ${TEXT.moves.later}` : "");
 
-/** A project's board as the page has it, when it can be read. @param {string} project */
-function boardOf(project) {
-  const b = data.boards.find((x) => x.project === project);
-  return b !== undefined && "columns" in b && b.exists ? b : undefined;
-}
 /** A column's titles, in the file's order. @param {string} project @param {ColumnName} column */
-export const titlesIn = (project, column) => (boardOf(project)?.columns.find((c) => c.name === column)?.cards ?? []).map((c) => c.title);
+export const titlesIn = (project, column) => (readBoard(project)?.columns.find((c) => c.name === column)?.cards ?? []).map((c) => c.title);
 /** The session holding a card now, as the page has the board. @param {string} project @param {string} title */
-export const lockOf = (project, title) => boardOf(project)?.columns.flatMap((c) => c.cards).find((c) => c.title === title)?.lock;
+export const lockOf = (project, title) => readBoard(project)?.columns.flatMap((c) => c.cards).find((c) => c.title === title)?.lock;
 
 /** What a card moved to Waiting waits for, asked (move-waits.js) of one in any other column; a board that is not there or cannot be read does not say. */
 export const waitsKey = draftKind("waits", {
@@ -67,7 +64,7 @@ export const waitsKey = draftKind("waits", {
 const cardOf = (rest) => [rest.slice(0, rest.indexOf("/")), rest.slice(rest.indexOf("/") + 1)];
 
 /** Whether two cards or more of the board carry `title`: the desk cannot tell which one is meant. @param {string} project @param {string} title */
-const twice = (project, title) => (boardOf(project)?.columns.flatMap((c) => c.cards).filter((c) => c.title === title).length ?? 0) > 1;
+const twice = (project, title) => (readBoard(project)?.columns.flatMap((c) => c.cards).filter((c) => c.title === title).length ?? 0) > 1;
 
 /**
  * A move as the sender and the bar take an edit: the card glows where it lands and, moved from the keyboard,
@@ -108,7 +105,7 @@ function moveEdit({ project, body, focus }) {
     lands: () => {
       // What it waits for is on the board: no longer a draft of the window that asked (move-waits.js).
       if (body.waits !== undefined) draftWent(waitsKey(`${project}/${title}`), body.waits);
-      moving.landed = { project, title, until: Date.now() + GLOW_MS };
+      glow(project, title);
       return () => {
         // In another column it is another element: the focus left with the old one.
         const card = focus ? document.querySelector(`.pv-board .pv-card[data-project="${CSS.escape(project)}"][data-title="${CSS.escape(title)}"]`) : null;

@@ -643,6 +643,26 @@ export const TEXT = {
       free: "No session holds it now.",
     },
   },
+  /** Quick add (adds.js): the line at the top of To do that adds a card to its end, and what the bar says of one added. */
+  adds: {
+    add: "Add",
+    open: "Add a card to To do",
+    /** @param {string} project */
+    openIn: (project) => `Add a card to ${project}'s To do`,
+    /** Short: beside its project's chip the box is narrow. Its name says the whole. */
+    placeholder: "New card",
+    title: "New card title",
+    enter: "Enter",
+    /** @param {string} project */
+    project: (project) => `Adds to ${project}: choose another project`,
+    projects: "The project it adds to",
+    lastUsed: "last used",
+    taken: "A card with this title is already on the board",
+    /** @param {string} title @param {string} column */
+    added: (title, column) => `Added "${title}" to ${column}.`,
+    /** @param {string} title */
+    undone: (title) => `"${title}" is off the board again.`,
+  },
   /** The bar of the desk's edits of a board (edits.js): its own words, then each kind's. */
   edits: {
     undo: "Undo",
@@ -654,6 +674,8 @@ export const TEXT = {
     tryAgain: "Try again",
     /** @param {string} project */
     busy: (project) => `${project}'s board is busy: a session is writing it.`,
+    /** An edit written whose record the desk could not finish, when no session was to be told of it. */
+    unrecorded: "It stands, but the desk could not finish recording it: see its errors.",
     kinds: /** @satisfies {Record<string, EditText>} */ ({
       move: {
         changed: (project, title) => `${project}'s board changed while you moved "${title}".`,
@@ -664,6 +686,16 @@ export const TEXT = {
         byHand: (title) => `Move "${title}" back by hand.`,
         failed: (title) => `Couldn't move "${title}".`,
         failedBack: (title) => `Couldn't undo the move of "${title}".`,
+      },
+      add: {
+        changed: (project, title) => `${project}'s board changed while you added "${title}".`,
+        shownNow: "Shown as it is now; nothing was added.",
+        notDone: (title) => `"${title}" was not added.`,
+        notUndone: (title) => `"${title}" is still on the board.`,
+        undoRefused: (project) => `Can't undo: ${project}'s board changed since that add.`,
+        byHand: (title) => `Take "${title}" out of the board file by hand.`,
+        failed: (title) => `Couldn't add "${title}".`,
+        failedBack: (title) => `Couldn't undo the add of "${title}".`,
       },
     }),
   },

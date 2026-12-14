@@ -1,6 +1,7 @@
 // @ts-check
-// The developer's edits of a board, whatever their kind (moves.js makes a move's): each is sent to the desk,
-// which answers with the board as written, drawn at once, and the bar says what it did, with its Undo.
+// The developer's edits of a board, whatever their kind (a move's is made by moves.js, an add's by adds.js):
+// each is sent to the desk, which answers with the board as written, drawn at once, and the bar says what it
+// did, with its Undo.
 import { byId, h, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
 import { COLUMN_ORDER, UNDO_MS } from "./board-status.js";
@@ -20,12 +21,13 @@ import { page, putBoard } from "./state.js";
  * @property {string} card the title the bar names its card by
  * @property {import("./text.js").EditText} text its kind's words
  * @property {() => (board: BoardView, unsaid: boolean) => Said} says run as the edit leaves, while the page has
- *   the board as it was; what it returns says the edit written, of the board the desk answered (`unsaid`: a
- *   session was not told)
+ *   the board as it was; what it returns says the edit written, of the board the desk answered (`unsaid`: what
+ *   follows its write failed, a session not told or its record not finished)
  * @property {() => (() => void) | void} lands run before the board the desk answered is drawn; what it returns,
  *   once it is drawn
- * @property {(status: number) => (Line & { key: string }) | undefined} [refused] what the bar says of a refusal
- *   only its kind meets
+ * @property {(status: number, why: string) => (Line & { key: string }) | "there" | undefined} [refused] a refusal
+ *   only its kind meets (`why`, the desk's reason): what the bar says of it, or "there" once its kind said it
+ *   where the developer acted, the bar left as it is
  */
 /** What the desk answers an edit: the token of its undo and the board as written. @typedef {{ token: string, board: BoardView }} Written */
 /**
@@ -40,6 +42,8 @@ const UNDONE_MS = 6000;
 let bar = null;
 let ticking = 0;
 const TOKEN = /^[0-9a-f]{32}$/;
+/** The refusals the page says in place, so not kept in the desk's error log: a title the board has (422), written but not followed (500), busy (503). */
+const SHOWN = [422, 500, 503];
 
 /** The bar's place: under the board, and its seconds left to undo. */
 export function renderMoveBar() {
@@ -124,7 +128,7 @@ async function posted(edit) {
   const started = Date.now();
   let fresh = false;
   try {
-    const written = writtenOf(await postShown(`/api/boards/${encodeURIComponent(project)}/${kind}`, body, [500, 503]));
+    const written = writtenOf(await postShown(`/api/boards/${encodeURIComponent(project)}/${kind}`, body, SHOWN));
     if (!written) throw new Error(`the desk answered the ${kind} of ${JSON.stringify(card)} without its undo token and board`);
     land(edit, written.board);
     showBar(writtenBar(edit, written, say, false, started));
@@ -132,11 +136,11 @@ async function posted(edit) {
     if (!(error instanceof DeskError || error instanceof OfflineError)) throw error;
     const next = refusedBar(edit, error, say, started);
     // "Shown as it is now": said once the board fetched is drawn.
-    if (next.key === "changed") {
+    if (next?.key === "changed") {
       await refresh();
       fresh = true;
     }
-    showBar(next);
+    if (next) showBar(next);
   } finally {
     if (!fresh) await refresh();
   }
@@ -149,13 +153,14 @@ async function posted(edit) {
  */
 function writtenBar(edit, written, say, unsaid, started) {
   const { head, detail, undone } = say(written.board, unsaid);
-  return { key: "moved", head, detail, notice: unsaid, undo: { edit, token: written.token, undone }, ends: started + UNDO_MS };
+  return { key: "written", head, detail, notice: unsaid, undo: { edit, token: written.token, undone }, ends: started + UNDO_MS };
 }
 
 /**
  * The bar after an edit the desk refused or could not finish: written but a session not told (500) keeps
  * its Undo; the board changed (409) is drawn as it is now; busy (503) offers Try again; then what only its
- * kind is refused for. @param {Edit} edit @param {DeskError | OfflineError} error @param {ReturnType<Edit["says"]>} say @param {number} started @returns {Bar}
+ * kind is refused for, null once its kind said it where the developer acted.
+ * @param {Edit} edit @param {DeskError | OfflineError} error @param {ReturnType<Edit["says"]>} say @param {number} started @returns {Bar | null}
  */
 function refusedBar(edit, error, say, started) {
   const { project, card, text: t } = edit;
@@ -167,7 +172,8 @@ function refusedBar(edit, error, say, started) {
   }
   if (status === 409) return { key: "changed", head: t.changed(project, card), detail: t.shownNow, notice: true };
   if (status === 503) return { key: "busy", head: TEXT.edits.busy(project), detail: t.notDone(card), notice: true, again: () => sendEdit(edit) };
-  const own = edit.refused?.(status);
+  const own = edit.refused?.(status, error.message);
+  if (own === "there") return null;
   if (own) return { ...own, notice: true };
   return { key: "failed", head: t.failed(card), detail: error.message, notice: true };
 }

@@ -70,8 +70,14 @@ export function setData(next) {
 export let boardWrites = 0;
 /** A project's readable board as a write answered it, in place of the one fetched. @param {string} project @param {import("../core/protocol.ts").BoardView} board */
 export function putBoard(project, board) {
-  data.boards = data.boards.map((b) => (b.project === project && "columns" in b && b.exists ? { ...board, project, exists: true, updatedAt: new Date().toISOString() } : b));
+  const had = readBoard(project);
+  data.boards = data.boards.map((b) => (b === had ? { ...board, project, exists: true, updatedAt: new Date().toISOString() } : b));
   boardWrites++;
+}
+/** A project's board as the page has it, while it exists and can be read: the one the developer edits. @param {string} project */
+export function readBoard(project) {
+  const b = data.boards.find((x) => x.project === project);
+  return b !== undefined && "columns" in b && b.exists ? b : undefined;
 }
 /** A project's colour on the desk, different from every other project's while the palette lasts. @param {string} name */
 export const projectColor = (name) => projectColors.get(name) ?? color(name);
