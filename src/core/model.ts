@@ -27,6 +27,7 @@ import {
   type InboxEntry,
   type BranchState,
   type Handoff,
+  type ClosedProject,
   type ProjectResumes,
   type ResumeNote,
   type ProjectScan,
@@ -51,6 +52,8 @@ import {
 export * from "./protocol.ts";
 
 const label = (v: unknown, w: string) => nonEmpty(v, w, 200);
+/** A project's name as a session gives it: what the filter, a review and the projects the developer closed name it by. */
+export const projectName = label;
 const line = (v: unknown, w: string) => text(v, w, 2000);
 
 export function readSession(value: unknown, where = "session"): Session {
@@ -60,7 +63,7 @@ export function readSession(value: unknown, where = "session"): Session {
     id: id(f.id, `${where}.id`),
     provider: label(f.provider, `${where}.provider`),
     project: compact({
-      name: label(project.name, `${where}.project.name`),
+      name: projectName(project.name, `${where}.project.name`),
       dir: nonEmpty(project.dir, `${where}.project.dir`, 4096),
       worktree: optional(project.worktree, `${where}.project.worktree`, (v, w) => nonEmpty(v, w, 4096)),
     }),
@@ -552,6 +555,17 @@ export function readSeen(value: unknown, where = "seen"): Seen {
   return { since: isoTime(fields(value, where).since, `${where}.since`) };
 }
 
+/** The projects the developer closed as the store keeps them (closed-projects.json): each name once, with when it was closed. */
+export function readClosedProjects(value: unknown, where: string): ClosedProject[] {
+  const projects = list(fields(value, where).projects, `${where}: projects`, (v, w) => {
+    const f = fields(v, w);
+    return { name: projectName(f.name, `${w}.name`), closedAt: isoTime(f.closedAt, `${w}.closedAt`) };
+  });
+  const twice = projects.find((p, i) => projects.findIndex((x) => x.name === p.name) !== i);
+  if (twice) throw new InputError(`${where}: projects: ${JSON.stringify(twice.name)} is listed twice; keep one of its entries`);
+  return projects;
+}
+
 /**
  * The saved replies, checked: each trimmed, non-empty, at most SAVED_REPLY_MAX characters, one line
  * (the editor holds one per line) with no control character but tab and no bidi or invisible one;
@@ -632,7 +646,7 @@ export function readReview(value: unknown, where = "review"): Review {
   const review: Review = compact({
     id: id(f.id, `${where}.id`),
     title: reviewTitle(f.title, `${where}.title`),
-    project: { name: label(project.name, `${where}.project.name`), dir: nonEmpty(project.dir, `${where}.project.dir`, 4096) },
+    project: { name: projectName(project.name, `${where}.project.name`), dir: nonEmpty(project.dir, `${where}.project.dir`, 4096) },
     sessionId: id(f.sessionId, `${where}.sessionId`),
     rounds,
     progress: optional(f.progress, `${where}.progress`, readProgress),

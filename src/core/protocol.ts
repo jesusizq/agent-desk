@@ -647,6 +647,9 @@ export type BoardNotice = { sessionId: string; project: string; card: string; fr
  */
 export type DeskBoard = (BoardView & { exists: true; updatedAt: string }) | (BoardView & { exists: false }) | { project: string; unreadable: string };
 
+/** A project the developer closed on the desk, by the name its sessions and its board give it, and when. */
+export type ClosedProject = { name: string; closedAt: string };
+
 /** What the page receives: the store, plus what only the machine can tell. */
 export type DeskState = {
   sessions: Session[];
@@ -682,8 +685,10 @@ export type DeskState = {
   resumes: ProjectResumes[];
   /** Each running session's branches, from its project's last scan. */
   branches: SessionBranches[];
-  /** Every board under the boards root and the board of each project the sessions work in (`project.name`), by name; none for a name no board can have. */
+  /** Every board under the boards root and the board of each project the sessions work in (`project.name`), by name; none for a name no board can have, nor for a closed project. */
   boards: DeskBoard[];
+  /** The projects closed now (`closedNow`), latest first: the page shows them only in its Closed list, its history and its search. */
+  closedProjects: ClosedProject[];
   /** Running sessions that worked without a card (`workedWithoutCardAt`) and whose board, read now, still shows none locked by them. */
   noCard: string[];
   /** Changes when the server restarts; the page reloads itself to pick up new code. */

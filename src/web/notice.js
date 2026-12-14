@@ -6,13 +6,15 @@ import { panelShowsAsks, showQuestion } from "./layout.js";
 import { openResult } from "./result.js";
 import { openReview } from "./review.js";
 import { roundKey } from "./review-rules.js";
-import { data, failedUnseen, itemKey, itemOf, label, needsYou, reviewSource, S, ui } from "./state.js";
+import { data, failedUnseen, itemKey, itemOf, label, needsYou, projectOpen, reviewSource, S, ui } from "./state.js";
 import { openSession } from "./window.js";
 
 /** @typedef {import("../core/protocol.ts").Question} Question */
 
 /** What a notification of a question opens: its item, open on the board in Waiting on you. @param {Question} q */
 const showOnDesk = (q) => () => showQuestion(q.sessionId, itemKey(q));
+/** Whether a session's project is on the desk: what comes in a closed one is known and told of by nothing, as the phone's push takes it. @param {string} sid */
+const inOpenProject = (sid) => projectOpen(S(sid)?.project.name);
 
 export function noticeArrivals() {
   const open = data.questions.filter((q) => q.status === "open");
@@ -37,7 +39,7 @@ export function noticeArrivals() {
     if (ui.known.has(q.id)) continue;
     ui.known.add(q.id);
     // Questions asked together arrive together: one call for them.
-    if (told.has(itemKey(q))) continue;
+    if (told.has(itemKey(q)) || !inOpenProject(q.sessionId)) continue;
     told.add(itemKey(q));
     const where = label(S(q.sessionId));
     call();
@@ -51,17 +53,18 @@ export function noticeArrivals() {
     const key = roundKey(r);
     if (ui.known.has(key)) continue;
     ui.known.add(key);
+    if (!projectOpen(r.project.name)) continue;
     call();
     notify(TEXT.newReview(reviewSource(r), r.rounds.length), r.title, key, () => openReview(r.id));
   }
 }
 
-// A question unanswered this long is brought up once more, in case the first call was missed.
+// A question unanswered this long is brought up once more, in case the first call was missed; none of a closed project.
 const REMIND_MS = 15 * 60_000;
 export function remindWaiting() {
   if (ui.known === null) return;
   for (const q of data.questions) {
-    if (q.status !== "open" || ui.reminded.has(q.id) || Date.now() - Date.parse(q.askedAt) < REMIND_MS) continue;
+    if (q.status !== "open" || ui.reminded.has(q.id) || Date.now() - Date.parse(q.askedAt) < REMIND_MS || !inOpenProject(q.sessionId)) continue;
     for (const x of itemOf(q).questions) ui.reminded.add(x.id);
     const where = label(S(q.sessionId));
     chime();
@@ -83,6 +86,7 @@ function noticeFailures() {
     const result = kind === "r" ? data.results.find((r) => r.id === a) : undefined;
     const agent = kind === "a" ? data.agents.find((x) => x.sessionId === a && x.name === b) : undefined;
     const sid = result?.sessionId ?? agent?.sessionId ?? "";
+    if (!inOpenProject(sid)) continue;
     const what = result?.title ?? agent?.goal ?? agent?.name ?? "";
     chime();
     notify(TEXT.failedAlert(what, label(S(sid))), result?.summary ?? agent?.activity ?? "", key, () => (result ? openResult(result) : openSession(sid)));

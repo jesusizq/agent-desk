@@ -15,7 +15,7 @@ import { watchDrags } from "./drag.js";
 import { fitNewBoxes, followKeyboard, markCuts, ONE_COLUMN, onConversation, showWhatWaits, watchCuts } from "./layout.js";
 import { noticeArrivals, remindWaiting } from "./notice.js";
 import { renewPush, watchPush } from "./push.js";
-import { headerMenu, inform, report } from "./pieces.js";
+import { forgetGoneMenu, headerMenu, inform, report } from "./pieces.js";
 import { describeError } from "./error-rules.js";
 import { logError } from "./errors.js";
 import { openResult } from "./result.js";
@@ -49,6 +49,7 @@ function renderView({ instant = false } = {}) {
   // The scrolls come back as part of the redraw: the motion then starts from them, and may move them on.
   const draw = () => {
     patch(view, ui.loaded ? projectsView() : skeleton());
+    forgetGoneMenu();
     fitNewBoxes(view);
     markCuts();
     for (const el of view.querySelectorAll("[data-scroll]")) {

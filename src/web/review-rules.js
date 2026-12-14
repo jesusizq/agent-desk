@@ -141,14 +141,24 @@ export const reviewNeedsYou = (review, since) => inToReview(review) && roundUnop
 export const roundKey = (review) => `review ${review.id} ${review.rounds.at(-1)?.n ?? 0}`;
 
 /**
+ * The names of the projects that `sessions`, `boards` (read or not; none for a board that is not there) and
+ * `reviews` carry: the one list of what the desk has, of which each caller counts the records it shows.
+ * @param {readonly Pick<import("../core/protocol.ts").Session, "project">[]} sessions @param {readonly import("../core/protocol.ts").DeskBoard[]} boards
+ * @param {readonly Pick<Review, "project">[]} reviews @returns {Set<string>}
+ */
+export const projectsOf = (sessions, boards, reviews) =>
+  new Set([...sessions.map((s) => s.project.name), ...boards.filter((b) => "unreadable" in b || b.exists).map((b) => b.project), ...reviews.map((r) => r.project.name)]);
+
+/**
  * What a phone's push counts as waiting on the developer (src/server/server.ts), the app's badge as well: each
  * open question (none still being written) of a session the store has (one without has no card to show it in, as
- * Waiting on you counts it), and each review by its latest round while that calls them. Keys, which tell a new
- * one from those already told of. @param {Pick<import("../core/protocol.ts").Question, "id" | "sessionId">[]} questions open
- * @param {Pick<import("../core/protocol.ts").Session, "id">[]} sessions @param {Review[]} reviews
- * @param {string} since the desk's cut-off (reviewNeedsYou) @returns {string[]}
+ * Waiting on you counts it), and each review by its latest round while that calls them; none of a project the
+ * developer closed, which is on no part of the desk. Keys, which tell a new one from those already told of.
+ * @param {Pick<import("../core/protocol.ts").Question, "id" | "sessionId">[]} questions open
+ * @param {Pick<import("../core/protocol.ts").Session, "id" | "project">[]} sessions @param {Review[]} reviews
+ * @param {string} since the desk's cut-off (reviewNeedsYou) @param {string[]} closed the projects closed now, by name @returns {string[]}
  */
-export const pushedKeys = (questions, sessions, reviews, since) => {
-  const known = new Set(sessions.map((s) => s.id));
-  return [...questions.filter((q) => known.has(q.sessionId)).map((q) => q.id), ...reviews.filter((r) => reviewNeedsYou(r, since)).map(roundKey)];
+export const pushedKeys = (questions, sessions, reviews, since, closed) => {
+  const known = new Set(sessions.filter((s) => !closed.includes(s.project.name)).map((s) => s.id));
+  return [...questions.filter((q) => known.has(q.sessionId)).map((q) => q.id), ...reviews.filter((r) => !closed.includes(r.project.name) && reviewNeedsYou(r, since)).map(roundKey)];
 };

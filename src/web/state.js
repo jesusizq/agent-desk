@@ -4,7 +4,7 @@ import { stoppedAt } from "./board-status.js";
 import { PROJECTS_KEY } from "./dom.js";
 import { color, distinctColors } from "./format.js";
 import { TEXT } from "./text.js";
-import { inToReview, latestRoundAt, pushedKeys, reviewNeedsYou } from "./review-rules.js";
+import { inToReview, latestRoundAt, projectsOf, pushedKeys, reviewNeedsYou } from "./review-rules.js";
 
 /** @typedef {import("../core/protocol.ts").DeskState} DeskState */
 /** @typedef {import("../core/protocol.ts").Session} Session */
@@ -55,7 +55,7 @@ export const secret = document.querySelector('meta[name="agent-desk-secret"]')?.
 /** The window's two parts, one at a time where they do not fit side by side (layout.js TABBED). @typedef {"conversation" | "card"} PanelTab */
 
 /** @type {DeskState} */
-export let data = { sessions: [], questions: [], agents: [], results: [], services: [], metrics: [], seen: undefined, problems: [], now: new Date().toISOString(), gone: [], listening: [], checking: [], awaited: [], undelivered: [], disk: [], machine: [], planForecasts: [], projects: [], resumes: [], reviews: [], reviewAlertsSince: "", branches: [], boards: [], noCard: [], build: "" };
+export let data = { sessions: [], questions: [], agents: [], results: [], services: [], metrics: [], seen: undefined, problems: [], now: new Date().toISOString(), gone: [], listening: [], checking: [], awaited: [], undelivered: [], disk: [], machine: [], planForecasts: [], projects: [], resumes: [], reviews: [], reviewAlertsSince: "", branches: [], boards: [], closedProjects: [], noCard: [], build: "" };
 /** @type {Map<string, string>} */
 let projectColors = new Map();
 /** @param {DeskState} next */
@@ -102,6 +102,7 @@ export const ui = {
   /** @type {Map<string, number>} questions answered from the desk, shown answered on their card until then */ resolved: new Map(),
   /** @type {string | null} a question answered with the keys, on the board or in the window: the box that takes its place there takes the focus */ focusAfter: null,
   /** @type {{ key: string, until: number } | null} the session control waiting for its confirming click */ armed: null,
+  /** @type {string | null} the key of the menu drawn open (pieces.js drawnMenu) */ menu: null,
   /** @type {{ key: string, state: "sending" | "sent" | "failed" } | null} the session control just confirmed, until its outcome has shown */ fired: null,
   /** @type {{ key: string, at: number } | null} the shell command whose confirmation is open, and since when it is on screen (performance.now() in the frame after the one that drew it; Infinity until then) */ confirmShell: null,
   /** @type {Set<string>} sessions whose agents the window shows all, on a time axis, not only those not finished */ agentsOpen: new Set(),
@@ -210,8 +211,13 @@ export const nameOf = (sid) => {
   return s ? sessionName(s) : sid;
 };
 
-/** Whether project `name` is shown: chosen in the filter, or the filter shows all. @param {string | undefined} name */
-export const inSelected = (name) => ui.projects.size === 0 || (name !== undefined && ui.projects.has(name));
+/**
+ * Whether project `name` is on the desk: not one the developer closed (the state's `closedProjects`), which
+ * no list and no count holds but the Closed list, the history and the search. @param {string | undefined} name
+ */
+export const projectOpen = (name) => !data.closedProjects.some((p) => p.name === name);
+/** Whether project `name` is shown: open, and chosen in the filter or the filter shows all. @param {string | undefined} name */
+export const inSelected = (name) => projectOpen(name) && (ui.projects.size === 0 || (name !== undefined && ui.projects.has(name)));
 /** @param {string} sid */
 export const inProject = (sid) => inSelected(S(sid)?.project.name);
 /** Chooses the projects the board shows (none: all of them), kept on this device. @param {Iterable<string>} names */
@@ -249,13 +255,11 @@ export function restoreProjects() {
 }
 /**
  * The projects the filter offers: every one with a board (read or not), and every one with a session
- * on the desk or holding something (holdsAny), or an open review; by name.
+ * on the desk or holding something (holdsAny), or an open review; by name, none of them closed.
  */
 export function projectNames() {
   const current = (/** @type {Session} */ s) => onDesk(s) || holdsAny(s);
-  const boards = data.boards.filter((b) => "unreadable" in b || b.exists).map((b) => b.project);
-  const reviews = data.reviews.filter(inToReview).map((r) => r.project.name);
-  return [...new Set([...data.sessions.filter(current).map((s) => s.project.name), ...boards, ...reviews])].sort();
+  return [...projectsOf(data.sessions.filter(current), data.boards, data.reviews.filter(inToReview))].filter(projectOpen).sort();
 }
 const openQuestions = () => data.questions.filter((q) => q.status === "open" && inProject(q.sessionId));
 /**
@@ -396,10 +400,11 @@ export function itemByKey(key) {
  * What waits on the developer, oldest first: questions and permission prompts, review rounds not opened yet
  * and failures not looked at yet (results, and agents failed unseen); in the projects the filter shows
  * (`shown`), or in the others: the filter hides it, never that it waits. A question or failure whose session
- * left the store is not counted: the board has no card to show it in. @param {boolean} shown
+ * left the store is not counted: the board has no card to show it in; nor is what waits in a closed project.
+ * @param {boolean} shown
  */
 export function waiting(shown) {
-  const here = (/** @type {string | undefined} */ name) => name !== undefined && inSelected(name) === shown;
+  const here = (/** @type {string | undefined} */ name) => name !== undefined && projectOpen(name) && inSelected(name) === shown;
   const project = (/** @type {string} */ sid) => S(sid)?.project.name;
   return {
     questions: data.questions.filter((q) => q.status === "open" && here(project(q.sessionId))),
@@ -423,7 +428,7 @@ export function waitingOnYou() {
 }
 
 /** How much a phone's push counts (pushedKeys), the app's badge with it: on the desk's state, whose questions leave out those still being written. */
-export const pushedCount = () => pushedKeys(data.questions.filter((q) => q.status === "open"), data.sessions, data.reviews, data.reviewAlertsSince).length;
+export const pushedCount = () => pushedKeys(data.questions.filter((q) => q.status === "open"), data.sessions, data.reviews, data.reviewAlertsSince, data.closedProjects.map((p) => p.name)).length;
 
 /** Failed results not looked at yet, oldest first. */
 const newFailures = () => data.results.filter((r) => isNew(r) && r.status === "failed").sort((a, b) => a.at.localeCompare(b.at));

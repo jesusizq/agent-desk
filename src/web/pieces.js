@@ -7,7 +7,7 @@ import { markCuts } from "./layout.js";
 import { grow, reducedMotion } from "./motion.js";
 import { TEXT } from "./text.js";
 import { ago, clockAt, color, providerMark } from "./format.js";
-import { CONTEXT_WARN, ID, label, ON_THIS_MACHINE, page, projectColor, sessionName } from "./state.js";
+import { CONTEXT_WARN, ID, label, ON_THIS_MACHINE, page, projectColor, sessionName, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").PlanWindow} PlanWindow */
@@ -374,8 +374,28 @@ export function switchRow(key, text, change, { checked, disabled, hint, off }) {
 }
 
 /**
- * A header button that opens its menu; a click anywhere else or Escape closes it. The path is read
- * as dispatched. @param {string} buttonId @param {string} menuId @param {() => void} fill
+ * Closes an open menu at a click anywhere but in what holds it and its button, or at Escape, which gives
+ * the focus back to its button when the menu had it. The path is read as dispatched.
+ * @param {() => { menu: Element | null, button: Element | null } | null} open the menu while it is open, as the page holds it now @param {() => void} close
+ */
+function closesAway(open, close) {
+  document.addEventListener("click", (e) => {
+    const m = open();
+    if (m && !(m.menu?.parentElement && e.composedPath().includes(m.menu.parentElement))) close();
+  });
+  document.addEventListener("keydown", (e) => {
+    const m = e.key === "Escape" ? open() : null;
+    if (!m) return;
+    e.preventDefault();
+    const inside = m.menu?.contains(document.activeElement) ?? false;
+    close();
+    if (inside && m.button instanceof HTMLElement) m.button.focus();
+  });
+}
+
+/**
+ * A header button that opens its menu; a click anywhere else or Escape closes it.
+ * @param {string} buttonId @param {string} menuId @param {() => void} fill @returns {() => void} closes it
  */
 export function headerMenu(buttonId, menuId, fill) {
   const menu = byId(menuId);
@@ -392,14 +412,40 @@ export function headerMenu(buttonId, menuId, fill) {
   button.onclick = () => show(menu.hidden);
   // A row that opens something elsewhere closes the menu as it does.
   menu.addEventListener("click", (e) => e.target instanceof Element && e.target.closest("[data-closes-menu]") && show(false));
-  document.addEventListener("click", (e) => {
-    if (!menu.hidden && menu.parentElement && !e.composedPath().includes(menu.parentElement)) show(false);
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || menu.hidden) return;
-    e.preventDefault();
-    const inside = menu.contains(document.activeElement);
-    show(false);
-    if (inside) button.focus();
-  });
+  closesAway(() => (menu.hidden ? null : { menu, button }), () => show(false));
+  return () => show(false);
 }
+
+/** Opens the drawn menu `key` names, or closes the one open, taking back what an item of it was armed for. @param {string | null} key */
+function setMenu(key) {
+  if (key === null && ui.armed?.key.startsWith(`${ui.menu} `)) ui.armed = null;
+  ui.menu = key;
+  page.render();
+}
+/**
+ * A menu drawn with what it belongs to (a project's header), as a header's: its button and, while it is
+ * open (`ui.menu`, so a redraw keeps it), its rows under it; a click anywhere else or Escape closes it.
+ * @param {string} key one per menu @param {string} name what its button says to a screen reader
+ * @param {(close: () => void) => Child} rows its rows, an action of which closes it with `close`
+ */
+export function drawnMenu(key, name, rows) {
+  const open = ui.menu === key;
+  return h(
+    "span",
+    { class: "pop" },
+    h("button", { class: "secondary more", title: name, "aria-label": name, "aria-expanded": String(open), onclick: () => setMenu(open ? null : key) }),
+    open ? h("div", { class: "menu", "data-drawn": "" }, rows(() => setMenu(null))) : null,
+  );
+}
+/** Forgets the drawn menu left open once the page draws its anchor no more (its project closed from another device): no Escape is spent on it, and it does not come back open with its anchor. */
+export function forgetGoneMenu() {
+  if (ui.menu !== null && !document.querySelector(".menu[data-drawn]")) ui.menu = null;
+}
+closesAway(
+  () => {
+    if (ui.menu === null) return null;
+    const menu = document.querySelector(".menu[data-drawn]");
+    return { menu, button: menu?.previousElementSibling ?? null };
+  },
+  () => setMenu(null),
+);

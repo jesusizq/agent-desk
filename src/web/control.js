@@ -247,8 +247,8 @@ export function armedButton({ key, id, text, ask, act, redraw, cls = "secondary"
       return redraw();
     }
     ui.armed = null;
-    // Under the row of the window's head, when it is one of its actions: a note inside it would scroll away with them.
-    fire(key, act, redraw, e.currentTarget instanceof Element ? (e.currentTarget.closest(".win-acts") ?? e.currentTarget) : null);
+    // Under the row of the window's head or a project's header, when it is one of their actions: a note inside would scroll away with them, or go with the header's menu.
+    fire(key, act, redraw, e.currentTarget instanceof Element ? (e.currentTarget.closest(".win-acts, .pv-ph") ?? e.currentTarget) : null);
   };
   const on = armed();
   const fired = ui.fired?.key === key ? ui.fired.state : null;

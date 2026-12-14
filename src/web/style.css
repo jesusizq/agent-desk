@@ -882,7 +882,7 @@ dialog[open]::backdrop { background: var(--scrim); backdrop-filter: blur(2px); }
 @media (prefers-reduced-motion: reduce) {
   dialog, dialog::backdrop, .bar i, .mini i { transition: none; }
   :is(button, a).primary:active, :is(button, a).secondary:active, .answer .opts button:active { transform: none; }
-  .skel, .answer .send[aria-busy="true"] .spin, .arm.armed::after { animation: none; }
+  .skel, .answer .send[aria-busy="true"] .spin { animation: none; }
 }
 .wt-list { max-height: 340px; overflow: auto; }
 /* A pending handoff: what it is about, wrapped whole, and the command that loads it beside it. */
@@ -917,9 +917,9 @@ dialog[open]::backdrop { background: var(--scrim); backdrop-filter: blur(2px); }
 .arm.arm-swap.armed .arm-ask { display: inline; }
 :is(button.secondary, button.chip).arm.armed { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 /* Forget on a session's card, under what it said: small, it only takes the card off the desk. */
-button.secondary.danger.arm.armed { background: var(--danger); border-color: var(--danger); color: var(--accent-text); }
-.arm.armed::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: currentColor; opacity: .55;
-  transform-origin: left; animation: arm-out 3s linear forwards; }
+button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); border-color: var(--danger); color: var(--accent-text); }
+.arm.armed::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: currentColor; opacity: .55; transform-origin: left; }
+@media (prefers-reduced-motion: no-preference) { .arm.armed::after { animation: arm-out 3s linear forwards; } }
 @keyframes arm-out { to { transform: scaleX(0); } }
 /* The shell command a session asked the developer to run, always whole; asked to run, it shows a
    confirmation in its place. A double tap on it must not zoom the page. Both keep the same edge under
@@ -1334,6 +1334,9 @@ button.secondary.danger.arm.armed { background: var(--danger); border-color: var
   /* «+ Add» stays within the line of its head, as the command beside the context does: a finger's reach around it. */
   .secondary.pv-add-open { position: relative; min-width: 0; min-height: 28px; overflow: visible; }
   .secondary.pv-add-open::after { content: ""; position: absolute; inset: -8px 0; }
+  /* In a project's header it is drawn a finger high, as the menu beside it. */
+  .pv-ph-1 > .secondary.pv-add-open { min-height: 44px; margin-block: -4px; }
+  .pv-ph-1 > .secondary.pv-add-open::after { content: none; }
   .pv-ch > .secondary.pv-add-open { margin-block: -7px; }
 }
 
@@ -1413,6 +1416,37 @@ header.top { container: top / inline-size; position: relative; }
 .menu-row { display: grid; gap: 6px; padding: 7px 8px; font-size: var(--fs-2); color: var(--muted); }
 .menu-row .seg { display: flex; } .menu-row .seg button { flex: 1; justify-content: center; }
 .menu-row .row-i { display: inline-flex; align-items: center; gap: 5px; }
+/* A menu's own action, a row of it (closed.js): one that cannot be taken now is grey, with why under its words. */
+.menu-item { display: grid; justify-items: start; gap: 1px; width: 100%; min-height: 32px; padding: 6px 8px; border: 0; border-radius: var(--r-btn); background: none;
+  color: inherit; font: inherit; font-size: var(--fs-2); text-align: left; }
+.menu-item:not([disabled]):hover { background: var(--surface-2); }
+.menu-item[disabled] { color: var(--muted); cursor: not-allowed; }
+.menu-item small { grid-column: 1; }
+@media (pointer: coarse) { .menu-item { min-height: 44px; } }
+/* The ⋯ a drawn menu hangs from (pieces.js drawnMenu); a project's is as wide as its one item. */
+.more { min-height: 26px; width: 32px; padding: 0; color: var(--muted); }
+.more::before { content: "⋯"; }
+/* Taller than the header's first line, it takes none of its height: the line stays as tall as its words, and its menu opens as far under it as a header's. */
+.pv-ph .more { margin-block: -4px; }
+.pv-ph .menu { top: calc(100% + 10px); width: max-content; min-width: 190px; max-width: min(280px, calc(100vw - 32px)); }
+/* The projects closed (closed.js): the filter's last entry, faint, and their list under it, turned to the side it fits on. */
+.pop[hidden] { display: none; }
+#closed-button { color: var(--muted); font-weight: 400; }
+.closed .menu { left: 0; right: auto; width: 320px; max-height: calc(100dvh - 96px); overflow-y: auto; transform-origin: top left; }
+.closed.to-left .menu { left: auto; right: 0; transform-origin: top right; }
+.menu > .menu-h { margin: 4px 8px 2px; padding-top: 0; border-top: 0; }
+.closed-row { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 36px; padding: 4px 8px; }
+.closed-row + .closed-row { border-top: 1px solid var(--border); }
+.closed-p { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; font-size: var(--fs-2); font-weight: 600; }
+.closed-p .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.closed-row small { flex: none; }
+/* On a portrait phone Closed follows the projects on their row, and its list drops from the header, as wide as it. */
+@media (max-width: 700px) and (min-height: 501px) {
+  header.top .pop.closed { order: 7; position: static; }
+  header.top .pop.closed .menu { left: 8px; right: 8px; width: auto; }
+  header.top.projects-up .pop.closed { order: 1; margin-right: auto; }
+  header.top.projects-up #projects:has(+ .pop.closed:not([hidden])) { margin-right: 0; }
+}
 .sizes .a0 { font-size: var(--fs-1); } .sizes .a1 { font-size: var(--fs-2); } .sizes .a2 { font-size: var(--fs-3); } .sizes .a3 { font-size: var(--fs-4); }
 
 /* ---------- Reviews: a page a session made, to review at the developer's pace ---------- */

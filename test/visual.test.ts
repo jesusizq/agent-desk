@@ -38,7 +38,7 @@ type Renderer = { chrome: string; fonts: string[] };
 type Device = "desktop" | "phone";
 type Theme = "light" | "dark";
 /** The demo desk a screen opens, as `before` prepares each: `busy` unless it says otherwise. */
-type Desk = "busy" | "marked" | "sent" | "activity" | "servers" | "moving" | "sick" | "asking" | "left";
+type Desk = "busy" | "marked" | "sent" | "activity" | "servers" | "moving" | "sick" | "asking" | "left" | "closed" | "alone";
 /** `moving`: on boards of its own, which its show moves cards of. */
 type Screen = { name: string; device: Device; theme: Theme; desk?: Desk; boards?: boolean; show?: (page: Page) => Promise<void> };
 const SIZES: Record<Device, { width: number; height: number; deviceScaleFactor: number; mobile: boolean }> = {
@@ -183,12 +183,19 @@ describe("what the page looks like", { skip: skipped() }, () => {
     // The busy desk two days after the session on the webhooks card ended, its agents never finished.
     const left = demoStore();
     left.updateSession("demo-pagos", (s) => ({ ...s, state: "ended", endedAt: new Date(Date.parse(NOW) - 2 * 24 * 3_600_000).toISOString() }));
+    // The busy desk with two projects closed: one a moment ago, after its board's last change, one eight days before.
+    const closed = demoStore();
+    closed.changeClosedProjects(() => [{ name: "docs-site", closedAt: new Date(Date.parse(NOW) - 60_000).toISOString() }, { name: "infra", closedAt: new Date(Date.parse(NOW) - 8 * 24 * 3_600_000).toISOString() }]);
+    // The busy desk with one project left open: the invoices' session ended two minutes ago, its project closed a minute ago.
+    const alone = demoStore();
+    alone.updateSession("demo-iva", (s) => ({ ...s, state: "ended", endedAt: new Date(Date.parse(NOW) - 120_000).toISOString() }));
+    alone.changeClosedProjects(() => [{ name: "invoices-api", closedAt: new Date(Date.parse(NOW) - 60_000).toISOString() }]);
     const desk = async (store: Store, machine?: Parameters<typeof serve>[3]) => {
       const served = await serve(store, undefined, undefined, machine);
       closers.push(served.close);
       return { store, base: served.base };
     };
-    desks = { busy: await desk(busy), marked: await desk(marked), sent: await desk(sent), activity: await desk(activity), servers: await desk(withServers), moving: await desk(moving), sick: await desk(sick, sickMachine()), asking: await desk(asking), left: await desk(left) };
+    desks = { busy: await desk(busy), marked: await desk(marked), sent: await desk(sent), activity: await desk(activity), servers: await desk(withServers), moving: await desk(moving), sick: await desk(sick, sickMachine()), asking: await desk(asking), left: await desk(left), closed: await desk(closed), alone: await desk(alone) };
     boards = mockBoards();
     // A desktop screen is drawn as a computer with a mouse draws it: what a hover tells is in its tooltip, not written out.
     browser = await Browser.launch(chrome ?? "", { mouse: true });
@@ -327,6 +334,13 @@ describe("what the page looks like", { skip: skipped() }, () => {
     ...(["light", "dark"] as const).map((theme): Screen => ({ name: `phone-ask-order-${theme}`, device: "phone", theme, boards: true, desk: "asking", show: (page) => page.eval("document.querySelector('.next').scrollIntoView()") })),
     { name: "phone-projects-all", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, []) },
     { name: "phone-projects-two", device: "phone", theme: "light", boards: true, show: (page) => showProjects(page, ["invoices-api", "web-shop"]) },
+    // Closing a project: its menu's item turned into its question, and the list of the projects closed, opened from the filter's last entry.
+    ...desktop("projects-close-ask", { boards: true, show: (page) => askToClose(page, false) }),
+    { name: "phone-projects-close-ask", device: "phone", theme: "light", boards: true, show: (page) => askToClose(page, true) },
+    ...desktop("projects-closed-list", { boards: true, desk: "closed", show: (page) => openClosedList(page, false) }),
+    { name: "phone-projects-closed-list", device: "phone", theme: "light", boards: true, desk: "closed", show: (page) => openClosedList(page, true) },
+    // One project open and no filter: its header with the way to close it, and Closed on the header's first row.
+    { name: "phone-projects-one-open", device: "phone", theme: "light", desk: "alone" },
     // As it opens: the cards that need the developer unfolded, the oldest question open in its session's; the rest folded.
     { name: "phone-board", device: "phone", theme: "light", boards: true },
     // Its end: the columns stacked, each project folded to a line, and the credit last.
@@ -673,6 +687,19 @@ describe("what the page looks like", { skip: skipped() }, () => {
     await page.waitFor("document.querySelectorAll('.pv-col').length === 4");
     for (const name of chosen) await page.eval(`document.querySelector('#projects button[data-key="${name}"]').click()`);
     await page.waitFor(`document.querySelectorAll('#projects button[aria-pressed="true"]').length === ${Math.max(chosen.length, 1)} && document.querySelectorAll('.pv-ph').length === ${chosen.length} && ${STILL}`);
+  }
+
+  /** The docs site, which no session works on, chosen in the filter, and Close project of its header's menu asking for its confirming click. */
+  async function askToClose(page: Page, phone: boolean): Promise<void> {
+    await showProjects(page, ["docs-site"]);
+    for (const selector of [".pv-ph .more", ".pv-ph .menu-item"]) await (phone ? page.tap(selector) : page.click(selector));
+    await page.waitFor(`document.querySelector('.pv-ph .menu-item.armed') && ${STILL}`);
+  }
+  /** The list of the projects closed, opened from the filter's last entry. */
+  async function openClosedList(page: Page, phone: boolean): Promise<void> {
+    await showProjects(page, []);
+    await (phone ? page.tap("#closed-button") : page.click("#closed-button"));
+    await page.waitFor(`!document.getElementById('closed-menu').hidden && ${STILL}`);
   }
 
   /**

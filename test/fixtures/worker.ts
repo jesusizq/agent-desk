@@ -78,6 +78,9 @@ if (task === "board-add") {
     runs.push({ reopened: reopened.length, alreadyOpen: alreadyOpen.length });
   }
   process.stdout.write(JSON.stringify(runs));
+} else if (task === "close-project") {
+  // One device of several closing projects of its own at once.
+  for (let i = 0; i < Number(count); i++) store.changeClosedProjects((kept, at) => [...kept, { name: `p-${process.pid}-${i}`, closedAt: at }]);
 } else if (task === "forget") {
   for (let i = 0; i < Number(count); i++) store.forgetSession("s1");
 } else if (task === "slow-resumes" || task === "corrupt-resumes") {

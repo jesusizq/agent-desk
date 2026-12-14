@@ -28,6 +28,8 @@ export class StorePaths {
   get reviewAlerts() { return path.join(this.home, "review-alerts.json"); }
   /** The developer's saved replies, the same on every device. */
   get replies() { return path.join(this.home, "replies.json"); }
+  /** The projects the developer closed on the desk, and when (Store.closedProjects). */
+  get closedProjects() { return path.join(this.home, "closed-projects.json"); }
   get sessionsDir() { return path.join(this.home, "sessions"); }
   get questionsDir() { return path.join(this.home, "questions"); }
   get resultsDir() { return path.join(this.home, "results"); }

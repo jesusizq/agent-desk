@@ -12,6 +12,7 @@ import { standDot, standWord } from "./agents.js";
 import { askKind, openAsk, waitAge } from "./answer.js";
 import { COLUMN_ORDER, drawnAs, holderOf, markOf, needsNow, projectStatusOf } from "./board-status.js";
 import { NOTHING_HELD, needLines, newMessage, newResults, onControl, sessionWords, standTag } from "./cards.js";
+import { projectMenu } from "./closed.js";
 import { ago } from "./format.js";
 import { folded, ONE_COLUMN, showWaitingElsewhere } from "./layout.js";
 import { emptyState, projectMark } from "./pieces.js";
@@ -96,12 +97,14 @@ ONE_COLUMN.addEventListener("change", () => page.render({ instant: true }));
 /**
  * The board: with nothing chosen in the filter, every project, each task in brief and only the latest done,
  * and a line above for projects not on the board; with projects chosen, only those, a header for each and
- * all of their detail.
+ * all of their detail. The one project open has its header too, with no filter to choose it in: its menu is
+ * the way to close it.
  */
 export function projectsView() {
   forgetGoneFolds();
   const whole = ui.projects.size > 0;
-  const shown = projectNames()
+  const names = projectNames();
+  const shown = names
     .filter(inSelected)
     .map((name) => projectOf(name, whole))
     .sort(byNeed);
@@ -116,7 +119,7 @@ export function projectsView() {
       h(
         "div",
         { class: `pv${whole ? " whole" : ""}`, "data-key": "projects" },
-        shown.length === 0 ? emptyState("no-projects", TEXT.projects.none) : [whole ? h("div", { class: "pv-heads", "data-key": "heads" }, shown.map(header)) : offBoard(shown), h("div", { class: "pv-board", "data-key": "board" }, COLUMN_ORDER.map((name) => column(name, shown, whole, lead)))],
+        shown.length === 0 ? emptyState("no-projects", data.closedProjects.length ? TEXT.projects.allClosed : TEXT.projects.none) : [whole || names.length === 1 ? h("div", { class: "pv-heads", "data-key": "heads" }, shown.map(header)) : offBoard(shown), h("div", { class: "pv-board", "data-key": "board" }, COLUMN_ORDER.map((name) => column(name, shown, whole, lead)))],
       ),
     ),
   );
@@ -167,8 +170,8 @@ function sessionChip(s) {
 }
 
 /**
- * A chosen project's header: its board's time and «+ Add» to its To do, its main checkout's branch, folder and
- * what is not pushed (from its last scan: none, none shown), and its sessions. @param {Project} p
+ * A chosen project's header: its board's time, «+ Add» to its To do and its menu, its main checkout's branch,
+ * folder and what is not pushed (from its last scan: none, none shown), and its sessions. @param {Project} p
  */
 function header(p) {
   const scan = data.projects.find((x) => x.name === p.name);
@@ -176,7 +179,7 @@ function header(p) {
   return h(
     "section",
     { class: "pv-ph", "data-key": `ph-${p.name}`, "aria-label": p.name },
-    h("div", { class: "pv-ph-1" }, projectMark(p.name), h("em", {}, boardWhen(p.board)), addButtonOf(p.name)),
+    h("div", { class: "pv-ph-1" }, projectMark(p.name), h("em", {}, boardWhen(p.board)), addButtonOf(p.name), projectMenu(p.name)),
     scan && main ? h("div", { class: "pv-ph-2" }, main.branch ? h("span", { class: "chip" }, main.branch) : null, h("code", { title: main.path }, main.path), pushState(main)) : null,
     h("div", { class: "pv-sessions" }, p.sessions.length ? p.sessions.map(sessionChip) : h("span", { class: "faint" }, TEXT.projects.noSession)),
   );

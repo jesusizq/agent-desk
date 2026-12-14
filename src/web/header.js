@@ -2,6 +2,7 @@
 // The header: the project filter, the alerts menu's warnings and the display menu; and the status line under it.
 import { byId, h, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
+import { renderClosed } from "./closed.js";
 import { clockAt, gb } from "./format.js";
 import { markCut } from "./layout.js";
 import { projectMark } from "./pieces.js";
@@ -34,6 +35,7 @@ export function renderHeader() {
       h("button", { "data-key": name ?? "", "aria-pressed": String(name === null ? ui.projects.size === 0 : ui.projects.has(name)), title: name, onclick: () => choose(name) }, name ? projectMark(name) : TEXT.allProjects),
     ),
   );
+  renderClosed();
   document.title = n ? `(${n}) ${TEXT.appName}` : TEXT.appName;
   appBadge(pushedCount());
   renderWarnings();
@@ -44,18 +46,19 @@ export function renderHeader() {
 // Same query as style.css: a portrait phone, whose header takes two rows.
 const PORTRAIT = matchMedia("(max-width: 700px) and (min-height: 501px)");
 let projectsTried = "";
-/** On a portrait phone, the projects go up beside the mark and the menus when they fit there whole; else they keep a row of their own. */
+/** On a portrait phone, the projects (and Closed, their last entry) go up beside the mark and the menus when they fit there whole; else they keep a row of their own. */
 function fitProjects() {
   const header = /** @type {HTMLElement} */ (document.querySelector("header.top"));
   const projects = byId("projects");
-  const tried = [PORTRAIT.matches, projects.hidden, innerWidth, document.documentElement.style.fontSize, projects.textContent, [...ui.projects].join(",")].join("|");
+  const closed = byId("closed");
+  const tried = [PORTRAIT.matches, projects.hidden, innerWidth, document.documentElement.style.fontSize, projects.textContent, [...ui.projects].join(","), closed.hidden ? "" : closed.textContent].join("|");
   if (tried === projectsTried) return;
   projectsTried = tried;
   header.classList.remove("projects-up");
-  if (!PORTRAIT.matches || projects.hidden) return;
+  if (!PORTRAIT.matches || (projects.hidden && closed.hidden)) return;
   header.classList.add("projects-up");
   const firstRowEnd = header.querySelector(".brand")?.getBoundingClientRect().bottom ?? 0;
-  if (![projects, byId("theme")].every((el) => el.getBoundingClientRect().top < firstRowEnd)) header.classList.remove("projects-up");
+  if (![projects, closed, byId("theme")].every((el) => el.hidden || el.getBoundingClientRect().top < firstRowEnd)) header.classList.remove("projects-up");
 }
 addEventListener("resize", fitProjects);
 

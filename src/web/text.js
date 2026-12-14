@@ -526,6 +526,7 @@ export const TEXT = {
   /** The board: one kanban of every project's board, cards grouped by project in each column. */
   projects: {
     none: "No project yet: a session or a board under the boards root makes one.",
+    allClosed: "Every project is closed: reopen one from Closed, in the header.",
     latestDone: "Done · latest",
     offBoard: "Not on the board",
     noBoard: "no board yet",
@@ -553,6 +554,22 @@ export const TEXT = {
     parked: "Waiting",
     /** A card's board column, said where it is shown elsewhere: Waiting is the board's own, not Waiting on you. */
     columns: { Doing: "In progress", Waiting: "Waiting", Todo: "To do", Done: "Done" },
+    /** The menu of a chosen project's header. @param {string} name */
+    more: (name) => `More for ${name}`,
+    close: "Close project",
+    /** Why a project cannot be closed now. @param {number} n its sessions running */
+    closeRunning: (n) => `${plural(n, "session is", "sessions are")} running`,
+    closeConfirm: "Close project?",
+  },
+  /** The projects the developer closed: the filter's last entry and the list it opens. */
+  closed: {
+    entry: "Closed",
+    title: "Closed projects",
+    /** @param {string} t how long ago, as `ago` says it */
+    when: (t) => `closed ${past(t)}`,
+    reopen: "Reopen",
+    /** @param {string} name */
+    reopenName: (name) => `Reopen ${name}`,
   },
   /** The window: a session's conversation beside its card (in two tabs where they do not fit), or a card alone. */
   window: {

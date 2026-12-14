@@ -19,6 +19,7 @@ import {
   type MessageAuthor,
   type ConversationEntry,
   type Handoff,
+  type ClosedProject,
   type ProjectResumes,
   type ResumeNote,
   type WrittenResumes,
@@ -47,6 +48,7 @@ import {
   readResult,
   readReview,
   readReviewState,
+  readClosedProjects,
   readSeen,
   readService,
   readSession,
@@ -2480,6 +2482,47 @@ export class Store {
       if (rev !== seenRev) throw new StaleReplies(`the saved replies changed on another device since this editor opened (revision ${rev}, edited from ${seenRev}); your text is kept: save again to replace them with it`, rev);
       const next = { replies: kept, rev: rev + 1 };
       writeJson(file, next);
+      return next;
+    });
+  }
+
+  // ── Closed projects ─────────────────────────────────────────────────────
+
+  /**
+   * The projects the developer closed, as kept: which of them are closed now is derived at every read
+   * (`closedNow`). A file that cannot be read reads as none, with why in `problems`: every project shows.
+   */
+  closedProjects(problems: string[]): ClosedProject[] {
+    try {
+      return this.readClosedProjects();
+    } catch (error) {
+      // Every reason names the file: readJson's and the checks' own.
+      problems.push(`${reasonOf(error)}; every project is shown until the file is fixed or removed`);
+      return [];
+    }
+  }
+
+  private readClosedProjects(): ClosedProject[] {
+    const raw = readJson(this.paths.closedProjects);
+    return raw === undefined ? [] : readClosedProjects(raw, this.paths.closedProjects);
+  }
+
+  /**
+   * Replaces the projects kept as closed with what `change` makes of them (`at`: the time of this change),
+   * checked; the same ones are not written again. Throws, and keeps the file as it is, when those kept so
+   * far cannot be read: never overwrites it. Returns them as kept.
+   */
+  changeClosedProjects(change: (kept: ClosedProject[], at: string) => ClosedProject[]): ClosedProject[] {
+    const file = this.paths.closedProjects;
+    return withLock(file, () => {
+      let kept: ClosedProject[];
+      try {
+        kept = this.readClosedProjects();
+      } catch (error) {
+        throw new Error(`closed projects not changed: ${reasonOf(error)}; the file is kept as it is, fix or remove it`, { cause: error });
+      }
+      const next = readClosedProjects({ projects: change(kept, this.stamp()) }, file);
+      if (JSON.stringify(next) !== JSON.stringify(kept)) writeJson(file, { projects: next });
       return next;
     });
   }

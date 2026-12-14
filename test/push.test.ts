@@ -3,6 +3,7 @@ import { createDecipheriv, createECDH, createPublicKey, type ECDH, hkdfSync, ver
 import * as fs from "node:fs";
 import { describe, it } from "node:test";
 import { encrypt, Push, subscription } from "../src/server/push.ts";
+import { closeProject, reopenProject } from "../src/server/closed-projects.ts";
 import { pushEndedUnlocks, pushWhatNeedsYou } from "../src/server/server.ts";
 import { Store } from "../src/store/store.ts";
 import { addSession, testStore } from "./helpers.ts";
@@ -158,6 +159,34 @@ describe("push", () => {
     await check();
     assert.equal(bodies.length, 2, "told once it is complete");
     assert.equal(store.heldQuestions().has(writing.id), false);
+  });
+
+  it("counts nothing that waits in a closed project, and tells of none of it once the project is reopened", async () => {
+    const store = testStore();
+    store.upsertSession({ id: "s1", provider: "Test", project: { name: "shop", dir: "/work/shop" }, state: "ended" });
+    store.upsertSession({ id: "s2", provider: "Test", project: { name: "api", dir: "/work/api" } });
+    store.ask({ sessionId: "s1", kind: "question", text: "Left open in shop?" });
+    store.publishReview({ sessionId: "s1", title: "Left unopened in shop", html: "<!doctype html><title>Cards</title><p>cards</p>" });
+    const push = new Push(store.paths.push);
+    const ua = createECDH("prime256v1");
+    const device = phone(APPLE, ua);
+    push.subscribe(subscription(device));
+    const payloads: unknown[] = [];
+    const post = (async (_url: string, init: RequestInit) => {
+      payloads.push(opened(init.body as Buffer, ua, b64(device.keys.auth)));
+      return new Response(null, { status: 201 });
+    }) as typeof fetch;
+    closeProject(store, "shop");
+    const check = pushWhatNeedsYou(store, push, post);
+    store.ask({ sessionId: "s2", kind: "question", text: "Merge it?" });
+    await check();
+    assert.deepEqual(payloads, [{ count: 1 }], "only the open project's question");
+    reopenProject(store, "shop");
+    await check();
+    assert.deepEqual(payloads, [{ count: 1 }], "what waited in it before it was closed is not new");
+    store.ask({ sessionId: "s2", kind: "question", text: "And this?" });
+    await check();
+    assert.deepEqual(payloads.at(-1), { count: 4 }, "and counts again");
   });
 
   it("counts a review round not opened yet as a question, pushes each new round once, and drops it once opened", async () => {

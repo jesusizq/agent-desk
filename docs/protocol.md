@@ -33,6 +33,7 @@ first, and a file that fails is reported on the page ("N unreadable files"), nev
 | `review-alerts.json` | `{ "since": "<ISO time>" }`: only a review round published at or after it calls the developer while not opened (see Reviews). Written once, when a desk starts or a review is published on a store without it, before that round's time, so the rounds left unopened before reviews called stay quiet; publishing only creates it, never reads it. The server reads it again whenever the file changes; a malformed one is named in the state's `problems` (delete it: it is written afresh at the next look) and, until then, the cut-off is when the server found it so (its start, if it was so then), kept in memory only | the server, or the first publish (`Store.publishReview`) |
 | `plan.json` | per plan window label (`5 h`, `7 d`, as the provider names it), its windows oldest first, the last the current one: `resetsAt` and a sample (`at`, `percent`) each time the percentage rose a point or more. A new reset time starts a window; the last four finished windows are kept, none that reset more than 35 days earlier. A label holding one window object instead of a list (the format of earlier installs) is read as its current window | the server, from the freshest metrics |
 | `replies.json` | `{ "replies": ["…"], "rev": n }`: the developer's saved replies, at most 20, each trimmed, non-empty, at most 500 characters, one line (the editor holds one per line) with no control character but tab and no bidi or invisible one (`\p{Cf}`, default-ignorable code points such as U+200B–U+200F, U+202A–U+202E, U+2066–U+2069, U+FEFF, lone surrogates, U+2800: the same set `compactInstructionsLine` removes), no duplicates (`readSavedReplies`, whose refusals name a reply by its line in the editor, from 1); `rev`, raised by each save, 0 in a file written before it was kept. An unreadable file reads as none at `rev` 0, its reason logged by the server and shown in the editor; a save replaces it | the page (`PUT /api/replies`) |
+| `closed-projects.json` | `{ "projects": [{ "name": "…", "closedAt": "<ISO time>" }] }`: the projects the developer closed on the desk, each by its name (as a session's `project.name`: non-empty, at most 200 characters) once, with when. Which of them are closed now is derived at every read (see A closed project), so an entry may be out of force for a few seconds: the server's 5 s timer takes it out of the file, which records that the project came back, as does every close or reopen. A file that cannot be read is named in the state's `problems`, every project showing meanwhile, and is never written over: closing or reopening fails, saying so, until it is fixed or removed | the server: when the developer closes or reopens a project on the page, and its timer when a project came back by itself |
 | `secret` | per-install secret for the page's writes | the server, on first start |
 | `logs/errors.log`, `logs/errors.log.1`, `logs/errors.recent.json` | what failed, one line each: `<ISO time> <source> <message>`, `source` `server` (every failure the server reports, also written to its stderr: a request handler that threw, with its method and URL and the stack; a tidy pass, the watch, push, plan usage, the saved replies unreadable, once while the same problem lasts; and an error that ended the desk, uncaught or a promise rejected with no handler, which Node then prints and exits on as always), `page` (`POST /api/errors`: `<device> <page path>: <message>`, ` (N times)` when the page met it N times before it sent it), `cli` (a command that failed, `<command>: <why>`: with its stack, or only the reason when the input was refused; a desk that could not start is `serve: …`; and a command's crash) or `adapter` (a provider's hook or status line that failed, `<command> [<event> (session <id>)]: <why>` with its stack, and answers delivered to a session that could not then be marked as working, kept once they are handed over; the hook still exits without blocking the session). A `cli` or `adapter` writer never waits for the lock below: whoever ran it waits on its exit (Claude Code reads a hook's result only then), so with the lock taken its failure stays on stderr only, which it says in one line, except on a hook's exit code 2, whose stderr is the session's input and says nothing of the log. A backslash in a message is written `\\`, a line break `\n` and every other control, bidi or invisible character `\u{…}`, and a message is cut at 8000 characters, between characters, never inside an escape. Each writer holds `.errors.log.lock` while it checks the size, renames a log that would pass 1 MiB to `errors.log.1` (replacing the one before) and appends (a request's lines under one hold), and a reader holds it while it reads both files, so lines never mix, the two files hold at most 2 MiB and a rotation never falls between the reads (`src/store/error-log.ts`). The same message from the same source within 10 minutes of its line is only counted (a page's entry with all the times the page counted), in `errors.recent.json` (0600, written atomically under the same lock, after the lines: for each error a hash of its source and message, when its line was written, when it last came, how many more times, and its text once it came again; at most 200, the oldest closed first), and at the first append after those 10 minutes one line says `<message> (N more times until <last>)`. A `cli` or `adapter` line past 1/64 of the log's size (16 KiB) in a minute is dropped, said once that minute: a backstop, kept in the same record, for text that differs at every run, so a short-lived process failing at every run (a status line each second, a hook at every tool call) takes over an hour to rotate the server's own lines away. A record that cannot be read, or whose text holds a character the log escapes, is replaced by an empty one, which the log says. A log that cannot be written is said once on stderr, until it can be; a record that cannot be saved after the lines is said too (until it can, a repeat may go uncounted or be written twice) | the server, the CLI, the adapters |
 | `compile-cache/` | Node's compiled code of the desk's own TypeScript, kept between runs so a hook does not strip its types again (about 60 ms of each hook, measured 2026-11-17); Node checks each file's source and recompiles what changed | `bin/compile-cache.mjs`, preloaded by every command |
@@ -458,6 +459,63 @@ other projects" while the filter hides N of them (`waiting`), which adds the pro
 (a question, else a review, else a failure) to the choice and shows it unfolded, a question open in its
 card, else its project's cards in Waiting on you (`showWaitingElsewhere`, `src/web/layout.js`). Going to a question from a project not chosen (that line,
 the arrival bubble, a notification, the window) adds its project to the choice.
+
+### A closed project
+
+The developer closes a project they are done with for now: it leaves the board, the filter and the counts,
+and comes back whole when reopened. Nothing of it is deleted or moved: its board, its sessions' records,
+its decisions and its results stay where they are, and the history and the search still find them.
+
+A project is closed by its name, the one its sessions and its board share, in `closed-projects.json`
+(Store), and **is closed now** only while all of this holds (`closedNow`, `src/core/closed.ts`, judged at
+every read of the state):
+
+- the developer closed it, at `closedAt`;
+- no session of that name runs (`sessionFinished`);
+- no session of that name started after `closedAt`, nor ended after it (`endedAt`: one that started before
+  and ran again under its own id keeps its start, and its end says it ran), whatever wrote that end: the
+  desk itself gives one to a session found gone when the developer forgets it (`Store.forgetSession`), so
+  forgetting such a session in a closed project opens that project again, and the developer closes it
+  again. The rule errs towards showing a project, never towards hiding one;
+- its `board.md` was not written after `closedAt` (the file's time; no board, or one that cannot be read,
+  was not written).
+
+So a closed project comes back by itself as soon as a session runs in it or its board is written, and
+**stays back**: its coming back is recorded. The server's timer (every 5 s: `recordReopened`,
+`src/server/closed-projects.ts`) takes a closing out of force out of the file, as every
+close or reopen does, under the file's lock and judged again there. From then the project is open until
+the developer closes it again, whatever becomes of the session or the board that brought it back (a
+session that ends, or leaves the store with the archive). A run shorter than the timer, or one while the
+server was down, is recorded at its next run, by that session's start or end, while the store still has
+the session.
+
+The state leaves a closed project's board out of `boards`, and lists the projects closed now in
+`closedProjects` (`{ name, closedAt }`, the latest closed first). The page shows a closed project
+nowhere but in its Closed list (`projectOpen`, `src/web/state.js`, which `inSelected`, the filter's
+projects, what waits on the developer and the phone's count all go through): not in the filter, the
+columns, their counts, the title's count, the app's badge, the warnings of a project's checkouts or
+handoffs, nor a reminder of a question left open in it, nor the sound and the notification of what comes
+in it (a question, a review's round, a failure), which is not new once it is reopened. A phone's push
+counts nothing that waits in a closed project either, and tells of none of it when the project is
+reopened (`pushWhatNeedsYou`).
+
+Closing is the developer's own action on the page, never a session's (no command of the CLI does it): in
+a chosen project's header, or that of the one project open (which has no filter to choose it in), the ⋯
+menu's one item, Close project, asks for a second click within 3 s ("Close project?") as the page's other
+controls that take something away do, and only that click closes it (`src/web/closed.js`; `armedButton`,
+`src/web/control.js`). While a session of the project runs,
+the item is disabled and says how many do; the server refuses it too. With a project closed, the filter
+is followed by a last, faint entry, "Closed · N", which opens the list of them, each with when it was
+closed and Reopen.
+
+- `POST /api/projects/<name>/close` (`<name>` percent-encoded, checked as a session's project name): 200
+  `{ closed }`, also for one closed already, which keeps its time; 409 `{ error }` while a session of it
+  runs; 404 `{ error }` for a name the desk does not have, one that no session, no board and no open review
+  carries (`projectsOf`, `src/web/review-rules.js`, which the page's filter lists its projects by); 400
+  `{ error }` for a name no session could give or a body that is no JSON object.
+- `POST /api/projects/<name>/reopen`: 200 `{ reopened }`, also for one that is not closed; 400 as above.
+
+Both need what every write of the page needs (HTTP).
 
 ## Machine health
 
@@ -1050,7 +1108,7 @@ Tailscale host and login (`SECURITY.md`).
 | Request | Purpose |
 | --- | --- |
 | `GET /` and `/app.js` with the modules it imports (`src/web/*.js`, each listed in `STATIC`), `/theme.js`, `/style.css`, `/favicon.svg` | the page; the secret is in a `<meta>` of `/` |
-| `GET /api/state` | `LiveState`: the `DeskState` without what is over (agents `done` or `failed`, questions not `open`), with `history`, the version of `/api/history`: every other record (reviews without their saved state), plus `gone`, `listening`, `awaited` (the permission prompt and dialog questions a live hook waits for), `checking` (sessions whose waiter reads how the checks of their turn's end ended), `undelivered` (each answer or message from the desk still in its session's inbox: `questionId`, `sessionId`, `messageId` of its conversation message, `editable` while it may still be edited or deleted (false also for the moment one is held being edited or deleted: it is listed then too), `editedAt`; one that leaves it was delivered, and the inbox watch tells the page), `disk`, `machine` (see Machine health), `planForecasts` (see Plan limits), `branches` (see Branches), `boards` (see Project boards), `resumes`, `reviewAlertsSince` (the `since` of `review-alerts.json`: see Reviews) and `problems`; gzip-compressed when the browser accepts it; answers 304 while nothing changed |
+| `GET /api/state` | `LiveState`: the `DeskState` without what is over (agents `done` or `failed`, questions not `open`), with `history`, the version of `/api/history`: every other record (reviews without their saved state), plus `gone`, `listening`, `awaited` (the permission prompt and dialog questions a live hook waits for), `checking` (sessions whose waiter reads how the checks of their turn's end ended), `undelivered` (each answer or message from the desk still in its session's inbox: `questionId`, `sessionId`, `messageId` of its conversation message, `editable` while it may still be edited or deleted (false also for the moment one is held being edited or deleted: it is listed then too), `editedAt`; one that leaves it was delivered, and the inbox watch tells the page), `disk`, `machine` (see Machine health), `planForecasts` (see Plan limits), `branches` (see Branches), `boards` and `closedProjects` (see Project boards), `resumes`, `reviewAlertsSince` (the `since` of `review-alerts.json`: see Reviews) and `problems`; gzip-compressed when the browser accepts it; answers 304 while nothing changed |
 | `GET /api/history` | `DeskHistory`: the agents `done` or `failed` and the questions closed (without `context`, `after` and `optionDescriptions`), and `version`, its ETag; gzip-compressed when the browser accepts it; answers 304 while nothing changed. Over 80% of the desk's records: apart, a status-line refresh does not send them again |
 | `GET /api/events` | server-sent events: `changed` with the state's version (the ETag of `/api/state`) on opening and at each change, never the state itself; a `: ping` comment every 20 s; 32 streams at most (503 past them); a remote device's stream ends when its unlock does |
 | `GET /api/sessions/<id>/messages` | the session's conversation, oldest first |
@@ -1077,6 +1135,7 @@ Tailscale host and login (`SECURITY.md`).
 | `POST /api/results/<id>/seen` | mark one result seen; 404 `{ error }` when the store holds no such result. The page does not use it: it sends even one result to `POST /api/results/seen`, which takes a result gone since it was drawn as done |
 | `POST /api/results/seen` `{ "ids": ["<id>"] }` | mark just these results seen (5000 at most, the page sends more in several requests), each under its own lock: the window sends those of its session it shows, not seen yet, failures aside (`seeResults`, `src/web/seen.js`), a result's × or its opened window that one result; returns `{ seen, missing: ["<id>"], failed: [{ id, error }] }`, one the store no longer holds named in `missing`, one that could not be marked (unreadable) in `failed` with its reason, while the others are marked |
 | `POST /api/boards/<project>/move` `{ "card", "from", "to", "before"?, "waits"? }`, `POST /api/boards/<project>/add` `{ "title" }`, `POST /api/boards/<project>/delete` `{ "card", "from" }`, `POST /api/boards/<project>/undo` `{ "token" }` | the developer moves a card on the desk, adds one to Todo or deletes one, and undoes that edit within 30 s (Project boards › The developer edits a board): 200 `{ token, board }` / `{ board }`, 404 no such card or board, 409 `{ error, redraw: true }` the board is not as the page saw it, 422 `{ error, taken? }` the title added is refused (`taken`: a card already has it), 423 a running session holds the card deleted, 503 the board is busy, 400 naming what failed (a body that does not read, two cards of one title), 500 logged: `{ error, token, board }` an edit written but not followed, `{ error }` a delete whose sessions could not be read |
+| `POST /api/projects/<name>/close`, `POST /api/projects/<name>/reopen` (`<name>` percent-encoded; an empty JSON object as body) | the developer closes a project on the desk, or reopens it: see A closed project |
 | `GET /review/<id>`, `GET /review/<id>/raw` | a review's latest page, with the shim or without, only with `reviewHeaders` (see Reviews) |
 | `GET /api/reviews/<id>/state` | `{ data, summary?, options?, rev }` (`options`: what the options marked in the page read as) |
 | `POST /api/reviews/<id>/state` `{ "ops": [{ "op": "set", "key", "value" } \| { "op": "remove", "key" } \| { "op": "clear" }], "progress"?: "12/97", "summary"?: "…" }` | applies the page's changes; returns `{ rev }`; 5 MB body at most |

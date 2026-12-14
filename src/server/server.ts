@@ -7,10 +7,12 @@ import { gzipSync } from "node:zlib";
 import { fields, InputError, int, list, oneOf, optional, text } from "../core/check.ts";
 import { FRESH_COMMAND, sendTmuxAction, TMUX_ACTIONS, type TmuxAction } from "../core/tmux.ts";
 import { ID_PATTERN, id, sendId } from "../core/ids.ts";
+import { closedNow } from "../core/closed.ts";
 import { planForecasts } from "../core/limits.ts";
 import { sessionBranches } from "../core/branches.ts";
 import { deskBoards } from "./boards.ts";
-import { type Agent, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskBoard, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, type Question, readSavedReplies, reviewNote, type Session, type SessionBranches } from "../core/model.ts";
+import { closedProjectsNow, closeProject, ProjectRunning, recordReopened, reopenProject } from "./closed-projects.ts";
+import { type Agent, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskBoard, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, projectName, type Question, readSavedReplies, reviewNote, type Session, type SessionBranches } from "../core/model.ts";
 import { MACHINE, type MachineSources, machineWarnings } from "../core/machine.ts";
 import { agentsAtLoadGate } from "../project/busy.ts";
 import { OPTIONS_TEXT_MAX, optionsText } from "../core/options.ts";
@@ -51,6 +53,7 @@ const STATIC: Record<string, string> = {
   "/errors.js": "text/javascript; charset=utf-8",
   "/headers.js": "text/javascript; charset=utf-8",
   "/arrivals.js": "text/javascript; charset=utf-8",
+  "/closed.js": "text/javascript; charset=utf-8",
   "/control.js": "text/javascript; charset=utf-8",
   "/conversation.js": "text/javascript; charset=utf-8",
   "/sent.js": "text/javascript; charset=utf-8",
@@ -138,7 +141,9 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
     const shown = sessionBranches(s, snap.agents, scan);
     return shown && scan ? [{ s, scan, shown }] : [];
   });
-  const boards = deskBoards(snap.sessions, snap.problems);
+  const everyBoard = deskBoards(snap.sessions, snap.problems);
+  const closedProjects = closedNow(store.closedProjects(snap.problems), snap.sessions, everyBoard);
+  const boards = everyBoard.filter((b) => !closedProjects.some((p) => p.name === b.project));
   const gated = new Set(branches.flatMap(({ s, scan, shown }) => atLoadGate(s, shown, scan, snap.problems).map((name) => `${s.id}/${name}`)));
   return {
     ...snap,
@@ -159,6 +164,7 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
     planForecasts: planForecasts(store.planHistory(snap.problems), now),
     branches: branches.map((b) => b.shown),
     boards,
+    closedProjects,
     noCard: withoutCard(snap.sessions, boards),
     reviewAlertsSince: store.reviewAlertsSince(snap.problems),
     build: BUILD,
@@ -478,6 +484,8 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
   }
   const b = /^\/api\/boards\/([^/]+)\/([^/]+)$/.exec(route);
   if (b?.[1] && b[2] && (b[2] === "undo" || isBoardEdit(b[2]))) return boardAction(store, moves, b[1], b[2], req, res);
+  const p = /^\/api\/projects\/([^/]+)\/(close|reopen)$/.exec(route);
+  if (p?.[1] && p[2]) return projectAction(store, p[1], p[2] === "close", req, res);
   const r = /^\/api\/reviews\/([^/]+)\/(state|send|opened|close)$/.exec(route);
   if (r?.[1] && r[2]) return reviewAction(store, r[1], r[2], reach.from, req, res);
   const m = /^\/api\/(questions|results|sessions)\/([^/]+)\/(answer|dismiss|edit|delete|seen|message|keys|read|unread|end|forget)$/.exec(route);
@@ -522,6 +530,35 @@ async function boardAction(store: Store, moves: BoardMoves, project: string, act
       return sendJson(res, 500, { error: error.message, ...error.edited });
     }
     throw error;
+  }
+}
+
+/**
+ * The developer closes a project on the desk, or reopens it (closed-projects.ts), by its name as the path
+ * carries it, percent-encoded: 404 no such project on the desk, 409 a session of it runs, 400 naming what
+ * is wrong with the request.
+ */
+async function projectAction(store: Store, segment: string, close: boolean, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  try {
+    const name = projectName(percentDecoded(segment, "project"), "project");
+    fields(await readBody(req), "body");
+    if (close) closeProject(store, name);
+    else reopenProject(store, name);
+    return sendJson(res, 200, close ? { closed: name } : { reopened: name });
+  } catch (error) {
+    if (error instanceof MissingError) return sendJson(res, 404, { error: error.message });
+    if (error instanceof ProjectRunning) return sendJson(res, 409, { error: error.message });
+    if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
+    throw error;
+  }
+}
+
+/** A path segment as the text it encodes. */
+function percentDecoded(segment: string, where: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch (error) {
+    throw new InputError(`${where}: ${JSON.stringify(segment.slice(0, 200))} is not percent-encoded text (${reasonOf(error)})`, { cause: error });
   }
 }
 
@@ -804,14 +841,19 @@ export function pushWhatNeedsYou(store: Store, push: Push, post: typeof fetch = 
     const problems: string[] = [];
     const held = store.heldQuestions(undefined, problems);
     const questions = store.openQuestions(undefined, problems).filter((q) => !held.has(q.id));
+    const sessions = store.listSessions(problems);
+    const closed = closedProjectsNow(store, sessions, problems);
+    const [reviews, since] = [store.listReviews(problems), store.reviewAlertsSince(problems)];
     // A review counts by its latest round: each new one is new again until the developer opens it.
-    return pushedKeys(questions, store.listSessions(problems), store.listReviews(problems), store.reviewAlertsSince(problems));
+    const open = pushedKeys(questions, sessions, reviews, since, closed.map((p) => p.name));
+    // What waits in a closed project is not counted, and is known all the same: reopened, it is not new.
+    return { open, every: closed.length === 0 ? open : pushedKeys(questions, sessions, reviews, since, []) };
   };
-  const known = new Set(waiting());
+  const known = new Set(waiting().every);
   return async () => {
-    const open = waiting();
+    const { open, every } = waiting();
     const fresh = open.filter((key) => !known.has(key));
-    for (const key of open) known.add(key);
+    for (const key of every) known.add(key);
     if (fresh.length === 0 || push.subscriptions().length === 0) return;
     for (const problem of await push.send(JSON.stringify({ count: open.length }), post)) store.errors.report("server", problem);
   };
@@ -835,17 +877,23 @@ export function startServer(store: Store, port: number): Promise<Server> {
   const server = createDeskServer(store, port, undefined, undefined, undefined, speech);
   const push = new Push(store.paths.push);
   const checkPush = pushWhatNeedsYou(store, push);
-  const planFailure = new RecurringFailure();
+  const failed = (what: string) => (error: unknown) => store.errors.report("server", `${what} failed`, error);
+  // What the desk records every 5 s. A step fails the same way until its cause is fixed (an unreadable history,
+  // a file that cannot be written): said once, and counted on the page.
+  const records = [
+    { what: "recording plan usage", run: () => recordPlanUsage(store), failure: new RecurringFailure() },
+    { what: "recording the projects that came back", run: () => recordReopened(store), failure: new RecurringFailure() },
+  ];
   setInterval(() => {
-    const failed = (what: string) => (error: unknown) => store.errors.report("server", `${what} failed`, error);
     checkPush().catch(failed("push"));
     pushEndedUnlocks(store, push).catch(failed("push of the ended PIN"));
-    try {
-      recordPlanUsage(store);
-      planFailure.worked();
-    } catch (error) {
-      // An unreadable history fails the same way every 5 s until it is fixed: said once, and counted on the page.
-      planFailure.failed(describeError(error), () => failed("recording plan usage")(error));
+    for (const { what, run, failure } of records) {
+      try {
+        run();
+        failure.worked();
+      } catch (error) {
+        failure.failed(describeError(error), () => failed(what)(error));
+      }
     }
   }, PUSH_EVERY_MS).unref();
   tidyStore(store);
