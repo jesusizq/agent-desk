@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, editCard, emptyBoard, findCard, freeCards, heldBy, heldToday, lockCard, moveCard, moveSeen, OpenSubtasks, parseBoard, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../src/board/board.ts";
+import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, editCard, emptyBoard, findCard, freeCards, heldBy, heldToday, lockCard, moveCard, moveSeen, OpenSubtasks, parseBoard, removeSeen, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../src/board/board.ts";
 import { FREE_CARDS_SHOWN, leftCardsText, noCardText } from "../src/board/notice.ts";
 import { BOARDS_ROOT_MARK, changeBoard, type HistoryEntry, loadBoard } from "../src/board/file.ts";
 import { BoardMoves } from "../src/server/board-moves.ts";
@@ -504,6 +504,34 @@ describe("board format", () => {
     // A move to where the card already is stays a no-op, a keeper or not: nothing locked, nothing written.
     const unlocked = parseBoard("## Doing\n- Pay\n\n## Todo\n");
     for (const keeper of ["s1", undefined]) assert.deepEqual(moveSeen(unlocked, { card: "Pay", from: "Doing", to: "Doing" }, keeper).changed, false, `keeper ${keeper}`);
+  });
+
+  it("deletes a card as the desk's page saw the board, with its lines and nothing else, refusing one a running session holds", () => {
+    const board = "# shop\r\n\r\n## Doing\r\n- Pay [lock] s1\r\n  - [x] Form\r\n  - [ ] Charge\r\n\r\n## Waiting\r\n- Logo [lock] s2\r\n  waits: the designer\r\n\r\n## Todo\r\n- Payroll\r\n- Search\r\n\r\n## Done\r\n";
+    const none = () => running();
+    const gone = removeSeen(parseBoard(board), { card: "Payroll", from: "Todo" }, none);
+    assert.deepEqual(gone.changed && [gone.what, gone.card, gone.from, gone.to, gone.held], ['delete "Payroll" from Todo', "Payroll", "Todo", undefined, undefined]);
+    assert.equal(changed(gone), board.replace("- Payroll\r\n", ""), "its line only, the others and their endings as they were");
+    // Its subtasks and waits line go with it; the lock of a session that ended does not keep it, and is said.
+    const held = removeSeen(parseBoard(board), { card: "Pay", from: "Doing" }, none);
+    assert.deepEqual(held.changed && [held.text, held.held], [board.replace("- Pay [lock] s1\r\n  - [x] Form\r\n  - [ ] Charge\r\n", ""), "s1"]);
+    assert.equal(apply(board, (p) => removeSeen(p, { card: "Logo", from: "Waiting" }, () => running("s1"))), board.replace("- Logo [lock] s2\r\n  waits: the designer\r\n", ""));
+    // The blank line that parted it from its neighbour goes with it: after it, or before it when it is the last.
+    const parted = "## Todo\n- A\n\n- B\n\n- C\n\n## Done\n";
+    assert.deepEqual(["A", "B", "C"].map((card) => apply(parted, (p) => removeSeen(p, { card, from: "Todo" }, none))), ["## Todo\n- B\n\n- C\n\n## Done\n", "## Todo\n- A\n\n- C\n\n## Done\n", "## Todo\n- A\n\n- B\n\n## Done\n"]);
+    assert.equal(apply("## Todo\n- Only", (p) => removeSeen(p, { card: "Only", from: "Todo" }, none)), "## Todo", "the column stays, empty, the file still without a final newline");
+    const p = parseBoard(board);
+    // A session still running holds it, under the id it locked it or the one its conversation went on as: refused, naming whom to ask.
+    assert.throws(() => removeSeen(p, { card: "Pay", from: "Doing" }, () => running("s1")), (e: unknown) => e instanceof CardLocked && e.message === '"Pay" is locked by session s1, which is still running');
+    assert.throws(() => removeSeen(p, { card: "Pay", from: "Doing" }, () => ({ live: new Set(["s9"]), holder: (lock) => (lock === "s1" ? "s9" : lock) })), (e: unknown) => e instanceof CardLocked && e.message === '"Pay" is locked by session s9 (taken as s1), which is still running');
+    // The rules are read only for a card that carries a lock: unreadable, they refuse the delete of a card someone may hold, never of one nobody can.
+    const unread = (): never => assert.fail("the sessions cannot be read");
+    assert.equal(apply(board, (b) => removeSeen(b, { card: "Search", from: "Todo" }, unread)), board.replace("- Search\r\n", ""));
+    assert.throws(() => removeSeen(p, { card: "Logo", from: "Waiting" }, unread), /the sessions cannot be read/);
+    // The board is no longer as the page saw it.
+    for (const card of ["Pa", "pay", "Gone"]) assert.throws(() => removeSeen(p, { card, from: "Todo" }, none), (e: unknown) => e instanceof UnknownName, card);
+    assert.throws(() => removeSeen(p, { card: "Pay", from: "Todo" }, none), (e: unknown) => e instanceof BoardChanged && /"Pay" is in Doing now, not Todo/.test(e.message));
+    assert.throws(() => removeSeen(parseBoard("## Todo\n- Twin\n- Twin\n"), { card: "Twin", from: "Todo" }, none), (e: unknown) => e instanceof AmbiguousName);
   });
 
   it("parts a card added or moved into a column whose cards are parted by blank lines", () => {

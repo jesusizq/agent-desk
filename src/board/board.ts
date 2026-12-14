@@ -486,8 +486,11 @@ export function moveCard(parsed: ParsedBoard, ref: string, column: ColumnName, {
   return changed(insertBefore(rest, target, cut), what, facts);
 }
 
-/** A move as the desk's page saw the board: the card by its exact title in `from`, and the one it goes before (exact title, absent: the end) in `to`. */
-export type SeenMove = { card: string; from: ColumnName; to: ColumnName; before?: string; waits?: string };
+/** A card as the desk's page saw it on the board: by its exact title, in `from`. */
+export type SeenCard = { card: string; from: ColumnName };
+
+/** A move as the desk's page saw the board: the card (SeenCard), and the one it goes before (exact title, absent: the end) in `to`. */
+export type SeenMove = SeenCard & { to: ColumnName; before?: string; waits?: string };
 
 /**
  * Moves a card as `moveCard` does (no writer: the developer's move keeps no lock rule), only while the
@@ -497,9 +500,7 @@ export type SeenMove = { card: string; from: ColumnName; to: ColumnName; before?
  * moved to Doing or Waiting is locked for it again, so its notice says what the board says.
  */
 export function moveSeen(parsed: ParsedBoard, seen: SeenMove, keeper?: string): Change {
-  const at = exactCard(parsed, seen.card);
-  if (at === undefined) throw new UnknownName(`no card titled ${JSON.stringify(seen.card)} on the board`);
-  if (at.column !== seen.from) throw new BoardChanged(`${JSON.stringify(seen.card)} is in ${at.column} now, not ${seen.from}: the board changed; look at it again`);
+  const at = seenCard(parsed, seen);
   if (seen.before !== undefined) {
     const next = exactCard(parsed, seen.before);
     if (next === undefined || next.column !== seen.to) throw new BoardChanged(`${JSON.stringify(seen.before)} is ${next === undefined ? "no longer on the board" : `in ${next.column} now, not ${seen.to}`}: the board changed; look at it again`);
@@ -510,6 +511,30 @@ export function moveSeen(parsed: ParsedBoard, seen: SeenMove, keeper?: string): 
   const relocked = lockCard(reread(moved.text, moved.what), at.card.title, keeper);
   if (!relocked.changed) throw operationBug(`lock ${JSON.stringify(at.card.title)} again for session ${keeper}`, `left it unlocked (${relocked.why})`);
   return changed(relocked.text, `${moved.what}, locked again for session ${keeper}, which held it before the desk's moves`, compact({ card: moved.card, from: moved.from, to: moved.to, held: moved.held, lock: keeper, waits: moved.waits }));
+}
+
+/**
+ * Deletes a card as the desk's page saw it (seenCard): its lines leave the board, with the blank lines that
+ * parted it from its neighbour. One a session still running holds is CardLocked: that session would go on
+ * working a card the board no longer has. `rules` are read only for a card that carries a lock: a read that
+ * fails refuses the delete of a card someone may hold, never of one nobody can.
+ */
+export function removeSeen(parsed: ParsedBoard, seen: SeenCard, rules: () => LockRules): Change {
+  const at = seenCard(parsed, seen);
+  const title = JSON.stringify(at.card.title);
+  if (at.card.lock !== undefined) {
+    const held = rules();
+    if (held.live.has(held.holder(at.card.lock))) throw lockedBy(title, at.card.lock, held);
+  }
+  return changed(textOf(parsed, withoutCard(parsed, at).kept), `delete ${title} from ${at.column}`, compact({ card: at.card.title, from: at.column, held: at.card.lock }));
+}
+
+/** The card the page saw, while the board still has it so: none titled exactly so is UnknownName, several AmbiguousName, in another column BoardChanged. */
+function seenCard(parsed: ParsedBoard, seen: SeenCard): CardAt {
+  const at = exactCard(parsed, seen.card);
+  if (at === undefined) throw new UnknownName(`no card titled ${JSON.stringify(seen.card)} on the board`);
+  if (at.column !== seen.from) throw new BoardChanged(`${JSON.stringify(seen.card)} is in ${at.column} now, not ${seen.from}: the board changed; look at it again`);
+  return at;
 }
 
 /** The card titled exactly `title`, case included (no prefix, no other case), undefined when none; several are AmbiguousName. */
