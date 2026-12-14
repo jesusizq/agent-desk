@@ -21,8 +21,8 @@ Part of `security.md` (always loaded), moved here word for word; it loads when y
   under the board's lock by one board writer, in its own process: no git, no other process.
 - The desk server reads the boards for the desk state through the same guards as a write, and
   writes one only through the board writer, only at the developer's own action on the page (moving
-  a card, undoing that move), for a validated project whose board exists: it never makes a root, a
-  project's folder or a board.
+  a card, adding one, deleting, archiving or restoring one, undoing the last of those), for a
+  validated project whose board exists: it never makes a root, a project's folder or a board.
 - A device that reached the desk through the tailnet keeps what it saved of the desk (the service
   worker's copy, images in its browser cache, review pages and their progress, drafts and unsent
   messages) only while its PIN unlock lasts: every answer to it carries the unlock's end
