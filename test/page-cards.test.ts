@@ -176,7 +176,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
       assert.deepEqual(await page.eval<string[]>(heads), ["Subtasks", "Session"]);
       assert.deepEqual(await page.eval<string[]>(texts("#session .cw-part p")), ["This card has no subtasks", "No session holds this card"]);
       assert.equal(await page.eval<string>("document.querySelector('#session .dhead .meta').textContent"), "web-shop·To do");
-      assert.deepEqual(await page.eval<(string | null)[]>("[...document.querySelectorAll('#session button')].map((b) => b.getAttribute('aria-label'))"), ["Close"], "nothing to do but close it");
+      assert.deepEqual(await page.eval<(string | null)[]>("[...document.querySelectorAll('#session button')].map((b) => b.getAttribute('aria-label') ?? b.textContent)"), ["Delete", "Close"], "nothing to do but delete it or close it");
       assert.equal(await page.eval<boolean>("!!document.querySelector('#session :is(.win-conv, .ptabs, textarea)')"), false, "no conversation");
       const [left, top, width, height] = await page.eval<[number, number, number, number]>("(() => { const r = document.querySelector('#session').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()");
       assert.equal(width, 760);

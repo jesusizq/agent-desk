@@ -144,10 +144,12 @@ and keep these rules without reading anything themselves.
 ## Edits made on the desk
 
 The developer edits a board on the desk too (docs/protocol.md › Project boards › The developer edits a
-board): moves a card, adds one at the end of Todo, and undoes the last of those for 30 s.
+board): moves a card, adds one at the end of Todo, deletes one, and undoes the last of those for 30 s.
 The server writes the board through the same writer, as `{"desk": true}`, only at that action, and never
-makes a root, a folder or a board; its history lines read `add "Pay button" to Todo` and `undo the
-desk's add of "Pay button" to Todo`. A card added there takes a title as `board add` does.
+makes a root, a folder or a board; its history lines read `add "Pay button" to Todo`, `delete "Pay
+button" from Todo` and `undo the desk's delete of "Pay button" from Todo`. A card added there takes a
+title as `board add` does; a card a session still running holds is not deleted there, and no command
+deletes a card: that is the developer's on the page, or an edit of the file by hand.
 
 The session that held a card the developer moved is told by a notice, kept in the desk's store, not on
 the board. A card the desk released (to Todo or Done) and then moves to Doing

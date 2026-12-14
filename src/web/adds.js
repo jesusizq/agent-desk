@@ -106,9 +106,9 @@ function keyed(e) {
 
 /**
  * Adds a card titled `title` to the end of `project`'s To do. Written, it glows there, the line is emptied
- * unless the developer typed on meanwhile, and the bar says so with its Undo. A title the desk refuses (422,
- * a card has it; 400, it is no card's title) is said under the line while the line still holds it; closed, on
- * another project or typed on meanwhile, the bar says it.
+ * unless the developer typed on meanwhile, and the bar says so with its Undo. A title the desk refuses (422) is
+ * said under the line while the line still holds it, in the page's words when a card has it (`taken`), else in
+ * the desk's; closed, on another project or typed on meanwhile, the bar says it.
  * @param {string} project @param {string} title
  */
 function add(project, title) {
@@ -129,9 +129,9 @@ function add(project, title) {
         if (typed && typed.value.trim() === title) typed.value = "";
         arrived(title);
       },
-      refused: (status, why) => {
-        if ((status !== 422 && status !== 400) || !holds(project, title)) return undefined;
-        line.refused = status === 422 ? t.taken : why;
+      refused: (status, why, answered) => {
+        if (status !== 422 || !holds(project, title)) return undefined;
+        line.refused = "taken" in answered && answered.taken === true ? t.taken : why;
         arrived(title);
         page.renderView({ instant: true });
         return "there";

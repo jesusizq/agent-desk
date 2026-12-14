@@ -210,6 +210,9 @@ dialog.sess .dhead .meta { flex-wrap: wrap; gap: 3px 6px; margin-top: 3px; }
 .win-acts { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .win-acts > * { flex: none; }
 .win-acts .mono { font-family: var(--mono); font-size: var(--fs-1); }
+/* «Delete» off, a session still running holding the card: why is its tooltip, and written beside it only where nothing hovers (hover: none, below). */
+.win-held { display: inline-flex; }
+.win-held > small { display: none; }
 dialog.sess .dhead :is(.find-open, .dclose) { width: 34px; padding: 0; }
 /* Why one of them failed goes under them all (control.js). */
 dialog.sess .dhead > .said-note { order: 3; }
@@ -217,6 +220,13 @@ dialog.sess .dhead > .said-note { order: 3; }
 @media (max-width: 1240px) and (min-height: 501px) {
   dialog.sess .dhead > .dclose { order: 1; }
   dialog.sess .dhead > .win-acts { order: 2; flex: 0 0 100%; }
+}
+/* Room for the title beside them: they take what the title can spare of the width it starts from (above), then a
+   second line of their own, and Close stays by the window's corner. */
+@media (min-width: 1241px) and (min-height: 501px) {
+  dialog.sess .dhead { display: grid; grid-template-columns: minmax(260px, 1fr) auto auto; }
+  dialog.sess .dhead > .win-acts { grid-column: 2; justify-content: flex-end; }
+  dialog.sess .dhead > .dclose { grid-column: 3; }
 }
 /* Its two parts side by side, or the one its tabs show (layout.js TABBED). */
 .win-parts { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 28vw, 520px); grid-template-rows: minmax(0, 1fr); }
@@ -1331,6 +1341,12 @@ button.secondary.danger.arm.armed { background: var(--danger); border-color: var
 @media (hover: none) {
   /* Off this machine the link to the terminal is disabled, and its reason lives in a tooltip touch never shows. */
   .dhead :is(a, button)[disabled] { display: none; }
+  /* «Delete» off says why beside it, not in a tooltip, the two in one dashed frame. */
+  .dhead .win-held > button[disabled] { display: inline-flex; }
+  .win-held { align-items: center; gap: 8px; padding-right: 10px; border: 1px dashed var(--border-strong); border-radius: var(--r-btn); }
+  /* Its frame is the button's own height: the head is as high with it as without. */
+  .win-held > button { margin-block: -1px; border-color: transparent; background: none; }
+  .win-held > small { display: inline; font-size: var(--fs-1); color: var(--muted); white-space: nowrap; }
 }
 .rtiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .rtile { width: 100%; display: flex; flex-direction: column; gap: 3px; padding: 6px 6px 8px; text-align: left; transition: border-color var(--dur-2), box-shadow var(--dur-2), background-color var(--dur-2), transform var(--dur-1) var(--ease-out); }

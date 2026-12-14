@@ -1,12 +1,12 @@
 // @ts-check
-// The developer's edits of a board, whatever their kind (a move's is made by moves.js, an add's by adds.js):
-// each is sent to the desk, which answers with the board as written, drawn at once, and the bar says what it
-// did, with its Undo.
+// The developer's edits of a board, whatever their kind (a move's is made by moves.js, an add's by adds.js, a
+// delete's by deletes.js): each is sent to the desk, which answers with the board as written, drawn at once,
+// and the bar says what it did, with its Undo.
 import { byId, h, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
 import { COLUMN_ORDER, UNDO_MS } from "./board-status.js";
 import { DeskError, OfflineError, postShown, refresh, run } from "./server.js";
-import { page, putBoard } from "./state.js";
+import { page, putBoard, readBoard } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").BoardView} BoardView */
 
@@ -25,9 +25,9 @@ import { page, putBoard } from "./state.js";
  *   follows its write failed, a session not told or its record not finished)
  * @property {() => (() => void) | void} lands run before the board the desk answered is drawn; what it returns,
  *   once it is drawn
- * @property {(status: number, why: string) => (Line & { key: string }) | "there" | undefined} [refused] a refusal
- *   only its kind meets (`why`, the desk's reason): what the bar says of it, or "there" once its kind said it
- *   where the developer acted, the bar left as it is
+ * @property {(status: number, why: string, answered: object) => (Line & { key: string }) | "there" | undefined} [refused]
+ *   a refusal only its kind meets (`why`, the desk's reason; `answered`, the rest of its answer): what the bar says
+ *   of it, or "there" once its kind said it where the developer acted, the bar left as it is
  */
 /** What the desk answers an edit: the token of its undo and the board as written. @typedef {{ token: string, board: BoardView }} Written */
 /**
@@ -42,8 +42,8 @@ const UNDONE_MS = 6000;
 let bar = null;
 let ticking = 0;
 const TOKEN = /^[0-9a-f]{32}$/;
-/** The refusals the page says in place, so not kept in the desk's error log: a title the board has (422), written but not followed (500), busy (503). */
-const SHOWN = [422, 500, 503];
+/** The refusals the page says in place, so not kept in the desk's error log: a title refused (422), a card held (423), written but not followed (500), busy (503). */
+const SHOWN = [422, 423, 500, 503];
 
 /** The bar's place: under the board, and its seconds left to undo. */
 export function renderMoveBar() {
@@ -104,6 +104,18 @@ function boardIn(v) {
   /** @param {unknown} c */
   const isColumn = (c) => typeof c === "object" && c !== null && "name" in c && COLUMN_ORDER.some((n) => n === c.name) && "cards" in c && Array.isArray(c.cards) && /** @type {unknown[]} */ (c.cards).every(isCard);
   return /** @type {unknown[]} */ (v.columns).every(isColumn) ? /** @type {BoardView} */ (v) : undefined;
+}
+
+/**
+ * What the bar says of an edit the desk refused (400) because two cards of the board carry one of `titles`,
+ * which it cannot tell apart; undefined when none does. `how`: what to do about it, in the kind's words.
+ * @param {number} status @param {string} project @param {(string | undefined)[]} titles @param {string} how @returns {(Line & { key: string }) | undefined}
+ */
+export function twins(status, project, titles, how) {
+  if (status !== 400) return undefined;
+  const cards = readBoard(project)?.columns.flatMap((c) => c.cards) ?? [];
+  const twin = titles.find((x) => x !== undefined && cards.filter((c) => c.title === x).length > 1);
+  return twin === undefined ? undefined : { key: "twins", head: TEXT.edits.twoCards(project, twin), detail: how };
 }
 
 /** Draws a board as the desk wrote it, at once; the bar that says so is drawn in the same task. @param {Edit} edit @param {BoardView} board */
@@ -172,7 +184,7 @@ function refusedBar(edit, error, say, started) {
   }
   if (status === 409) return { key: "changed", head: t.changed(project, card), detail: t.shownNow, notice: true };
   if (status === 503) return { key: "busy", head: TEXT.edits.busy(project), detail: t.notDone(card), notice: true, again: () => sendEdit(edit) };
-  const own = edit.refused?.(status, error.message);
+  const own = error instanceof DeskError ? edit.refused?.(status, error.message, error.body) : undefined;
   if (own === "there") return null;
   if (own) return { ...own, notice: true };
   return { key: "failed", head: t.failed(card), detail: error.message, notice: true };

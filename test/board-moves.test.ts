@@ -112,6 +112,7 @@ describe("the developer's edits of a board on the desk", () => {
     const own: Record<BoardEditKind, [body: unknown, status: number, error: RegExp]> = {
       move: [{ card: "Search", from: "Todo" }, 400, /^to: expected one of Doing, Waiting, Todo, Done, got undefined$/],
       add: [{}, 400, /^title: expected text, got undefined$/],
+      delete: [{ card: "Pay button", from: "Doing" }, 423, /^"Pay button" is locked by session s1, which is still running$/],
     };
     assert.deepEqual(Object.keys(BOARD_EDITS).sort(), Object.keys(own).sort());
     for (const [kind, [body, status, error]] of Object.entries(own)) {
@@ -323,28 +324,34 @@ describe("the developer's edits of a board on the desk", () => {
     assert.equal(fs.existsSync(store.paths.noticesDir), false, "nor of its undo");
   });
 
-  it("refuses to add a title a card has, an empty or long one, one of two lines or that reads as a lock, and to a project without a board, writing nothing", async () => {
+  it("refuses to add a title a card has (422, taken), one that is no card's title (422) and a body that does not read (400), and to a project without a board, writing nothing", async () => {
     const before = tree(root);
-    const cases: [string, unknown, number, RegExp][] = [
-      ["shop", { title: "search" }, 422, /^a card titled "Search" is already in Todo; a title names one card$/],
-      ["shop", { title: " Pay button " }, 422, /^a card titled "Pay button" is already in Doing; a title names one card$/],
-      ["shop", { title: "   " }, 400, /^title: must not be empty$/],
-      ["shop", { title: "x".repeat(301) }, 400, /^title: longer than 300 characters/],
-      ["shop", { title: "Gift\ncards" }, 400, /^title: one line, without line breaks, tabs or other control characters$/],
-      ["shop", { title: "Gift\tcards" }, 400, /^title: one line/],
-      ["shop", { title: "Gift\u2028cards" }, 400, /^title: one line/],
-      ["shop", { title: "Gift cards [lock] s2" }, 400, /^title: ends in "\[lock\]"/],
-      ["shop", { title: "[ ] Gift cards" }, 400, /^title: begins like a subtask/],
+    // `taken`: what the answer carries beside its reason, true only when a card of the board has the title.
+    const cases: [string, unknown, number, RegExp, taken?: true][] = [
+      ["shop", { title: "search" }, 422, /^a card titled "Search" is already in Todo; a title names one card$/, true],
+      ["shop", { title: " Pay button " }, 422, /^a card titled "Pay button" is already in Doing; a title names one card$/, true],
+      ["shop", { title: "   " }, 422, /^title: must not be empty$/],
+      ["shop", { title: "x".repeat(301) }, 422, /^title: longer than 300 characters/],
+      ["shop", { title: "x".repeat(5000) }, 422, /^title: longer than 300 characters/],
+      ["shop", { title: "Gift\ncards" }, 422, /^title: one line, without line breaks, tabs or other control characters$/],
+      ["shop", { title: "Gift\tcards" }, 422, /^title: one line/],
+      ["shop", { title: "Gift\u2028cards" }, 422, /^title: one line/],
+      ["shop", { title: "Gift cards [lock] s2" }, 422, /^title: ends in "\[lock\]"/],
+      ["shop", { title: "[ ] Gift cards" }, 422, /^title: begins like a subtask/],
+      ["shop", { title: "- - -" }, 422, /^title: only dashes/],
       ["shop", { title: ["Gift cards"] }, 400, /^title: expected text, got/],
-      ["shop", { title: "x".repeat(5000) }, 400, /^title: text longer than 4096 characters$/],
+      ["shop", {}, 400, /^title: expected text, got undefined$/],
       ["shop", "Gift cards", 400, /^body: expected an object/],
       ["nothing", { title: "Gift cards" }, 404, /nothing/],
       ["..%2F..%2Fetc", { title: "Gift cards" }, 400, /^project: expected a board's project name/],
     ];
-    for (const [project, body, status, error] of cases) {
+    for (const [project, body, status, error, taken] of cases) {
       const res = await post(`/api/boards/${project}/add`, body);
-      assert.equal(res.status, status, `${project} ${JSON.stringify(body).slice(0, 80)}`);
-      assert.match(((await res.json()) as { error: string }).error, error);
+      const said = `${project} ${JSON.stringify(body).slice(0, 80)}`;
+      assert.equal(res.status, status, said);
+      const answer = (await res.json()) as { error: string; taken?: boolean };
+      assert.match(answer.error, error, said);
+      assert.equal(answer.taken, taken, said);
     }
     assert.equal((await post("/api/boards/shop/add", { title: "Gift cards" }, { "X-Agent-Desk-Secret": "0".repeat(64) })).status, 403);
     assert.equal((await post("/api/boards/shop/add", { title: "Gift cards" }, { Origin: "http://evil.example" })).status, 403);
@@ -354,5 +361,82 @@ describe("the developer's edits of a board on the desk", () => {
     process.env.AGENT_DESK_BOARDS = path.join(fs.realpathSync(tempHome()), "boards");
     assert.equal((await post("/api/boards/shop/add", { title: "Gift cards" })).status, 404);
     assert.equal(fs.existsSync(process.env.AGENT_DESK_BOARDS), false, "no root made");
+  });
+
+  it("deletes a card no running session holds, with all its lines, telling nobody, and its undo puts the text back byte for byte", async () => {
+    const file = path.join(root, "shop", "board.md");
+    // Refunds is held by a session that ended; its notes, subtasks and the blank line after it are its own.
+    store.updateSession("s2", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T08:00:00.000Z" }));
+    fs.writeFileSync(file, "# shop\r\n\r\n## Doing\r\n- Pay button [lock] s1\r\n\r\n## Todo\r\n- Search\r\n- Refunds [lock] s2\r\n  - [x] Policy\r\n  - [ ] Stripe call\r\n\tkept as written  \r\n  [[docs/refunds.md]]\r\n\r\n- Gift cards\r\n\r\n## Done\r\n- Old cart");
+    const before = board();
+    const res = await post("/api/boards/shop/delete", { card: "Refunds", from: "Todo" });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { token: string; board: DeskBoard };
+    assert.equal(board(), "# shop\r\n\r\n## Doing\r\n- Pay button [lock] s1\r\n\r\n## Todo\r\n- Search\r\n- Gift cards\r\n\r\n## Done\r\n- Old cart", "its lines gone with the blank line that parted it from the next, the rest as written");
+    assert.deepEqual("columns" in body.board && body.board.columns.map((c) => c.cards.map((k) => k.title)), [["Pay button"], [], ["Search", "Gift cards"], ["Old cart"]]);
+    assert.deepEqual([history().at(-1)?.by, history().at(-1)?.what], [{ desk: true }, 'delete "Refunds" from Todo']);
+    assert.equal(fs.existsSync(store.paths.noticesDir), false, "nobody is told");
+    assert.equal((await post("/api/boards/shop/undo", { token: body.token })).status, 200);
+    assert.equal(board(), before, "byte for byte: its lock, notes, line endings and the missing final newline");
+    assert.equal(history().at(-1)?.what, 'undo the desk\'s delete of "Refunds" from Todo');
+    assert.equal(fs.existsSync(store.paths.noticesDir), false, "nor of its undo");
+    // In any column: Done, and Doing once nobody running holds it.
+    assert.equal((await post("/api/boards/shop/delete", { card: "Old cart", from: "Done" })).status, 200);
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T08:00:00.000Z" }));
+    assert.equal((await post("/api/boards/shop/delete", { card: "Pay button", from: "Doing" })).status, 200);
+    assert.doesNotMatch(board(), /Old cart|Pay button/);
+  });
+
+  it("refuses to delete a card a running session holds, an unknown one, twins, one not where the page saw it, and a locked one while the sessions cannot be read, writing nothing", async () => {
+    changeBoard(root, "twins", (p) => addCard(p, { title: "Twin", column: "Todo" }));
+    fs.appendFileSync(path.join(root, "twins", "board.md"), "- Twin\n");
+    const before = tree(root);
+    const cases: [string, unknown, Record<string, string>, number, RegExp][] = [
+      ["shop", { card: "Pay button", from: "Doing" }, {}, 423, /^"Pay button" is locked by session s1, which is still running$/],
+      ["shop", { card: "Gone", from: "Todo" }, {}, 404, /^no card titled "Gone" on the board$/],
+      ["shop", { card: "search", from: "Todo" }, {}, 404, /^no card titled "search" on the board$/],
+      ["shop", { card: "Sea", from: "Todo" }, {}, 404, /^no card titled "Sea" on the board$/],
+      ["twins", { card: "Twin", from: "Todo" }, {}, 400, /^2 cards are titled "Twin"; rename one in the file$/],
+      ["shop", { card: "Search", from: "Done" }, {}, 409, /^"Search" is in Todo now, not Done: the board changed; look at it again$/],
+      ["shop", { card: "Search" }, {}, 400, /^from: expected one of/],
+      ["shop", { card: "", from: "Todo" }, {}, 400, /^card: must not be empty$/],
+      ["shop", { from: "Todo" }, {}, 400, /^card: expected text, got undefined$/],
+      ["nothing", { card: "Search", from: "Todo" }, {}, 404, /nothing/],
+      ["shop", { card: "Search", from: "Todo" }, { "X-Agent-Desk-Secret": "0".repeat(64) }, 403, /./],
+      ["shop", { card: "Search", from: "Todo" }, { Origin: "http://evil.example" }, 403, /./],
+    ];
+    for (const [project, body, headers, status, error] of cases) {
+      const res = await post(`/api/boards/${project}/delete`, body, headers);
+      assert.equal(res.status, status, `${project} ${JSON.stringify(body)} ${JSON.stringify(headers)}`);
+      assert.match(((await res.json()) as { error: string }).error, error);
+    }
+    // The session its holder's conversation went on as holds it, while it runs.
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T08:00:00.000Z", continuedAs: "s2" }));
+    const held = await post("/api/boards/shop/delete", { card: "Pay button", from: "Doing" });
+    assert.deepEqual([held.status, ((await held.json()) as { error: string }).error], [423, '"Pay button" is locked by session s2 (taken as s1), which is still running']);
+    // A record that cannot be read may be the holder's: a card that carries a lock is not deleted, a 500 with no undo, kept in the desk's errors.
+    fs.writeFileSync(store.paths.session("s2"), "{ not json");
+    assert.throws(() => new BoardMoves(store).edit("delete", "shop", { card: "Pay button", from: "Doing" }), /^Error: the sessions could not be read to check that none still running holds "Pay button", so it was not deleted \(.+\); see the desk's errors, then delete it again$/);
+    const unread = await post("/api/boards/shop/delete", { card: "Pay button", from: "Doing" });
+    const answer = (await unread.json()) as { error: string; token?: string };
+    assert.deepEqual([unread.status, answer.token], [500, undefined]);
+    assert.match(answer.error, /^the sessions could not be read to check that none still running holds "Pay button"/);
+    assert.match(store.errors.last(5).join("\n"), /POST \/api\/boards\/shop\/delete.*the sessions could not be read/);
+    assert.deepEqual(tree(root), before, "nothing written under the boards root");
+    assert.equal(fs.existsSync(store.paths.noticesDir), false, "no notice written");
+    // A card without a lock is nobody's, whatever the records say: deleted without reading them.
+    assert.equal((await post("/api/boards/shop/delete", { card: "Search", from: "Todo" })).status, 200);
+    assert.match(board(), /## Doing\n- Pay button \[lock\] s1\n\n## Waiting\n\n## Todo\n- Refunds\n/);
+  });
+
+  it("refuses the undo of an add or a delete once the board changed after it", async () => {
+    const added = (await (await post("/api/boards/shop/add", { title: "Gift cards" })).json()) as { token: string };
+    const deleted = (await (await post("/api/boards/shop/delete", { card: "Search", from: "Todo" })).json()) as { token: string };
+    const after = board();
+    const first = await post("/api/boards/shop/undo", { token: added.token });
+    assert.deepEqual([first.status, ((await first.json()) as { error: string }).error], [409, "the board changed since that edit, so its undo would take the later change away: put the board back by hand"]);
+    assert.equal(board(), after, "the delete after it stands");
+    assert.equal((await post("/api/boards/shop/undo", { token: deleted.token })).status, 200);
+    assert.match(board(), /## Todo\n- Search\n- Refunds\n- Gift cards\n/);
   });
 });

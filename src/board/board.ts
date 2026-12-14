@@ -85,8 +85,13 @@ export class AmbiguousName extends InputError {
   override name = "AmbiguousName";
 }
 
-/** A title refused, of a card added or renamed, because another card of the board carries it, in any case. */
-export class TitleTaken extends InputError {
+/** A title refused, of a card added or renamed: it is not one line that reads back as a card's title. */
+export class TitleRefused extends InputError {
+  override name = "TitleRefused";
+}
+
+/** A title refused because another card of the board carries it, in any case. */
+export class TitleTaken extends TitleRefused {
   override name = "TitleTaken";
 }
 
@@ -305,12 +310,12 @@ function listed<T>(items: readonly T[], label: (item: T) => string): string {
   return `${items.slice(0, LISTED).map(label).join(", ")}${items.length > LISTED ? ` and ${items.length - LISTED} more` : ""}`;
 }
 
-/** One line of text for the board: a card title, a subtask, a waits text. */
-export function boardLine(value: string, where: string): string {
+/** One line of text for the board: a card title, a subtask, a waits text. `Refused`: the refusal of one that is not, a title's its own. */
+export function boardLine(value: string, where: string, Refused: new (message: string) => InputError = InputError): string {
   const t = value.trim();
-  if (t === "") throw new InputError(`${where}: must not be empty`);
-  if (t.length > LINE_MAX) throw new InputError(`${where}: longer than ${LINE_MAX} characters; a card's details go in its notes, written in the file`);
-  if (CONTROL.test(t)) throw new InputError(`${where}: one line, without line breaks, tabs or other control characters`);
+  if (t === "") throw new Refused(`${where}: must not be empty`);
+  if (t.length > LINE_MAX) throw new Refused(`${where}: longer than ${LINE_MAX} characters; a card's details go in its notes, written in the file`);
+  if (CONTROL.test(t)) throw new Refused(`${where}: one line, without line breaks, tabs or other control characters`);
   return t;
 }
 
@@ -342,13 +347,13 @@ export function addCard(parsed: ParsedBoard, card: { title: string; column: Colu
 
 /**
  * `value` as a card's title: one board line that reads back as a title (no trailing "[lock] <word>", no
- * subtask box, not only dashes), naming no card but `self` in any case.
+ * subtask box, not only dashes), else TitleRefused, naming no card but `self` in any case (TitleTaken).
  */
 function cardTitle(parsed: ParsedBoard, value: string, self?: CardAt): string {
-  const title = boardLine(value, "title");
-  if (LOCK.test(title)) throw new InputError(`title: ends in "[lock]" (and a word), which the board reads as the session working the card; reword it`);
-  if (CHECKBOX.test(`- ${title}`)) throw new InputError(`title: begins like a subtask ("[ ]"); reword it`);
-  if (THEMATIC.test(`- ${title}`)) throw new InputError(`title: only dashes, so its line reads as a Markdown thematic break, not a card; reword it`);
+  const title = boardLine(value, "title", TitleRefused);
+  if (LOCK.test(title)) throw new TitleRefused(`title: ends in "[lock]" (and a word), which the board reads as the session working the card; reword it`);
+  if (CHECKBOX.test(`- ${title}`)) throw new TitleRefused(`title: begins like a subtask ("[ ]"); reword it`);
+  if (THEMATIC.test(`- ${title}`)) throw new TitleRefused(`title: only dashes, so its line reads as a Markdown thematic break, not a card; reword it`);
   const twin = parsed.cards.find((c) => c !== self && c.card.title.toLowerCase() === title.toLowerCase());
   if (twin) throw new TitleTaken(`a card titled ${JSON.stringify(twin.card.title)} is already in ${twin.column}; a title names one card`);
   return title;

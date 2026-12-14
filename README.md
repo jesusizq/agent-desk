@@ -377,7 +377,9 @@ The page tests drive Chrome through its DevTools protocol, with no test dependen
 are skipped, except in CI, where they fail.
 
 `test/visual.test.ts` compares the key screens, desktop light and dark and phone, with the PNGs in
-`test/visual/<platform>/`. A screen fails when more than 16 pixels
+`test/visual/<platform>/`. Its desktop is a computer with a mouse (`Browser.launch`'s `mouse`): headless
+Chrome finds no pointer, so every other page test draws its pages as a device nothing hovers on
+(`hover: none`), where the page writes out what a tooltip would say. A screen fails when more than 16 pixels
 differ by more than 8 of 255 in a channel: a box moved by 1 px or a colour nudged by 4% fails. The
 failure prints the capture and a copy with the changed pixels in magenta, both under
 `$TMPDIR/agent-desk-visual/`. When a change is intended, look at those, then accept it:

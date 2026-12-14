@@ -1039,9 +1039,10 @@ export class Store {
    * the board does) and still gives it back (boardKeeper). Each is claimed while it moves and moved by one
    * rename, so a taker gets it once, under one title or the other (after a crash between the two steps, under
    * the old key, so it no longer refuses the next write). A notice already kept under the new title
-   * is of a card of that title gone from the board since: it can no longer refuse a write or give a card
-   * back, so the moving one, of the card on the board, replaces it, what it said kept in `problems`; that, and
-   * a notice that cannot be read or moved (left where it was), are said there. Called under the board's
+   * is of a card of that title gone from the board since. Left there it would refuse a write to the card
+   * that now takes the title, and give it back, as it does a card added again under it (boardKeeper reads
+   * by title), so the moving one, of the card on the board, replaces it, what it said kept in `problems`; that,
+   * and a notice that cannot be read or moved (left where it was), are said there. Called under the board's
    * lock, as noteBoardLock is.
    */
   renameBoardNotices(project: string, from: string, to: string, problems: string[]): void {

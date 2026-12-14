@@ -8,6 +8,7 @@ import { TEXT } from "./text.js";
 import { standWord } from "./agents.js";
 import { cardCarrying, cardTitled, countOf } from "./board-status.js";
 import { cardPart } from "./card-part.js";
+import { deleteButton } from "./deletes.js";
 import { chat } from "./chat.js";
 import { contextGauge, typedCommands } from "./control.js";
 import { loadConversation, notSent } from "./conversation.js";
@@ -155,21 +156,23 @@ function where({ project, s, at, unreadable }) {
   return says.map((x, i) => h("span", { class: "win-fact" }, x, i < says.length - 1 ? h("span", { class: "sep" }, "·") : null));
 }
 
-/** @param {Now} w */
+/** Its head: where the card is, its title, and what acts on its session and on its card («Delete», deletes.js). @param {Now} w */
 function head(w) {
   const { s, at } = w;
   const name = w.title ?? (s ? sessionName(s) : "");
   // Whole in its tooltip: a phone cuts a long one.
   const title = [h("span", { title: name }, name), at ? count(countOf(at.card)) : null];
-  const acts = s
-    ? h(
-        "div",
-        { class: "win-acts", "data-fade": "x", "data-key": "acts" },
-        typedCommands(s, metricsOf(s.id), draw),
-        goLink(s, "secondary win-go", icon("go"), TEXT.goTo),
-        h("button", { class: "secondary find-open", title: TEXT.find.open, "aria-label": TEXT.find.open, "aria-pressed": String(find.open), onclick: () => (find.open ? (closeFind(), draw()) : findIn()) }, icon("search")),
-      )
-    : null;
+  const acts =
+    s || at
+      ? h(
+          "div",
+          { class: "win-acts", "data-fade": "x", "data-key": "acts" },
+          s ? typedCommands(s, metricsOf(s.id), draw) : null,
+          at ? deleteButton(w.project, at, () => d.close()) : null,
+          s ? goLink(s, "secondary win-go", icon("go"), TEXT.goTo) : null,
+          s ? h("button", { class: "secondary find-open", title: TEXT.find.open, "aria-label": TEXT.find.open, "aria-pressed": String(find.open), onclick: () => (find.open ? (closeFind(), draw()) : findIn()) }, icon("search")) : null,
+        )
+      : null;
   return dialogHead(d, where(w), title, acts);
 }
 

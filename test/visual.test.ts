@@ -190,7 +190,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
     };
     desks = { busy: await desk(busy), marked: await desk(marked), sent: await desk(sent), activity: await desk(activity), servers: await desk(withServers), moving: await desk(moving), sick: await desk(sick, sickMachine()), asking: await desk(asking), left: await desk(left) };
     boards = mockBoards();
-    browser = await Browser.launch(chrome ?? "");
+    // A desktop screen is drawn as a computer with a mouse draws it: what a hover tells is in its tooltip, not written out.
+    browser = await Browser.launch(chrome ?? "", { mouse: true });
     lab = await browser.newPage(64, 64);
     renderer = await measureRenderer();
     if (UPDATE) {
@@ -353,6 +354,9 @@ describe("what the page looks like", { skip: skipped() }, () => {
     { name: "projects-add-taken-light", device: "desktop", theme: "light", boards: true, desk: "moving", show: (page) => quickAdd(page, { chosen: "web-shop", title: "Saved cards", taken: true }) },
     { name: "phone-projects-add", device: "phone", theme: "light", boards: true, desk: "moving", show: (page) => quickAdd(page, { phone: true, title: "Gift cards", says: "Added" }) },
     { name: "phone-projects-add-taken", device: "phone", theme: "dark", boards: true, desk: "moving", show: (page) => quickAdd(page, { phone: true, title: "Saved cards", taken: true }) },
+    // A card deleted from its window: the bar, with its Undo.
+    ...desktop("projects-delete-bar", { boards: true, desk: "moving", show: (page) => deleteCard(page) }),
+    { name: "phone-projects-delete-bar", device: "phone", theme: "light", boards: true, desk: "moving", show: (page) => deleteCard(page, true) },
     // The machine's warnings, the bell counting them.
     {
       name: "alerts-menu-light",
@@ -703,13 +707,19 @@ describe("what the page looks like", { skip: skipped() }, () => {
       if (!list) await page.eval("[...document.querySelectorAll('.pv-add .pv-add-list button')].find((b) => b.textContent === 'web-shop').click()");
       await page.waitFor(list ? "document.querySelector('.pv-add .pv-add-list')" : "document.querySelector('.pv-add .pv-add-p').textContent === 'web-shop' && document.activeElement?.matches('.pv-add input')");
     }
-    if (taken) await page.eval(`(() => { const real = window.fetch; window.fetch = (url, init) => (String(url).endsWith("/add") ? Promise.resolve(new Response('{"error":"a card has this title"}', { status: 422 })) : real(url, init)); })()`);
+    if (taken) await page.eval(`(() => { const real = window.fetch; window.fetch = (url, init) => (String(url).endsWith("/add") ? Promise.resolve(new Response('{"error":"a card has this title","taken":true}', { status: 422 })) : real(url, init)); })()`);
     if (title !== undefined) {
       await page.type(title);
       await page.press("Enter");
       await page.waitFor(`${taken ? "document.querySelector('.pv-add-why')" : `document.querySelector('#move-bar .mv-bar')?.textContent.includes(${JSON.stringify(says ?? title)})`} && !document.querySelector('.pv-add[aria-busy]')`);
     }
     await page.waitFor(STILL);
+  }
+  /** The web shop's "Saved cards" deleted from its window, with nothing chosen: the bar says so. */
+  async function deleteCard(page: Page, phone = false): Promise<void> {
+    await openWindow(page, "Saved cards");
+    await (phone ? page.tap("#session .win-acts .win-del") : page.click("#session .win-acts .win-del"));
+    await page.waitFor(`document.querySelector('#move-bar .mv-bar')?.textContent.includes('Deleted') && !document.getElementById('session').open && ${STILL}`);
   }
   /** «Move to…» of the web shop's "Stripe webhooks": from Enter on the card on a computer, from its ⋯ on a phone. */
   async function openMoveTo(page: Page, phone: boolean): Promise<void> {

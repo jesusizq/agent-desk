@@ -628,8 +628,6 @@ export const TEXT = {
     nobodyWasTold: "Nobody was told.",
     /** @param {string} who */
     hearsIfRead: (who) => `${who} hears of it only if it already read the move.`,
-    /** @param {string} project @param {string} title */
-    twoCards: (project, title) => `Two cards in ${project} are called "${title}".`,
     rename: "Rename one in the board file to move it.",
     waits: {
       move: "Move",
@@ -663,6 +661,19 @@ export const TEXT = {
     /** @param {string} title */
     undone: (title) => `"${title}" is off the board again.`,
   },
+  /** Deleting a card from its window (deletes.js), and what the bar says of one deleted. */
+  deletes: {
+    delete: "Delete",
+    /** Why a card cannot be deleted: a session still running holds it. */
+    held: "A session is working on it",
+    /** @param {string} title */
+    deleted: (title) => `Deleted "${title}".`,
+    nobody: "No session held it: nobody is told.",
+    undone: "Back on the board.",
+    /** @param {string} title @param {string} column */
+    where: (title, column) => `"${title}" is where it was in ${column}.`,
+    rename: "Rename one in the board file to delete it.",
+  },
   /** The bar of the desk's edits of a board (edits.js): its own words, then each kind's. */
   edits: {
     undo: "Undo",
@@ -674,6 +685,8 @@ export const TEXT = {
     tryAgain: "Try again",
     /** @param {string} project */
     busy: (project) => `${project}'s board is busy: a session is writing it.`,
+    /** @param {string} project @param {string} title */
+    twoCards: (project, title) => `Two cards in ${project} are called "${title}".`,
     /** An edit written whose record the desk could not finish, when no session was to be told of it. */
     unrecorded: "It stands, but the desk could not finish recording it: see its errors.",
     kinds: /** @satisfies {Record<string, EditText>} */ ({
@@ -693,9 +706,19 @@ export const TEXT = {
         notDone: (title) => `"${title}" was not added.`,
         notUndone: (title) => `"${title}" is still on the board.`,
         undoRefused: (project) => `Can't undo: ${project}'s board changed since that add.`,
-        byHand: (title) => `Take "${title}" out of the board file by hand.`,
+        byHand: (title) => `Delete "${title}" from its window.`,
         failed: (title) => `Couldn't add "${title}".`,
         failedBack: (title) => `Couldn't undo the add of "${title}".`,
+      },
+      delete: {
+        changed: (project, title) => `${project}'s board changed while you deleted "${title}".`,
+        shownNow: "Shown as it is now; nothing was deleted.",
+        notDone: (title) => `"${title}" was not deleted.`,
+        notUndone: (title) => `"${title}" was not put back.`,
+        undoRefused: (project) => `Can't undo: ${project}'s board changed since that delete.`,
+        byHand: (title) => `Add "${title}" again by hand: the desk no longer has its lines.`,
+        failed: (title) => `Couldn't delete "${title}".`,
+        failedBack: (title) => `Couldn't undo the delete of "${title}".`,
       },
     }),
   },

@@ -1,10 +1,11 @@
 // The developer's edits of a board on the desk, each of a kind of BOARD_EDITS, and their undo: the one place the
 // server writes a board, only through the board writer (changeBoard), never making a root, folder or board, and running no process.
 import { randomBytes } from "node:crypto";
-import { fields, InputError, oneOf, optional, text } from "../core/check.ts";
+import { type Fields, fields, InputError, nonEmpty, oneOf, optional, text } from "../core/check.ts";
 import { BOARD_COLUMNS, type BoardView } from "../core/protocol.ts";
-import { addCard, BoardChanged, boardLine, boardText, boardView, type Change, heldToday, moveSeen, type ParsedBoard, parseBoard, restoreBoard, type SeenMove } from "../board/board.ts";
+import { addCard, BoardChanged, boardLine, boardText, boardView, type Change, heldToday, moveSeen, type ParsedBoard, parseBoard, removeSeen, restoreBoard, type SeenCard, type SeenMove, TitleRefused } from "../board/board.ts";
 import { lockHolders } from "../core/continued.ts";
+import { lockRules } from "../core/proc.ts";
 import { BOARD_FILE, boardProject, boardSha, boardsRoot, changeBoard } from "../board/file.ts";
 import type { DeskMove } from "../board/notice.ts";
 import { reasonOf } from "../store/error-log.ts";
@@ -41,7 +42,7 @@ type BoardEdit = {
  * body, every field checked, into the edit it asks, with the store when its operation reads it. "undo" is the
  * route of every kind's undo, so never a kind.
  */
-export const BOARD_EDITS = { move, add } as const satisfies Record<string, (body: unknown, store: Store) => BoardEdit> & { undo?: never };
+export const BOARD_EDITS = { move, add, delete: remove } as const satisfies Record<string, (body: unknown, store: Store) => BoardEdit> & { undo?: never };
 export type BoardEditKind = keyof typeof BOARD_EDITS;
 /** Whether `kind`, the end of a route, names a kind of edit: its own key only, never one every object has. */
 export const isBoardEdit = (kind: string): kind is BoardEditKind => Object.hasOwn(BOARD_EDITS, kind);
@@ -78,8 +79,9 @@ export class BoardMoves {
   /**
    * Makes the edit of `kind` its body asks, as the desk, and tells the sessions it concerns, all under the
    * board's lock. Refusals are typed: UnknownName (no such card), AmbiguousName (two cards of that title: one
-   * is renamed in the file), BoardChanged (the page redraws), TitleTaken (a card added under a title the board
-   * has), BoardMissing (no board or root), LockBusy (busy); a failure after the write is EditWritten, with the undo.
+   * is renamed in the file), BoardChanged (the page redraws), TitleRefused (a card added under a title that is
+   * none, or, TitleTaken, that the board has), CardLocked (a card deleted that a running session holds),
+   * BoardMissing (no board or root), LockBusy (busy); a failure after the write is EditWritten, with the undo.
    */
   edit(kind: BoardEditKind, projectName: string, body: unknown): Edited {
     const project = boardProject(projectName, "project");
@@ -220,29 +222,53 @@ function move(body: unknown, store: Store): BoardEdit {
 }
 
 /**
- * A card added at the end of To do under the title the developer typed, one board line (boardLine) that
- * `addCard` refuses when a card carries it (TitleTaken). No session holds it, so none is told.
+ * A card added at the end of To do under the title the developer typed. Any text is judged as a title, whatever
+ * its length: one that is no board line (boardLine), or that `addCard` refuses, is TitleRefused, and TitleTaken
+ * when a card carries it. No session holds it, so none is told.
  */
 function add(body: unknown): BoardEdit {
-  const title = boardLine(text(fields(body, "body").title, "title", TITLE_MAX), "title");
+  const title = boardLine(text(fields(body, "body").title, "title", Infinity), "title", TitleRefused);
   return {
     change: (parsed) => addCard(parsed, { title, column: "Todo" }),
     follows: () => ({ undoes: `undo the desk's add of ${JSON.stringify(title)} to Todo` }),
   };
 }
 
+/**
+ * A card deleted as the page saw the board (`removeSeen`), refused while a session still running holds it
+ * (CardLocked), so none is told. The sessions are read under the board's lock, and only for a card that carries
+ * a lock: a record that cannot be read then refuses the delete, as its session may be the one holding the card.
+ */
+function remove(body: unknown, store: Store): BoardEdit {
+  const seen = seenCard(fields(body, "body"));
+  const rules = () => {
+    try {
+      return lockRules(store.listSessions());
+    } catch (error) {
+      throw new Error(`the sessions could not be read to check that none still running holds ${JSON.stringify(seen.card)}, so it was not deleted (${reasonOf(error)}); see the desk's errors, then delete it again`, { cause: error });
+    }
+  };
+  return {
+    change: (parsed) => removeSeen(parsed, seen, rules),
+    follows: () => ({ undoes: `undo the desk's delete of ${JSON.stringify(seen.card)} from ${seen.from}` }),
+  };
+}
+
+const column = oneOf(BOARD_COLUMNS);
+/** A card's title in a body, exact as the page shows it. */
+const shownTitle = (value: unknown, where: string): string => nonEmpty(value, where, TITLE_MAX);
+
+/** The card a body names as the page saw it, both fields checked: its exact title and the column it was in. */
+function seenCard(f: Fields): SeenCard {
+  return { card: shownTitle(f.card, "card"), from: column(f.from, "from") };
+}
+
 /** The move's body, every field checked: exact titles and column names as the page shows them. */
 function seenMove(body: unknown): SeenMove {
   const f = fields(body, "body");
-  const column = oneOf(BOARD_COLUMNS);
-  const title = (v: unknown, w: string) => {
-    const t = text(v, w, TITLE_MAX);
-    if (t.trim() === "") throw new InputError(`${w}: must not be empty`);
-    return t;
-  };
-  const before = optional(f.before, "before", title);
+  const before = optional(f.before, "before", shownTitle);
   const waits = optional(f.waits, "waits", (v, w) => text(v, w, TITLE_MAX));
-  return { card: title(f.card, "card"), from: column(f.from, "from"), to: column(f.to, "to"), ...(before === undefined ? {} : { before }), ...(waits === undefined ? {} : { waits }) };
+  return { ...seenCard(f), to: column(f.to, "to"), ...(before === undefined ? {} : { before }), ...(waits === undefined ? {} : { waits }) };
 }
 
 /** A written move as its notices see it. */

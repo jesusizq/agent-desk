@@ -4,7 +4,7 @@
 import { TEXT } from "./text.js";
 import { cardTitled } from "./board-status.js";
 import { draftKind, draftWent } from "./drafts.js";
-import { sendEdit } from "./edits.js";
+import { sendEdit, twins } from "./edits.js";
 import { asksOf as asking, data, readBoard, S, sessionName } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").ColumnName} ColumnName */
@@ -39,6 +39,8 @@ export const holderName = (lock, start = false) => {
 /** "It reads it after your answer", for a session that asks the developer something now. @param {string} lock */
 export const later = (lock) => (asking(lock).length ? ` ${TEXT.moves.later}` : "");
 
+/** A card as the board draws it now, by its project and exact title; null when it draws none. @param {string} project @param {string} title @returns {HTMLElement | null} */
+export const drawnCard = (project, title) => document.querySelector(`.pv-board .pv-card[data-project="${CSS.escape(project)}"][data-title="${CSS.escape(title)}"]`);
 /** A column's titles, in the file's order. @param {string} project @param {ColumnName} column */
 export const titlesIn = (project, column) => (readBoard(project)?.columns.find((c) => c.name === column)?.cards ?? []).map((c) => c.title);
 /** The session holding a card now, as the page has the board. @param {string} project @param {string} title */
@@ -62,9 +64,6 @@ export const waitsKey = draftKind("waits", {
 });
 /** A card's project and its title. @param {string} rest @returns {[string, string]} */
 const cardOf = (rest) => [rest.slice(0, rest.indexOf("/")), rest.slice(rest.indexOf("/") + 1)];
-
-/** Whether two cards or more of the board carry `title`: the desk cannot tell which one is meant. @param {string} project @param {string} title */
-const twice = (project, title) => (readBoard(project)?.columns.flatMap((c) => c.cards).filter((c) => c.title === title).length ?? 0) > 1;
 
 /**
  * A move as the sender and the bar take an edit: the card glows where it lands and, moved from the keyboard,
@@ -108,14 +107,11 @@ function moveEdit({ project, body, focus }) {
       glow(project, title);
       return () => {
         // In another column it is another element: the focus left with the old one.
-        const card = focus ? document.querySelector(`.pv-board .pv-card[data-project="${CSS.escape(project)}"][data-title="${CSS.escape(title)}"]`) : null;
-        if (card instanceof HTMLElement && document.activeElement === document.body) card.focus();
+        const card = focus ? drawnCard(project, title) : null;
+        if (card && document.activeElement === document.body) card.focus();
       };
     },
-    refused: (status) => {
-      const twin = status === 400 ? [title, body.before].find((x) => x !== undefined && twice(project, x)) : undefined;
-      return twin === undefined ? undefined : { key: "twins", head: t.twoCards(project, twin), detail: t.rename };
-    },
+    refused: (status) => twins(status, project, [title, body.before], t.rename),
   };
 }
 

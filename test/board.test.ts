@@ -6,9 +6,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, editCard, emptyBoard, findCard, freeCards, heldBy, heldToday, lockCard, moveCard, moveSeen, OpenSubtasks, parseBoard, removeSeen, type ParsedBoard, tickSubtask, TitleTaken, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../src/board/board.ts";
+import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, editCard, emptyBoard, findCard, freeCards, heldBy, heldToday, lockCard, moveCard, moveSeen, OpenSubtasks, parseBoard, removeSeen, type ParsedBoard, tickSubtask, TitleRefused, TitleTaken, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../src/board/board.ts";
 import { FREE_CARDS_SHOWN, leftCardsText, noCardText } from "../src/board/notice.ts";
 import { BOARDS_ROOT_MARK, changeBoard, type HistoryEntry, loadBoard } from "../src/board/file.ts";
+import { InputError } from "../src/core/check.ts";
 import { BoardMoves } from "../src/server/board-moves.ts";
 import { Store } from "../src/store/store.ts";
 import { gitIn, running, tempHome, withFsMock } from "./helpers.ts";
@@ -154,15 +155,18 @@ describe("board format", () => {
   it("refuses titles that would not read back as written, and a second card of the same title", () => {
     const p = parseBoard(EXAMPLE);
     assert.throws(() => addCard(p, { title: "board cli (show, add, move, tick, lock)", column: "Todo" }), (e: unknown) => e instanceof TitleTaken && /already in Todo; a title names one card/.test(e.message));
-    // Only the twin is TitleTaken: the desk tells it from a title that does not read back.
-    assert.throws(() => addCard(p, { title: "Fix [lock] parser", column: "Todo" }), (e: unknown) => !(e instanceof TitleTaken));
+    // Each is a TitleRefused, and only the twin a TitleTaken: the desk tells them from any other refusal, and one from the other.
+    assert.ok(new TitleTaken("") instanceof TitleRefused);
+    for (const title of [" ", "Fix [lock] parser", "[ ] looks like a subtask", "---", "two\nlines", "x".repeat(301)]) assert.throws(() => addCard(p, { title, column: "Todo" }), (e: unknown) => e instanceof TitleRefused && !(e instanceof TitleTaken), JSON.stringify(title));
+    assert.throws(() => editCard(p, "board cli", { title: "Fix [lock] parser" }), (e: unknown) => e instanceof TitleRefused && !(e instanceof TitleTaken));
     assert.throws(() => addCard(p, { title: "Fix [lock] parser", column: "Todo" }), /ends in "\[lock\]"/);
     assert.throws(() => addCard(p, { title: "[ ] looks like a subtask", column: "Todo" }), /begins like a subtask/);
     for (const title of ["--", "- -", "---", " -  - "]) assert.throws(() => addCard(p, { title, column: "Todo" }), /only dashes, so its line reads as a Markdown thematic break, not a card; reword it/, JSON.stringify(title));
     assert.match(changed(addCard(p, { title: "-", column: "Todo" })), /^- -$/m);
     assert.throws(() => addCard(p, { title: "two\nlines", column: "Todo" }), /one line/);
     assert.throws(() => addCard(p, { title: "x".repeat(301), column: "Todo" }), /longer than 300/);
-    assert.throws(() => addCard(p, { title: "ok", column: "Todo", subtasks: [" "] }), /subtask: must not be empty/);
+    assert.throws(() => addCard(p, { title: "ok", column: "Todo", subtasks: [" "] }), (e: unknown) => e instanceof InputError && !(e instanceof TitleRefused) && /subtask: must not be empty/.test(e.message));
+    assert.throws(() => addCard(p, { title: "ok", column: "Waiting", waits: "\n" }), (e: unknown) => e instanceof InputError && !(e instanceof TitleRefused) && /waits: must not be empty/.test(e.message));
   });
 
   it("keeps the lock rules for a writer: locks in Doing, takes an ended lock, refuses a running one's card", () => {

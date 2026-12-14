@@ -1,7 +1,7 @@
 // The page in a real headless Chrome, over the demo store and the Projects mock's boards: the developer's edits
 // of a board. Moving cards (a drag on a computer, «Move to…» from the keyboard or a phone's ⋯), the bar that says
 // what moved with its Undo, the Waiting window, what stops a move, and a session at work without a card; then
-// To do as a list and quick add from «+ Add».
+// To do as a list, quick add from «+ Add», and «Delete» in a card's window.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import assert from "node:assert/strict";
@@ -706,13 +706,22 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.waitFor(`${barText}.includes('Added')`);
     assert.equal(inFile("Todo").at(-1), "saved CARDS on file");
     // A title that is no card's: the desk's reason, as text.
-    await stub(page, { status: 400, body: { error: 'title: ends in "[lock]" (and a word), <b>reword</b> it' } });
+    await stub(page, { status: 422, body: { error: 'title: ends in "[lock]" (and a word), <b>reword</b> it' } });
     await page.type("Gift cards [lock] s2");
     await page.press("Enter");
     await page.waitFor(`${add.why} !== null`);
     assert.equal(await page.eval(add.why), 'title: ends in "[lock]" (and a word), <b>reword</b> it');
     assert.equal(await page.eval("document.querySelector('.pv-add-why').children.length"), 0, "plain text");
     assert.equal(await page.eval(`${add.box}.value`), "Gift cards [lock] s2");
+    assert.deepEqual(await logged(page), [], "whatever the reason, as a title a card has");
+    // A body the desk could not read is no refusal of the title: the bar says it, and it is kept in the desk's errors.
+    await stub(page, { status: 400, body: { error: "title: expected text, got a list" } });
+    await page.type("!");
+    await page.press("Enter");
+    await page.waitFor(`${barText}.includes("Couldn't add")`);
+    assert.equal(await page.eval(barText), `Couldn't add "Gift cards [lock] s2!". title: expected text, got a list`);
+    assert.deepEqual(await page.eval(`[${add.box}.value, ${add.why}]`), ["Gift cards [lock] s2!", null]);
+    assert.deepEqual(await logged(page), ["POST /api/boards/web-shop/add: the desk answered 400: title: expected text, got a list"]);
   });
 
   it("a title the desk refuses once the line no longer holds it is said on the bar: the line closed, or typed on", async () => {
@@ -820,5 +829,95 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.waitFor(`${barText}.includes('Added')`);
     assert.equal(await page.eval(barText), 'Added "Gift cards" to To do. It stands, but the desk could not finish recording it: see its errors.Undo30 s');
     assert.equal(await page.eval(`${add.box}.value`), "", "written: the line is empty again");
+  });
+
+  // ---------- Delete ----------
+
+  const del = "document.querySelector('#session .win-acts .win-del')";
+
+  it("«Delete» in a card's window deletes it at once: the window closes, the card leaves the board, and the bar's Undo puts it back where it was", async () => {
+    const page = await openBoard();
+    const before = shopFile();
+    await openCard(page, "Saved cards");
+    assert.deepEqual(await page.eval(`[${del}.textContent, ${del}.disabled, document.querySelector('#session .win-held')]`), ["Delete", false, null]);
+    await stub(page, { hold: true });
+    await page.click("#session .win-acts .win-del");
+    await page.waitFor("window.held.length === 1");
+    assert.equal(await page.eval("document.getElementById('session').open"), false, "one click: no question, the window closed before the desk answers");
+    await page.eval("window.held.shift()()");
+    await page.waitFor(`${barText}.includes('Deleted')`);
+    assert.deepEqual(await moves(page), [{ route: "/api/boards/web-shop/delete", body: { card: "Saved cards", from: "Todo" } }]);
+    assert.equal(await page.eval(barText), 'Deleted "Saved cards". No session held it: nobody is told.Undo30 s');
+    assert.equal(await page.eval(card("web-shop", "Saved cards")), null);
+    assert.deepEqual(inFile("Todo"), ["Coupon field", '<img src=x onerror="window.pwned=1"> & <b>bold</b>']);
+    assert.deepEqual(await focused(page), ["Todo", '<img src=x onerror="window.pwned=1"> & <b>bold</b>'], "the focus on the card after it, not lost with its own");
+    await page.click("#move-bar .mv-act", "Undo");
+    await page.waitFor(`${barText}.includes('Back on the board')`);
+    assert.equal(await page.eval(barText), 'Back on the board. "Saved cards" is where it was in To do.');
+    assert.equal(shopFile(), before, "the file as it was");
+    assert.deepEqual(await page.eval(titles("todo", "web-shop")), ["Coupon field", "Saved cards", '<img src=x onerror="window.pwned=1"> & <b>bold</b>']);
+    assert.deepEqual(await page.eval(glowing), [["web-shop", "Todo", "Saved cards"]]);
+    assert.equal(await page.eval("document.querySelector('#move-bar .mv-act')"), null, "no second Undo");
+    // In any column, a card whose session runs no more: In progress, held by one the desk does not know.
+    await openCard(page, "Cart rebase on the new summary");
+    await page.click("#session .win-acts .win-del");
+    await page.waitFor(`${barText}.includes('Cart rebase')`);
+    assert.equal(await page.eval(barText), 'Deleted "Cart rebase on the new summary". No session held it: nobody is told.Undo30 s');
+    assert.deepEqual(inFile("Doing"), ["Order summary beside the cart", "Stripe webhooks"]);
+  });
+
+  it("«Delete» is off on a card a running session holds, why in its tooltip and, where nothing hovers, beside it; the desk refuses one a session took meanwhile, and the bar says why", async () => {
+    fs.writeFileSync(path.join(root, "web-shop", "board.md"), SHOP_BOARD.replace("- Saved cards\n", "- Saved cards [lock] demo-late\n"));
+    const page = await openBoard();
+    await openCard(page, "Stripe webhooks");
+    const why = "A session is working on it";
+    // Its tooltip and its description; written beside it too on this page, where nothing hovers (headless Chrome finds no pointer).
+    const off = await page.eval(`(() => {
+      const said = document.getElementById(${del}.getAttribute('aria-describedby'));
+      return { disabled: ${del}.disabled, tip: ${del}.title, said: said.textContent, beside: said.matches('#session .win-held > small'), written: getComputedStyle(said).display !== 'none', hovers: !matchMedia('(hover: none)').matches };
+    })()`);
+    assert.deepEqual(off, { disabled: true, tip: why, said: why, beside: true, written: true, hovers: false });
+    await page.eval(`${del}.click()`);
+    await page.eval("document.querySelector('#session .dclose').click()");
+    await page.waitFor("!document.getElementById('session').open");
+    assert.deepEqual(await moves(page), [], "nothing sent");
+    // A session takes the card after the page read the desk: the page still offers Delete, and the desk refuses.
+    await openCard(page, "Saved cards");
+    assert.equal(await page.eval(`${del}.disabled`), false, "held by a session the desk does not know: free");
+    await page.eval("window.holdState = true");
+    store.upsertSession({ id: "demo-late", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "late taker", state: "working" });
+    try {
+      await keepLog(page);
+      await page.click("#session .win-acts .win-del");
+      assert.equal((await takeErrors(page, "423", 1)).length, 1, "the desk's own refusal");
+      await letStatesGo(page);
+      await page.waitFor(`${barText}.includes('not deleted')`);
+      assert.equal(await page.eval(barText), '"Saved cards" was not deleted. A session is working on it.');
+      assert.deepEqual(await logged(page), [], "said on the bar: not kept in the desk's errors");
+      assert.ok(await page.eval("document.querySelector('#move-bar .mv-dot') && !document.querySelector('#move-bar .mv-act')"), "calm, nothing to click but dismiss");
+      assert.deepEqual(inFile("Todo"), ["Coupon field", "Saved cards", '<img src=x onerror="window.pwned=1"> & <b>bold</b>']);
+    } finally {
+      store.updateSession("demo-late", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
+    }
+  });
+
+  it("names two cards of one title when one is deleted, and says a board that changed or is busy as a move does", async () => {
+    fs.writeFileSync(path.join(root, "web-shop", "board.md"), SHOP_BOARD.replace("- Coupon field\n", "- Saved cards\n"));
+    const page = await openBoard();
+    const press = async (...answer: Parameters<typeof stub>[1][]) => {
+      await openCard(page, "Saved cards");
+      await stub(page, ...answer);
+      await page.click("#session .win-acts .win-del");
+    };
+    await press({ status: 400, body: { error: '2 cards are titled "Saved cards"; rename one in the file' } });
+    await page.waitFor(`${barText}.includes("Two cards")`);
+    assert.equal(await page.eval(barText), `Two cards in web-shop are called "Saved cards". Rename one in the board file to delete it.`);
+    await press({ status: 409, body: { error: "the board changed", redraw: true } });
+    await page.waitFor(`${barText}.includes('changed')`);
+    assert.equal(await page.eval(barText), `web-shop's board changed while you deleted "Saved cards". Shown as it is now; nothing was deleted.`);
+    await press({ status: 503, body: { error: "the board is being written by another command; try again" } });
+    await page.waitFor(`${barText}.includes('busy')`);
+    assert.equal(await page.eval(barText), `web-shop's board is busy: a session is writing it. "Saved cards" was not deleted.Try again`);
+    assert.equal(shopFile(), SHOP_BOARD.replace("- Coupon field\n", "- Saved cards\n"), "nothing deleted");
   });
 });
