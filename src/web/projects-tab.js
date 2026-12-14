@@ -4,7 +4,7 @@
 // developer the card shows in Waiting on you, the oldest question there open to answer. A click opens the
 // window on the card (window.js). With projects chosen in the filter, a header for each. The developer
 // moves cards: dragged on a computer (drag.js), from «Move to…» on a phone or from the keyboard
-// (move-menu.js), the desk's answers in moves.js.
+// (move-menu.js), the desk's answers in edits.js.
 import { h } from "./dom.js";
 import { TEXT } from "./text.js";
 import { standDot, standWord } from "./agents.js";

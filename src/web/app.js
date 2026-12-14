@@ -9,7 +9,7 @@ import { pickOption } from "./answer.js";
 import { renderArrival } from "./arrivals.js";
 import { renderDisplay, renderHeader, renderStatus } from "./header.js";
 import { projectsView, skeleton } from "./projects-tab.js";
-import { renderMoveBar } from "./moves.js";
+import { renderMoveBar } from "./edits.js";
 import { watchDrags } from "./drag.js";
 import { fitNewBoxes, followKeyboard, markCuts, ONE_COLUMN, onConversation, showWhatWaits, watchCuts } from "./layout.js";
 import { noticeArrivals, remindWaiting } from "./notice.js";

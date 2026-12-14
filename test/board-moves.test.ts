@@ -6,7 +6,7 @@ import { addCard, BoardChanged, heldBy, lockCard, moveCard } from "../src/board/
 import { noticeText } from "../src/board/notice.ts";
 import { type HistoryEntry, changeBoard, projectBoard } from "../src/board/file.ts";
 import type { DeskBoard } from "../src/core/protocol.ts";
-import { BoardMoves, MoveWritten } from "../src/server/board-moves.ts";
+import { BOARD_EDITS, BoardMoves, MoveWritten } from "../src/server/board-moves.ts";
 import type { Store } from "../src/store/store.ts";
 import { addSession, running, serve, tempHome, testStore, tree } from "./helpers.ts";
 
@@ -104,6 +104,18 @@ describe("the desk moves a card", () => {
     process.env.AGENT_DESK_BOARDS = path.join(fs.realpathSync(tempHome()), "boards");
     assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Todo" })).status, 404);
     assert.equal(fs.existsSync(process.env.AGENT_DESK_BOARDS), false, "no root made");
+  });
+
+  it("routes each kind of BOARD_EDITS and the undo, and answers any other name as no route", async () => {
+    const before = tree(root);
+    // A body with no field is refused by the kind itself: it was routed.
+    for (const kind of Object.keys(BOARD_EDITS)) assert.equal((await post(`/api/boards/shop/${kind}`, {})).status, 400, kind);
+    assert.equal((await post("/api/boards/shop/undo", {})).status, 400);
+    for (const name of ["Move", "moves", "nothing", "constructor", "toString", "__proto__"]) {
+      const res = await post(`/api/boards/shop/${name}`, { card: "Pay button", from: "Doing", to: "Todo" });
+      assert.deepEqual([res.status, await res.json()], [404, { error: "not found" }], name);
+    }
+    assert.deepEqual(tree(root), before, "nothing written under the boards root");
   });
 
   it("answers 409 when the card is no longer where the page saw it, or the one it goes before is not in the column", async () => {
@@ -209,6 +221,18 @@ describe("the desk moves a card", () => {
     assert.deepEqual(store.pendingNotices("s1").map((n) => [n.from, n.to, n.yours]), [["Doing", "Todo", true]]);
   });
 
+  it("refuses the undo of one project's move on another project, though its board has the very text the move wrote", async () => {
+    changeBoard(root, "twin", (p) => addCard(p, { title: "Search", column: "Todo" }));
+    const { token } = (await (await post("/api/boards/shop/move", { card: "Search", from: "Todo", to: "Done" })).json()) as { token: string };
+    // Byte for byte what the move wrote: only the project the token was given for tells the two boards apart.
+    fs.writeFileSync(path.join(root, "twin", "board.md"), board());
+    const before = tree(path.join(root, "twin"));
+    assert.equal((await post("/api/boards/twin/undo", { token })).status, 409);
+    assert.deepEqual(tree(path.join(root, "twin")), before, "the other project's board and history untouched");
+    assert.equal((await post("/api/boards/shop/undo", { token })).status, 200, "and it still undoes its own");
+    assert.match(board(), /## Todo\n- Search\n- Refunds\n/);
+  });
+
   it("refuses an undo once the board changed after the move, leaving the change", async () => {
     const { token } = (await (await post("/api/boards/shop/move", { card: "Search", from: "Todo", to: "Done" })).json()) as { token: string };
     changeBoard(root, "shop", (p) => lockCard(p, "Refunds", "s2"));
@@ -222,7 +246,7 @@ describe("the desk moves a card", () => {
 
   it("says the session was not told when the record of the one holding the card cannot be read, the move standing", () => {
     fs.writeFileSync(store.paths.session("s1"), "{ not json");
-    assert.throws(() => new BoardMoves(store).move("shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => e instanceof MoveWritten && /the session holding "Pay button" was not told of the move \(.+\); tell it in its terminal$/.test(String(e)));
+    assert.throws(() => new BoardMoves(store).edit("move", "shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => e instanceof MoveWritten && /the session holding "Pay button" was not told of the move \(.+\); tell it in its terminal$/.test(String(e)));
     assert.match(board(), /## Todo\n- Search\n- Refunds\n- Pay button\n/);
   });
 
@@ -232,7 +256,7 @@ describe("the desk moves a card", () => {
     fs.chmodSync(notices, 0o500);
     const moves = new BoardMoves(store);
     let written: MoveWritten | undefined;
-    assert.throws(() => moves.move("shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => {
+    assert.throws(() => moves.edit("move", "shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => {
       written = e instanceof MoveWritten ? e : undefined;
       return /^MoveWritten: board\.md was written \(move "Pay button" to Todo, released from session s1\), but what follows the write failed: the session holding "Pay button" was not told of the move \(.+\); tell it in its terminal$/.test(String(e));
     });
@@ -259,14 +283,14 @@ describe("the desk moves a card", () => {
   it("tells the session even when the board's history line cannot be written", () => {
     fs.chmodSync(path.join(root, "shop", "history.jsonl"), 0o400);
     const moves = new BoardMoves(store);
-    assert.throws(() => moves.move("shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => e instanceof MoveWritten && /board\.md was written, but its line in history\.jsonl could not be/.test(e.message) && /^[0-9a-f]{32}$/.test(e.moved.token));
+    assert.throws(() => moves.edit("move", "shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => e instanceof MoveWritten && /board\.md was written, but its line in history\.jsonl could not be/.test(e.message) && /^[0-9a-f]{32}$/.test(e.moved.token));
     assert.deepEqual(store.pendingNotices("s1").map((n) => [n.from, n.to]), [["Doing", "Todo"]]);
   });
 
   it("forgets an undo after its time", () => {
     let now = 1_000;
     const moves = new BoardMoves(store, { undoMs: 30_000, now: () => now });
-    const { token } = moves.move("shop", { card: "Search", from: "Todo", to: "Done" });
+    const { token } = moves.edit("move", "shop", { card: "Search", from: "Todo", to: "Done" });
     now += 30_000;
     assert.throws(() => moves.undo("shop", { token }), (e: unknown) => e instanceof BoardChanged && /can no longer be undone \(an undo lasts 30 s, once\)/.test(e.message));
     assert.match(board(), /## Done\n- Search\n/);

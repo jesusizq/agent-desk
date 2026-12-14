@@ -653,12 +653,12 @@ describe("board CLI", () => {
     process.env.AGENT_DESK_BOARDS = boards;
     try {
       const moves = new BoardMoves(store);
-      moves.move("shop", { card: "Pay", from: "Doing", to: "Todo" });
+      moves.edit("move", "shop", { card: "Pay", from: "Doing", to: "Todo" });
       assert.deepEqual(store.pendingNotices("s1").map((n) => [n.to, n.yours]), [["Todo", true]], "released from s1, nobody holding it since");
       assert.equal((await run("move", "Pay", "Doing", "--session", "s2")).code, 0);
       assert.equal((await run("move", "Pay", "Done", "--session", "s2")).code, 0);
       assert.deepEqual(store.pendingNotices("s1").map((n) => [n.to, n.yours]), [["Todo", false]], "s2 held it since");
-      moves.move("shop", { card: "Pay", from: "Done", to: "Doing" });
+      moves.edit("move", "shop", { card: "Pay", from: "Done", to: "Doing" });
       assert.match(fs.readFileSync(file(), "utf8"), /## Doing\n- Pay\n/, "locked for nobody: not given back to s1");
       assert.deepEqual(store.pendingNotices("s1").map((n) => [n.from, n.to, n.yours]), [["Doing", "Doing", false]], "s1 told it is no longer its");
       assert.deepEqual(store.pendingNotices("s2"), [], "s2 released it itself");
@@ -822,17 +822,17 @@ describe("board CLI", () => {
     process.env.AGENT_DESK_BOARDS = boards;
     try {
       const moves = new BoardMoves(store);
-      moves.move("shop", { card: "Pay", from: "Doing", to: "Todo" });
+      moves.edit("move", "shop", { card: "Pay", from: "Doing", to: "Todo" });
       assert.deepEqual(store.pendingNotices("s1").map((n) => [n.card, n.to, n.yours]), [["Pay", "Todo", true]]);
       // Renamed by another session: s1's notice follows the card, still saying the card is s1's to get back.
       assert.equal((await run("edit", "pay", "--title", "Pay on mobile", "--session", "s2")).code, 0);
       assert.deepEqual(store.pendingNotices("s1").map((n) => [n.card, n.to, n.yours]), [["Pay on mobile", "Todo", true]], "under the new title, still the keeper's");
       assert.equal(store.pendingNotices("s2").length, 0);
-      moves.move("shop", { card: "Pay on mobile", from: "Todo", to: "Doing" });
+      moves.edit("move", "shop", { card: "Pay on mobile", from: "Todo", to: "Doing" });
       assert.match(fs.readFileSync(file(), "utf8"), /^- Pay on mobile \[lock\] s1$/m, "given back to s1: a notice left under the old title would have given it to no one");
       assert.deepEqual(store.pendingNotices("s1"), [], "back where s1 knew it, locked by it: nothing to tell");
       // Moved away from s1 again, then renamed by the developer: s1's next write to it is refused once, naming the card as the board does.
-      moves.move("shop", { card: "Pay on mobile", from: "Doing", to: "Todo" });
+      moves.edit("move", "shop", { card: "Pay on mobile", from: "Doing", to: "Todo" });
       assert.equal((await run("edit", "pay", "--title", "Pay everywhere")).code, 0, "the developer's own rename");
       const refused = await run("tick", "pay", "wire", "--session", "s1");
       assert.equal(refused.code, 2);

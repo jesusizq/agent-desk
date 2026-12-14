@@ -22,6 +22,20 @@ const DICTATE_HOW = "tap, speak, then tap ✓; the text goes in the box, not sen
 /** @typedef {import("../core/protocol.ts").ColumnName} ColumnName */
 /** @type {Record<CompactionTrigger, string>} */
 const compactionHow = { manual: "manual", auto: "automatic" };
+/**
+ * What the bar says of one kind of edit of a board where every kind says the same in its own words: the board
+ * was not as the page saw it (`changed`, `shownNow`) or was busy (`notDone`; `notUndone`, at its undo), its undo
+ * came after another change (`undoRefused`, `byHand`), and what else stopped it (`failed`) or its undo (`failedBack`).
+ * @typedef {object} EditText
+ * @property {(project: string, title: string) => string} changed
+ * @property {string} shownNow
+ * @property {(title: string) => string} notDone
+ * @property {(title: string) => string} notUndone
+ * @property {(project: string) => string} undoRefused
+ * @property {(title: string) => string} byHand
+ * @property {(title: string) => string} failed
+ * @property {(title: string) => string} failedBack
+ */
 
 export const TEXT = {
   appName: "Agent Desk",
@@ -609,38 +623,14 @@ export const TEXT = {
     moved: (title, column) => `Moved "${title}" to ${column}.`,
     /** @param {string} who */
     unsaid: (who) => `It stands, but ${who} was not told: tell it in its terminal.`,
-    undo: "Undo",
-    /** @param {number} n seconds left to undo */
-    left: (n) => `${n} s`,
-    /** @param {number} n */
-    leftLong: (n) => `${plural(n, "second", "seconds")} left to undo`,
-    dismiss: "Dismiss",
     /** @param {string} title @param {string} column */
     undone: (title, column) => `"${title}" is back in ${column}.`,
     nobodyWasTold: "Nobody was told.",
     /** @param {string} who */
     hearsIfRead: (who) => `${who} hears of it only if it already read the move.`,
     /** @param {string} project @param {string} title */
-    changed: (project, title) => `${project}'s board changed while you moved "${title}".`,
-    shownNow: "Shown as it is now; nothing was moved.",
-    /** @param {string} project */
-    busy: (project) => `${project}'s board is busy: a session is writing it.`,
-    /** @param {string} title */
-    notMoved: (title) => `"${title}" was not moved.`,
-    /** @param {string} title */
-    notMovedBack: (title) => `"${title}" was not moved back.`,
-    tryAgain: "Try again",
-    /** @param {string} project */
-    undoRefused: (project) => `Can't undo: ${project}'s board changed since that move.`,
-    /** @param {string} title */
-    byHand: (title) => `Move "${title}" back by hand.`,
-    /** @param {string} project @param {string} title */
     twoCards: (project, title) => `Two cards in ${project} are called "${title}".`,
     rename: "Rename one in the board file to move it.",
-    /** @param {string} title */
-    failed: (title) => `Couldn't move "${title}".`,
-    /** @param {string} title */
-    failedBack: (title) => `Couldn't undo the move of "${title}".`,
     waits: {
       move: "Move",
       /** @param {string} column */
@@ -652,6 +642,30 @@ export const TEXT = {
       pause: (who) => `${who} is told to pause it until then.`,
       free: "No session holds it now.",
     },
+  },
+  /** The bar of the desk's edits of a board (edits.js): its own words, then each kind's. */
+  edits: {
+    undo: "Undo",
+    /** @param {number} n seconds left to undo */
+    left: (n) => `${n} s`,
+    /** @param {number} n */
+    leftLong: (n) => `${plural(n, "second", "seconds")} left to undo`,
+    dismiss: "Dismiss",
+    tryAgain: "Try again",
+    /** @param {string} project */
+    busy: (project) => `${project}'s board is busy: a session is writing it.`,
+    kinds: /** @satisfies {Record<string, EditText>} */ ({
+      move: {
+        changed: (project, title) => `${project}'s board changed while you moved "${title}".`,
+        shownNow: "Shown as it is now; nothing was moved.",
+        notDone: (title) => `"${title}" was not moved.`,
+        notUndone: (title) => `"${title}" was not moved back.`,
+        undoRefused: (project) => `Can't undo: ${project}'s board changed since that move.`,
+        byHand: (title) => `Move "${title}" back by hand.`,
+        failed: (title) => `Couldn't move "${title}".`,
+        failedBack: (title) => `Couldn't undo the move of "${title}".`,
+      },
+    }),
   },
   /** How work stands: the board's columns and what their cards say of who holds them. */
   work: {

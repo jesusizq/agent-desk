@@ -171,6 +171,29 @@ describe("page: moving cards on the board", SKIP, () => {
     assert.equal(await page.eval("document.querySelector('#move-bar .mv-act')"), null, "no second Undo");
   });
 
+  it("undoes the move of a card no session held: nobody was told", async () => {
+    const page = await openBoard();
+    await drag(page, card("web-shop", "Saved cards"), inside(page, group("done", "web-shop"), -3));
+    await page.waitFor(`${barText}.includes('Undo')`);
+    assert.match(await page.eval<string>(barText), /No session holds it: nobody is told\./);
+    await page.click("#move-bar .mv-act", "Undo");
+    await page.waitFor(`${barText}.includes('back in')`);
+    assert.equal(await page.eval(barText), '"Saved cards" is back in To do. Nobody was told.');
+    assert.deepEqual(inFile("Todo"), ["Coupon field", "Saved cards", '<img src=x onerror="window.pwned=1"> & <b>bold</b>']);
+  });
+
+  it("the card just moved glows where it landed, and no other; undone, where it is back", async () => {
+    const page = await openBoard();
+    const glowing = "[...document.querySelectorAll('.pv-board .pv-card.mv-flash')].map((c) => [c.dataset.column, c.dataset.title])";
+    assert.deepEqual(await page.eval(glowing), [], "none before a move");
+    await drag(page, card("web-shop", "Saved cards"), inside(page, group("doing", "web-shop"), -3));
+    await page.waitFor(`${barText}.includes('Moved')`);
+    assert.deepEqual(await page.eval(glowing), [["Doing", "Saved cards"]]);
+    await page.click("#move-bar .mv-act", "Undo");
+    await page.waitFor(`${barText}.includes('back in')`);
+    assert.deepEqual(await page.eval(glowing), [["Todo", "Saved cards"]]);
+  });
+
   it("asks what a card moved into Waiting waits for: Cancel puts it back and sends nothing, Enter moves it with the reason", async () => {
     const page = await openBoard();
     await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("waiting", "web-shop"), -3));
@@ -191,6 +214,29 @@ describe("page: moving cards on the board", SKIP, () => {
     assert.deepEqual((await moves(page)).map((m) => m.body), [{ card: "Stripe webhooks", from: "Doing", to: "Waiting", waits: "the client's test keys" }]);
     assert.match(await page.eval<string>(barText), /payment webhooks is told to pause it\./);
     await page.waitFor(`[...${group("waiting", "web-shop")}.querySelectorAll('.pv-card')].some((c) => c.textContent.includes("waits: the client's test keys"))`);
+  });
+
+  it("keeps what a card waits for as a draft until its move lands: moved to Waiting again, the window asks anew", async () => {
+    const page = await openBoard();
+    const draft = () => page.eval<string>(`import("/drafts.js").then((m) => m.textOf("waits-web-shop/Stripe webhooks"))`);
+    await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("waiting", "web-shop"), -3));
+    await page.waitFor(arrived("board-waits"));
+    await page.type("the client's test keys");
+    await stub(page, { hold: true });
+    await enter(page);
+    await page.waitFor("window.held.length === 1");
+    assert.equal(await draft(), "the client's test keys", "kept while the move is on its way");
+    await page.eval("window.held.shift()()");
+    await page.waitFor(`${barText}.includes('Moved')`);
+    assert.equal(await draft(), "", "on the board now: no longer a draft");
+    await page.click("#move-bar .mv-act", "Undo");
+    await page.waitFor(`${barText}.includes('back in') && ${titles("doing", "web-shop")}.includes('Stripe webhooks')`);
+    await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("waiting", "web-shop"), -3));
+    await page.waitFor(arrived("board-waits"));
+    assert.equal(await page.eval("document.querySelector('#board-waits input').value"), "", "nothing left of the reason already sent");
+    assert.ok(await page.eval("document.querySelector('#board-waits button[type=submit]').disabled"));
+    await page.click("#board-waits button", "Cancel");
+    assert.equal((await moves(page)).length, 2, "the move and its undo");
   });
 
   it("moves a focused card from the keyboard: Enter opens «Move to…» by the card", async () => {
@@ -284,6 +330,43 @@ describe("page: moving cards on the board", SKIP, () => {
     await page.click("#move-bar .mv-act", "Try again");
     await page.waitFor(`${barText}.includes('Moved')`);
     assert.deepEqual((await moves(page)).map((m) => m.body), [1, 2].map(() => ({ card: "Saved cards", from: "Todo", to: "Doing" })));
+    assert.equal(inFile("Doing").at(-1), "Saved cards");
+  });
+
+  it("an undo that finds the board busy leaves the card where it was moved, with Try again, which sends the undo again", async () => {
+    const page = await openBoard();
+    await drag(page, card("web-shop", "Saved cards"), inside(page, group("doing", "web-shop"), -3));
+    await page.waitFor(`${barText}.includes('Undo')`);
+    await stub(page, { status: 503, body: { error: "the board is being written by another command; try again" } });
+    await page.click("#move-bar .mv-act", "Undo");
+    await page.waitFor(`${barText}.includes('busy')`);
+    assert.equal(await page.eval(barText), `web-shop's board is busy: a session is writing it. "Saved cards" was not moved back.Try again`);
+    assert.ok(await page.eval("document.querySelector('#move-bar .mv-dot')"), "calm");
+    assert.equal((await moves(page)).length, 2, "no retry on its own");
+    assert.ok(await page.eval(`${card("web-shop", "Saved cards")}.dataset.column === 'Doing'`), "not drawn back");
+    assert.equal(inFile("Doing").at(-1), "Saved cards");
+    await page.click("#move-bar .mv-act", "Try again");
+    await page.waitFor("window.moves.length >= 3");
+    const sent = await moves(page);
+    assert.deepEqual(sent.map((m) => m.route.split("/").at(-1)), ["move", "undo", "undo"], "the undo tried again, not the move");
+    assert.equal(sent[2]?.body.token, sent[1]?.body.token, "of the same move");
+    await page.waitFor(`${barText}.includes('back in')`);
+    assert.equal(await page.eval(barText), '"Saved cards" is back in To do. Nobody was told.');
+    assert.deepEqual(inFile("Todo"), ["Coupon field", "Saved cards", '<img src=x onerror="window.pwned=1"> & <b>bold</b>']);
+  });
+
+  it("an undo the desk could not do says why, with nothing to try again, and the card stays where it was moved", async () => {
+    const page = await openBoard();
+    await drag(page, card("web-shop", "Saved cards"), inside(page, group("doing", "web-shop"), -3));
+    await page.waitFor(`${barText}.includes('Undo')`);
+    // As the desk fails it: answered here, so the browser logs no failed request.
+    await stub(page, { status: 500, body: { error: "the board could not be written" } });
+    await page.click("#move-bar .mv-act", "Undo");
+    await page.waitFor(`${barText}.includes("Couldn't undo")`);
+    assert.equal(await page.eval(barText), `Couldn't undo the move of "Saved cards". the board could not be written`);
+    assert.ok(await page.eval("document.querySelector('#move-bar .mv-dot') && !document.querySelector('#move-bar .mv-act')"), "calm, nothing to click but dismiss");
+    assert.deepEqual((await moves(page)).map((m) => m.route.split("/").at(-1)), ["move", "undo"]);
+    assert.ok(await page.eval(`${card("web-shop", "Saved cards")}.dataset.column === 'Doing'`), "not drawn as undone");
     assert.equal(inFile("Doing").at(-1), "Saved cards");
   });
 

@@ -1,0 +1,194 @@
+// @ts-check
+// The developer's edits of a board, whatever their kind (moves.js makes a move's): each is sent to the desk,
+// which answers with the board as written, drawn at once, and the bar says what it did, with its Undo.
+import { byId, h, icon, patch } from "./dom.js";
+import { TEXT } from "./text.js";
+import { COLUMN_ORDER, UNDO_MS } from "./board-status.js";
+import { DeskError, OfflineError, postShown, refresh, run } from "./server.js";
+import { page, putBoard } from "./state.js";
+
+/** @typedef {import("../core/protocol.ts").BoardView} BoardView */
+
+/** What the bar says in one line. @typedef {{ head: string, detail: string }} Line */
+/** What the bar says of an edit written, and `undone`, of its undo, read once it is undone. @typedef {Line & { undone: () => Line }} Said */
+/**
+ * An edit of a project's board, as the page sends it and the bar says it; each kind makes its own.
+ * @typedef {object} Edit
+ * @property {string} kind the end of its route: POST /api/boards/<project>/<kind>
+ * @property {string} project
+ * @property {object} body what the desk takes
+ * @property {string} card the title the bar names its card by
+ * @property {import("./text.js").EditText} text its kind's words
+ * @property {() => (board: BoardView, unsaid: boolean) => Said} says run as the edit leaves, while the page has
+ *   the board as it was; what it returns says the edit written, of the board the desk answered (`unsaid`: a
+ *   session was not told)
+ * @property {() => (() => void) | void} lands run before the board the desk answered is drawn; what it returns,
+ *   once it is drawn
+ * @property {(status: number) => (Line & { key: string }) | undefined} [refused] what the bar says of a refusal
+ *   only its kind meets
+ */
+/** What the desk answers an edit: the token of its undo and the board as written. @typedef {{ token: string, board: BoardView }} Written */
+/**
+ * The bar at the bottom: the latest edit, with its Undo (`undo`, while `ends`), its undo, or what stopped
+ * one, then `notice` (a quiet dot, never red) and maybe `again`, what Try again repeats; it leaves at `ends`.
+ * @typedef {Line & { key: string, notice?: boolean, undo?: { edit: Edit, token: string, undone: Said["undone"] }, again?: () => void, ends?: number }} Bar
+ */
+
+/** How long the line of an undo done stays. */
+const UNDONE_MS = 6000;
+/** @type {Bar | null} */
+let bar = null;
+let ticking = 0;
+const TOKEN = /^[0-9a-f]{32}$/;
+
+/** The bar's place: under the board, and its seconds left to undo. */
+export function renderMoveBar() {
+  patch(byId("move-bar"), bar ? barView(bar) : null);
+}
+
+/** @param {Bar} b */
+function barView(b) {
+  const left = b.undo && b.ends ? Math.max(0, Math.ceil((b.ends - Date.now()) / 1000)) : 0;
+  const undo = b.undo;
+  const t = TEXT.edits;
+  return h(
+    "div",
+    { class: "mv-bar", "data-key": b.key },
+    b.notice ? h("i", { class: "mv-dot", "aria-hidden": "true" }) : null,
+    h("span", { class: "mv-bt" }, h("b", {}, b.head), " ", h("small", {}, b.detail)),
+    undo ? h("button", { class: "secondary mv-act", onclick: once(() => run(undone(undo))) }, t.undo) : null,
+    // Not read aloud: the bar is a live region, and a count each second would be said each second.
+    undo ? h("em", { class: "mv-left num", title: t.leftLong(left), "aria-hidden": "true" }, t.left(left)) : null,
+    b.again ? h("button", { class: "secondary mv-act", onclick: once(b.again) }, t.tryAgain) : null,
+    h("button", { class: "linkish faint mv-close", "aria-label": t.dismiss, title: t.dismiss, onclick: () => showBar(null) }, icon("x")),
+  );
+}
+
+/** A bar's Undo or Try again, once: both leave the bar as its request leaves, so a second click sends nothing;
+ * a keyboard user's focus stays in the bar instead of falling to the page. @param {() => void} act */
+const once = (act) => (/** @type {Event} */ e) => {
+  const had = e.currentTarget === document.activeElement;
+  if (bar) showBar({ ...bar, undo: undefined, again: undefined, ends: undefined });
+  const close = had ? byId("move-bar")?.querySelector(".mv-close") : null;
+  if (close instanceof HTMLElement) close.focus();
+  act();
+};
+
+/** Shows `next` in the bar, in place of what it said; one with an end counts down to it, then leaves. @param {Bar | null} next */
+function showBar(next) {
+  bar = next;
+  clearInterval(ticking);
+  if (bar?.ends !== undefined)
+    ticking = window.setInterval(() => {
+      if (bar?.ends !== undefined && bar.ends <= Date.now()) showBar(null);
+      else renderMoveBar();
+    }, 1000);
+  renderMoveBar();
+}
+
+/** What an edit answered, checked; undefined for anything else. @param {unknown} v @returns {Written | undefined} */
+function writtenOf(v) {
+  if (typeof v !== "object" || v === null || !("token" in v) || typeof v.token !== "string" || !TOKEN.test(v.token) || !("board" in v)) return undefined;
+  const board = boardIn(v.board);
+  return board && { token: v.token, board };
+}
+/** A board the desk answered, checked as far as the page reads it. @param {unknown} v @returns {BoardView | undefined} */
+function boardIn(v) {
+  if (typeof v !== "object" || v === null || !("columns" in v) || !Array.isArray(v.columns)) return undefined;
+  /** @param {unknown} k */
+  const isCard = (k) => typeof k === "object" && k !== null && "title" in k && typeof k.title === "string";
+  /** @param {unknown} c */
+  const isColumn = (c) => typeof c === "object" && c !== null && "name" in c && COLUMN_ORDER.some((n) => n === c.name) && "cards" in c && Array.isArray(c.cards) && /** @type {unknown[]} */ (c.cards).every(isCard);
+  return /** @type {unknown[]} */ (v.columns).every(isColumn) ? /** @type {BoardView} */ (v) : undefined;
+}
+
+/** Draws a board as the desk wrote it, at once; the bar that says so is drawn in the same task. @param {Edit} edit @param {BoardView} board */
+function land(edit, board) {
+  const drawn = edit.lands();
+  putBoard(edit.project, board);
+  page.render({ instant: true });
+  drawn?.();
+}
+
+/** Sends an edit; `settled` runs once the desk answered and the bar says so. @param {Edit} edit @param {() => void} [settled] */
+export function sendEdit(edit, settled) {
+  run(posted(edit), settled);
+}
+
+/** @param {Edit} edit */
+async function posted(edit) {
+  const { kind, project, body, card } = edit;
+  // Read here: a state fetched while the desk answers may draw the board as written before its answer does.
+  const say = edit.says();
+  // The desk's 30 s to undo start when it writes the edit: counted from here, they never outlast its own.
+  const started = Date.now();
+  let fresh = false;
+  try {
+    const written = writtenOf(await postShown(`/api/boards/${encodeURIComponent(project)}/${kind}`, body, [500, 503]));
+    if (!written) throw new Error(`the desk answered the ${kind} of ${JSON.stringify(card)} without its undo token and board`);
+    land(edit, written.board);
+    showBar(writtenBar(edit, written, say, false, started));
+  } catch (error) {
+    if (!(error instanceof DeskError || error instanceof OfflineError)) throw error;
+    const next = refusedBar(edit, error, say, started);
+    // "Shown as it is now": said once the board fetched is drawn.
+    if (next.key === "changed") {
+      await refresh();
+      fresh = true;
+    }
+    showBar(next);
+  } finally {
+    if (!fresh) await refresh();
+  }
+}
+
+/**
+ * The bar after an edit written: what its kind says of it, and its Undo; `unsaid`, a session was not told.
+ * `started`: when the edit left, from which its Undo counts down.
+ * @param {Edit} edit @param {Written} written @param {ReturnType<Edit["says"]>} say @param {boolean} unsaid @param {number} started @returns {Bar}
+ */
+function writtenBar(edit, written, say, unsaid, started) {
+  const { head, detail, undone } = say(written.board, unsaid);
+  return { key: "moved", head, detail, notice: unsaid, undo: { edit, token: written.token, undone }, ends: started + UNDO_MS };
+}
+
+/**
+ * The bar after an edit the desk refused or could not finish: written but a session not told (500) keeps
+ * its Undo; the board changed (409) is drawn as it is now; busy (503) offers Try again; then what only its
+ * kind is refused for. @param {Edit} edit @param {DeskError | OfflineError} error @param {ReturnType<Edit["says"]>} say @param {number} started @returns {Bar}
+ */
+function refusedBar(edit, error, say, started) {
+  const { project, card, text: t } = edit;
+  const status = error instanceof DeskError ? error.status : 0;
+  const written = status === 500 && error instanceof DeskError ? writtenOf(error.body) : undefined;
+  if (written) {
+    land(edit, written.board);
+    return writtenBar(edit, written, say, true, started);
+  }
+  if (status === 409) return { key: "changed", head: t.changed(project, card), detail: t.shownNow, notice: true };
+  if (status === 503) return { key: "busy", head: TEXT.edits.busy(project), detail: t.notDone(card), notice: true, again: () => sendEdit(edit) };
+  const own = edit.refused?.(status);
+  if (own) return { ...own, notice: true };
+  return { key: "failed", head: t.failed(card), detail: error.message, notice: true };
+}
+
+/** Undoes the edit the bar names. @param {NonNullable<Bar["undo"]>} undo */
+async function undone(undo) {
+  const { edit, token } = undo;
+  const { project, card, text: t } = edit;
+  try {
+    const answer = await postShown(`/api/boards/${encodeURIComponent(project)}/undo`, { token }, [503]);
+    const board = typeof answer === "object" && answer !== null && "board" in answer ? boardIn(answer.board) : undefined;
+    if (!board) throw new Error(`the desk answered the undo of ${JSON.stringify(card)} without the board`);
+    land(edit, board);
+    showBar({ key: "undone", ...undo.undone(), ends: Date.now() + UNDONE_MS });
+  } catch (error) {
+    if (!(error instanceof DeskError || error instanceof OfflineError)) throw error;
+    const status = error instanceof DeskError ? error.status : 0;
+    if (status === 409) showBar({ key: "undo-refused", head: t.undoRefused(project), detail: t.byHand(card), notice: true });
+    else if (status === 503) showBar({ key: "busy", head: TEXT.edits.busy(project), detail: t.notUndone(card), notice: true, again: () => run(undone(undo)) });
+    else showBar({ key: "failed", head: t.failedBack(card), detail: error.message, notice: true });
+  } finally {
+    await refresh();
+  }
+}

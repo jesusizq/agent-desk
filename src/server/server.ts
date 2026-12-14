@@ -24,7 +24,7 @@ import { describeError, reasonOf, RecurringFailure } from "../store/error-log.ts
 import { isCode, LockBusy } from "../store/fsx.ts";
 import { BoardChanged, heldBy, UnknownName } from "../board/board.ts";
 import { BoardMissing, isBoardProject } from "../board/file.ts";
-import { BoardMoves, MoveWritten } from "./board-moves.ts";
+import { type BoardEditKind, BoardMoves, isBoardEdit, MoveWritten } from "./board-moves.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX, SHELL_LINE_MAX } from "../web/input-rules.js";
 import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
@@ -80,6 +80,7 @@ const STATIC: Record<string, string> = {
   "/projects-tab.js": "text/javascript; charset=utf-8",
   "/cards.js": "text/javascript; charset=utf-8",
   "/card-part.js": "text/javascript; charset=utf-8",
+  "/edits.js": "text/javascript; charset=utf-8",
   "/moves.js": "text/javascript; charset=utf-8",
   "/move-waits.js": "text/javascript; charset=utf-8",
   "/move-menu.js": "text/javascript; charset=utf-8",
@@ -473,8 +474,8 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
       throw error;
     }
   }
-  const b = /^\/api\/boards\/([^/]+)\/(move|undo)$/.exec(route);
-  if (b?.[1] && b[2]) return boardAction(store, moves, b[1], b[2] === "move", req, res);
+  const b = /^\/api\/boards\/([^/]+)\/([^/]+)$/.exec(route);
+  if (b?.[1] && b[2] && (b[2] === "undo" || isBoardEdit(b[2]))) return boardAction(store, moves, b[1], b[2], req, res);
   const r = /^\/api\/reviews\/([^/]+)\/(state|send|opened|close)$/.exec(route);
   if (r?.[1] && r[2]) return reviewAction(store, r[1], r[2], reach.from, req, res);
   const m = /^\/api\/(questions|results|sessions)\/([^/]+)\/(answer|dismiss|edit|delete|seen|message|keys|read|unread|end|forget)$/.exec(route);
@@ -495,16 +496,16 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
 }
 
 /**
- * The developer moves a card on the desk, or undoes that move (BoardMoves): 404 no such card or board,
- * 409 the board is not as the page saw it (it redraws), 503 the board is busy, 400 naming what failed (two
- * cards of one title among them: a redraw shows them still, the file must be changed); 500 for a move
- * written whose follow-up failed, logged, with its undo token and board as a move answers them.
+ * The developer edits a board on the desk (`action`, a kind of BOARD_EDITS), or undoes that edit (BoardMoves):
+ * 404 no such card or board, 409 the board is not as the page saw it (it redraws), 503 the board is busy, 400
+ * naming what failed (two cards of one title among them: a redraw shows them still, the file must be changed);
+ * 500 for an edit written whose follow-up failed, logged, with its undo token and board as an edit answers them.
  */
-async function boardAction(store: Store, moves: BoardMoves, project: string, move: boolean, req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function boardAction(store: Store, moves: BoardMoves, project: string, action: BoardEditKind | "undo", req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!isBoardProject(project)) return sendJson(res, 400, { error: `project: expected a board's project name, got ${JSON.stringify(project.slice(0, 200))}` });
   try {
     const body = await readBody(req);
-    return sendJson(res, 200, move ? moves.move(project, body) : moves.undo(project, body));
+    return sendJson(res, 200, action === "undo" ? moves.undo(project, body) : moves.edit(action, project, body));
   } catch (error) {
     if (error instanceof UnknownName || error instanceof BoardMissing) return sendJson(res, 404, { error: error.message });
     if (error instanceof BoardChanged) return sendJson(res, 409, { error: error.message, redraw: true });
