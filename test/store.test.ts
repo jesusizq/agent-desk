@@ -14,6 +14,7 @@ import { LOCAL_ORIGIN } from "../src/web/input-rules.js";
 import { AlreadyDelivered, AlreadySent, fixedReason, HeldElsewhere, MissingError, StaleReplies, Store } from "../src/store/store.ts";
 import { addSession, PNG, tempHome, testStore, withFsMock } from "./helpers.ts";
 import { type DeskMove, noticeKey, noticeText, readBoardNotice } from "../src/board/notice.ts";
+import type { BoardNotice } from "../src/core/protocol.ts";
 
 const run = promisify(execFile);
 const WORKER = path.join(import.meta.dirname, "fixtures", "worker.ts");
@@ -2732,6 +2733,9 @@ describe("what the desk sent, before its session takes it", () => {
 
 describe("board notices", () => {
   const move = (card: string, from: DeskMove["from"], to: DeskMove["to"], waits?: string, lock?: string): DeskMove => ({ project: "shop", card, from, to, lock, ...(waits === undefined ? {} : { waits }) });
+  /** A notice of s1's written at `file` as an older desk's move wrote one over a claim (this desk recovers the claim first). */
+  const writtenOver = (file: string, from: DeskMove["from"], to: DeskMove["to"], yours: boolean, at: string) =>
+    fs.writeFileSync(file, JSON.stringify({ sessionId: "s1", project: "shop", card: "Pay", from, to, yours, at }));
 
   it("keeps one notice per session and card: the first from, the place now, gone when the card is back", () => {
     const store = testStore();
@@ -2800,7 +2804,7 @@ describe("board notices", () => {
     assert.ok(fs.existsSync(path.join(path.dirname(bad), `.${path.basename(bad)}.rejected`)));
   });
 
-  it("never loses a notice it took: a notice that cannot be claimed is reported, the others returned", () => {
+  it("never loses a notice it took: a notice that cannot be taken is reported, the others returned", () => {
     const store = testStore();
     addSession(store, "s1");
     store.noteBoardMove(move("Pay", "Doing", "Done"), "s1");
@@ -2808,9 +2812,9 @@ describe("board notices", () => {
     const stuck = store.paths.notice("s1", noticeKey("shop", "Search"));
     const problems: string[] = [];
     let taken: string[] = [];
-    withFsMock("renameSync", (real) => (from, to) => {
-      if (from === stuck) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
-      real(from, to);
+    withFsMock("rmSync", (real) => (p, o) => {
+      if (p === stuck) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      real(p, o);
     }, () => {
       taken = store.takeNotices("s1", undefined, problems).map((n) => n.card);
     });
@@ -2825,10 +2829,11 @@ describe("board notices", () => {
     const listed = () => store.pendingNotices("s1").map((n) => [n.card, n.from, n.to]);
     const claims = () => fs.readdirSync(path.dirname(store.paths.notice("s1", noticeKey("shop", "Pay")))).filter((f) => f.startsWith("."));
     store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
-    // Removing a file fails throughout: the move needs no removal, so the notice is under the new title only.
+    // Removing a notice's file fails throughout: the move needs no removal, so the notice is under the new title only.
     const problems: string[] = [];
-    withFsMock("rmSync", () => () => {
-      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    withFsMock("rmSync", (real) => (p, options) => {
+      if (String(p).startsWith(store.paths.noticesDir + path.sep)) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      real(p, options);
     }, () => store.renameBoardNotices("shop", "Pay", "Pay on mobile", problems));
     assert.deepEqual(listed(), [["Pay on mobile", "Doing", "Todo"]], "one notice, never one under each title");
     assert.deepEqual([problems, claims()], [[], []]);
@@ -2847,6 +2852,29 @@ describe("board notices", () => {
     store.renameBoardNotices("shop", "Pay on mobile", "Logo", problems);
     assert.deepEqual(listed(), [["Logo", "Doing", "Todo"]], "the notice of the card on the board now");
     assert.match(problems.join("\n"), /of a card titled "Logo" no longer on the board, which told it the developer moved that card from Doing to Done, was replaced by session s1's notice of "Pay on mobile"/);
+  });
+
+  it("takes a gone card's notices off its title, keeping one that cannot move bound to it, said, and reads only a known way a card went", () => {
+    const store = testStore();
+    addSession(store, "s1");
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    const key = "a".repeat(64);
+    const target = store.paths.notice("s1", key);
+    const problems: string[] = [];
+    withFsMock("renameSync", (real) => (from, to) => {
+      if (to === target) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      real(from, to);
+    }, () => store.leaveBoardNotices("shop", "Pay", "deleted", key, problems));
+    assert.equal(problems.length, 1);
+    assert.match(problems[0] ?? "", /could not leave the title of its card, deleted on the desk, so it stays bound to the title: it tells session s1 the card is still on the board, and a card added under its title is refused once to that session and may be given back to it: EACCES/);
+    assert.deepEqual(store.pendingNotices("s1").map((n) => n.gone), [undefined], "put back as it was");
+    assert.equal(store.boardKeeper("shop", "Pay"), "s1");
+    store.leaveBoardNotices("shop", "Pay", "deleted", key, problems);
+    assert.deepEqual([store.boardKeeper("shop", "Pay"), store.pendingNotices("s1").map((n) => n.gone)], [undefined, ["deleted"]]);
+    store.returnBoardNotices("shop", "Pay", "deleted", key, problems);
+    assert.deepEqual([store.boardKeeper("shop", "Pay"), store.pendingNotices("s1").map((n) => n.gone), problems.length], ["s1", [undefined], 1]);
+    const [notice] = store.pendingNotices("s1");
+    assert.throws(() => readBoardNotice({ ...notice, gone: "lost" }), /gone: expected one of deleted, archived/);
   });
 
   it("tells a move to a session whose notice a taker has claimed but not yet removed, from where that notice left it", () => {
@@ -2958,85 +2986,103 @@ describe("board notices", () => {
     assert.deepEqual(fs.readdirSync(store.paths.sessionNotices("s1")), [], "no claim left");
   });
 
-  it("puts the newer notice back when joining it with one left claimed fails, and joins them at a later take", () => {
-    let t = Date.parse("2026-10-28T08:00:00.000Z");
-    const store = new Store(tempHome(), () => new Date(t));
-    const tick = (ms: number) => (t += ms);
+  it("keeps the newer notice for its join when joining it with one left claimed fails, and tells the two as one at a later take", () => {
+    const store = testStore();
     addSession(store, "s1");
     store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
     const file = store.paths.notice("s1", noticeKey("shop", "Pay"));
-    fs.renameSync(file, path.join(path.dirname(file), `.${path.basename(file)}.${2 ** 30}.${t}.c0ffee00.taken`));
-    tick(1000);
-    store.noteBoardMove(move("Pay", "Todo", "Done"), undefined);
+    const dir = path.dirname(file);
+    const claim = path.join(dir, `.${path.basename(file)}.${2 ** 30}.${Date.now()}.c0ffee00.taken`);
+    fs.renameSync(file, claim);
+    writtenOver(file, "Todo", "Done", false, new Date().toISOString());
     const problems: string[] = [];
     withFsMock("openSync", (real) => ((p: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode | null) => {
       if (flags === "wx" && String(p).includes(noticeKey("shop", "Pay"))) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
       return real(p, flags ?? "r", mode);
-    }) as typeof fs.openSync, () => assert.deepEqual(store.takeNotices("s1", undefined, problems).map((n) => [n.from, n.to]), [["Todo", "Done"]]));
-    assert.match(problems.join("\n"), /left claimed by process 1073741824, could not be put back: ENOSPC/);
-    assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((f) => f.endsWith(".held")).length, 1, "the left one, claimed by this process until it is stale");
-    tick(3 * 60_000);
-    store.noteBoardMove(move("Pay", "Done", "Todo"), undefined);
+    }) as typeof fs.openSync, () => assert.deepEqual(store.takeNotices("s1", undefined, problems), [], "neither half told alone"));
+    assert.match(problems.join("\n"), /left claimed by process 1073741824, could not be put back, so it is recovered at the next change of the notices: ENOSPC/);
+    assert.match(problems.join("\n"), /board notice \S+ was not taken: it waits for its join with one a dead process left claimed/);
+    assert.deepEqual(fs.readdirSync(dir).sort(), [path.basename(claim), path.basename(file)].sort(), "both as they were");
     const later: string[] = [];
-    assert.deepEqual(store.takeNotices("s1", undefined, later).map((n) => [n.from, n.to]), [["Done", "Todo"]], "it goes on from what the first take told, not from the claimed one: the later stands");
-    assert.deepEqual([later, fs.readdirSync(path.dirname(file))], [[], []]);
+    assert.deepEqual(store.takeNotices("s1", undefined, later).map((n) => [n.from, n.to, n.yours]), [["Doing", "Done", false]], "the whole move, from where the session knew the card");
+    assert.deepEqual([later, fs.readdirSync(dir)], [[], []]);
   });
 
-  it("resolves a recovery stopped at any step the same, whatever order the next one reads the claims in", () => {
+  it("finishes a recovery stopped at any step, and one stopped again as it is finished, as one never stopped, whatever order the folder is read in", () => {
     const DEAD = 2 ** 30;
-    // Every call that changes a folder fails from the `step`-th on: what a process killed there leaves.
-    const killedAt = (step: number, run: () => void): boolean => {
+    // Every call that changes a folder fails from the `step`-th on: what a process killed there leaves, its notices' lock a dead process's.
+    const killedAt = (store: Store, step: number, run: () => void): boolean => {
       let calls = 0;
       const killed = () => ++calls >= step;
       const kill = () => Object.assign(new Error("killed"), { code: "EKILLED" });
-      withFsMock("renameSync", (real) => (a, b) => (killed() ? (() => { throw kill(); })() : real(a, b)), () =>
-        withFsMock("linkSync", (real) => (a, b) => (killed() ? (() => { throw kill(); })() : real(a, b)), () =>
-          withFsMock("rmSync", (real) => (p, o) => (killed() ? (() => { throw kill(); })() : real(p, o)), () =>
-            withFsMock("openSync", (real) => ((p: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode | null) => {
-              if (flags !== undefined && flags !== "r" && killed()) throw kill();
-              return real(p, flags ?? "r", mode);
-            }) as typeof fs.openSync, run))));
+      try {
+        withFsMock("renameSync", (real) => (a, b) => (killed() ? (() => { throw kill(); })() : real(a, b)), () =>
+          withFsMock("linkSync", (real) => (a, b) => (killed() ? (() => { throw kill(); })() : real(a, b)), () =>
+            withFsMock("rmSync", (real) => (p, o) => (killed() ? (() => { throw kill(); })() : real(p, o)), () =>
+              withFsMock("openSync", (real) => ((p: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode | null) => {
+                if (flags !== undefined && flags !== "r" && killed()) throw kill();
+                return real(p, flags ?? "r", mode);
+              }) as typeof fs.openSync, run))));
+      } catch (error) {
+        if (calls < step) throw error; // only a killed process's own failure is not what this test looks at
+      }
+      const lock = path.join(store.paths.home, ".notices.lock");
+      if (fs.existsSync(lock)) fs.writeFileSync(lock, `${DEAD}.killed`);
       return calls >= step;
     };
     const inOrder = (reverse: boolean) => (real: typeof fs.readdirSync) => ((p: fs.PathLike, o?: unknown) => {
       const names = (real as (p: fs.PathLike, o?: unknown) => unknown)(p, o);
       return reverse && Array.isArray(names) ? [...names].reverse() : names;
     }) as unknown as typeof fs.readdirSync;
-    const scenario = (newer: DeskMove, step: number, reverse: boolean) => {
+    // What the session is told of Pay once its notice, left claimed by a taker that died, meets the one at its file.
+    type Setup = { name: string; write: (store: Store, file: string, later: () => string) => void; told: unknown[] };
+    const claimDead = (file: string, t: number) => fs.renameSync(file, path.join(path.dirname(file), `.${path.basename(file)}.${DEAD}.${t}.c0ffee00.taken`));
+    const setups: Setup[] = [
+      { name: "a newer one tells on", write: (store, file, later) => { store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1"); claimDead(file, Date.now()); writtenOver(file, "Todo", "Done", false, later()); }, told: [["Pay", "Doing", "Done", false]] },
+      { name: "a newer one brings it back", write: (store, file, later) => { store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1"); claimDead(file, Date.now()); writtenOver(file, "Todo", "Doing", true, later()); }, told: [] },
+      {
+        name: "an older one at the file (passed in)",
+        write: (store, file) => {
+          store.noteBoardMove(move("Pay", "Todo", "Done"), "s1");
+          const claimed = readBoardNotice(JSON.parse(fs.readFileSync(file, "utf8")));
+          claimDead(file, Date.now());
+          fs.writeFileSync(file, JSON.stringify({ ...claimed, from: "Doing", to: "Todo", at: "2020-01-01T00:00:00.000Z" }));
+        },
+        told: [["Pay", "Doing", "Done", false]],
+      },
+    ];
+    const scenario = (setup: Setup, steps: readonly number[], reverse: boolean) => {
       let t = Date.parse("2026-10-28T08:00:00.000Z");
       const store = new Store(tempHome(), () => new Date(t));
       addSession(store, "s1");
       const file = store.paths.notice("s1", noticeKey("shop", "Pay"));
       const dir = path.dirname(file);
-      store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
-      fs.renameSync(file, path.join(dir, `.${path.basename(file)}.${DEAD}.${t}.c0ffee00.taken`)); // its taker died mid-take
-      t += 1000;
-      store.noteBoardMove(newer, undefined);
-      const crashed = killedAt(step, () => store.takeNotices("s1", { project: "shop", card: "Other" }, []));
-      const left = fs.readdirSync(dir);
-      const bothHeld = left.filter((n) => n.endsWith(".held")).length === 2 && !left.some((n) => n.endsWith(".spent"));
-      t += 3 * 60_000; // what the killed recovery claimed is stale: recovered as a dead process's
+      setup.write(store, file, () => new Date((t += 1000)).toISOString());
       const problems: string[] = [];
+      let crashed: boolean[] = [];
       let taken: unknown[] = [];
       withFsMock("readdirSync", inOrder(reverse), () => {
+        crashed = steps.map((step) => {
+          const killed = killedAt(store, step, () => store.takeNotices("s1", { project: "shop", card: "Other" }, []));
+          t += 3 * 60_000; // what the killed one left is stale: a dead process's
+          return killed;
+        });
         taken = store.takeNotices("s1", undefined, problems).map((n) => [n.card, n.from, n.to, n.yours]);
       });
-      assert.deepEqual([problems, fs.readdirSync(dir).filter((n) => !n.endsWith(".tmp"))], [[], []], `step ${step}: all recovered`);
-      return { crashed, bothHeld, taken };
+      const at = `${setup.name}, stopped at step ${steps.join(" then ")}, read ${reverse ? "backwards" : "in order"}`;
+      assert.deepEqual([problems, fs.readdirSync(dir).filter((n) => !n.endsWith(".tmp"))], [[], []], `${at}: all recovered`);
+      assert.deepEqual(taken, setup.told, at);
+      return crashed;
     };
-    // Told on: the two join. Back as the session knew it: the two tell nothing.
-    const cases: [DeskMove, unknown[]][] = [[move("Pay", "Todo", "Done"), [["Pay", "Doing", "Done", false]]], [move("Pay", "Todo", "Doing", undefined, "s1"), []]];
-    for (const [newer, told] of cases) {
-      for (let step = 1; ; step++) {
-        const [a, b] = [false, true].map((reverse) => scenario(newer, step, reverse));
-        assert.deepEqual(a?.taken, b?.taken, `step ${step}: one result in either order`);
-        // Killed while both are claimed as they were, neither is known still locked by the session: no longer its.
-        const expected = a?.bothHeld && told.length === 0 ? [["Pay", "Doing", "Doing", false]] : told;
-        assert.deepEqual(a?.taken, expected, `step ${step}`);
-        if (!a?.crashed) {
-          assert.ok(step > 5, "every step of the recovery was killed once");
+    for (const setup of setups) {
+      for (let first = 1; ; first++) {
+        const [stopped] = scenario(setup, [first], false);
+        scenario(setup, [first], true);
+        if (!stopped) {
+          assert.ok(first > 4, "every step of the recovery was stopped once");
           break;
         }
+        for (let again = 1; scenario(setup, [first, again], false)[1]; again++) scenario(setup, [first, again], true);
       }
     }
   });
@@ -3055,6 +3101,241 @@ describe("board notices", () => {
     assert.deepEqual(store.takeNotices("s1", undefined, problems), []);
     assert.equal(problems.length, 2, problems.join("\n"));
     assert.deepEqual(fs.readdirSync(dir).map((n) => fs.readFileSync(path.join(dir, n), "utf8")).sort(), ["{left", "{newer"], "both kept, neither over the other");
+  });
+
+  it("sets aside apart two notices left claimed of one card that cannot be read, neither written over the other", () => {
+    const store = testStore();
+    addSession(store, "s1");
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    const file = store.paths.notice("s1", noticeKey("shop", "Pay"));
+    const dir = path.dirname(file);
+    fs.rmSync(file);
+    for (const [hex, text] of [["c0ffee01", "{one"], ["c0ffee02", "{two"]] as const) fs.writeFileSync(path.join(dir, `.${path.basename(file)}.${2 ** 30}.${Date.now()}.${hex}.taken`), text);
+    const problems: string[] = [];
+    assert.deepEqual(store.takeNotices("s1", undefined, problems), []);
+    assert.equal(problems.length, 2, problems.join("\n"));
+    assert.deepEqual(fs.readdirSync(dir).map((n) => fs.readFileSync(path.join(dir, n), "utf8")).sort(), ["{one", "{two"], "both kept");
+  });
+
+  it("never lets a file it cannot read beside a notice left claimed keep that notice from its session", () => {
+    const store = testStore();
+    addSession(store, "s1");
+    const DEAD = 2 ** 30;
+    const claimDead = (card: string) => {
+      const file = store.paths.notice("s1", noticeKey("shop", card));
+      const claim = path.join(path.dirname(file), `.${path.basename(file)}.${DEAD}.${Date.now()}.c0ffee00.taken`);
+      fs.renameSync(file, claim);
+      return claim;
+    };
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    const claim = claimDead("Pay");
+    fs.writeFileSync(claim.replace(/\.c0ffee00\.taken$/, ".c0ffee01.spent"), "{"); // named as a claim's marker, unreadable
+    const problems: string[] = [];
+    assert.deepEqual(store.takeNotices("s1", undefined, problems).map((n) => [n.card, n.from, n.to, n.yours]), [["Pay", "Doing", "Todo", false]]);
+    assert.deepEqual(problems, []);
+    // The record of a join that cannot be read: set aside, said, and the claim joined again.
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    const pay = claimDead("Pay");
+    writtenOver(store.paths.notice("s1", noticeKey("shop", "Pay")), "Todo", "Done", false, new Date().toISOString());
+    fs.writeFileSync(`${pay}.joined`, "{");
+    const said: string[] = [];
+    assert.deepEqual(store.takeNotices("s1", undefined, said).map((n) => [n.card, n.from, n.to, n.yours]), [["Pay", "Doing", "Done", false]]);
+    assert.equal(said.length, 1, said.join("\n"));
+    assert.match(said[0] ?? "", /^the join of board notice \S+ with the one process 1073741824 left claimed cannot be read, so it was set aside as \S+\.joined\.rejected and the claimed one is recovered again: /);
+  });
+
+  it("takes no notice off a gone card's walk behind it: a take hook's recovery waits for the notices' lock, and none stays on the title unsaid", () => {
+    const t = Date.parse("2026-10-28T08:00:00.000Z");
+    const store = new Store(tempHome(), () => new Date(t)); // the desk's
+    const hook = new Store(store.paths.home, () => new Date(t + 3 * 60_000)); // a take hook's, run later: the claim below is stale to it
+    addSession(store, "s1");
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    const file = store.paths.notice("s1", noticeKey("shop", "Pay"));
+    const claim = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${t - 60_000}.c0ffee00.taken`);
+    fs.renameSync(file, claim); // a taker's, stale to the hook but not yet to the desk
+    const problems: string[] = [];
+    const hooked: string[] = [];
+    let ran = false;
+    // The hook's take runs whole as soon as the walk finds the notice's file gone.
+    const take = (p: unknown) => {
+      if (ran || String(p) !== file) return;
+      ran = true;
+      hook.takeNotices("s1", { project: "shop", card: "Other" }, hooked);
+    };
+    withFsMock("renameSync", (real) => (a, b) => {
+      try {
+        real(a, b);
+      } catch (error) {
+        take(a);
+        throw error;
+      }
+    }, () =>
+      withFsMock("readFileSync", (real) => ((p: fs.PathOrFileDescriptor, o?: unknown) => {
+        try {
+          return (real as (p: fs.PathOrFileDescriptor, o?: unknown) => unknown)(p, o);
+        } catch (error) {
+          take(p);
+          throw error;
+        }
+      }) as typeof fs.readFileSync, () => store.leaveBoardNotices("shop", "Pay", "deleted", "a".repeat(64), problems)));
+    assert.ok(ran);
+    assert.ok(!fs.existsSync(file) || problems.some((p) => p.includes(file)), `left on the title unsaid: ${JSON.stringify(problems)}`);
+    assert.match(problems.join("\n"), /claimed by process \d+ of an older desk, could not leave the title of its card, deleted on the desk/);
+    assert.match(hooked.join("\n"), /^the board notices of session s1 were not taken, so they wait for its next step: .*still locked/);
+  });
+
+  it("tells a desk move after a take's recovery of a notice left claimed, never dropping what the recovery puts back", () => {
+    // The take holds the notices' lock: the desk's move, run inside it here, fails after its wait (its caller says so).
+    const scenario = (newer: DeskMove["to"] | undefined, when: "after reading it" | "before putting it back", told: unknown[]) => {
+      const store = testStore(); // the hook's
+      const desk = new Store(store.paths.home);
+      addSession(store, "s1");
+      store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+      const file = store.paths.notice("s1", noticeKey("shop", "Pay"));
+      fs.renameSync(file, path.join(path.dirname(file), `.${path.basename(file)}.${2 ** 30}.${Date.now()}.c0ffee00.taken`));
+      if (newer !== undefined) writtenOver(file, "Todo", newer, false, new Date().toISOString()); // written over the claim
+      let failed: unknown = "not run";
+      const deskMoves = (at: boolean) => {
+        if (failed !== "not run" || !at) return;
+        try {
+          desk.noteBoardMove(move("Pay", newer ?? "Todo", "Waiting", "the designer"), undefined);
+          failed = undefined;
+        } catch (error) {
+          failed = error;
+        }
+      };
+      const after = when === "after reading it";
+      const step = <A extends unknown[], R>(real: (...a: A) => R, source: (...a: A) => unknown, target: (...a: A) => unknown) => (...a: A): R => {
+        if (!after) deskMoves(target(...a) === file);
+        const done = real(...a);
+        if (after) deskMoves(source(...a) === file);
+        return done;
+      };
+      const problems: string[] = [];
+      let taken: unknown[] = [];
+      withFsMock("renameSync", (real) => step(real, (a) => a, (_a, b) => b), () =>
+        withFsMock("linkSync", (real) => step(real, (a) => a, (_a, b) => b), () =>
+          withFsMock("readFileSync", (real) => step(real as (p: unknown, o?: unknown) => unknown, (p) => p, () => undefined) as typeof fs.readFileSync, () => {
+            taken = store.takeNotices("s1", undefined, problems).map((n) => [n.from, n.to]);
+          })));
+      assert.match(String(failed), /LockBusy: .*still locked/, `${when}: the desk's move waited for the take`);
+      assert.deepEqual([problems, taken], [[], told], `${when}: the session hears the move from where it knew the card`);
+    };
+    // A newer notice stands at the file: the desk moves the card on as the recovery reads it.
+    scenario("Done", "after reading it", [["Doing", "Done"]]);
+    // None stands: the desk moves the card on as the recovery puts the claimed one back at its file.
+    scenario(undefined, "before putting it back", [["Doing", "Todo"]]);
+  });
+
+  it("leaves a session's notices for the next pass within its end hook's 2 s while the notices' lock stays taken, as a take does", () => {
+    const store = testStore();
+    for (const id of ["s1", "s2"]) addSession(store, id);
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    store.noteBoardMove(move("Other", "Doing", "Todo"), "s2");
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
+    const lock = path.join(store.paths.home, ".notices.lock");
+    const held = (run: () => void): number => {
+      fs.writeFileSync(lock, `${process.ppid}.busy`); // another process's, live
+      const started = Date.now();
+      try {
+        run();
+      } finally {
+        fs.rmSync(lock);
+      }
+      return Date.now() - started;
+    };
+    const problems: string[] = [];
+    const settled = held(() => store.settleNotices("s1", problems));
+    assert.ok(settled < 1_500, `${settled} ms`);
+    assert.match(problems.join("\n"), /^the board notices of session s1 stay with it until the next pass \(a desk move, or the tidy pass\): .*still locked after 1000 ms/);
+    assert.deepEqual(store.pendingNotices("s1").map((n) => n.card), ["Pay"], "kept for the next pass");
+    const taking: string[] = [];
+    let taken: BoardNotice[] = [];
+    const took = held(() => (taken = store.takeNotices("s2", undefined, taking)));
+    assert.ok(took < 1_500, `${took} ms`);
+    assert.deepEqual(taken, []);
+    assert.match(taking.join("\n"), /^the board notices of session s2 were not taken, so they wait for its next step: .*still locked after 1000 ms/);
+    const later: string[] = [];
+    store.settleNotices("s1", later);
+    assert.deepEqual([later, store.takeNotices("s2", undefined, later).map((n) => n.card).sort()], [[], ["Other", "Pay"]]);
+  });
+
+  it("leaves a deleted card's notice a dead taker left claimed off its title: a card added under it tells that session nothing", () => {
+    const store = testStore();
+    for (const id of ["s1", "s9"]) addSession(store, id);
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    const file = store.paths.notice("s1", noticeKey("shop", "Pay"));
+    fs.renameSync(file, path.join(path.dirname(file), `.${path.basename(file)}.${2 ** 30}.${Date.now()}.c0ffee00.taken`)); // its hook died mid-take
+    const problems: string[] = [];
+    store.leaveBoardNotices("shop", "Pay", "deleted", "a".repeat(64), problems);
+    store.noteBoardMove(move("Pay", "Todo", "Doing", undefined, "s9"), undefined, problems); // a new card of that title
+    assert.deepEqual(problems, []);
+    assert.deepEqual(store.takeNotices("s1", undefined, problems).map((n) => [n.card, n.from, n.to, n.gone]), [["Pay", "Doing", "Todo", "deleted"]]);
+    assert.deepEqual([problems, fs.readdirSync(path.dirname(file))], [[], []]);
+  });
+
+  it("waits for the notices' lock a pass holds as its card leaves the board, then finds the notice where that pass put it; one an older desk's taker holds is said", () => {
+    const store = testStore();
+    for (const id of ["s1", "s2"]) addSession(store, id);
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    store.noteBoardMove(move("Other", "Doing", "Todo"), "s2"); // its folder exists
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
+    const file = store.paths.notice("s1", noticeKey("shop", "Pay"));
+    const lock = path.join(store.paths.home, ".notices.lock");
+    fs.writeFileSync(lock, `${process.ppid}.passing`); // another process's pass of s1's notices holds the lock...
+    const passed = () => {
+      // ...puts Pay under s2, then lets the lock go
+      const n = readBoardNotice(JSON.parse(fs.readFileSync(file, "utf8")));
+      fs.writeFileSync(store.paths.notice("s2", noticeKey("shop", "Pay")), JSON.stringify({ ...n, sessionId: "s2" }));
+      fs.rmSync(file);
+      fs.rmSync(lock);
+    };
+    let looks = 0;
+    const problems: string[] = [];
+    withFsMock("lstatSync", (real) => ((p: fs.PathLike, o?: fs.StatSyncOptions) => {
+      if (String(p) === lock && ++looks === 2) passed(); // done while the desk waits
+      return real(p, o);
+    }) as typeof fs.lstatSync, () => store.leaveBoardNotices("shop", "Pay", "deleted", "a".repeat(64), problems));
+    assert.ok(looks >= 2, "the walk waited for the lock");
+    assert.deepEqual(problems, []);
+    assert.equal(store.boardKeeper("shop", "Pay"), undefined, "a card added under the title is given back to no session");
+    assert.deepEqual(store.pendingNotices("s2").map((n) => [n.card, n.gone]).sort(), [["Other", undefined], ["Pay", "deleted"]]);
+    // A notice an older desk's taker, still running, holds claimed cannot leave the title: said.
+    const other = store.paths.notice("s2", noticeKey("shop", "Other"));
+    fs.renameSync(other, path.join(path.dirname(other), `.${path.basename(other)}.${process.ppid}.${Date.now()}.c0ffee00.taken`));
+    const said: string[] = [];
+    store.leaveBoardNotices("shop", "Other", "deleted", "b".repeat(64), said);
+    assert.deepEqual(said, [`board notice ${other}, claimed by process ${process.ppid} of an older desk, could not leave the title of its card, deleted on the desk, so it stays bound to the title: if that process puts it back, it tells session s2 the card is still on the board, and a card added under its title is refused once to that session and may be given back to it`]);
+  });
+
+  it("passes no notice under a card's title behind the desk's walk taking the card's notices off it: the pass waits for the notices' lock", () => {
+    const store = testStore();
+    for (const id of ["s2", "s9"]) addSession(store, id);
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s9");
+    store.noteBoardMove(move("Other", "Doing", "Todo"), "s2"); // its folder exists
+    store.updateSession("s9", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
+    const file = store.paths.notice("s9", noticeKey("shop", "Pay"));
+    const passed: string[] = [];
+    const problems: string[] = [];
+    let ran = false;
+    // The sessions walked by name, and s9's pass run whole once the walk is past s2, just before it reaches s9.
+    withFsMock("readdirSync", (real) => ((p: fs.PathLike, o?: unknown) => {
+      const listed = (real as (p: fs.PathLike, o?: unknown) => unknown)(p, o);
+      return String(p) === store.paths.noticesDir && Array.isArray(listed) ? [...(listed as fs.Dirent[])].sort((a, b) => a.name.localeCompare(b.name)) : listed;
+    }) as unknown as typeof fs.readdirSync, () =>
+      withFsMock("renameSync", (real) => (from, to) => {
+        if (!ran && String(from) === file) {
+          ran = true;
+          store.passNotices("s9", passed);
+        }
+        real(from, to);
+      }, () => store.leaveBoardNotices("shop", "Pay", "deleted", "a".repeat(64), problems)));
+    assert.ok(ran);
+    assert.equal(store.boardKeeper("shop", "Pay"), undefined, "a card added under the title is given back to no session");
+    assert.match(passed.join("\n"), /^the board notices of session s9 stay with it until the next pass \(a desk move, or the tidy pass\): .*still locked/);
+    assert.deepEqual(problems, []);
+    assert.equal(store.passNotices("s9", problems), false);
+    assert.deepEqual([problems, store.pendingNotices("s2").map((n) => [n.card, n.gone]).sort()], [[], [["Other", undefined], ["Pay", "deleted"]]]);
   });
 
   it("passes no notice over one the receiver's taker holds: the receiver's stands", () => {

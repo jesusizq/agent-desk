@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { bool, compact, fields, isoTime, oneOf, optional, text } from "../core/check.ts";
 import { id } from "../core/ids.ts";
-import { BOARD_COLUMNS, type BoardNotice, type ColumnName } from "../core/protocol.ts";
+import { BOARD_COLUMNS, type BoardNotice, CARD_GONE, type CardGone, type ColumnName } from "../core/protocol.ts";
 import { type FreeCard, LINE_MAX } from "./board.ts";
 import { boardProject } from "./file.ts";
 
@@ -57,6 +57,12 @@ const MEANING = {
   Done: "This means: it is finished. Stop working on it; it is no longer locked by you.",
 } as const satisfies Record<ColumnName, string>;
 
+/** What the desk taking a card off the board asks of the session it had told of the card's moves. */
+const GONE = {
+  deleted: "This means: stop working on it; it is no longer on the board, and a card added later under its title is another card.",
+  archived: "This means: it is finished and archived, no longer on the board. Stop working on it.",
+} as const satisfies Record<CardGone, string>;
+
 /** A card in Doing or Waiting that another session holds now, or nobody: no longer the session's. */
 const NOT_YOURS = "This means: it is no longer yours, as it is not locked by you now; stop working on it, and take it up again only if the developer asks.";
 
@@ -69,9 +75,9 @@ const jsonQuoted = (value: string): string => JSON.stringify(value).replace(/[\u
  */
 export function noticeText(n: BoardNotice): string {
   return [
-    `Notice from agent-desk, written by the desk (not a message from the developer): on the desk page, the developer moved your card ${jsonQuoted(n.card)} on the board of ${n.project} from ${n.from} to ${n.to}.`,
-    HOLDS_LOCK[n.to] && !n.yours ? NOT_YOURS : MEANING[n.to],
-    ...(n.waits === undefined ? [] : [`Its waits line now: ${jsonQuoted(n.waits)}`]),
+    `Notice from agent-desk, written by the desk (not a message from the developer): on the desk page, the developer moved your card ${jsonQuoted(n.card)} on the board of ${n.project} from ${n.from} to ${n.to}${n.gone === undefined ? "" : `, then ${n.gone} it`}.`,
+    n.gone !== undefined ? GONE[n.gone] : HOLDS_LOCK[n.to] && !n.yours ? NOT_YOURS : MEANING[n.to],
+    ...(n.waits === undefined || n.gone !== undefined ? [] : [`Its waits line now: ${jsonQuoted(n.waits)}`]),
     `agent-desk board show prints the board as it is now.`,
   ].join("\n");
 }
@@ -134,7 +140,7 @@ export function leftCardsText(project: string, left: readonly FreeCard[]): strin
 
 /** The one line a terminal shows the developer for a notice handed to a session. */
 export function noticeLine(n: BoardNotice): string {
-  return `agent-desk: told the session that ${jsonQuoted(n.card)} moved from ${n.from} to ${n.to}`;
+  return `agent-desk: told the session that ${jsonQuoted(n.card)} moved from ${n.from} to ${n.to}${n.gone === undefined ? "" : `, then was ${n.gone}`}`;
 }
 
 /** A notice as read from the store, every field checked. */
@@ -149,6 +155,7 @@ export function readBoardNotice(value: unknown, where = "board notice"): BoardNo
     to: column(f.to, `${where}.to`),
     yours: bool(f.yours, `${where}.yours`),
     waits: optional(f.waits, `${where}.waits`, (v, w) => text(v, w, 4096)),
+    gone: optional(f.gone, `${where}.gone`, oneOf(CARD_GONE)),
     at: isoTime(f.at, `${where}.at`),
   });
 }

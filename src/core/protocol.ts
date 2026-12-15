@@ -637,9 +637,15 @@ export type BoardView = { project: string; exists: boolean } & Board;
  * the column the card was in before the first move not yet told (`from`), where it is now (`to`) and, in
  * Waiting, what it waits for; `at`, the latest move. `yours`: in Doing or Waiting, the card is locked by
  * the session; in Todo or Done, the desk released it from the session and no other has held it since (the
- * desk's next move to Doing or Waiting locks it for the session again). Never an inbox entry: it wakes no session.
+ * desk's next move to Doing or Waiting locks it for the session again). `gone`: the desk then took the card off
+ * the board, so the notice is kept apart from its title (a card added under it later is another card).
+ * Never an inbox entry: it wakes no session.
  */
-export type BoardNotice = { sessionId: string; project: string; card: string; from: ColumnName; to: ColumnName; yours: boolean; waits?: string; at: string };
+export type BoardNotice = { sessionId: string; project: string; card: string; from: ColumnName; to: ColumnName; yours: boolean; waits?: string; gone?: CardGone; at: string };
+
+/** How the desk takes a card off its board: deleted, or archived (a Done card, to the board's archive). */
+export const CARD_GONE = ["deleted", "archived"] as const;
+export type CardGone = (typeof CARD_GONE)[number];
 
 /**
  * How many cards a board's archive holds (`archived`: 0 when it has none), or why it could not be read

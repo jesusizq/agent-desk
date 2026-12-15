@@ -2,7 +2,7 @@
 // server writes a board, only through the board writer (changeBoard), never making a root, folder or board, and running no process.
 import { randomBytes } from "node:crypto";
 import { type Fields, fields, InputError, int, nonEmpty, oneOf, optional, sha256, text } from "../core/check.ts";
-import { BOARD_COLUMNS, type BoardView } from "../core/protocol.ts";
+import { BOARD_COLUMNS, type BoardView, type CardGone } from "../core/protocol.ts";
 import { addCard, ARCHIVED_FROM, type ArchiveChange, archiveSeen, BoardChanged, boardLine, boardSha, boardText, boardView, type Change, heldToday, type LockRules, moveSeen, type ParsedBoard, parseBoard, removeSeen, restoreBoard, restoreSeen, type SeenCard, type SeenMove, TitleRefused, type Written } from "../board/board.ts";
 import { lockHolders } from "../core/continued.ts";
 import { lockRules } from "../core/proc.ts";
@@ -21,9 +21,11 @@ const TITLE_MAX = 4096;
 
 /**
  * What follows an edit written: `undoes`, its undo as the board's history says it; `move`, what the sessions it
- * concerns are told of it (Store.noteBoardMove) and its undo tells them back, absent when it concerns none.
+ * concerns are told of it (Store.noteBoardMove) and its undo tells them back, absent when it concerns none;
+ * `gone`, a card it took off the board, whose pending notices leave its title for `key` (Store.leaveBoardNotices)
+ * and come back with its undo.
  */
-type Follows = { undoes: string; move?: DeskMove };
+type Follows = { undoes: string; move?: DeskMove; gone?: { card: string; how: CardGone; key: string } };
 
 /**
  * An edit as its body asks it. `change`: its operation on the board, run under the board's lock, refused
@@ -109,6 +111,7 @@ export class BoardMoves {
           const follows = edit.follows(project, done);
           edited = this.remember(project, keptFiles(before, done), done, follows);
           if (follows.move !== undefined) this.tell(follows.move, done.held);
+          if (follows.gone !== undefined) this.unbind(project, follows.gone, "leave");
         },
       });
       if (!change.changed) throw new InputError(change.why);
@@ -157,6 +160,7 @@ export class BoardMoves {
         written: () => {
           this.undoable.delete(token); // undone once written, whatever fails after
           if (back !== undefined) this.tell(back.move, back.held);
+          if (entry.gone !== undefined) this.unbind(project, entry.gone, "return");
         },
       });
     } catch (error) {
@@ -196,6 +200,23 @@ export class BoardMoves {
       this.store.noteBoardMove(move, held, problems);
     } catch (error) {
       throw new Error(`the session holding ${JSON.stringify(move.card)} was not told of the move (${reasonOf(error)}); tell it in its terminal`, { cause: error });
+    } finally {
+      for (const p of problems) this.store.errors.report("server", p);
+    }
+  }
+
+  /**
+   * Takes the pending notices of a card the desk took off the board away from its title (`leave`), or back to it
+   * when the undo puts the card back (`return`). One that cannot move is reported and stays where it was; a
+   * failure that leaves the rest unknown fails, saying so, after the board was written, as `tell`'s does.
+   */
+  private unbind(project: string, gone: NonNullable<Follows["gone"]>, way: "leave" | "return"): void {
+    const problems: string[] = [];
+    try {
+      if (way === "leave") this.store.leaveBoardNotices(project, gone.card, gone.how, gone.key, problems);
+      else this.store.returnBoardNotices(project, gone.card, gone.how, gone.key, problems);
+    } catch (error) {
+      throw new Error(`the sessions told of ${JSON.stringify(gone.card)} may still be told it is on the board (${reasonOf(error)}); tell them in their terminals`, { cause: error });
     } finally {
       for (const p of problems) this.store.errors.report("server", p);
     }
@@ -250,28 +271,35 @@ function add(body: unknown): BoardEdit {
 
 /**
  * A card deleted as the page saw the board (`removeSeen`), refused while a session still running holds it
- * (CardLocked), so none is told. The sessions are read under the board's lock, and only for a card that carries
- * a lock: a record that cannot be read then refuses the delete, as its session may be the one holding the card.
+ * (CardLocked), so none holds it; the pending notices of its earlier moves leave its title, saying it was deleted.
+ * The sessions are read under the board's lock, and only for a card that carries a lock: a record that cannot be
+ * read then refuses the delete, as its session may be the one holding the card.
  */
 function remove(body: unknown, store: Store): BoardEdit {
   const seen = seenCard(fields(body, "body"));
   return {
     change: (parsed) => removeSeen(parsed, seen, runningRules(store, seen.card, "delete")),
-    follows: () => ({ undoes: `undo the desk's delete of ${JSON.stringify(seen.card)} from ${seen.from}` }),
+    follows: () => ({ undoes: `undo the desk's delete of ${JSON.stringify(seen.card)} from ${seen.from}`, gone: goneCard(seen.card, "deleted") }),
   };
 }
 
 /**
  * A Done card archived as the page saw the board (`archiveSeen`): its lines go to the board's archive. Refused
- * while a session still running holds it (CardLocked), its sessions read as a delete reads them, so none is told.
+ * while a session still running holds it (CardLocked), its sessions read as a delete reads them; its pending
+ * notices leave its title as a delete's do, saying it was archived.
  */
 function archive(body: unknown, store: Store): BoardEdit {
   const f = fields(body, "body");
   const seen = { card: shownTitle(f.card, "card"), from: archivedFrom(f.from, "from") };
   return {
     archives: (parsed, archived) => archiveSeen(parsed, archived, seen, runningRules(store, seen.card, "archive")),
-    follows: () => ({ undoes: `undo the desk's archive of ${JSON.stringify(seen.card)} from ${seen.from}` }),
+    follows: () => ({ undoes: `undo the desk's archive of ${JSON.stringify(seen.card)} from ${seen.from}`, gone: goneCard(seen.card, "archived") }),
   };
+}
+
+/** A card the desk takes off the board, with the key its pending notices leave its title for: this edit's own. */
+function goneCard(card: string, how: CardGone): NonNullable<Follows["gone"]> {
+  return { card, how, key: randomBytes(32).toString("hex") };
 }
 
 /**

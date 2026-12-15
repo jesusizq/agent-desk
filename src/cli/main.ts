@@ -566,7 +566,7 @@ function sayPendingNotices(store: Store, session: string): void {
   const problems: string[] = [];
   const notices = store.pendingNotices(session, problems);
   for (const p of problems) warn("board", p);
-  for (const n of notices) process.stderr.write(`${noticeText(n)}\n(Until you take it, your next change to that card is refused once with this notice.)\n\n`);
+  for (const n of notices) process.stderr.write(`${noticeText(n)}\n${n.gone === undefined ? "(Until you take it, your next change to that card is refused once with this notice.)\n" : ""}\n`);
 }
 
 /** What a refused board operation says, with what the command takes to do it (`takeOver` for a card another session holds). */

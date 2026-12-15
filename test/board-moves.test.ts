@@ -195,6 +195,33 @@ describe("the developer's edits of a board on the desk", () => {
     assert.match(noticeText(notice ?? assert.fail("no notice")), /it stays yours/);
   });
 
+  it("takes the pending notice of a card it deletes or archives off its title: told so, back with the undo, never another card's of that title", async () => {
+    assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Todo" })).status, 200);
+    const { token } = (await (await post("/api/boards/shop/delete", { card: "Pay button", from: "Todo" })).json()) as { token: string };
+    const told = () => store.pendingNotices("s1").map((n) => [n.card, n.from, n.to, n.gone]);
+    assert.deepEqual(told(), [["Pay button", "Doing", "Todo", "deleted"]]);
+    const deleted = store.pendingNotices("s1")[0] ?? assert.fail("no notice");
+    assert.match(noticeText(deleted), /from Doing to Todo, then deleted it\.\nThis means: stop working on it; it is no longer on the board/);
+    assert.doesNotMatch(noticeText(deleted), /back in Todo/);
+    assert.equal((await post("/api/boards/shop/undo", { token })).status, 200);
+    assert.deepEqual(told(), [["Pay button", "Doing", "Todo", undefined]], "the card back, its notice is its again");
+    assert.equal(store.boardKeeper("shop", "Pay button"), "s1");
+    // Deleted again, then a card of that title added and moved to Doing: nobody's, and s1 is told only of the first.
+    assert.equal((await post("/api/boards/shop/delete", { card: "Pay button", from: "Todo" })).status, 200);
+    assert.equal((await post("/api/boards/shop/add", { title: "Pay button" })).status, 200);
+    assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Todo", to: "Doing" })).status, 200);
+    assert.match(board(), /## Doing\n- Pay button\n/, "not locked for s1");
+    assert.deepEqual(told(), [["Pay button", "Doing", "Todo", "deleted"]]);
+    assert.deepEqual(store.takeNotices("s1", { project: "shop", card: "Pay button" }, []), [], "its write to the new card is not refused with it");
+    // Archived: told so.
+    changeBoard(root, "shop", (p) => moveCard(p, "Refunds", "Doing", {}, { session: "s2", ...running("s2") }));
+    assert.equal((await post("/api/boards/shop/move", { card: "Refunds", from: "Doing", to: "Done" })).status, 200);
+    assert.equal((await post("/api/boards/shop/archive", { card: "Refunds", from: "Done" })).status, 200);
+    const archived = store.pendingNotices("s2")[0] ?? assert.fail("no notice");
+    assert.deepEqual([archived.card, archived.to, archived.gone], ["Refunds", "Done", "archived"]);
+    assert.match(noticeText(archived), /then archived it\.\nThis means: it is finished and archived/);
+  });
+
   it("tells of a move the session its holder's conversation went on as, and shows the card held by it", async () => {
     store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T08:00:00.000Z", continuedAs: "s2" }));
     const moved = await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Waiting", waits: "the owner" });
