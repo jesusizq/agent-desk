@@ -379,6 +379,29 @@ describe("board.md and archive.md written as one change", () => {
     assert.ok(fs.readFileSync(mark ?? "", "utf8").startsWith('- Old cart\n\n{"what":"archive \\"Old cart\\" from Done"'), "its text as written");
   });
 
+  it("sweeps from outside/ a dead writer's old temp files, of a text and of a mark, never a mark itself however old", () => {
+    const s = shop();
+    withFsMock("renameSync", failingAt(s.at("board.md"), true), () => assert.throws(() => s.archive("Old cart"), /EIO/));
+    fs.rmSync(s.at("archive.md"));
+    assert.throws(() => s.nothing(), /its lines, then the note, are in outside\/cut-/);
+    const [mark] = cutMarks(s.at("board.md"));
+    const text = fs.readFileSync(mark ?? "", "utf8");
+    s.write((p) => addCard(p, { title: "Next", column: "Todo" }));
+    const old = new Date(Date.now() - 120_000);
+    const temps = [`.${path.basename(mark ?? "")}.999999999.deadbeef.tmp`, ".20261215T000000000Z-0000beef.md.999999999.deadbeef.tmp"].map((name) => s.at(`outside/${name}`));
+    for (const file of [...temps, mark ?? ""]) {
+      if (file !== mark) fs.writeFileSync(file, "half a text");
+      fs.utimesSync(file, old, old);
+    }
+    // A hand edit, then a write: keeping the text it replaced in outside/ sweeps the folder first.
+    fs.appendFileSync(s.at("board.md"), "- By hand\n");
+    s.write((p) => addCard(p, { title: "Then", column: "Todo" }));
+    assert.match(s.whats().at(-2) ?? "", /^board\.md was changed outside the board writer; the text it replaced is in outside\/\d/, "a text kept, so the sweep ran");
+    assert.deepEqual(temps.map((file) => fs.existsSync(file)), [false, false], "the dead writers' temp files removed");
+    assert.deepEqual(cutMarks(s.at("board.md")), [mark], "the mark kept");
+    assert.equal(fs.readFileSync(mark ?? "", "utf8"), text, "as written");
+  });
+
   it("refuses a note it cannot read, saying what to do, writing nothing and keeping it", () => {
     const s = shop();
     withFsMock("renameSync", failingAt(s.at("archive.md"), true), () => assert.throws(() => s.archive("Old cart"), /EIO/));
