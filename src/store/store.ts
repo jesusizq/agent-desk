@@ -1057,16 +1057,18 @@ export class Store {
       if (claim === undefined) continue; // none, or a taker has it: told under the old title
       const target = this.paths.notice(sid, now);
       let notice: BoardNotice | undefined;
+      let renamed = false; // the claim says the new title
       try {
         notice = readBoardNotice(readJson(claim), file);
         const replaced = fs.existsSync(target) ? this.noticeSaid(target) : undefined;
         writeJson(claim, { ...notice, card: to });
+        renamed = true;
         fs.renameSync(claim, target);
         if (replaced !== undefined) problems.push(`board notice ${target}, of a card titled ${JSON.stringify(to)} no longer on the board, ${replaced}, was replaced by session ${sid}'s notice of ${JSON.stringify(from)}, renamed so: it no longer reaches the session`);
       } catch (error) {
         const stays = notice === undefined ? "it could not be read, so it is set aside when taken" : `it still reaches session ${sid}, but no longer refuses its next write to the card`;
         problems.push(`board notice ${file} could not follow its card renamed from ${JSON.stringify(from)} to ${JSON.stringify(to)}, so it stays under the old title: ${stays}: ${reasonOf(error)}`);
-        if (notice !== undefined && fs.existsSync(claim)) this.restoreNotice(claim, notice, problems);
+        if (notice !== undefined && renamed && fs.existsSync(claim)) this.restoreNotice(claim, notice, `under the old title, naming the card ${JSON.stringify(to)}`, problems);
       } finally {
         if (fs.existsSync(claim)) putBackClaim(claim, file);
       }
@@ -1083,12 +1085,15 @@ export class Store {
     }
   }
 
-  /** Writes a claimed notice back as it was read, after its move failed partway; a failure is said in `problems`. */
-  private restoreNotice(claim: string, notice: BoardNotice, problems: string[]): void {
+  /**
+   * Writes a claimed notice back as it was read, after it was rewritten for a move that then failed; a failure is
+   * said in `problems` with how the claim, put back so, still reads (`rewritten`).
+   */
+  private restoreNotice(claim: string, notice: BoardNotice, rewritten: string, problems: string[]): void {
     try {
       writeJson(claim, notice);
     } catch (error) {
-      problems.push(`board notice ${claim} could not be written back as it was, so it is put back under ${JSON.stringify(notice.card)} naming the new title: ${reasonOf(error)}`);
+      problems.push(`board notice ${claim} could not be written back as it was, so it is put back ${rewritten}: ${reasonOf(error)}`);
     }
   }
 
@@ -1197,14 +1202,16 @@ export class Store {
         if (claim === undefined) continue; // none now, or a taker of `from` has it
         const notice = readClaimedNotice(claim, file, said, (aside) => `board notice ${file} could not be read, so it does not pass to session ${to}, which the conversation of ${from} went on as: set aside as ${aside} while ${from} keeps its notices`);
         if (notice === undefined) continue;
+        let readdressed = false; // the claim names the receiver
         try {
           writeJson(claim, { ...notice, sessionId: to });
+          readdressed = true;
           ensureDir(path.dirname(target));
           linkUnlessThere(claim, target);
         } catch (error) {
           stays = true;
           said.push(`board notice ${file} could not pass to session ${to}, which the conversation of ${from} went on as, so it stays with ${from} until the next pass (a desk move, or the tidy pass); check that the store's folder is writable and has space: ${reasonOf(error)}`);
-          this.restoreNotice(claim, notice, said);
+          if (readdressed) this.restoreNotice(claim, notice, `with ${from}, naming session ${to} as its own (the next pass names it so anyway)`, said);
           putBackClaim(claim, file);
           continue;
         }

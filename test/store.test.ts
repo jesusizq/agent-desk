@@ -3012,6 +3012,48 @@ describe("board notices", () => {
     assert.throws(() => store.passNotices("s2"), /could not be read, so it does not pass to session s1/);
   });
 
+  it("says what a notice put back after a failed pass or rename still holds, and writes nothing back when its rewrite never happened", () => {
+    const store = testStore();
+    for (const id of ["s1", "s2"]) addSession(store, id);
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    store.noteBoardMove(move("Other", "Doing", "Todo"), "s2"); // its folder exists
+    // Writes of Pay's notice fail after the first `allowed`: the pass's or rename's own rewrite, then its write-back.
+    const failing = (allowed: number) => (real: typeof fs.openSync): typeof fs.openSync => {
+      let left = allowed;
+      return ((p: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode | null) => {
+        if (flags === "wx" && String(p).includes(noticeKey("shop", "Pay")) && left-- <= 0) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+        return real(p, flags ?? "r", mode);
+      }) as typeof fs.openSync;
+    };
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
+    const passed: string[] = [];
+    const to = store.paths.sessionNotices("s2");
+    fs.chmodSync(to, 0o500);
+    try {
+      withFsMock("openSync", failing(1), () => store.passNotices("s1", passed));
+    } finally {
+      fs.chmodSync(to, 0o700);
+    }
+    assert.equal(passed.filter((p) => / could not be written back as it was, so it is put back with s1, naming session s2 as its own \(the next pass names it so anyway\): ENOSPC/.test(p)).length, 1, passed.join("\n"));
+    assert.deepEqual(store.pendingNotices("s1").map((n) => [n.sessionId, n.card]), [["s2", "Pay"]], "as the problem says");
+    // Back with s1, which runs again: the rename's own rewrite fails, so nothing is written back and nothing said of it.
+    store.updateSession("s1", ({ continuedAs: _continuedAs, ...s }) => ({ ...s, state: "waiting" }));
+    const renamed: string[] = [];
+    withFsMock("openSync", failing(0), () => store.renameBoardNotices("shop", "Pay", "Pay later", renamed));
+    assert.deepEqual(renamed.map((p) => p.replace(/: ENOSPC.*/, "")), [`board notice ${store.paths.notice("s1", noticeKey("shop", "Pay"))} could not follow its card renamed from "Pay" to "Pay later", so it stays under the old title: it still reaches session s1, but no longer refuses its next write to the card`]);
+    // The rename's own step fails after its rewrite, and so does the write-back: said as the old title naming the new.
+    const target = store.paths.notice("s1", noticeKey("shop", "Pay later"));
+    const failed: string[] = [];
+    withFsMock("openSync", failing(1), () =>
+      withFsMock("renameSync", (real) => (a, b) => {
+        if (b === target) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+        real(a, b);
+      }, () => store.renameBoardNotices("shop", "Pay", "Pay later", failed)),
+    );
+    assert.match(failed.join("\n"), / could not be written back as it was, so it is put back under the old title, naming the card "Pay later": ENOSPC/);
+    assert.deepEqual(store.pendingNotices("s1").map((n) => n.card), ["Pay later"], "as the problem says");
+  });
+
   it("keeps the notices of a session while one is still claimed or its conversation's records cannot be read, telling the others all the same", () => {
     const store = testStore();
     for (const id of ["s1", "s2", "s3", "s9"]) addSession(store, id);
