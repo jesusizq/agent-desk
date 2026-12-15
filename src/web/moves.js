@@ -6,6 +6,7 @@ import { cardTitled } from "./board-status.js";
 import { draftKind, draftWent } from "./drafts.js";
 import { sendEdit, twins } from "./edits.js";
 import { asksOf as asking, data, readBoard, S, sessionName } from "./state.js";
+import { lineTrim } from "./input-rules.js";
 
 /** @typedef {import("../core/protocol.ts").ColumnName} ColumnName */
 
@@ -76,7 +77,7 @@ export const waitsKey = draftKind("waits", {
   about: (rest) => TEXT.unsent.waits(cardOf(rest)[1]),
   went: (rest, { text }) => {
     const [project, title] = cardOf(rest);
-    return cardTitled(data.boards.find((b) => b.project === project), title)?.card.waits === text.trim();
+    return cardTitled(data.boards.find((b) => b.project === project), title)?.card.waits === lineTrim(text);
   },
 });
 /** A card's project and its title. @param {string} rest @returns {[string, string]} */

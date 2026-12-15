@@ -363,7 +363,7 @@ describe("the developer's edits of a board on the desk", () => {
       ["shop", { title: "   " }, 422, /^title: must not be empty$/],
       ["shop", { title: "x".repeat(301) }, 422, /^title: longer than 300 characters/],
       ["shop", { title: "x".repeat(5000) }, 422, /^title: longer than 300 characters/],
-      ["shop", { title: "Gift\ncards" }, 422, /^title: one line of visible text, but character 5 is U\+000A, a line break, tab, control, bidi or invisible character; write it without that character$/],
+      ["shop", { title: "Gift\ncards" }, 422, /^title: one line of visible text, but character 5 is U\+000A, a line break, tab, control, bidi or invisible character, or a blank other than a space; write it without that character$/],
       ["shop", { title: "Gift\tcards" }, 422, /^title: one line/],
       ["shop", { title: "Gift\u2028cards" }, 422, /^title: one line/],
       ["shop", { title: "Gift cards [lock] s2" }, 422, /^title: ends in "\[lock\]"/],

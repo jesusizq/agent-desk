@@ -23,6 +23,12 @@ const HIDDEN_OR_EMOJI = new RegExp(`(${EMOJI})|[${CONTROL_CHARS}${INVISIBLE_CHAR
  * @param {string} text @returns {{ at: number, char: string }[]}
  */
 export const hiddenIn = (text) => [...text.matchAll(HIDDEN_OR_EMOJI)].flatMap((m) => (m[1] === undefined ? [{ at: m.index, char: m[0] }] : []));
+/**
+ * `text` without the spaces, tabs and line breaks typing or pasting leaves at its ends: only ASCII ones, so a
+ * hidden or non-ASCII blank character there stays, for the check to name it (trim() would drop it unseen).
+ * @param {string} text
+ */
+export const lineTrim = (text) => text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
 /** `c`'s code point as Unicode writes it, as U+200B. @param {string} c */
 export const codePointOf = (c) => `U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
 /** `re`'s flags with `g`, for a pattern built from it that replaces every match (a second `g` throws). @param {RegExp} re */

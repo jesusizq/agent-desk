@@ -3,6 +3,7 @@
 // To do and the line stays, empty, for the next; Escape or a press outside closes it. The add is sent, drawn
 // and said as every edit of a board is (edits.js), but a title the desk refuses, said under the line that holds it.
 import { h, PROJECTS_KEY } from "./dom.js";
+import { lineTrim } from "./input-rules.js";
 import { TEXT } from "./text.js";
 import { sendEdit } from "./edits.js";
 import { composing } from "./layout.js";
@@ -28,7 +29,7 @@ const openOn = () => (line.project !== null && addable().includes(line.project) 
 /** @returns {HTMLInputElement | null} */
 const box = () => document.querySelector(".pv-add input");
 /** Whether the line still holds `title` for `project`: only then is the desk's refusal of that add said under it. @param {string} project @param {string} title */
-const holds = (project, title) => openOn() === project && box()?.value.trim() === title;
+const holds = (project, title) => openOn() === project && lineTrim(box()?.value ?? "") === title;
 
 /** «+ Add»: opens the line, or goes back to it. `where`, what it says it adds to. @param {() => void} open @param {string} where */
 const opener = (open, where) => h("button", { class: "secondary pv-add-open", title: where, "aria-label": where, onclick: open }, h("span", { "aria-hidden": "true" }, "+"), TEXT.adds.add);
@@ -99,7 +100,7 @@ function keyed(e) {
   } else if (e.key === "Enter" && e.target === box() && !e.repeat) {
     e.preventDefault();
     const project = openOn();
-    const title = box()?.value.trim() ?? "";
+    const title = lineTrim(box()?.value ?? "");
     if (project !== null && title !== "" && title !== line.sent) add(project, title);
   }
 }
@@ -126,7 +127,7 @@ function add(project, title) {
         glow(project, title);
         localStorage.setItem(LAST_KEY, project);
         const typed = box();
-        if (typed && typed.value.trim() === title) typed.value = "";
+        if (typed && lineTrim(typed.value) === title) typed.value = "";
         arrived(title);
       },
       refused: (status, why, answered) => {

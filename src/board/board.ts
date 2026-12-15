@@ -5,7 +5,7 @@ import { compact, InputError } from "../core/check.ts";
 import { ID_PATTERN } from "../core/ids.ts";
 import type { LockRules } from "../core/continued.ts";
 import { BOARD_COLUMNS, type Board, type BoardView, type Card, type ColumnName } from "../core/protocol.ts";
-import { codePointOf, hiddenIn } from "../web/input-rules.js";
+import { codePointOf, hiddenIn, lineTrim } from "../web/input-rules.js";
 
 export type { Board, BoardView, Card, Column, ColumnName, Subtask } from "../core/protocol.ts";
 export type { LockRules } from "../core/continued.ts";
@@ -251,7 +251,8 @@ export function parseBoard(raw: string, source = "board"): ParsedBoard {
 
 function cardOf(rest: string, i: number, fail: (i: number, why: string) => never): Card {
   const lock = LOCK.exec(rest);
-  const title = lock ? (lock[1] ?? "").trim() : rest;
+  // As an unlocked title reads (CARD): LOCK takes only the spaces and tabs before "[lock]", so a trailing NBSP stays.
+  const title = lock ? (lock[1] ?? "") : rest;
   if (title === "") fail(i, "a card without a title");
   if (CHECKBOX.test(`- ${title}`)) fail(i, `a subtask outside a card: indent it under its card ("  - [ ] ${title.replace(/^\[.?\]\s*/, "")}")`);
   if (!lock) return { title, subtasks: [], links: [], notes: [] };
@@ -275,7 +276,7 @@ function addBody(at: CardAt, line: string, i: number, fail: (i: number, why: str
   const waits = WAITS.exec(line);
   if (waits) {
     if (at.waitsLine !== undefined) fail(i, `a second "waits:" line for the card ${JSON.stringify(card.title)} (the first is at line ${at.waitsLine + 1}); a card waits for one thing, so merge them`);
-    const why = (waits[1] ?? "").trim();
+    const why = lineTrim(waits[1] ?? "");
     if (why === "") fail(i, `"waits:" without what the card waits for: write it after the colon, or remove the line`);
     card.waits = why;
     at.waitsLine = i;
@@ -303,7 +304,7 @@ const LISTED = 30;
 const lookKey = (title: string): string => title.replace(/[\uFE0E\uFE0F]/g, "").toLowerCase();
 
 function pick<T>(items: readonly T[], ref: string, name: (item: T) => string, what: string, label: (item: T) => string): T {
-  const want = ref.trim();
+  const want = lineTrim(ref);
   if (want === "") throw new InputError(`name the ${what}: its title, or the start of it`);
   // Closest first, so of two titles that look alike (written by hand) each is still found by its exact title, in any case.
   const key = lookKey(want);
@@ -321,11 +322,12 @@ function listed<T>(items: readonly T[], label: (item: T) => string): string {
 
 /** One line of text for the board: a card title, a subtask, a waits text. `Refused`: the refusal of one that is not, a title's its own. */
 export function boardLine(value: string, where: string, Refused: new (message: string) => InputError = InputError): string {
-  const t = value.trim();
+  const t = lineTrim(value);
   if (t === "") throw new Refused(`${where}: must not be empty`);
   if (t.length > LINE_MAX) throw new Refused(`${where}: longer than ${LINE_MAX} characters; a card's details go in its notes, written in the file`);
-  const [hidden] = hiddenIn(t);
-  if (hidden) throw new Refused(`${where}: one line of visible text, but character ${[...t.slice(0, hidden.at)].length + 1} is ${codePointOf(hidden.char)}, a line break, tab, control, bidi or invisible character; write it without that character`);
+  const blankEnds = [...t.matchAll(/^\s|\s$/gu)].map((m) => ({ at: m.index, char: m[0] }));
+  const [hidden] = [...hiddenIn(t), ...blankEnds].sort((a, b) => a.at - b.at);
+  if (hidden) throw new Refused(`${where}: one line of visible text, but character ${[...t.slice(0, hidden.at)].length + 1} is ${codePointOf(hidden.char)}, a line break, tab, control, bidi or invisible character, or a blank other than a space; write it without that character`);
   return t;
 }
 

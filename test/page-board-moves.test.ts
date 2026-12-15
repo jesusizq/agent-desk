@@ -228,6 +228,12 @@ describe("page: the developer's edits of a board", SKIP, () => {
     assert.equal(await page.eval("document.querySelector('#mv-why-n').textContent"), "payment webhooks is told to pause it until then.");
     assert.ok(await page.eval(`${card("web-shop", "Stripe webhooks")}.classList.contains('mv-lifted')`), "dotted in its old place until confirmed");
     assert.ok(await page.eval("document.querySelector('#board-waits button[type=submit]').disabled"), "nothing to move with yet");
+    // A blank other than an ASCII space is text to send, for the desk to name: it never just leaves the button off.
+    await page.type("\u{3000}");
+    assert.ok(!(await page.eval("document.querySelector('#board-waits button[type=submit]').disabled")), "U+3000 is no empty line");
+    await page.eval("(() => { const b = document.getElementById('mv-why'); b.value = ' \\t'; b.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    assert.ok(await page.eval("document.querySelector('#board-waits button[type=submit]').disabled"), "ASCII blanks alone are");
+    await page.eval("(() => { const b = document.getElementById('mv-why'); b.value = ''; b.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await page.click("#board-waits button", "Cancel");
     await page.waitFor("!document.getElementById('board-waits').open && !document.querySelector('.mv-lifted')");
     assert.deepEqual(await moves(page), []);
@@ -724,6 +730,15 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.press("Enter");
     await page.waitFor(`${barText}.includes('Added')`);
     assert.equal(inFile("Todo").at(-1), "saved CARDS on file");
+    // A blank other than an ASCII space at an end is sent as typed, for the desk to name, never dropped unseen.
+    await page.type("\u{3000}Gift cards\u{00A0}");
+    await page.press("Enter");
+    await page.waitFor(`${add.why} !== null`);
+    assert.match(await page.eval<string>(add.why), /^title: one line of visible text, but character 1 is U\+3000, /);
+    assert.equal((await takeErrors(page, "422", 1)).length, 1);
+    assert.equal(inFile("Todo").at(-1), "saved CARDS on file");
+    await page.eval(`${add.box}.value = ''; ${add.box}.dispatchEvent(new Event('input', { bubbles: true }))`);
+    await page.waitFor(`${add.why} === null`);
     // A title that is no card's: the desk's reason, as text.
     await stub(page, { status: 422, body: { error: 'title: ends in "[lock]" (and a word), <b>reword</b> it' } });
     await page.type("Gift cards [lock] s2");

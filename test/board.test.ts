@@ -149,6 +149,9 @@ describe("board format", () => {
     assert.throws(() => findCard(p, "bo"), /"bo" names more than one card: "Board" \(Todo\), "Board CLI" \(Todo\); give more of the title/);
     assert.throws(() => findCard(p, "zzz"), /no card titled or beginning "zzz"; there are: "Board" \(Todo\), "Board CLI" \(Todo\), "Docs" \(Todo\)/);
     assert.throws(() => findCard(parseBoard("## Todo\n- Same\n- same\n"), "same"), /names more than one card/);
+    // Trimmed as a line is: ASCII blanks only; a hidden or non-ASCII blank character is part of the name.
+    assert.equal(findCard(p, " docs\t\r\n").card.title, "Docs");
+    for (const ref of ["Docs\u{00A0}", "\u{FEFF}Docs", "Docs\u{3000}"]) assert.throws(() => findCard(p, ref), UnknownName, JSON.stringify(ref));
     assert.throws(() => tickSubtask(parseBoard("## Todo\n- A\n  - [ ] x one\n  - [ ] x two\n"), "a", "x", true), /names more than one subtask of "A": "x one", "x two"/);
   });
 
@@ -173,12 +176,19 @@ describe("board format", () => {
     const p = parseBoard(EXAMPLE);
     const hidden: [string, string][] = [["\u{200B}", "U+200B"], ["\u{00AD}", "U+00AD"], ["\u{2060}", "U+2060"], ["\u{202E}", "U+202E"], ["\u{202A}", "U+202A"], ["\u{2066}", "U+2066"], ["\u{2069}", "U+2069"], ["\u{200E}", "U+200E"], ["\u{FEFF}", "U+FEFF"], ["\u{0080}", "U+0080"], ["\u{0085}", "U+0085"], ["\u{009F}", "U+009F"], ["\u{200D}", "U+200D"], ["\u{FE0F}", "U+FE0F"], ["\u{E0041}", "U+E0041"]];
     for (const [c, name] of hidden) {
-      const said = new RegExp(`^title: one line of visible text, but character 4 is ${name.replace("+", "\\+")}, a line break, tab, control, bidi or invisible character; write it without that character$`);
+      const said = new RegExp(`^title: one line of visible text, but character 4 is ${name.replace("+", "\\+")}, a line break, tab, control, bidi or invisible character, or a blank other than a space; write it without that character$`);
       assert.throws(() => addCard(p, { title: `Pay${c} button`, column: "Todo" }), (e: unknown) => e instanceof TitleRefused && !(e instanceof TitleTaken) && said.test(e.message), name);
       assert.throws(() => editCard(p, "board cli", { title: `Pay${c} button` }), (e: unknown) => e instanceof TitleRefused && said.test(e.message), name);
       assert.throws(() => addSubtask(p, "board cli", `Pay${c} button`), /^InputError: subtask: one line of visible text, but character 4 is /, name);
       assert.throws(() => addCard(p, { title: "ok", column: "Waiting", waits: `Pay${c} button` }), /^InputError: waits: one line of visible text, but character 4 is /, name);
     }
+    // At the ends too: only ASCII spaces, tabs and line breaks there are trimmed; any other blank or hidden character is named.
+    const ends: [string, string, number][] = [["\u{FEFF}Pay\u{FEFF}", "U+FEFF", 1], ["Pay\u{FEFF}", "U+FEFF", 4], ["  Pay\u{2028}", "U+2028", 4], ["\u{2029}Pay", "U+2029", 1], ["Pay\u{00A0}", "U+00A0", 4], ["\u{3000}Pay", "U+3000", 1], [" \u{2003} Pay", "U+2003", 1], ["\u{0085}Pay", "U+0085", 1], ["Pay\u{000B}", "U+000B", 4]];
+    for (const [title, name, at] of ends) {
+      assert.throws(() => addCard(p, { title, column: "Todo" }), (e: unknown) => e instanceof TitleRefused && e.message.includes(`character ${at} is ${name},`), name);
+      assert.throws(() => addSubtask(p, "board cli", title), new RegExp(`^InputError: subtask: .* character ${at} is ${name.replace("+", "\\+")},`), name);
+    }
+    assert.match(changed(addCard(p, { title: " \t Pay in the middle\u{00A0}too\r\n", column: "Todo" })), /^- Pay in the middle\u{00A0}too$/mu);
     // Counted in characters, not UTF-16 units: the emoji before it is one.
     assert.throws(() => addCard(p, { title: "\u{1F44D} a\u{200B}b", column: "Todo" }), /character 4 is U\+200B/);
     // Text in tag characters behind a black flag, invisible, is no tag flag; nor are selectors no picture or keycap takes.
@@ -232,6 +242,16 @@ describe("board format", () => {
     assert.deepEqual(p.board.columns.find((c) => c.name === "Todo")?.cards.map((c) => c.title), ["Pay\u{200B} button", "Pay button"]);
     assert.equal(findCard(p, "Pay\u{200B} button").start, 1);
     assert.match(changed(moveCard(p, "Pay\u{200B} button", "Done")), /^## Done\n- Pay\u{200B} button$/mu);
+    // A title reads the same locked and unlocked: the desk's own lock never makes "Pay\u{00A0}" a second "Pay".
+    const nbsp = "## Doing\n\n## Todo\n- Pay\n- Pay\u{00A0}\n";
+    const relocked = apply(nbsp, (q) => moveSeen(q, { card: "Pay\u{00A0}", from: "Todo", to: "Doing" }, "s1"));
+    assert.equal(relocked, "## Doing\n- Pay\u{00A0} [lock] s1\n\n## Todo\n- Pay\n");
+    assert.deepEqual(parseBoard(relocked).cards.map((c) => c.card.title), ["Pay\u{00A0}", "Pay"]);
+    const locked = apply(nbsp, (q) => lockCard(q, "Pay\u{00A0}", "s1"));
+    assert.deepEqual(parseBoard(locked).cards.map((c) => [c.card.title, c.card.lock]), [["Pay", undefined], ["Pay\u{00A0}", "s1"]]);
+    assert.equal(apply(locked, (q) => lockCard(q, "Pay\u{00A0}", "s1", { release: true })), nbsp);
+    assert.equal(parseBoard("## Todo\n- Pay \t [lock] s1\n").cards[0]?.card.title, "Pay", "spaces and tabs before [lock] are not the title's");
+    assert.deepEqual(["  waits:  you\u{00A0} \t", "  waits: you \t"].map((w) => parseBoard(`## Waiting\n- A\n${w}\n`).cards[0]?.card.waits), ["you\u{00A0}", "you"], "a waits line as boardLine writes it");
   });
 
   it("keeps the lock rules for a writer: locks in Doing, takes an ended lock, refuses a running one's card", () => {

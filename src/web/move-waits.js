@@ -1,6 +1,7 @@
 // @ts-check
 // A move into Waiting from another column: the small window that asks what the card waits for, then the move.
 import { dialog, h, on } from "./dom.js";
+import { lineTrim } from "./input-rules.js";
 import { TEXT } from "./text.js";
 import { projectMark } from "./pieces.js";
 import { bindDraft, dropDraft } from "./drafts.js";
@@ -32,13 +33,13 @@ function askWaits(move) {
   const box = h("input", { id: "mv-why", type: "text", autocomplete: "off", maxlength: 4096, placeholder: t.placeholder, "aria-describedby": "mv-why-n" });
   const key = waitsKey(`${project}/${body.card}`);
   bindDraft(box, key);
-  const go = h("button", { class: "primary", type: "submit", disabled: box.value.trim() === "" }, t.confirm);
+  const go = h("button", { class: "primary", type: "submit", disabled: lineTrim(box.value) === "" }, t.confirm);
   on(box, "input", () => {
-    go.disabled = box.value.trim() === "";
+    go.disabled = lineTrim(box.value) === "";
   });
   const confirm = (/** @type {Event} */ e) => {
     e.preventDefault();
-    if (box.value.trim() === "") return;
+    if (lineTrim(box.value) === "") return;
     sent = true;
     d.close();
     send({ ...move, body: { ...body, waits: box.value } }, waiting);
