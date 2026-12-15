@@ -1,6 +1,6 @@
 // @ts-check
 // DOM building blocks. Session text only ever enters the page as text nodes or attribute values.
-import { LOCAL_URL } from "./input-rules.js";
+import { codePointOf, hiddenIn, LOCAL_URL } from "./input-rules.js";
 import { boldSpans, CODE } from "./mark-rules.js";
 
 /** @typedef {Node | string | number | null | undefined | false} Leaf */
@@ -24,6 +24,24 @@ export function h(tag, attrs, ...kids) {
   }
   append(el, kids);
   return el;
+}
+
+/**
+ * `text` with each of `chars` (by default what hiddenIn finds: a line break, bidi or invisible character) in a
+ * mark that shows its code point after it (a ::after, so the text stays the text alone).
+ * @param {string} text @param {{ at: number, char: string }[]} [chars] in text order @returns {(string | HTMLElement)[]}
+ */
+export function codePointMarks(text, chars = hiddenIn(text)) {
+  /** @type {(string | HTMLElement)[]} */
+  const parts = [];
+  let from = 0;
+  for (const { at, char } of chars) {
+    if (at > from) parts.push(text.slice(from, at));
+    parts.push(h("mark", { class: "cp-mark", "data-cp": codePointOf(char) }, char));
+    from = at + char.length;
+  }
+  if (from < text.length) parts.push(text.slice(from));
+  return parts;
 }
 
 /** Each element's handler per event type. @type {WeakMap<EventTarget, Record<string, EventListener | undefined>>} */

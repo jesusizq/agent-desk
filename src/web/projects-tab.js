@@ -5,7 +5,7 @@
 // window on the card (window.js). With projects chosen in the filter, a header for each. The developer
 // moves cards: dragged on a computer (drag.js), from «Move to…» on a phone or from the keyboard
 // (move-menu.js), and adds one to To do from «+ Add» (adds.js); the desk's answers in edits.js.
-import { h } from "./dom.js";
+import { codePointMarks, h } from "./dom.js";
 import { TEXT } from "./text.js";
 import { addButton, addButtonOf, addLine } from "./adds.js";
 import { standDot, standWord } from "./agents.js";
@@ -369,7 +369,7 @@ function taskCard(project, drawnIn, r, at, key, lead) {
     "div",
     { class: "pv-t" },
     face === null ? null : mark(face),
-    listed ? [h("span", { class: "pv-n num" }, String(at + 1)), h("span", { class: "pv-tt", title }, title), count(r.count)] : h("span", {}, title, count(r.count)),
+    listed ? [h("span", { class: "pv-n num" }, String(at + 1)), h("span", { class: "pv-tt", title }, codePointMarks(title)), count(r.count)] : h("span", {}, codePointMarks(title), count(r.count)),
     since ? waitAge(since) : null,
     // A click with no presses counted (detail 0) came from Enter or Space on the ⋯: the keyboard's.
     h("button", { class: "secondary mv-more", title: TEXT.moves.more(title), "aria-label": TEXT.moves.more(title), "aria-haspopup": "dialog", onclick: (/** @type {Event} */ e) => (e.stopPropagation(), openMoves(project, column, title, /** @type {Element} */ (e.currentTarget).closest(".pv-card"), e instanceof MouseEvent && e.detail === 0)) }),
@@ -392,7 +392,7 @@ function taskCard(project, drawnIn, r, at, key, lead) {
     "div",
     { ...attrs, class: `pv-card${slim ? " slim" : ""}${listed ? " listed" : ""}${marks}` },
     top,
-    waits ? h("div", { class: `pv-s${whole ? "" : " cut"}`, title: whole ? null : waits }, waits) : null,
+    waits ? h("div", { class: `pv-s${whole ? "" : " cut"}`, title: whole ? null : waits }, codePointMarks(waits)) : null,
     r.left ? leftLine(lock, r.left) : null,
     who.length ? h("div", { class: "st-t-tags" }, who) : null,
     // Not risen, it may still carry a review the developer opened, which waits at their pace.

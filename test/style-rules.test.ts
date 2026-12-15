@@ -337,7 +337,7 @@ describe("the identity's scale", () => {
   it("writes colours outside the stylesheets only where the allowlist says why", () => {
     for (const off of ['x.style.color = "white";', 'b.style.border = "1px solid red";', 'c.fillStyle = "oklch(0.5 0.1 200)";', "c.fillStyle = `hwb(0 0% 0%)`;", 'c.fillStyle = "color(display-p3 1 0 0)";'])
       assert.ok(SCRIPT_COLOUR.test(off), off);
-    for (const fine of ["return color(name);", 'h("mark", { class: "shell-cp" })', "a stopped one's mark's colour", 'document.createElement("canvas")']) assert.ok(!SCRIPT_COLOUR.test(fine), fine);
+    for (const fine of ["return color(name);", 'h("mark", { class: "cp-mark" })', "a stopped one's mark's colour", 'document.createElement("canvas")']) assert.ok(!SCRIPT_COLOUR.test(fine), fine);
     const lines = colourLines();
     const bad = lines.filter((l) => !COLOURS_ALLOWED.some((a) => a.file === l.file && a.line === l.line));
     assert.deepEqual(bad, [], "take the colour from a token, or add an allowlist entry with a reason");

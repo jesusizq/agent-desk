@@ -5,6 +5,7 @@ import { compact, InputError } from "../core/check.ts";
 import { ID_PATTERN } from "../core/ids.ts";
 import type { LockRules } from "../core/continued.ts";
 import { BOARD_COLUMNS, type Board, type BoardView, type Card, type ColumnName } from "../core/protocol.ts";
+import { codePointOf, hiddenIn } from "../web/input-rules.js";
 
 export type { Board, BoardView, Card, Column, ColumnName, Subtask } from "../core/protocol.ts";
 export type { LockRules } from "../core/continued.ts";
@@ -162,8 +163,6 @@ const SUBTASK = /^[ \t]+[-*+] \[([ xX])\] (\S.*?)[ \t]*$/;
 const WAITS = /^[ \t]+waits:(.*)$/i;
 const LINKS = /^[ \t]+((?:\[\[[^\][]+\]\][ \t]*)+)$/;
 const LINK = /\[\[([^\][]+)\]\]/g;
-// Line breaks and other control characters: each would break the line or hide in it.
-const CONTROL = /[\u0000-\u001f\u007f\u2028\u2029]/;
 
 /** A new board for `title`: its heading and every column, empty. */
 export function emptyBoard(title: string): string {
@@ -320,7 +319,8 @@ export function boardLine(value: string, where: string, Refused: new (message: s
   const t = value.trim();
   if (t === "") throw new Refused(`${where}: must not be empty`);
   if (t.length > LINE_MAX) throw new Refused(`${where}: longer than ${LINE_MAX} characters; a card's details go in its notes, written in the file`);
-  if (CONTROL.test(t)) throw new Refused(`${where}: one line, without line breaks, tabs or other control characters`);
+  const [hidden] = hiddenIn(t);
+  if (hidden) throw new Refused(`${where}: one line of visible text, but character ${[...t.slice(0, hidden.at)].length + 1} is ${codePointOf(hidden.char)}, a line break, tab, control, bidi or invisible character; write it without that character`);
   return t;
 }
 

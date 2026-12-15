@@ -1,6 +1,6 @@
 // @ts-check
 // «Move to…» for one board card, from its ⋯ (a phone) or from the keyboard (a computer).
-import { dialog, h } from "./dom.js";
+import { codePointMarks, dialog, h } from "./dom.js";
 import { TEXT } from "./text.js";
 import { COLUMN_ORDER, drawnAs, stepped } from "./board-status.js";
 import { ONE_COLUMN } from "./layout.js";
@@ -39,7 +39,7 @@ export function openMoves(project, column, title, at, keys) {
       ? h("div", { class: "mv-row here", "data-key": `to-${c}` }, mark(HEAD_MARK[c]), h("span", {}, h("b", {}, columnLabel(c)), h("small", {}, t.here)), h("span", { class: "mv-ud" }, stepButton(-1), stepButton(1)))
       : h("button", { class: "mv-row", "data-key": `to-${c}`, onclick: () => go(c, undefined) }, mark(HEAD_MARK[c]), h("span", {}, h("b", {}, columnLabel(c)), h("small", {}, lock !== undefined ? t.held[c](holderName(lock, c !== "Done")) : t.free[c])));
   d.replaceChildren(
-    h("div", { class: "mv-sh-h" }, h("span", { class: "mv-sh-p" }, projectMark(project)), h("b", { id: "mv-sh-t" }, title), h("small", {}, [columnLabel(column), lock === undefined ? null : holderName(lock)].filter((x) => x !== null).join(" · "))),
+    h("div", { class: "mv-sh-h" }, h("span", { class: "mv-sh-p" }, projectMark(project)), h("b", { id: "mv-sh-t" }, codePointMarks(title)), h("small", {}, [columnLabel(column), lock === undefined ? null : holderName(lock)].filter((x) => x !== null).join(" · "))),
     h("div", { class: "mv-sh-l" }, t.moveTo),
     ...COLUMN_ORDER.map(row),
     h("button", { class: "mv-cancel secondary", onclick: () => d.close() }, t.cancel),

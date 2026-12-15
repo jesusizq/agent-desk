@@ -1,7 +1,7 @@
 // @ts-check
 // The window's card: what it is and what it waits for, its reviews and failures, its subtasks, and of the session
 // holding it, its agents, live previews, results and how it runs.
-import { h, icon } from "./dom.js";
+import { codePointMarks, h, icon } from "./dom.js";
 import { TEXT } from "./text.js";
 import { agentAtWork, agentRows, agentsCost, agentsLeft, agentsPart, sessionAgents } from "./agents.js";
 import { countOf } from "./board-status.js";
@@ -41,7 +41,7 @@ export function cardPart({ s, title, at, unreadable }, redraw) {
   return [
     unreadable === null ? null : h("div", { class: "cw-why", "data-key": "unread" }, `${t.boardUnread}: ${unreadable}`),
     card && (card.notes.length || card.links.length) ? h("div", { class: "cw-note", "data-key": "note" }, card.notes.length ? h("p", {}, card.notes.join(" ")) : null, card.links.map((l) => h("span", { class: "chip link" }, l))) : null,
-    card?.waits !== undefined ? part(t.waitsFor, h("p", {}, card.waits), "waits") : null,
+    card?.waits !== undefined ? part(t.waitsFor, h("p", {}, codePointMarks(card.waits)), "waits") : null,
     s ? needs(s) : null,
     // Beside a conversation, a card without subtasks has nothing to say of them.
     card && (card.subtasks.length || !s) ? subtasks(card) : null,
@@ -61,7 +61,7 @@ function subtasks(card) {
 }
 
 /** A card's subtasks, each with its mark: in its window, and an archived card's in the archive's list. @param {Pick<Card, "subtasks">} card */
-export const subtaskList = (card) => h("ul", { class: "st-sub" }, card.subtasks.map((x) => h("li", { class: x.done ? "" : "open" }, mark(x.done ? "done" : "todo"), h("span", {}, x.text))));
+export const subtaskList = (card) => h("ul", { class: "st-sub" }, card.subtasks.map((x) => h("li", { class: x.done ? "" : "open" }, mark(x.done ? "done" : "todo"), h("span", {}, codePointMarks(x.text)))));
 
 /** The session's reviews, each with where it stands too, and its failed results; its failed agents are in their own list. @param {Session} s */
 function needs(s) {

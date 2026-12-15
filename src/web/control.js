@@ -1,7 +1,7 @@
 // @ts-check
 // Session control: the tmux keys the desk may send a session, ending its process, and forgetting it once
 // it ended, each after a confirming click.
-import { dialog, h, icon } from "./dom.js";
+import { codePointMarks, dialog, h, icon } from "./dom.js";
 import { TEXT } from "./text.js";
 import { bar, copy, copyClicked } from "./pieces.js";
 import { post, run } from "./server.js";
@@ -118,27 +118,11 @@ function runnableCommand(s, shell, redraw, key) {
 }
 
 /**
- * The command as typed, each character outside ASCII in a mark that shows its code point after it
- * (a ::after, so the text stays the command's alone): some look like others (а, U+0430, is not a).
- * @param {string} shell @returns {(string | HTMLElement)[]}
+ * The command as typed, each character outside ASCII in a mark that shows its code point after it:
+ * some look like others (а, U+0430, is not a).
+ * @param {string} shell
  */
-function markedCommand(shell) {
-  /** @type {(string | HTMLElement)[]} */
-  const parts = [];
-  let plain = "";
-  for (const c of shell) {
-    const code = c.codePointAt(0) ?? 0;
-    if (code < 0x80) {
-      plain += c;
-      continue;
-    }
-    if (plain) parts.push(plain);
-    plain = "";
-    parts.push(h("mark", { class: "shell-cp", "data-cp": `U+${code.toString(16).toUpperCase().padStart(4, "0")}` }, c));
-  }
-  if (plain) parts.push(plain);
-  return parts;
-}
+const markedCommand = (shell) => codePointMarks(shell, [...shell.matchAll(/[^\x00-\x7f]/gu)].map((m) => ({ at: m.index, char: m[0] })));
 
 /**
  * Why the desk cannot type into the session's terminal, and what would let it; null when it can.

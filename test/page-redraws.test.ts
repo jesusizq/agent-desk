@@ -600,13 +600,13 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         await page.waitFor(arrived("session"));
         await toConversation(page);
         await page.waitFor(`${arrived("session")} && document.querySelector('#session .shell-run [data-key=shell]')`);
-        assert.equal(await page.eval<number>("document.querySelectorAll('#session .shell-run .shell-cp').length"), 0, "only the confirmation marks them");
+        assert.equal(await page.eval<number>("document.querySelectorAll('#session .shell-run .cp-mark').length"), 0, "only the confirmation marks them");
         await page.click("#session .shell-run [data-key=shell]", "Run in its terminal");
         const cmd = "document.querySelector('#session .shell-run.confirming .shell-cmd')";
         await page.waitFor(cmd);
         assert.equal(await page.eval<string>(`${cmd}.textContent`), run, "the command as it is typed");
         assert.deepEqual(
-          await page.eval<string[][]>(`[...${cmd}.querySelectorAll('mark.shell-cp')].map((m) => [m.textContent, getComputedStyle(m, '::after').content])`),
+          await page.eval<string[][]>(`[...${cmd}.querySelectorAll('mark.cp-mark')].map((m) => [m.textContent, getComputedStyle(m, '::after').content])`),
           [["е", '" U+0435"'], ["é", '" U+00E9"']],
           "each one followed by its code",
         );

@@ -946,8 +946,8 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
 .shell-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: var(--fs-2); }
 .shell-go { margin-inline-start: auto; }
 /* A character outside ASCII, followed by its code point: some look like others. */
-.shell-cp { color: inherit; background: color-mix(in srgb, var(--doing) 16%, transparent); border-radius: var(--r-s); }
-.shell-cp::after { content: " " attr(data-cp); font: 600 var(--fs-1) var(--sans); color: var(--doing); }
+.cp-mark { color: inherit; background: color-mix(in srgb, var(--doing) 16%, transparent); border-radius: var(--r-s); }
+.cp-mark::after { content: " " attr(data-cp); font: 600 var(--fs-1) var(--sans); color: var(--doing); }
 /* A `! ` block the desk cannot run: the same look, Copy, and why in one line. */
 .shell-why { color: var(--muted); }
 .shell-how { margin: -2px 0 0; font-size: var(--fs-2); }

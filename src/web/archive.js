@@ -4,7 +4,7 @@
 // the latest archived first, each line with «Restore», which puts the card back at the end of Done. Both are sent,
 // drawn and said as every edit of a board is (edits.js), each with its Undo; the window closes as a restore leaves,
 // so the bar that says it is in view.
-import { closeWindows, dialog, h, icon, patch } from "./dom.js";
+import { closeWindows, codePointMarks, dialog, h, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
 import { countOf } from "./board-status.js";
 import { subtaskList } from "./card-part.js";
@@ -176,7 +176,7 @@ function line(project, card) {
     h(
       "div",
       { class: "arch-row" },
-      more ? h("button", { class: "linkish arch-t", "aria-expanded": String(open), onclick: toggle }, icon("chev", "i act-chev"), h("span", { title: card.title }, card.title)) : h("span", { class: "arch-t", title: card.title }, card.title),
+      more ? h("button", { class: "linkish arch-t", "aria-expanded": String(open), onclick: toggle }, icon("chev", "i act-chev"), h("span", { title: card.title }, codePointMarks(card.title))) : h("span", { class: "arch-t", title: card.title }, codePointMarks(card.title)),
       count(countOf(card)),
       h("button", { class: "secondary arch-restore", onclick: () => restoreCard(project, card) }, TEXT.archive.restore),
     ),

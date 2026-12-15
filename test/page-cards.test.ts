@@ -237,6 +237,32 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
     ),
   );
 
+  it("shows each invisible character a card's title, subtask or waits line holds in the file marked by its code point: in its line, its window and its «Move to…» sheet", () =>
+    withBoards({ "web-shop": SHOP.replace("- Coupon field\n  - [ ] Field\n", "- Coupon\u{200B} field\n  - [ ] Fi\u{2060}eld\n").replace("waits: you decide", "waits: you\u{200E} decide") }, () =>
+      ownDesk(async (page) => {
+        const hidden = "Coupon\u{200B} field";
+        const marks = (where: string) => `[...document.querySelectorAll(${JSON.stringify(where)})].map((m) => [m.textContent, m.dataset.cp, getComputedStyle(m, '::after').content])`;
+        const mark = (c: string, cp: string) => [c, cp, `" ${cp}"`];
+        await page.waitFor(`!!${card(hidden)}`);
+        assert.deepEqual(await page.eval(marks(`.pv-board .pv-card[data-title="${hidden}"] mark.cp-mark`)), [mark("\u{200B}", "U+200B")]);
+        assert.deepEqual(await page.eval(marks(`.pv-board .pv-card[data-title="Try the new checkout on staging"] .pv-s mark.cp-mark`)), [mark("\u{200E}", "U+200E")], "its waits line");
+        assert.deepEqual(await page.eval(marks(".pv-board .pv-card:not([data-title*='\u{200B}'], [data-title='Try the new checkout on staging']) mark.cp-mark")), [], "a card without one has no mark");
+        await openCard(page, hidden);
+        assert.deepEqual(await page.eval(marks("#session h3 mark.cp-mark")), [mark("\u{200B}", "U+200B")]);
+        assert.deepEqual(await page.eval(marks("#session .st-sub mark.cp-mark")), [mark("\u{2060}", "U+2060")], "its subtask");
+        await page.press("Escape");
+        await page.waitFor(`!${win}`);
+        await openCard(page, "Try the new checkout on staging");
+        assert.deepEqual(await page.eval(marks("#session [data-key='waits'] mark.cp-mark")), [mark("\u{200E}", "U+200E")], "what it waits for");
+        await page.press("Escape");
+        await page.waitFor(`!${win}`);
+        await page.eval(`${card(hidden)}.querySelector('.mv-more').click()`);
+        await page.waitFor(arrived("board-move"));
+        assert.deepEqual(await page.eval(marks("#mv-sh-t mark.cp-mark")), [mark("\u{200B}", "U+200B")], "the «Move to…» sheet's title");
+      }),
+    ),
+  );
+
   it("keeps the conversation being read when its card goes to another hand, and brings a card's once a session takes it", () =>
     withBoards({ "web-shop": SHOP }, () =>
       ownDesk(async (page) => {

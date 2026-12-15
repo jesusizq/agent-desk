@@ -2,7 +2,7 @@
 // The window, the one place a card or a session opens: the session's conversation beside the board card it works
 // on, or the card alone while no session holds it. Its head says what it is and how it stands, and holds what the
 // desk types in its terminal. Nearly the whole screen on a computer, all of it on a phone.
-import { closeWindows, dialog, h, icon, patch } from "./dom.js";
+import { closeWindows, codePointMarks, dialog, h, icon, patch } from "./dom.js";
 import { arrive } from "./motion.js";
 import { TEXT } from "./text.js";
 import { standWord } from "./agents.js";
@@ -161,7 +161,7 @@ function head(w) {
   const { s, at } = w;
   const name = w.title ?? (s ? sessionName(s) : "");
   // Whole in its tooltip: a phone cuts a long one.
-  const title = [h("span", { title: name }, name), at ? count(countOf(at.card)) : null];
+  const title = [h("span", { title: name }, codePointMarks(name)), at ? count(countOf(at.card)) : null];
   const acts =
     s || at
       ? h(
