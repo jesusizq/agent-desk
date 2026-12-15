@@ -642,10 +642,24 @@ export type BoardView = { project: string; exists: boolean } & Board;
 export type BoardNotice = { sessionId: string; project: string; card: string; from: ColumnName; to: ColumnName; yours: boolean; waits?: string; at: string };
 
 /**
- * A project's board (docs/board.md) as `agent-desk board show --json` gives it, without its file:
- * `updatedAt`, the file's mtime; or `unreadable`, why it could not be read (also in `problems`).
+ * How many cards a board's archive holds (`archived`: 0 when it has none), or why it could not be read
+ * (`archiveUnreadable`, also in `problems`): an archive that cannot be read is never counted as empty.
  */
-export type DeskBoard = (BoardView & { exists: true; updatedAt: string }) | (BoardView & { exists: false }) | { project: string; unreadable: string };
+export type BoardArchive = { archived: number } | { archiveUnreadable: string };
+
+/**
+ * A card of a board's archive as the desk lists it: `at`, its place among the archive's cards (from 0), and `sha`,
+ * the sha256 of its lines as written, by which, with its title, a restore names it (the archive may hold twins).
+ * It carries no lock: nobody holds an archived card.
+ */
+export type ArchivedCard = Omit<Card, "lock"> & { at: number; sha: string };
+
+/**
+ * A project's board (docs/board.md) as `agent-desk board show --json` gives it, without its file:
+ * `updatedAt`, the file's mtime, with its archive (BoardArchive); or `unreadable`, why it could not be read
+ * (also in `problems`).
+ */
+export type DeskBoard = (BoardView & { exists: true; updatedAt: string } & BoardArchive) | (BoardView & { exists: false }) | { project: string; unreadable: string };
 
 /** A project the developer closed on the desk, by the name its sessions and its board give it, and when. */
 export type ClosedProject = { name: string; closedAt: string };

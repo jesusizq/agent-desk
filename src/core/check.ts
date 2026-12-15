@@ -62,6 +62,16 @@ export function oneOf<const T extends string>(values: readonly T[]) {
   };
 }
 
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/** Whether `value` is a sha256 in hex, as `sha256` takes it. */
+export const isSha256 = (value: unknown): value is string => typeof value === "string" && SHA256.test(value);
+
+export function sha256(value: unknown, where: string): string {
+  if (!isSha256(value)) throw new InputError(`${where}: expected a sha256, 64 lowercase hex characters, got ${describe(value)}`);
+  return value;
+}
+
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
 export function isoTime(value: unknown, where: string): string {

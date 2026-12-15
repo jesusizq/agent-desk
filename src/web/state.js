@@ -71,7 +71,9 @@ export let boardWrites = 0;
 /** A project's readable board as a write answered it, in place of the one fetched. @param {string} project @param {import("../core/protocol.ts").BoardView} board */
 export function putBoard(project, board) {
   const had = readBoard(project);
-  data.boards = data.boards.map((b) => (b === had ? { ...board, project, exists: true, updatedAt: new Date().toISOString() } : b));
+  // A write answers the board's columns: what the page had of its archive stays until the next state.
+  const archive = had === undefined ? undefined : "archived" in had ? { archived: had.archived } : { archiveUnreadable: had.archiveUnreadable };
+  data.boards = data.boards.map((b) => (b === had && archive !== undefined ? { ...board, project, exists: true, updatedAt: new Date().toISOString(), ...archive } : b));
   boardWrites++;
 }
 /** A project's board as the page has it, while it exists and can be read: the one the developer edits. @param {string} project */

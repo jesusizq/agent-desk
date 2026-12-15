@@ -1,24 +1,32 @@
 // Where boards live and how one is written: `<root>/<project>/board.md`, outside every repository, with
-// beside it its history (history.jsonl), the writer's last text (board.last) and what outside changes replaced (outside/).
-import { createHash, randomBytes } from "node:crypto";
+// beside it its history (history.jsonl), the writer's last text (board.last), what outside changes replaced
+// (outside/) and the cards archived from it (archive.md, with archive.intent while a card goes there or back).
+import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { fields, InputError } from "../core/check.ts";
+import { fields, InputError, isSha256, nonEmpty, oneOf, sha256, text } from "../core/check.ts";
+import { ID_PATTERN } from "../core/ids.ts";
 import { gitDirs, locateProject } from "../project/locate.ts";
 import { reasonOf } from "../store/error-log.ts";
-import { appendRotating, atomicTempOf, atomicTempWriter, ensureDir, isCode, isRunning, NotPlainFile, openPlainFile, stageAtomic, withLock, writeAtomic } from "../store/fsx.ts";
-import { type Board, BOARD_MAX_CHARS, type Change, emptyBoard, type ParsedBoard, parseBoard } from "./board.ts";
+import { appendRotating, atomicTempOf, atomicTempWriter, ensureDir, isCode, isRunning, NotPlainFile, openPlainFile, type StagedWrite, stageAtomic, withLock, writeAtomic } from "../store/fsx.ts";
+import { type ArchiveChange, type Board, BOARD_MAX_CHARS, boardSha, cardLines, type Change, emptyBoard, type ParsedBoard, parseBoard, type Written } from "./board.ts";
 
 export const BOARD_FILE = "board.md";
 /** One line per write (`HistoryEntry`): an audit, read back only for its last line's `after`. */
 export const BOARD_HISTORY = "history.jsonl";
 /** The exact text the writer last wrote: what an outside change replaced, when nothing wrote since. */
 export const BOARD_LAST = "board.last";
-/** The folder of the texts outside changes replaced, `<time>-<rand>.md` each. */
+/** The folder of the texts outside changes replaced, `<time>-<rand>.md` each, and of the marks of changes a hand edit cut short (`cutByHand`), `cut-<time>-<rand>.md`. */
 export const BOARD_OUTSIDE = "outside";
+/** The cards archived from the board, in the board's format, written only with board.md, by the same writer. */
+export const ARCHIVE_FILE = "archive.md";
+/** What a change of both board.md and archive.md has still to write (`Intent`), there while it is made: the next write finishes one cut short. */
+export const ARCHIVE_INTENT = "archive.intent";
 /** A board's file larger than this is refused before it is read. */
 export const BOARD_MAX_BYTES = BOARD_MAX_CHARS;
+// Two texts of a board's size at most (the second file's, the card's lines) as JSON, a character taking 6 bytes at most there, and the few lines around them.
+const INTENT_MAX_BYTES = 2 * 6 * BOARD_MAX_BYTES + 64 * 1024;
 /** Past it history.jsonl is renamed to history.jsonl.1, replacing the one before. */
 export const BOARD_HISTORY_MAX_BYTES = 1024 * 1024;
 /** How many texts outside/ keeps, the latest. */
@@ -31,8 +39,10 @@ const BOARD_TEMP_STALE_MS = 60_000;
 const BOARD_REDOS_MAX = 5;
 // A history line is a few hundred bytes (`what` holds at most two 300-character titles): its last one is in this tail.
 const HISTORY_TAIL_BYTES = 64 * 1024;
-const SHA256 = /^[0-9a-f]{64}$/;
 const OUTSIDE_NAME = /^\d{8}T\d{9}Z-[0-9a-f]{8}\.md$/;
+// A mark of `cutByHand` is the only copy of a card that may be in neither file: never pruned, it lasts until the developer removes it.
+const CUT_PREFIX = "cut-";
+const CUT_NAME = new RegExp(`^${CUT_PREFIX}${OUTSIDE_NAME.source.slice(1)}`);
 /** The file marking a folder as a boards root the desk made, so it never takes over a folder of projects. */
 export const BOARDS_ROOT_MARK = ".agent-desk-boards";
 const BOARDS_ROOT_MARK_TEXT = "agent-desk boards: each folder here is one project's board.md and its history, made by agent-desk.\n";
@@ -81,6 +91,9 @@ export function projectOfDir(dir: string): string {
   return locateProject(gitDirs(dir)?.top ?? dir).name;
 }
 
+/** The archive beside the board `file`. */
+export const archiveFile = (file: string): string => path.join(path.dirname(file), ARCHIVE_FILE);
+
 export function boardFile(root: string, project: string): string {
   const file = path.resolve(root, boardProject(project, "project"), BOARD_FILE);
   if (!file.startsWith(path.resolve(root) + path.sep)) throw new Error(`refusing a board outside ${root}: ${file}`);
@@ -96,11 +109,26 @@ export type LoadedBoard = { parsed: ParsedBoard; exists: false } | { parsed: Par
  * not the desk's. It writes nothing, not even a missing root's mark, and runs no process.
  */
 export function loadBoard(file: string, project: string): LoadedBoard {
-  boardsRootOwn(path.dirname(path.dirname(file)), { adopt: false });
-  boardFolder(path.dirname(file));
+  deskFolder(file);
   const read = readPlain(file, BOARD_WHY);
   if (read === undefined) return { parsed: parseBoard(emptyBoard(project), BOARD_FILE), exists: false };
   return { parsed: parseBoard(read.text, BOARD_FILE), exists: true, text: read.text, mtime: read.mtime };
+}
+
+/**
+ * The archive beside the board `file`, read as a board is (none: no card), behind `loadBoard`'s refusals; its
+ * errors name lines of archive.md. It writes nothing: a change cut short between the two files (ARCHIVE_INTENT)
+ * is finished by the next write, so until then a card may read in both.
+ */
+export function loadArchive(file: string): ParsedBoard {
+  deskFolder(file);
+  return readArchive(path.dirname(file)).parsed;
+}
+
+/** Refuses, before a file beside the board `file` is read, a boards root (`boardsRootOwn`) or a folder (`boardFolder`) that is not the desk's. */
+function deskFolder(file: string): void {
+  boardsRootOwn(path.dirname(path.dirname(file)), { adopt: false });
+  boardFolder(path.dirname(file));
 }
 
 /** `project`'s board under `root` (a board not made yet: empty, holding no card); reads only, as loadBoard. */
@@ -124,9 +152,14 @@ export type HistoryEntry = { at: string; by: BoardActor | { outside: true }; wha
  * board.last, still under the board's lock, so what it records follows the board's writes in their order;
  * its failure is raised once that bookkeeping is done, saying the board was written.
  */
-export type BoardWriteOptions = { create?: boolean; waitMs?: number; by?: BoardActor; written?: (change: Change & { changed: true }) => void };
+export type BoardWriteOptions = { create?: boolean; waitMs?: number; by?: BoardActor; written?: (change: Written | ArchiveChange) => void };
 /** A write: what changed, and the file. */
 export type BoardWrite = { change: Change; file: string };
+/**
+ * What a write does to the board as read; `archive` reads its archive (none: no card), under the same lock, for
+ * an operation that takes a card there or back and so answers both files' texts (ArchiveChange).
+ */
+export type BoardOperation = (parsed: ParsedBoard, archive: () => ParsedBoard) => Change | ArchiveChange;
 
 /**
  * Applies `operation` to the project's board under its lock and writes the result atomically, then its
@@ -136,8 +169,13 @@ export type BoardWrite = { change: Change; file: string };
  * during the write starts it again from the read. An operation that throws, or changes nothing, writes
  * nothing and leaves no project folder behind; so does a boards root or a folder that is not the desk's
  * (`boardsRootOwn`, `boardFolder`). `by` is `{ cli }` unless said (`BoardWriteOptions`).
+ *
+ * A change of both files (ArchiveChange) writes the one that gains the card first (`bothFiles`), so the card
+ * is in one at least at every instant, after noting in ARCHIVE_INTENT what the second write is: a writer
+ * stopped between the two, or whose second write failed, leaves the card in both and that note, and every
+ * write starts by finishing what it finds noted (`finishInterrupted`).
  */
-export function changeBoard(root: string, project: string, operation: (parsed: ParsedBoard) => Change, { create = true, waitMs, by = { cli: true }, written }: BoardWriteOptions = {}): BoardWrite {
+export function changeBoard(root: string, project: string, operation: BoardOperation, { create = true, waitMs, by = { cli: true }, written }: BoardWriteOptions = {}): BoardWrite {
   const file = boardFile(root, project);
   const dir = path.dirname(file);
   if (!boardsRootOwn(path.dirname(dir), { adopt: create })) throw new BoardMissing(`${path.dirname(dir)} is not a boards folder yet, and this write makes none, so nothing was written`);
@@ -145,30 +183,65 @@ export function changeBoard(root: string, project: string, operation: (parsed: P
   return withLock(path.join(path.dirname(dir), `${path.basename(dir)}.${BOARD_FILE}`), () => {
     for (let attempt = 1; ; attempt++) {
       boardFolder(dir);
+      finishInterrupted(dir);
       const read = readPlain(file, BOARD_WHY);
       if (read === undefined && !create) throw new BoardMissing(`there is no ${BOARD_FILE} yet, and this write makes none, so nothing was written`);
       const writer = writerState(dir);
-      const change = operation(parseBoard(read?.text ?? emptyBoard(project), BOARD_FILE));
+      const parsed = parseBoard(read?.text ?? emptyBoard(project), BOARD_FILE);
+      let archive: ArchiveRead | undefined;
+      const archived = () => (archive ??= readArchive(dir));
+      const change = operation(parsed, () => archived().parsed);
       if (!change.changed) return { change, file };
-      removeDeadTemps(dir, (base) => base === BOARD_FILE || base === BOARD_LAST);
-      const staged = stageAtomic(file, change.text);
+      removeDeadTemps(dir, (base) => OWN_TEMPS.includes(base));
+      const board: FileWrite = { file, text: change.text, read, why: BOARD_WHY };
+      const both = "archive" in change ? bothFiles(board, parsed, { file: archiveFile(file), text: change.archive, read: archived().read, why: ARCHIVE_WHY }, archived().parsed, change.what) : undefined;
+      const writes: [FileWrite] | [FileWrite, FileWrite] = both?.writes ?? [board];
+      for (const write of writes) {
+        const bytes = Buffer.byteLength(write.text);
+        if (bytes > BOARD_MAX_BYTES) throw new InputError(`${path.basename(write.file)} would be ${bytes} bytes, more than the ${BOARD_MAX_BYTES} ${write.why.tooBig}`);
+      }
+      const [first, second] = writes;
+      const intent = path.join(dir, ARCHIVE_INTENT);
+      const staged: StagedWrite[] = [];
+      const stage = (write: FileWrite): StagedWrite => {
+        const temp = stageAtomic(write.file, write.text);
+        staged.push(temp);
+        return temp;
+      };
       try {
+        const gaining = stage(first);
+        const losing = second === undefined ? undefined : { ...second, temp: stage(second) };
         recordOutside(dir, read, writer);
-        if (!sameFile(read?.id, fileId(file))) {
+        const saved = writes.find((write) => !sameFile(write.read?.id, fileId(write.file)));
+        if (saved !== undefined) {
           if (attempt < BOARD_REDOS_MAX) continue;
-          throw new Error(`${BOARD_FILE} changed ${BOARD_REDOS_MAX} times while it was being written, so the change was not made: run the command again once nothing else writes it`);
+          throw new Error(`${path.basename(saved.file)} changed ${BOARD_REDOS_MAX} times while it was being written, so the change was not made: run the command again once nothing else writes it`);
         }
-        staged.commit();
+        if (losing !== undefined && both !== undefined) writeAtomic(intent, intentText({ what: change.what, by, first: { file: path.basename(first.file), before: boardSha(first.read?.text ?? ""), after: boardSha(first.text), cards: both.moved }, second: { file: path.basename(losing.file), before: boardSha(losing.read?.text ?? ""), after: boardSha(losing.text), text: losing.text } }));
+        gaining.commit();
+        if (losing !== undefined) {
+          try {
+            losing.temp.commit();
+          } catch (error) {
+            throw new Error(`${path.basename(first.file)} was written (${change.what}), but ${path.basename(losing.file)} could not be (${reasonOf(error)}), so the card is in both until the next write of this board, which finishes the change as ${ARCHIVE_INTENT} says`, { cause: error });
+          }
+        }
       } finally {
-        staged.discard();
+        for (const s of staged) s.discard();
       }
       // Right after the write, so a bookkeeping failure below cannot keep what follows it from happening.
-      let follows: Error | undefined;
-      try {
-        written?.(change);
-      } catch (error) {
-        follows = new Error(`${BOARD_FILE} was written (${change.what}), but what follows the write failed: ${reasonOf(error)}`, { cause: error });
-      }
+      const failed: unknown[] = [];
+      const follow = (step: () => void) => {
+        try {
+          step();
+        } catch (error) {
+          failed.push(error);
+        }
+      };
+      if (second !== undefined) follow(() => removeIntent(intent));
+      follow(() => written?.(change));
+      const wrote = second === undefined ? `${BOARD_FILE} was written` : `${BOARD_FILE} and ${ARCHIVE_FILE} were written`;
+      const follows = failed.length === 0 ? undefined : new Error(`${wrote} (${change.what}), but what follows the write failed: ${failed.map(reasonOf).join("; also, ")}`, { cause: failed.length === 1 ? failed[0] : new AggregateError(failed) });
       const also = follows === undefined ? "" : `; also, ${follows.message}`;
       try {
         appendHistory(dir, { at: new Date().toISOString(), by, what: change.what, after: boardSha(change.text) });
@@ -184,6 +257,135 @@ export function changeBoard(root: string, project: string, operation: (parsed: P
       return { change, file };
     }
   }, { guards: file, ...(waitMs === undefined ? {} : { waitMs }) });
+}
+
+/** One file of a change: its new text, what was read of it (undefined: it did not exist) and why it is refused. */
+type FileWrite = { file: string; text: string; read: PlainRead | undefined; why: PlainWhy };
+/** The archive as read under the lock: `read` undefined when there is none, which parses as holding no card. */
+type ArchiveRead = { read: PlainRead | undefined; parsed: ParsedBoard };
+/** The files written through a temp file beside them, whose dead writers' temp files a write removes. */
+const OWN_TEMPS: readonly string[] = [BOARD_FILE, BOARD_LAST, ARCHIVE_FILE, ARCHIVE_INTENT];
+
+function readArchive(dir: string): ArchiveRead {
+  const read = readPlain(path.join(dir, ARCHIVE_FILE), ARCHIVE_WHY);
+  return { read, parsed: parseBoard(read?.text ?? "", ARCHIVE_FILE) };
+}
+
+type CardKey = (parsed: ParsedBoard, at: ParsedBoard["cards"][number]) => string;
+const byTitle: CardKey = (_, at) => at.card.title;
+
+/** How many more cards of each key (`byTitle`, `cardLines`) `after` holds than `before` (fewer: below 0), the keys it holds as many of left out. */
+function gains(before: ParsedBoard, after: ParsedBoard, key: CardKey): Map<string, number> {
+  const more = new Map<string, number>();
+  for (const at of after.cards) more.set(key(after, at), (more.get(key(after, at)) ?? 0) + 1);
+  for (const at of before.cards) more.set(key(before, at), (more.get(key(before, at)) ?? 0) - 1);
+  for (const [title, n] of more) if (n === 0) more.delete(title);
+  return more;
+}
+
+/**
+ * The two writes of a change of both files (`was`: each as read), in the order that keeps every card in one of
+ * them at every instant: first the file that gains cards; `moved`, the lines of the cards it gains (`cardLines`),
+ * one card after the other. Refused, as a bug of its operation, unless one file only gains cards and the other
+ * loses exactly those, by title.
+ */
+function bothFiles(board: FileWrite, boardWas: ParsedBoard, archive: FileWrite, archiveWas: ParsedBoard, what: string): { writes: [FileWrite, FileWrite]; moved: string } {
+  const [boardIs, archiveIs] = [parseBoard(board.text, BOARD_FILE), parseBoard(archive.text, ARCHIVE_FILE)];
+  const toBoard = gains(boardWas, boardIs, byTitle);
+  const toArchive = gains(archiveWas, archiveIs, byTitle);
+  const gainsOnly = (more: Map<string, number>) => more.size > 0 && [...more.values()].every((n) => n > 0);
+  const mirrored = toBoard.size === toArchive.size && [...toBoard].every(([title, n]) => toArchive.get(title) === -n);
+  const moved = (was: ParsedBoard, is: ParsedBoard) => [...gains(was, is, cardLines)].flatMap(([lines, n]) => Array<string>(Math.max(0, n)).fill(lines)).join("\n");
+  if (mirrored && gainsOnly(toArchive)) return { writes: [archive, board], moved: moved(archiveWas, archiveIs) };
+  if (mirrored && gainsOnly(toBoard)) return { writes: [board, archive], moved: moved(boardWas, boardIs) };
+  throw new Error(`internal error of agent-desk board: ${what} would not leave every card in ${BOARD_FILE} or ${ARCHIVE_FILE}, one gaining exactly the cards the other loses; both were left as they were, so report this bug with the command that ran`);
+}
+
+/**
+ * What a change of both files has still to write once its first file is written, noted before either is:
+ * `first`, the file that gains the card, the sha256 of its text read and of its new text, and the card's lines
+ * (`cards`), so that a change cut short can be put right by hand from them; `second`, the file
+ * that loses it, the sha256 of the text read and the new text, with its sha256; `what` and `by`, the change's history line.
+ */
+type Intent = { what: string; by: BoardActor; first: { file: string; before: string; after: string; cards: string }; second: { file: string; before: string; after: string; text: string } };
+
+const intentText = (intent: Intent): string => `${JSON.stringify(intent)}\n`;
+
+/** An ARCHIVE_INTENT as written, every field checked: one that does not read is refused, saying what to do, never applied or dropped. */
+function readIntent(raw: string): Intent {
+  const name = oneOf([BOARD_FILE, ARCHIVE_FILE]);
+  try {
+    const f = fields(JSON.parse(raw), ARCHIVE_INTENT);
+    const [by, first, second] = [fields(f.by, "by"), fields(f.first, "first"), fields(f.second, "second")];
+    const actor: BoardActor | undefined = typeof by.session === "string" && ID_PATTERN.test(by.session) ? { session: by.session } : by.desk === true ? { desk: true } : by.cli === true ? { cli: true } : undefined;
+    if (actor === undefined) throw new InputError(`by: expected who wrote, {"session": "<id>"}, {"desk": true} or {"cli": true}`);
+    const intent: Intent = {
+      what: nonEmpty(f.what, "what", BOARD_MAX_CHARS),
+      by: actor,
+      first: { file: name(first.file, "first.file"), before: sha256(first.before, "first.before"), after: sha256(first.after, "first.after"), cards: nonEmpty(first.cards, "first.cards", BOARD_MAX_CHARS) },
+      second: { file: name(second.file, "second.file"), before: sha256(second.before, "second.before"), after: sha256(second.after, "second.after"), text: text(second.text, "second.text", BOARD_MAX_CHARS) },
+    };
+    if (intent.first.file === intent.second.file) throw new InputError(`first.file and second.file: expected ${BOARD_FILE} and ${ARCHIVE_FILE}, got ${intent.first.file} twice`);
+    if (boardSha(intent.second.text) !== intent.second.after) throw new InputError("second.text: not the text whose sha256 second.after is");
+    return intent;
+  } catch (error) {
+    if (!(error instanceof InputError || error instanceof SyntaxError)) throw error;
+    throw new InputError(`${ARCHIVE_INTENT} does not read as what a card going to ${ARCHIVE_FILE} or back had still to write (${reasonOf(error)}), so nothing was written: see whether a card is in both ${BOARD_FILE} and ${ARCHIVE_FILE}, take it out of one by hand, then remove ${ARCHIVE_INTENT}`, { cause: error });
+  }
+}
+
+/**
+ * Finishes the change of both files a writer was stopped in, as its ARCHIVE_INTENT says, under the lock and
+ * before the board is read. A change never begun (both files as it read them) leaves both as they are. One
+ * whose first file is what it wrote has its second written while that is what it read, so the card it takes
+ * away is in the first; found whole, it gets the history line and board.last its writer did not reach. Then
+ * the note goes. Any other state is a file changed by hand once the change may have begun (a first file put
+ * back as it was read while the second is written loses the card), so the card may be in both files or in
+ * neither: `cutByHand` keeps the note and the card's lines, and fails this write, saying so.
+ */
+function finishInterrupted(dir: string): void {
+  const file = path.join(dir, ARCHIVE_INTENT);
+  const noted = readPlain(file, INTENT_WHY, INTENT_MAX_BYTES);
+  if (noted === undefined) return;
+  const intent = readIntent(noted.text);
+  const held = (name: string): PlainRead | undefined => readPlain(path.join(dir, name), name === BOARD_FILE ? BOARD_WHY : ARCHIVE_WHY);
+  const first = held(intent.first.file)?.text ?? "";
+  const second = boardSha(held(intent.second.file)?.text ?? "");
+  if (boardSha(first) === intent.first.after && (second === intent.second.before || second === intent.second.after)) {
+    if (second === intent.second.before) writeAtomic(path.join(dir, intent.second.file), intent.second.text);
+    const board = intent.first.file === BOARD_FILE ? first : intent.second.text;
+    const writer = writerState(dir);
+    if (writer.lastAfter !== boardSha(board)) appendHistory(dir, { at: new Date().toISOString(), by: intent.by, what: intent.what, after: boardSha(board) });
+    if (writer.last?.sha !== boardSha(board)) writeAtomic(path.join(dir, BOARD_LAST), board);
+  } else {
+    const never = boardSha(first) === intent.first.before && second === intent.second.before;
+    if (!never) cutByHand(dir, intent, noted.text, held(BOARD_FILE));
+  }
+  removeIntent(file);
+}
+
+/**
+ * A change of both files cut short, then either file changed by hand (`board`: board.md as found): its card may
+ * be in both or in neither. The hand edit is recorded as any is (`recordOutside`), the card's lines and the note
+ * kept in a mark in outside/ (`cutMarks`, named on the desk until the developer removes it) and named by a history
+ * line, the note removed so the board stays writable; then this write fails, saying what to do. Its message may
+ * reach an AI session through the CLI, so it sends that to the developer.
+ */
+function cutByHand(dir: string, intent: Intent, note: string, board: PlainRead | undefined): never {
+  recordOutside(dir, board, writerState(dir));
+  const lost = `so ${intent.what} was not finished, and its card may now be in both ${BOARD_FILE} and ${ARCHIVE_FILE} or in neither`;
+  const kept = `its lines, then the note, are in ${BOARD_OUTSIDE}/${keepOutside(dir, `${intent.first.cards}\n\n${note}`, CUT_PREFIX)}`;
+  appendHistory(dir, { at: new Date().toISOString(), by: { outside: true }, what: `${ARCHIVE_INTENT} was left by a change cut short, then ${BOARD_FILE} or ${ARCHIVE_FILE} was changed outside the board writer, ${lost}; ${kept}`, after: boardSha(board?.text ?? "") });
+  removeIntent(path.join(dir, ARCHIVE_INTENT));
+  throw new Error(`${ARCHIVE_INTENT} was left by a change cut short, and ${BOARD_FILE} or ${ARCHIVE_FILE} was changed by hand since, ${lost}; ${kept}, and ${BOARD_HISTORY} says so. Only the developer puts this right, leaving the card in one file, from those lines if it is in neither, then removing that file, which the desk names until then: an AI session stops here and tells them, editing neither file. Nothing else was written: do it again once that is done`);
+}
+
+function removeIntent(file: string): void {
+  try {
+    fs.rmSync(file, { force: true });
+  } catch (error) {
+    throw new Error(`${ARCHIVE_INTENT} could not be removed (${reasonOf(error)}); the change it notes is whole, and the next write of this board removes it`, { cause: error });
+  }
 }
 
 /** What the writer left: board.last's text and its sha256, and the history's last `after`. */
@@ -206,16 +408,21 @@ function recordOutside(dir: string, read: PlainRead | undefined, writer: WriterS
   const known = [writer.last?.sha, writer.lastAfter].filter((sha) => sha !== undefined);
   const now = boardSha(read?.text ?? "");
   if (known.length === 0 || known.includes(now)) return;
-  let kept = `the text it replaced was not kept, as ${BOARD_LAST} was not the last write's`;
-  if (writer.last !== undefined && writer.last.sha === writer.lastAfter) {
-    const name = `${new Date().toISOString().replace(/[-:.]/g, "")}-${randomBytes(4).toString("hex")}.md`;
-    const outside = outsideFolder(dir);
-    removeDeadTemps(outside, (base) => OUTSIDE_NAME.test(base));
-    writeAtomic(path.join(outside, name), writer.last.text);
-    pruneOutside(outside);
-    kept = `the text it replaced is in ${BOARD_OUTSIDE}/${name}`;
-  }
+  const kept = writer.last !== undefined && writer.last.sha === writer.lastAfter ? `the text it replaced is in ${BOARD_OUTSIDE}/${keepOutside(dir, writer.last.text)}` : `the text it replaced was not kept, as ${BOARD_LAST} was not the last write's`;
   appendHistory(dir, { at: new Date().toISOString(), by: { outside: true }, what: `${BOARD_FILE} was ${read === undefined ? "removed" : "changed"} outside the board writer; ${kept}`, after: now });
+}
+
+/**
+ * Keeps `text` in outside/ under a new name, `prefix` then its time, the oldest texts beyond BOARD_OUTSIDE_KEPT
+ * removed (a mark, CUT_PREFIX, never is); that name.
+ */
+function keepOutside(dir: string, text: string, prefix: "" | typeof CUT_PREFIX = ""): string {
+  const name = `${prefix}${new Date().toISOString().replace(/[-:.]/g, "")}-${randomBytes(4).toString("hex")}.md`;
+  const outside = outsideFolder(dir);
+  removeDeadTemps(outside, (base) => OUTSIDE_NAME.test(base) || CUT_NAME.test(base));
+  writeAtomic(path.join(outside, name), text);
+  pruneOutside(outside);
+  return name;
 }
 
 /** Removes all but the latest BOARD_OUTSIDE_KEPT texts of outside/ (their names begin with their time). */
@@ -225,6 +432,23 @@ function pruneOutside(outside: string): void {
     const file = path.join(outside, name);
     if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) fs.rmSync(file, { force: true });
   }
+}
+
+/**
+ * The marks `cutByHand` left in the outside/ of the board `file`, as paths, sorted: plain files of a mark's name
+ * only, read behind `loadBoard`'s refusals and writing nothing. Each says a card may be in both files or in neither.
+ */
+export function cutMarks(file: string): string[] {
+  deskFolder(file);
+  const outside = outsideFolder(path.dirname(file));
+  let names: string[];
+  try {
+    names = fs.readdirSync(outside);
+  } catch (error) {
+    if (isCode(error, "ENOENT")) return []; // no outside/: nothing kept, so no mark
+    throw error;
+  }
+  return names.filter((name) => CUT_NAME.test(name) && fs.lstatSync(path.join(outside, name), { throwIfNoEntry: false })?.isFile() === true).sort().map((name) => path.join(outside, name));
 }
 
 /** outside/, refused when it is there and is anything but a plain folder. */
@@ -263,7 +487,7 @@ function historyTail(file: string): string | undefined {
   if (line === undefined) return undefined;
   try {
     const after = fields(JSON.parse(line), BOARD_HISTORY).after;
-    return typeof after === "string" && SHA256.test(after) ? after : undefined;
+    return isSha256(after) ? after : undefined;
   } catch {
     // A line edited by hand: it tells nothing, and board.last alone tells an outside change.
     return undefined;
@@ -289,9 +513,6 @@ function dropCutLine(file: string): void {
   }
 }
 
-/** The sha256 of a board's text, as its history's `after` names it. */
-export const boardSha = (text: string): string => createHash("sha256").update(text).digest("hex");
-
 /** What tells one version of a file from another: a save changes one at least. */
 type FileId = { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint };
 const idOf = (stat: fs.BigIntStats): FileId => ({ dev: stat.dev, ino: stat.ino, size: stat.size, mtimeNs: stat.mtimeNs, ctimeNs: stat.ctimeNs });
@@ -311,6 +532,9 @@ type PlainWhy = { link: string; notFile: string; tooBig: string };
 const BOARD_WHY: PlainWhy = { link: "a board is a plain file, so put the file it points to in its place", notFile: "a board is a plain file", tooBig: "a board may hold; move old Done cards out of it" };
 const OWN_FILE = "the desk writes it as a plain file, so nothing was written: move it away, and the next write starts it again";
 const OWN_WHY: PlainWhy = { link: OWN_FILE, notFile: OWN_FILE, tooBig: `a board may hold, so nothing was written: move it away, and the next write starts it again` };
+const ARCHIVE_WHY: PlainWhy = { link: "an archive is a plain file, so put the file it points to in its place", notFile: "an archive is a plain file", tooBig: "an archive may hold; move its oldest cards to another file" };
+const INTENT_FILE = `the desk writes it as a plain file while a card goes to ${ARCHIVE_FILE} or back, so nothing was written: move it away, then see that no card is in both ${BOARD_FILE} and ${ARCHIVE_FILE}`;
+const INTENT_WHY: PlainWhy = { link: INTENT_FILE, notFile: INTENT_FILE, tooBig: `the note of a card going to ${ARCHIVE_FILE} or back may hold, so nothing was written: move it away, then see that no card is in both ${BOARD_FILE} and ${ARCHIVE_FILE}` };
 
 /** `file` opened with `flags`, never through a symbolic link, and refused unless a plain file; undefined when it does not exist. */
 function openPlain(file: string, flags: number, why: PlainWhy): { fd: number; stat: fs.BigIntStats } | undefined {
@@ -326,13 +550,13 @@ function openPlain(file: string, flags: number, why: PlainWhy): { fd: number; st
 
 type PlainRead = { text: string; mtime: Date; id: FileId };
 
-/** The text (a leading BOM kept), mtime and identity of the plain file `file` (`openPlain`), at most BOARD_MAX_BYTES; undefined when it does not exist. */
-function readPlain(file: string, why: PlainWhy): PlainRead | undefined {
+/** The text (a leading BOM kept), mtime and identity of the plain file `file` (`openPlain`), at most `max` bytes; undefined when it does not exist. */
+function readPlain(file: string, why: PlainWhy, max = BOARD_MAX_BYTES): PlainRead | undefined {
   const opened = openPlain(file, fs.constants.O_RDONLY, why);
   if (opened === undefined) return undefined;
   try {
     const { stat } = opened;
-    if (stat.size > BigInt(BOARD_MAX_BYTES)) throw new InputError(`${path.basename(file)}: ${stat.size} bytes, more than the ${BOARD_MAX_BYTES} ${why.tooBig}`);
+    if (stat.size > BigInt(max)) throw new InputError(`${path.basename(file)}: ${stat.size} bytes, more than the ${max} ${why.tooBig}`);
     // The mtime as fs.statSync gives it: a bigint stat's Date can differ by a millisecond in rounding.
     return { text: fs.readFileSync(opened.fd, "utf8"), mtime: fs.fstatSync(opened.fd).mtime, id: idOf(stat) };
   } finally {

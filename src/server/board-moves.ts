@@ -1,12 +1,12 @@
 // The developer's edits of a board on the desk, each of a kind of BOARD_EDITS, and their undo: the one place the
 // server writes a board, only through the board writer (changeBoard), never making a root, folder or board, and running no process.
 import { randomBytes } from "node:crypto";
-import { type Fields, fields, InputError, nonEmpty, oneOf, optional, text } from "../core/check.ts";
+import { type Fields, fields, InputError, int, nonEmpty, oneOf, optional, sha256, text } from "../core/check.ts";
 import { BOARD_COLUMNS, type BoardView } from "../core/protocol.ts";
-import { addCard, BoardChanged, boardLine, boardText, boardView, type Change, heldToday, moveSeen, type ParsedBoard, parseBoard, removeSeen, restoreBoard, type SeenCard, type SeenMove, TitleRefused } from "../board/board.ts";
+import { addCard, ARCHIVED_FROM, type ArchiveChange, archiveSeen, BoardChanged, boardLine, boardSha, boardText, boardView, type Change, heldToday, type LockRules, moveSeen, type ParsedBoard, parseBoard, removeSeen, restoreBoard, restoreSeen, type SeenCard, type SeenMove, TitleRefused, type Written } from "../board/board.ts";
 import { lockHolders } from "../core/continued.ts";
 import { lockRules } from "../core/proc.ts";
-import { BOARD_FILE, boardProject, boardSha, boardsRoot, changeBoard } from "../board/file.ts";
+import { ARCHIVE_FILE, BOARD_FILE, boardProject, boardsRoot, changeBoard } from "../board/file.ts";
 import type { DeskMove } from "../board/notice.ts";
 import { reasonOf } from "../store/error-log.ts";
 import type { Store } from "../store/store.ts";
@@ -19,8 +19,6 @@ export const BOARD_WAIT_MS = 250;
 const TOKEN = /^[0-9a-f]{32}$/;
 const TITLE_MAX = 4096;
 
-type Written = Change & { changed: true };
-
 /**
  * What follows an edit written: `undoes`, its undo as the board's history says it; `move`, what the sessions it
  * concerns are told of it (Store.noteBoardMove) and its undo tells them back, absent when it concerns none.
@@ -29,11 +27,12 @@ type Follows = { undoes: string; move?: DeskMove };
 
 /**
  * An edit as its body asks it. `change`: its operation on the board, run under the board's lock, refused
- * (BoardChanged) when the board is not as the page saw it; `follows`: what follows the change it wrote. It
- * only describes: it runs before the undo is kept, so anything that could fail there would lose the Undo.
+ * (BoardChanged) when the board is not as the page saw it; an edit that takes a card to the board's archive or
+ * back has `archives` instead, its operation on both, the archive read under that lock; `follows`: what follows
+ * the change it wrote. It only describes: it runs before the undo is kept, so anything that could fail there
+ * would lose the Undo.
  */
-type BoardEdit = {
-  change: (parsed: ParsedBoard, project: string) => Change;
+type BoardEdit = ({ change: (parsed: ParsedBoard, project: string) => Change } | { archives: (parsed: ParsedBoard, archive: ParsedBoard) => ArchiveChange }) & {
   follows: (project: string, written: Written) => Follows;
 };
 
@@ -42,16 +41,20 @@ type BoardEdit = {
  * body, every field checked, into the edit it asks, with the store when its operation reads it. "undo" is the
  * route of every kind's undo, so never a kind.
  */
-export const BOARD_EDITS = { move, add, delete: remove } as const satisfies Record<string, (body: unknown, store: Store) => BoardEdit> & { undo?: never };
+export const BOARD_EDITS = { move, add, delete: remove, archive, restore } as const satisfies Record<string, (body: unknown, store: Store) => BoardEdit> & { undo?: never };
 export type BoardEditKind = keyof typeof BOARD_EDITS;
 /** Whether `kind`, the end of a route, names a kind of edit: its own key only, never one every object has. */
 export const isBoardEdit = (kind: string): kind is BoardEditKind => Object.hasOwn(BOARD_EDITS, kind);
 
-/** An edit the desk can still undo: the board's text before it, the sha256 of the text it wrote, and what follows it. */
-type Undoable = { project: string; before: string; after: string; expires: number } & Follows;
+/** A file an edit wrote, for its undo: its text before the edit, and the sha256 of the text the edit wrote. */
+type Kept = { before: string; after: string };
+/** The files an edit wrote: the board, and its archive when the edit took a card there or back. */
+type KeptFiles = { board: Kept; archive?: Kept };
+/** An edit the desk can still undo: the files it wrote, and what follows it. */
+type Undoable = { project: string; expires: number } & KeptFiles & Follows;
 
-/** What an edit answers the page: the token its undo takes, and the board as written. */
-export type Edited = { token: string; board: BoardView };
+/** What an edit answers the page: the token its undo takes, the board as written and, when it wrote the archive, how many cards that holds. */
+export type Edited = { token: string; board: BoardView; archived?: number };
 
 /**
  * An edit written whose follow-up failed (its sessions not told, its history line not written): it stands, and
@@ -80,25 +83,31 @@ export class BoardMoves {
    * Makes the edit of `kind` its body asks, as the desk, and tells the sessions it concerns, all under the
    * board's lock. Refusals are typed: UnknownName (no such card), AmbiguousName (two cards of that title: one
    * is renamed in the file), BoardChanged (the page redraws), TitleRefused (a card added under a title that is
-   * none, or, TitleTaken, that the board has), CardLocked (a card deleted that a running session holds),
-   * BoardMissing (no board or root), LockBusy (busy); a failure after the write is EditWritten, with the undo.
+   * none, or, TitleTaken, that the board has: also a card restored), CardLocked (a card deleted or archived that
+   * a running session holds), BoardMissing (no board or root), LockBusy (busy); a failure after the write is
+   * EditWritten, with the undo.
    */
   edit(kind: BoardEditKind, projectName: string, body: unknown): Edited {
     const project = boardProject(projectName, "project");
     const edit = BOARD_EDITS[kind](body, this.store);
-    let before = "";
+    let before: { board: string; archive?: string } = { board: "" };
     let edited: Edited | undefined;
     try {
-      const { change } = changeBoard(boardsRoot(), project, (parsed) => {
-        before = boardText(parsed);
-        return edit.change(parsed, project);
+      const { change } = changeBoard(boardsRoot(), project, (parsed, archive) => {
+        if ("change" in edit) {
+          before = { board: boardText(parsed) };
+          return edit.change(parsed, project);
+        }
+        const archived = archive();
+        before = { board: boardText(parsed), archive: boardText(archived) };
+        return edit.archives(parsed, archived);
       }, {
         create: false,
         waitMs: this.waitMs,
         by: { desk: true },
         written: (done) => {
           const follows = edit.follows(project, done);
-          edited = this.remember(project, before, done, follows);
+          edited = this.remember(project, keptFiles(before, done), done, follows);
           if (follows.move !== undefined) this.tell(follows.move, done.held);
         },
       });
@@ -112,31 +121,35 @@ export class BoardMoves {
   }
 
   /** Registers the undo of an edit just written, before anything that may fail after it. */
-  private remember(project: string, before: string, change: Written, follows: Follows): Edited {
+  private remember(project: string, files: KeptFiles, change: Written | ArchiveChange, follows: Follows): Edited {
     this.forgetExpired();
     const token = randomBytes(16).toString("hex");
-    this.undoable.set(token, { project, before, after: boardSha(change.text), expires: this.now() + (this.options.undoMs ?? UNDO_MS), ...follows });
-    return { token, board: boardView(project, true, parseBoard(change.text, BOARD_FILE).board) };
+    this.undoable.set(token, { project, ...files, expires: this.now() + (this.options.undoMs ?? UNDO_MS), ...follows });
+    return { token, ...asWritten(project, change.text, "archive" in change ? change.archive : undefined) };
   }
 
   /**
-   * Writes back the text before the edit `token` names, only while board.md is still what that edit wrote
-   * (else BoardChanged), and reverses the notice of a move (its undo before it was told leaves none), told as a
-   * move from the session holding the card after the move to the lock the text puts back. A token past its time,
-   * used, or of another project is BoardChanged too: the edit stays, to be put back by hand.
+   * Writes back the text before the edit `token` names, of the board and of its archive when the edit wrote
+   * it, only while each is still what that edit wrote (else BoardChanged), and reverses the notice of a move
+   * (its undo before it was told leaves none), told as a move from the session holding the card after the move
+   * to the lock the text puts back. A token past its time, used, or of another project is BoardChanged too: the
+   * edit stays, to be put back by hand.
    */
-  undo(projectName: string, body: unknown): { board: BoardView } {
+  undo(projectName: string, body: unknown): Omit<Edited, "token"> {
     const project = boardProject(projectName, "project");
     const token = text(fields(body, "body").token, "token", 64);
     if (!TOKEN.test(token)) throw new InputError("token: expected the 32 hex characters an edit of the board answered with");
     this.forgetExpired();
     const entry = this.undoable.get(token);
     if (entry === undefined || entry.project !== project) throw new BoardChanged(`that edit of the board can no longer be undone (an undo lasts ${Math.round((this.options.undoMs ?? UNDO_MS) / 1000)} s, once): put the board back by hand`);
-    const back = entry.move === undefined ? undefined : { move: movedBack(entry.move, entry.before), held: entry.move.lock };
+    const back = entry.move === undefined ? undefined : { move: movedBack(entry.move, entry.board.before), held: entry.move.lock };
     try {
-      changeBoard(boardsRoot(), project, (parsed) => {
-        if (boardSha(boardText(parsed)) !== entry.after) throw new BoardChanged("the board changed since that edit, so its undo would take the later change away: put the board back by hand");
-        return restoreBoard(entry.before, entry.undoes, back === undefined ? {} : { card: back.move.card, from: back.move.from, to: back.move.to });
+      changeBoard(boardsRoot(), project, (parsed, archive) => {
+        if (boardSha(boardText(parsed)) !== entry.board.after) throw new BoardChanged("the board changed since that edit, so its undo would take the later change away: put the board back by hand");
+        const restored = restoreBoard(entry.board.before, entry.undoes, back === undefined ? {} : { card: back.move.card, from: back.move.from, to: back.move.to });
+        if (entry.archive === undefined) return restored;
+        if (boardSha(boardText(archive())) !== entry.archive.after) throw new BoardChanged("the archive changed since that edit, so its undo would take the later change away: put the card back by hand");
+        return { ...restored, archive: entry.archive.before };
       }, {
         create: false,
         waitMs: this.waitMs,
@@ -150,7 +163,8 @@ export class BoardMoves {
       if (error instanceof BoardChanged) this.undoable.delete(token); // it can never apply now; a busy board may be tried again
       throw error;
     }
-    return { board: this.heldToday(boardView(project, true, parseBoard(entry.before, BOARD_FILE).board)) };
+    const put = asWritten(project, entry.board.before, entry.archive?.before);
+    return { ...put, board: this.heldToday(put.board) };
   }
 
   /**
@@ -241,20 +255,68 @@ function add(body: unknown): BoardEdit {
  */
 function remove(body: unknown, store: Store): BoardEdit {
   const seen = seenCard(fields(body, "body"));
-  const rules = () => {
-    try {
-      return lockRules(store.listSessions());
-    } catch (error) {
-      throw new Error(`the sessions could not be read to check that none still running holds ${JSON.stringify(seen.card)}, so it was not deleted (${reasonOf(error)}); see the desk's errors, then delete it again`, { cause: error });
-    }
-  };
   return {
-    change: (parsed) => removeSeen(parsed, seen, rules),
+    change: (parsed) => removeSeen(parsed, seen, runningRules(store, seen.card, "delete")),
     follows: () => ({ undoes: `undo the desk's delete of ${JSON.stringify(seen.card)} from ${seen.from}` }),
   };
 }
 
+/**
+ * A Done card archived as the page saw the board (`archiveSeen`): its lines go to the board's archive. Refused
+ * while a session still running holds it (CardLocked), its sessions read as a delete reads them, so none is told.
+ */
+function archive(body: unknown, store: Store): BoardEdit {
+  const f = fields(body, "body");
+  const seen = { card: shownTitle(f.card, "card"), from: archivedFrom(f.from, "from") };
+  return {
+    archives: (parsed, archived) => archiveSeen(parsed, archived, seen, runningRules(store, seen.card, "archive")),
+    follows: () => ({ undoes: `undo the desk's archive of ${JSON.stringify(seen.card)} from ${seen.from}` }),
+  };
+}
+
+/**
+ * An archived card restored to the end of Done as the page saw the archive (`restoreSeen`): by its exact title,
+ * its place among the archive's cards and the sha256 of its lines, as the archive may hold several of one title.
+ * Nobody holds it, so none is told.
+ */
+function restore(body: unknown): BoardEdit {
+  const f = fields(body, "body");
+  const seen = { card: shownTitle(f.card, "card"), at: int(f.at, "at"), sha: sha256(f.sha, "sha") };
+  return {
+    archives: (parsed, archived) => restoreSeen(parsed, archived, seen),
+    follows: () => ({ undoes: `undo the desk's restore of ${JSON.stringify(seen.card)} to ${ARCHIVED_FROM}` }),
+  };
+}
+
+/**
+ * The lock rules an edit that takes `card` off the board (`verb`: "delete") reads, only when the card carries a
+ * lock: sessions that cannot be read refuse it, as one of them may be the one holding the card.
+ */
+function runningRules(store: Store, card: string, verb: string): () => LockRules {
+  return () => {
+    try {
+      return lockRules(store.listSessions());
+    } catch (error) {
+      throw new Error(`the sessions could not be read to check that none still running holds ${JSON.stringify(card)}, so it was not ${verb}d (${reasonOf(error)}); see the desk's errors, then ${verb} it again`, { cause: error });
+    }
+  };
+}
+
+/** Both files' texts before an edit and sha256 after it, for its undo; an edit of the board alone keeps no archive. */
+function keptFiles(before: { board: string; archive?: string }, done: Written | ArchiveChange): KeptFiles {
+  const board = { before: before.board, after: boardSha(done.text) };
+  if (!("archive" in done)) return { board };
+  if (before.archive === undefined) throw new Error(`the desk's "${done.what}" wrote ${ARCHIVE_FILE} without its text before, so it has no undo: a bug of BoardMoves.edit`);
+  return { board, archive: { before: before.archive, after: boardSha(done.archive) } };
+}
+
+/** The board as written, as an edit or its undo answers it, with how many cards its archive holds when that was written too. */
+function asWritten(project: string, board: string, archive: string | undefined): Omit<Edited, "token"> {
+  return { board: boardView(project, true, parseBoard(board, BOARD_FILE).board), ...(archive === undefined ? {} : { archived: parseBoard(archive, ARCHIVE_FILE).cards.length }) };
+}
+
 const column = oneOf(BOARD_COLUMNS);
+const archivedFrom = oneOf([ARCHIVED_FROM]);
 /** A card's title in a body, exact as the page shows it. */
 const shownTitle = (value: unknown, where: string): string => nonEmpty(value, where, TITLE_MAX);
 

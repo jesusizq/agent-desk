@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -113,6 +114,8 @@ describe("the developer's edits of a board on the desk", () => {
       move: [{ card: "Search", from: "Todo" }, 400, /^to: expected one of Doing, Waiting, Todo, Done, got undefined$/],
       add: [{}, 400, /^title: expected text, got undefined$/],
       delete: [{ card: "Pay button", from: "Doing" }, 423, /^"Pay button" is locked by session s1, which is still running$/],
+      archive: [{ card: "Pay button", from: "Doing" }, 400, /^from: expected one of Done, got "Doing"$/],
+      restore: [{ card: "Pay button", from: "Done" }, 400, /^at: expected an integer/],
     };
     assert.deepEqual(Object.keys(BOARD_EDITS).sort(), Object.keys(own).sort());
     for (const [kind, [body, status, error]] of Object.entries(own)) {
@@ -427,6 +430,114 @@ describe("the developer's edits of a board on the desk", () => {
     // A card without a lock is nobody's, whatever the records say: deleted without reading them.
     assert.equal((await post("/api/boards/shop/delete", { card: "Search", from: "Todo" })).status, 200);
     assert.match(board(), /## Doing\n- Pay button \[lock\] s1\n\n## Waiting\n\n## Todo\n- Refunds\n/);
+  });
+
+  const archived = () => fs.readFileSync(path.join(root, "shop", "archive.md"), "utf8");
+  /** The sha256 the archive's list gives a card of these lines. */
+  const lines = (...text: string[]) => createHash("sha256").update(text.join("\n")).digest("hex");
+  const listed = async (project = "shop") => {
+    const res = await fetch(`${server.base}/api/boards/${project}/archive`);
+    return [res.status, await res.json()] as const;
+  };
+
+  it("archives a Done card to archive.md, telling nobody, lists it, restores it to the end of Done, and each undo puts both files back byte for byte", async () => {
+    const file = path.join(root, "shop", "board.md");
+    fs.writeFileSync(file, "# shop\r\n\r\n## Doing\r\n- Pay button [lock] s1\r\n\r\n## Todo\r\n- Search\r\n\r\n## Done\r\n- Old cart [lock] s2\r\n  - [x] Drawer\r\n\tkept as written  \r\n- Prices");
+    store.updateSession("s2", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T08:00:00.000Z" }));
+    const before = board();
+    assert.deepEqual(await listed(), [200, { project: "shop", cards: [] }], "no archive.md: none listed");
+    const res = await post("/api/boards/shop/archive", { card: "Old cart", from: "Done" });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { token: string; board: DeskBoard; archived: number };
+    assert.equal(board(), "# shop\r\n\r\n## Doing\r\n- Pay button [lock] s1\r\n\r\n## Todo\r\n- Search\r\n\r\n## Done\r\n- Prices");
+    assert.equal(archived(), "## Done\r\n- Old cart [lock] s2\r\n  - [x] Drawer\r\n\tkept as written  \r\n", "its lines as written, the lock of a session that ended included");
+    assert.deepEqual(["columns" in body.board && body.board.columns.at(-1)?.cards.map((c) => c.title), body.archived], [["Prices"], 1]);
+    assert.deepEqual([history().at(-1)?.by, history().at(-1)?.what], [{ desk: true }, 'archive "Old cart" from Done']);
+    assert.deepEqual(await listed(), [200, { project: "shop", cards: [{ title: "Old cart", subtasks: [{ text: "Drawer", done: true }], links: [], notes: ["kept as written"], at: 0, sha: lines("- Old cart [lock] s2", "  - [x] Drawer", "\tkept as written  ") }] }], "listed without its lock: nobody holds an archived card; its sha256 of its lines as written");
+    const shown = await shopBoard();
+    assert.equal(shown !== undefined && "archived" in shown && shown.archived, 1, "the next state counts it");
+    const undone = await post("/api/boards/shop/undo", { token: body.token });
+    assert.deepEqual([undone.status, ((await undone.json()) as { archived: number }).archived], [200, 0]);
+    assert.deepEqual([board(), archived()], [before, ""], "board.md byte for byte, archive.md as empty as it was");
+    assert.equal(history().at(-1)?.what, 'undo the desk\'s archive of "Old cart" from Done');
+
+    assert.equal((await post("/api/boards/shop/archive", { card: "Old cart", from: "Done" })).status, 200);
+    const [boardArchived, archiveHeld] = [board(), archived()];
+    const back = await post("/api/boards/shop/restore", { card: "Old cart", at: 0, sha: lines("- Old cart [lock] s2", "  - [x] Drawer", "\tkept as written  ") });
+    assert.equal(back.status, 200);
+    const restored = (await back.json()) as { token: string; board: DeskBoard; archived: number };
+    assert.equal(board(), "# shop\r\n\r\n## Doing\r\n- Pay button [lock] s1\r\n\r\n## Todo\r\n- Search\r\n\r\n## Done\r\n- Prices\r\n- Old cart [lock] s2\r\n  - [x] Drawer\r\n\tkept as written  ", "at the end of Done, its lines as written, the board still without a final newline");
+    assert.deepEqual([archived(), restored.archived, history().at(-1)?.what], ["## Done\r\n", 0, 'restore "Old cart" to Done']);
+    assert.equal((await post("/api/boards/shop/undo", { token: restored.token })).status, 200);
+    assert.deepEqual([board(), archived()], [boardArchived, archiveHeld], "the restore's undo puts it back in the archive");
+    assert.equal(history().at(-1)?.what, 'undo the desk\'s restore of "Old cart" to Done');
+    assert.equal(fs.existsSync(store.paths.noticesDir), false, "nobody is told of any of it");
+  });
+
+  it("refuses to archive or restore what is not as the page saw it, a card a running session holds or a title the board has, and an archive that does not read, writing nothing", async () => {
+    fs.writeFileSync(path.join(root, "shop", "board.md"), "# shop\n\n## Doing\n\n## Todo\n- Search\n\n## Done\n- Shipped [lock] s1\n- Prices\n");
+    fs.writeFileSync(path.join(root, "shop", "archive.md"), "## Done\n- search\n- Old cart\n");
+    const before = tree(root);
+    const cases: [string, string, unknown, Record<string, string>, number, RegExp][] = [
+      ["shop", "archive", { card: "Shipped", from: "Done" }, {}, 423, /^"Shipped" is locked by session s1, which is still running$/],
+      ["shop", "archive", { card: "Search", from: "Done" }, {}, 409, /^"Search" is in Todo now, not Done: the board changed; look at it again$/],
+      ["shop", "archive", { card: "Gone", from: "Done" }, {}, 404, /^no card titled "Gone" on the board$/],
+      ["shop", "archive", { card: "Search", from: "Todo" }, {}, 400, /^from: expected one of Done, got "Todo"$/],
+      ["nothing", "archive", { card: "Prices", from: "Done" }, {}, 404, /nothing/],
+      ["shop", "archive", { card: "Prices", from: "Done" }, { "X-Agent-Desk-Secret": "0".repeat(64) }, 403, /./],
+      ["shop", "restore", { card: "search", at: 0, sha: lines("- search") }, {}, 422, /^a card titled "Search" is already in Todo; a title names one card$/],
+      ["shop", "restore", { card: "Old cart", at: 0, sha: lines("- Old cart") }, {}, 409, /^"Old cart" is no longer card 1 of the archive \("search" is\): the archive changed; look at it again$/],
+      ["shop", "restore", { card: "Old cart", at: 2, sha: lines("- Old cart") }, {}, 409, /^"Old cart" is no longer card 3 of the archive: the archive changed; look at it again$/],
+      ["shop", "restore", { card: "Old cart", at: -1 }, {}, 400, /^at: expected an integer between 0 and/],
+      ["shop", "restore", { card: "Old cart", at: "1" }, {}, 400, /^at: expected an integer/],
+      ["shop", "restore", { card: "Old cart", at: 1 }, {}, 400, /^sha: expected a sha256, 64 lowercase hex characters, got undefined$/],
+      ["shop", "restore", { card: "Old cart", at: 1, sha: lines("- Old cart").toUpperCase() }, {}, 400, /^sha: expected a sha256, 64 lowercase hex characters, got "[0-9A-F]+…"$/],
+      ["shop", "restore", { card: "Old cart", at: 1, sha: lines("- Old cart") }, { Origin: "http://evil.example" }, 403, /./],
+    ];
+    for (const [project, kind, body, headers, status, error] of cases) {
+      const res = await post(`/api/boards/${project}/${kind}`, body, headers);
+      const answer = (await res.json()) as { error: string; taken?: boolean };
+      assert.equal(res.status, status, `${project} ${kind} ${JSON.stringify(body)} ${JSON.stringify(headers)}`);
+      assert.match(answer.error, error);
+      if (status === 422) assert.equal(answer.taken, true, "taken, as an add's");
+    }
+    assert.deepEqual(await listed("nothing"), [404, { error: "there is no board of nothing, and so no archive of it" }]);
+    assert.equal((await listed("a%20b"))[0], 400);
+    assert.equal((await listed("..%2Fshop"))[0], 400);
+    assert.deepEqual(tree(root), before, "nothing written under the boards root");
+    assert.equal(fs.existsSync(store.paths.noticesDir), false);
+    fs.writeFileSync(path.join(root, "shop", "archive.md"), "- A card before any column\n");
+    const kept = board();
+    const [status, answer] = await listed();
+    assert.deepEqual([status, (answer as { error: string }).error.startsWith("archive.md line 1: ")], [400, true], JSON.stringify(answer));
+    assert.equal((await post("/api/boards/shop/archive", { card: "Prices", from: "Done" })).status, 400, "nor archived into it");
+    assert.deepEqual([fs.readFileSync(path.join(root, "shop", "board.md"), "utf8"), fs.readFileSync(path.join(root, "shop", "archive.md"), "utf8")], [kept, "- A card before any column\n"]);
+  });
+
+  it("restores the card the list gave among twins of its title, and refuses it once another took its place, as an archive listed on two devices", async () => {
+    fs.writeFileSync(path.join(root, "shop", "archive.md"), "## Done\n- Z\n- Release notes\n  - [x] v1\n- Release notes\n  - [ ] v2\n");
+    const [, { cards }] = (await listed()) as [number, { cards: { title: string; at: number; sha: string }[] }];
+    const [z, first, second] = cards;
+    assert.deepEqual(cards.map((c) => [c.title, c.at, c.sha]), [["Z", 0, lines("- Z")], ["Release notes", 1, lines("- Release notes", "  - [x] v1")], ["Release notes", 2, lines("- Release notes", "  - [ ] v2")]]);
+    assert.equal((await post("/api/boards/shop/restore", { card: z?.title, at: z?.at, sha: z?.sha })).status, 200, "one device restores Z");
+    const before = tree(root);
+    const late = await post("/api/boards/shop/restore", { card: first?.title, at: first?.at, sha: first?.sha });
+    assert.deepEqual([late.status, await late.json()], [409, { error: '"Release notes" is no longer card 2 of the archive (another card of that title is): the archive changed; look at it again', redraw: true }], "the other, at the place it saw, would take the second twin");
+    assert.deepEqual(tree(root), before, "nothing written");
+    const [, again] = (await listed()) as [number, { cards: { at: number; sha: string }[] }];
+    assert.deepEqual(again.cards.map((c) => [c.at, c.sha]), [[0, first?.sha], [1, second?.sha]]);
+    assert.equal((await post("/api/boards/shop/restore", { card: "Release notes", at: 0, sha: first?.sha })).status, 200, "listed again, the one it saw");
+    assert.equal(archived(), "## Done\n- Release notes\n  - [ ] v2\n");
+  });
+
+  it("refuses the undo of an archive once archive.md changed after it, leaving both files as found", async () => {
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Shipped", column: "Done" }));
+    const done = (await (await post("/api/boards/shop/archive", { card: "Shipped", from: "Done" })).json()) as { token: string };
+    fs.appendFileSync(path.join(root, "shop", "archive.md"), "- By hand\n");
+    const [b, a] = [board(), archived()];
+    const res = await post("/api/boards/shop/undo", { token: done.token });
+    assert.deepEqual([res.status, ((await res.json()) as { error: string }).error], [409, "the archive changed since that edit, so its undo would take the later change away: put the card back by hand"]);
+    assert.deepEqual([board(), archived()], [b, a]);
   });
 
   it("refuses the undo of an add or a delete once the board changed after it", async () => {

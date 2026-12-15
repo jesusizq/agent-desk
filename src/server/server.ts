@@ -10,7 +10,7 @@ import { ID_PATTERN, id, sendId } from "../core/ids.ts";
 import { closedNow } from "../core/closed.ts";
 import { planForecasts } from "../core/limits.ts";
 import { sessionBranches } from "../core/branches.ts";
-import { deskBoards } from "./boards.ts";
+import { archivedCards, deskBoards } from "./boards.ts";
 import { closedProjectsNow, closeProject, ProjectRunning, recordReopened, reopenProject } from "./closed-projects.ts";
 import { type Agent, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskBoard, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, projectName, type Question, readSavedReplies, reviewNote, type Session, type SessionBranches } from "../core/model.ts";
 import { MACHINE, type MachineSources, machineWarnings } from "../core/machine.ts";
@@ -436,6 +436,8 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
     }
     const image = /^\/images\/([^/]+)$/.exec(route);
     if (image?.[1]) return imageFile(store, image[1], res, unlockEnds);
+    const archive = /^\/api\/boards\/([^/]+)\/archive$/.exec(route);
+    if (archive?.[1]) return boardArchive(archive[1], res);
     return sendJson(res, 404, { error: "not found" });
   }
 
@@ -506,12 +508,28 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
 }
 
 /**
+ * The cards of a board's archive, for the page's list of them: `{ project, cards }` (ArchivedCard, in the
+ * archive's order; none when the board has no archive). The project comes checked as a board's and no path from
+ * the request: 404 no board, 400 naming the file and line of a board or an archive that does not read.
+ */
+function boardArchive(project: string, res: ServerResponse): void {
+  if (!isBoardProject(project)) return sendJson(res, 400, { error: `project: expected a board's project name, got ${JSON.stringify(project.slice(0, 200))}` });
+  try {
+    return sendJson(res, 200, { project, cards: archivedCards(project) });
+  } catch (error) {
+    if (error instanceof BoardMissing) return sendJson(res, 404, { error: error.message });
+    if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
+    throw error;
+  }
+}
+
+/**
  * The developer edits a board on the desk (`action`, a kind of BOARD_EDITS), or undoes that edit (BoardMoves):
- * 404 no such card or board, 409 the board is not as the page saw it (it redraws), 422 a card added under a
- * title refused (`taken`: a card of the board has it), 423 a card deleted that a session still running holds,
- * 503 the board is busy, 400 naming what failed (a body that does not read, or two cards of one title: a redraw
- * shows them still, the file must be changed); 500 for an edit written whose follow-up failed, logged, with its
- * undo token and board as an edit answers them.
+ * 404 no such card or board, 409 the board or its archive is not as the page saw it (it redraws), 422 a card
+ * added under a title refused, or restored under one (`taken`: a card of the board has it), 423 a card deleted
+ * or archived that a session still running holds, 503 the board is busy, 400 naming what failed (a body that
+ * does not read, or two cards of one title: a redraw shows them still, the file must be changed); 500 for an
+ * edit written whose follow-up failed, logged, with its undo token and board as an edit answers them.
  */
 async function boardAction(store: Store, moves: BoardMoves, project: string, action: BoardEditKind | "undo", req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!isBoardProject(project)) return sendJson(res, 400, { error: `project: expected a board's project name, got ${JSON.stringify(project.slice(0, 200))}` });

@@ -1,7 +1,7 @@
 // Child process used by the concurrency tests: `worker.ts <home> <task> <count>`.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { addCard } from "../../src/board/board.ts";
+import { addCard, archiveSeen, cardSha, restoreSeen } from "../../src/board/board.ts";
 import { boardsRoot, changeBoard } from "../../src/board/file.ts";
 import type { ResumeNote } from "../../src/core/model.ts";
 import { readJson, withLock, writeJson } from "../../src/store/fsx.ts";
@@ -15,6 +15,23 @@ if (task === "board-add") {
   // One writer of several adding cards to the board of project "shop" under AGENT_DESK_BOARDS.
   for (let i = 0; i < Number(count); i++) {
     changeBoard(boardsRoot(), "shop", (p) => addCard(p, { title: `card ${process.pid}-${i}`, column: "Todo" }));
+  }
+} else if (task === "board-archive") {
+  // One writer of several taking the first Done card of "shop" to its archive, when there is one.
+  for (let i = 0; i < Number(count); i++) {
+    changeBoard(boardsRoot(), "shop", (p, archive) => {
+      const first = p.board.columns.find((c) => c.name === "Done")?.cards[0];
+      return first === undefined ? { changed: false, why: "no card in Done" } : archiveSeen(p, archive(), { card: first.title, from: "Done" }, () => ({ live: new Set(), holder: (lock) => lock }));
+    });
+  }
+} else if (task === "board-restore") {
+  // One writer of several taking the archive's first card of "shop" back to its board, when there is one.
+  for (let i = 0; i < Number(count); i++) {
+    changeBoard(boardsRoot(), "shop", (p, archive) => {
+      const archived = archive();
+      const first = archived.cards[0];
+      return first === undefined ? { changed: false, why: "no archived card" } : restoreSeen(p, archived, { card: first.card.title, at: 0, sha: cardSha(archived, first) });
+    });
   }
 } else if (task === "increment") {
   const file = path.join(home, "counter.json");

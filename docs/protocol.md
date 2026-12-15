@@ -244,9 +244,16 @@ it; a root that cannot be listed is a problem, a missing one lists nothing. Each
 
 | Entry | When |
 | --- | --- |
-| `{ project, exists: true, title?, columns, updatedAt }` | the board was read; `updatedAt`, its file's mtime |
+| `{ project, exists: true, title?, columns, updatedAt, archived }` | the board was read; `updatedAt`, its file's mtime; `archived`, how many cards its archive (`archive.md` beside it, docs/board.md) holds, 0 with none |
+| `{ project, exists: true, title?, columns, updatedAt, archiveUnreadable }` | the board was read, its archive refused or did not parse (`loadArchive`'s reason): never counted as empty; `problems` names it with its file |
 | `{ project, exists: false, title, columns }` | no board yet (nor, maybe, a boards root): the four columns empty, no problem |
 | `{ project, unreadable }` | the board or its root was refused or did not parse (`loadBoard`'s reason); `problems` names it with its file |
+
+Beside a board that is not `unreadable`, each mark of a card archived or restored by a change a hand
+edit cut short (`outside/cut-<time>-<rand>.md`, docs/board.md: the card may be in both files or in
+neither) is named in `problems`, with what to do, until the developer removes it (`cutMarks`: plain
+files of that name only); an `outside/` that is not a plain folder is a problem too. The cards of the
+two files are never compared: a title-only card archived and added again is no problem.
 
 The page finds a session's board by its `project.name`, its card by `lock` equal to the session's id
 (`cardCarrying`, `src/web/board-status.js`: its first, In progress first, then Waiting, To do and Done;
@@ -275,7 +282,7 @@ board leaves the state's version as it was.
 ### The developer edits a board
 
 The desk writes a board only at the developer's own action on the page: moving a card, adding one,
-deleting one, or undoing the last of those (`src/server/board-moves.ts`, the one module of the server
+deleting, archiving or restoring one, or undoing the last of those (`src/server/board-moves.ts`, the one module of the server
 that writes a board). Each kind of edit is an entry of `BOARD_EDITS`, named as its route ends, which reads
 its own body; all are written through the board writer (`changeBoard`, `src/board/file.ts`) as
 `{"desk": true}` in the history, with `create: false`, so the desk never makes a root, a project's folder
@@ -287,9 +294,12 @@ then refused with 503. It runs no process.
 | a card dragged, or moved from «Move to…» | `move` | the session holding the card before or after (What the session learns) |
 | «+ Add» in To do's head, or in a chosen project's header: one line at the top of To do, Enter adds and the line stays for the next, Escape or a press outside closes it; with several projects shown, a chip in the line picks the project, among those whose board exists | `add` | nobody: no session holds a new card |
 | «Delete» in a card's window, one click with no question; off, saying why, while a session still running holds the card | `delete` | nobody: the card had no running holder |
+| «Archive» in a Done card's window; off, saying why, while a session still running holds the card | `archive` | nobody: the card had no running holder |
+| «Restore» beside a card in the archive's list, which «Archived · N» at Done's foot opens in the large window | `restore` | nobody: nobody holds an archived card |
 | «Undo» on the bar that says what was done, for 30 s | `undo` | as a move back, for a move; nobody else |
 
-Every edit answers `{ token, board }` (`BoardView` as written) and refuses alike: 404 no board or no
+Every edit answers `{ token, board }` (`BoardView` as written; with `archived`, how many cards the archive
+then holds, when the edit wrote it) and refuses alike: 404 no board or no
 boards root; 503 the board is busy; 400 naming the field or the line that failed; 500 `{ error, token,
 board }` when the edit was written but what follows failed (a session not told, its history line not
 written): the edit stands, its undo registered before anything that may fail after the write. The next
@@ -328,15 +338,37 @@ state shows it.
   whose card the desk moved and then deleted is still told the card is in the column it was moved to,
   and a card added again under that title and moved to Doing is locked for that session by its pending
   notice (`Store.boardKeeper`).
-- `POST /api/boards/<project>/undo` `{ token }`: the server keeps the board's text before each edit in
-  memory, under a random token, for 30 s (`UNDO_MS`), once; it writes that text back, byte for byte,
-  only while board.md's sha256 still equals what the edit wrote, else 409 "the board changed since that
-  edit, so its undo would take the later change away: put the board back by hand" (a token past its
-  time, used or unknown is 409 too). After that the desk keeps no copy of a deleted card's lines.
+- `POST /api/boards/<project>/archive` `{ card, from }`: a Done card (`from` must be `Done`), by its
+  exact title as the page saw it there, leaves the board as a delete takes it and goes, its lines as
+  written, to the end of the archive's Done, in one change of both files (`archiveSeen`; docs/board.md ›
+  Writing). 423 while a session still running holds it, the sessions read as a delete reads them; also
+  404 no such card, 409 `{ error, redraw: true }` when it is not in Done, 400 for two cards with that
+  title or an archive that does not read. No board command archives a card, and nothing archives by
+  itself.
+- `POST /api/boards/<project>/restore` `{ card, at, sha }`: the archive's card at place `at` (from 0,
+  as the list gives it) goes back, its lines as written, to the end of the board's Done (`restoreSeen`).
+  409 `{ error, redraw: true }` when the archive's card at `at` is no longer titled `card` exactly or its
+  lines' sha256 is no longer `sha` (the archive may hold several cards of one title, so the place and
+  the lines name which: another twin that took its place is refused, never restored); 400 when `sha` is
+  not 64 lowercase hex characters; 422 `{ error, taken: true }`
+  when a card of the board carries its title, in any case.
+- `POST /api/boards/<project>/undo` `{ token }`: the server keeps the text before each edit of each file
+  it wrote (board.md, and archive.md for an archive or a restore) in memory, under a random token, for
+  30 s (`UNDO_MS`), once; it writes those texts back, byte for byte, in one change, only while each
+  file's sha256 still equals what the edit wrote, else 409 "the board changed since that edit, so its
+  undo would take the later change away: put the board back by hand" ("the archive changed since that
+  edit, …: put the card back by hand" for archive.md); a token past its time, used or unknown is 409
+  too. After that the desk keeps no copy of a deleted card's lines.
+- `GET /api/boards/<project>/archive`: `{ project, cards }`, the archive's cards in its order
+  (`ArchivedCard`: a card without its lock, `at`, its place, and `sha`, the sha256 of its lines as
+  written, from its title to its last non-blank line, joined by `\n`), read behind a board's guards and
+  writing nothing; none when there is no archive.md. 404 when the project has no board, 400 naming the
+  file and line of a board or an archive that does not read, or a name `isBoardProject` refuses. It
+  takes the guards of every read (the PIN from the tailnet), and a device does not keep it.
 
-All take the guards of every write (the secret, the exact `Origin`, the PIN from the tailnet) and a
-project that `isBoardProject` accepts. No `agent-desk board` command deletes a card: that is the
-developer's, on the page or in the file.
+The posts take the guards of every write (the secret, the exact `Origin`, the PIN from the tailnet)
+and a project that `isBoardProject` accepts. No `agent-desk board` command deletes, archives or
+restores a card: that is the developer's, on the page or in the file.
 
 **What the session learns.** A move is told to the session that held the card before it and to the
 one that holds it after (an undo puts a lock back), while they run, as a notice

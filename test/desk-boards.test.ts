@@ -4,12 +4,12 @@ import * as fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
-import { addCard, addSubtask, lockCard, moveCard, tickSubtask } from "../src/board/board.ts";
-import { BOARDS_ROOT_MARK, changeBoard } from "../src/board/file.ts";
+import { addCard, addSubtask, archiveSeen, lockCard, moveCard, tickSubtask } from "../src/board/board.ts";
+import { BOARD_OUTSIDE_KEPT, type BoardOperation, BOARDS_ROOT_MARK, changeBoard } from "../src/board/file.ts";
 import type { DeskBoard, DeskState } from "../src/core/model.ts";
 import { deskState } from "../src/server/server.ts";
 import type { Store } from "../src/store/store.ts";
-import { QUIET_MACHINE, serve, tempHome, testStore, tree, withFsMock } from "./helpers.ts";
+import { QUIET_MACHINE, running, serve, tempHome, testStore, tree, withFsMock } from "./helpers.ts";
 
 /** The state with no process run while it is computed: the desk runs no git (nor anything else) for a board. */
 function stateRunningNothing(store: Store): DeskState {
@@ -201,6 +201,88 @@ describe("project boards in the desk's state", () => {
     assert.equal(unreadable(), undefined);
   });
 
+  it("counts its archive's cards, sees archive.md change alone, and names one that does not read without hiding the board or counting it empty", () => {
+    const store = storeWith("shop");
+    markRoot();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Shipped", column: "Done" }));
+    const archive = path.join(root, "shop", "archive.md");
+    const shop = (state: DeskState) => {
+      const board = boardOf(state);
+      assert.ok(board !== undefined && "exists" in board && board.exists, JSON.stringify(board));
+      return board;
+    };
+    const count = (state: DeskState) => {
+      const board = shop(state);
+      return "archived" in board ? board.archived : undefined;
+    };
+    const none = stateRunningNothing(store);
+    assert.deepEqual([count(none), none.problems], [0, []], "no archive.md: none archived");
+    fs.writeFileSync(archive, "## Done\n- Old cart\n  - [x] Drawer\n- Old cart\n");
+    const two = stateRunningNothing(store);
+    assert.deepEqual([count(two), two.problems], [2, []], "two cards, though of one title");
+    assert.notEqual(shop(two), shop(none), "a change of archive.md alone is a new entry");
+    fs.writeFileSync(archive, "- A card before any column\n");
+    const bad = stateRunningNothing(store);
+    const board = shop(bad);
+    assert.deepEqual(board.columns.at(-1)?.cards.map((c) => c.title), ["Shipped"], "the board still shown");
+    assert.equal("archived" in board, false, "never counted as empty");
+    assert.match("archiveUnreadable" in board ? board.archiveUnreadable : "", /^archive\.md line 1: /);
+    assert.deepEqual(bad.problems.length, 1);
+    assert.ok(bad.problems[0]?.includes(archive), bad.problems[0]);
+    fs.rmSync(archive);
+    fs.symlinkSync(path.join(root, "shop", "board.md"), archive);
+    const linked = shop(stateRunningNothing(store));
+    assert.match("archiveUnreadable" in linked ? linked.archiveUnreadable : "", /archive\.md is a symbolic link/);
+  });
+
+  it("names in the problems each change a hand edit cut short, through any later hand edits, until its mark is removed, and a card only alike in both files never", () => {
+    const store = storeWith("shop");
+    markRoot();
+    const write = (operation: BoardOperation) => changeBoard(root, "shop", operation);
+    const archive = (card: string) => write((p, archived) => archiveSeen(p, archived(), { card, from: "Done" }, () => running()));
+    for (const title of ["Weekly report", "Old cart"]) write((p) => addCard(p, { title, column: "Done" }));
+    const board = path.join(root, "shop", "board.md");
+    // A title-only card archived, then a new one of that title: the same lines in both files, and no problem.
+    archive("Weekly report");
+    write((p) => addCard(p, { title: "Weekly report", column: "Done" }));
+    assert.deepEqual(stateRunningNothing(store).problems, [], "a repeating card is no change cut short");
+    // Stopped between the two writes (archive.md written, board.md too, the note left), then archive.md removed by hand.
+    withFsMock("renameSync", (real) => ((from: fs.PathLike, to: fs.PathLike) => {
+      real(from, to);
+      if (String(to) === board) throw new Error("EIO: i/o error");
+    }) as typeof real, () => assert.throws(() => archive("Old cart"), /EIO/));
+    fs.rmSync(path.join(root, "shop", "archive.md"));
+    assert.throws(() => write((p) => addCard(p, { title: "Next", column: "Todo" })), /its lines, then the note, are in outside\/cut-/);
+    const [mark] = fs.readdirSync(path.join(root, "shop", "outside")).filter((name) => name.startsWith("cut-")).map((name) => path.join(root, "shop", "outside", name));
+    const said = [`board of shop (${board}): a card going to its archive (${path.join(root, "shop", "archive.md")}) or back was cut short, then one of the two files was changed by hand, so the card may be in both or in neither (the board's history says which change); its lines, then the change's note, are in ${mark}: leave the card in one of the two files, from those lines if it is in neither, then remove ${mark}`];
+    assert.deepEqual(stateRunningNothing(store).problems, said);
+    // More hand edits than outside/ keeps texts of: the oldest texts go, the mark stays, and so does the problem.
+    for (let i = 0; i <= BOARD_OUTSIDE_KEPT; i++) {
+      fs.appendFileSync(board, `- Hand ${i}\n`);
+      write((p) => addCard(p, { title: `Next ${i}`, column: "Todo" }));
+    }
+    assert.equal(fs.readdirSync(path.join(root, "shop", "outside")).length, BOARD_OUTSIDE_KEPT + 1, "outside/ pruned, its mark kept");
+    assert.deepEqual(stateRunningNothing(store).problems, said, "said while the mark is there");
+    // Links and other names are no marks the desk left.
+    fs.symlinkSync(board, path.join(root, "shop", "outside", "cut-20260101T000000000Z-0000beef.md"));
+    fs.writeFileSync(path.join(root, "shop", "outside", "cut-notes.md"), "");
+    assert.deepEqual(stateRunningNothing(store).problems, said, "only the plain files of a mark's name");
+    // A board that does not read hides no mark.
+    const text = fs.readFileSync(board, "utf8");
+    fs.writeFileSync(board, "# shop\n\n- A card before any column\n");
+    assert.deepEqual(stateRunningNothing(store).problems.slice(1), said, "named while the board does not read");
+    fs.writeFileSync(board, text);
+    // Marks that cannot be listed are said, not taken for none.
+    const outside = path.join(root, "shop", "outside");
+    fs.renameSync(outside, `${outside}.away`);
+    fs.symlinkSync(`${outside}.away`, outside);
+    assert.match(stateRunningNothing(store).problems.join("\n"), /cannot list the marks of changes cut short beside it: .*symbolic link/);
+    fs.rmSync(outside);
+    fs.renameSync(`${outside}.away`, outside);
+    fs.rmSync(mark ?? "");
+    assert.deepEqual(stateRunningNothing(store).problems, [], "gone once the developer removes the mark");
+  });
+
   it("marks a malformed board unreadable and names its file and why in the problems", () => {
     const store = storeWith("shop");
     markRoot();
@@ -375,7 +457,7 @@ describe("project boards in the desk's state", () => {
 describe("who may change a board", () => {
   // Only the CLI and the desk's edits of a board (one module, at the developer's action) write boards; the rest of
   // the desk and the adapters read them, tell their refusals apart and keep notices. Names outside this list are refused by default.
-  const READS = new Set(["BOARDS_ROOT_MARK", "boardView", "boardFile", "boardLabel", "boardsRoot", "projectBoard", "isBoardProject", "loadBoard", "AmbiguousName", "BoardChanged", "BoardMissing", "CardLocked", "TitleRefused", "TitleTaken", "heldBy", "heldToday", "freeCards", "BOARD_WRITES", "UnknownName", "noticeLine", "noticeText", "noCardText", "leftCardsText", "NO_CARD_OPENING"]);
+  const READS = new Set(["BOARDS_ROOT_MARK", "boardView", "boardFile", "archiveFile", "boardLabel", "boardsRoot", "projectBoard", "isBoardProject", "loadBoard", "loadArchive", "cutMarks", "cardSha", "AmbiguousName", "BoardChanged", "BoardMissing", "CardLocked", "TitleRefused", "TitleTaken", "heldBy", "heldToday", "freeCards", "BOARD_WRITES", "UnknownName", "noticeLine", "noticeText", "noCardText", "leftCardsText", "NO_CARD_OPENING"]);
   const WRITERS = ["src/cli/", "src/board/", "src/server/board-moves.ts"];
 
   // The store keeps the desk's notices of moved cards (src/board/notice.ts) with these, which touch no board.

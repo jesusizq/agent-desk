@@ -144,12 +144,15 @@ and keep these rules without reading anything themselves.
 ## Edits made on the desk
 
 The developer edits a board on the desk too (docs/protocol.md › Project boards › The developer edits a
-board): moves a card, adds one at the end of Todo, deletes one, and undoes the last of those for 30 s.
-The server writes the board through the same writer, as `{"desk": true}`, only at that action, and never
-makes a root, a folder or a board; its history lines read `add "Pay button" to Todo`, `delete "Pay
-button" from Todo` and `undo the desk's delete of "Pay button" from Todo`. A card added there takes a
-title as `board add` does; a card a session still running holds is not deleted there, and no command
-deletes a card: that is the developer's on the page, or an edit of the file by hand.
+board): moves a card, adds one at the end of Todo, deletes one, archives a Done card to `archive.md`
+or restores one from it to the end of Done, and undoes the last of those for 30 s. The server writes
+the board through the same writer, as `{"desk": true}`, only at that action, and never makes a root, a
+folder or a board; its history lines read `add "Pay button" to Todo`, `delete "Pay button" from Todo`,
+`archive "Pay button" from Done`, `restore "Pay button" to Done` and `undo the desk's delete of "Pay
+button" from Todo`. A card added there takes a title as `board add` does, and one is restored only while no card of the
+board carries its title, in any case; a card a session
+still running holds is not deleted or archived there, and no command deletes, archives or restores a
+card: that is the developer's on the page, or an edit of the files by hand.
 
 The session that held a card the developer moved is told by a notice, kept in the desk's store, not on
 the board. A card the desk released (to Todo or Done) and then moves to Doing
@@ -179,6 +182,9 @@ Beside `board.md` it keeps:
 | `history.jsonl` | one line per write, `{"at", "by", "what", "after"}`: `by` is `{"session": "<id>"}`, `{"desk": true}`, `{"cli": true}` or `{"outside": true}`; `what` as the command prints it after `board(<project>): ` (`move "Pay button" to Done, released from session s1`); `after` the sha256 of `board.md`'s text once written. At 1 MiB it is renamed to `history.jsonl.1`, replacing the one before (`appendRotating`, shared with the error log). An audit: the writer reads back only its last whole line's `after` |
 | `board.last` | the exact text the writer last wrote |
 | `outside/<time>-<rand>.md` | a text a change made outside the writer replaced (0700 folder); the latest 50 are kept |
+| `outside/cut-<time>-<rand>.md` | the mark of a change of both files a hand edit cut short: its card's lines, a blank line, then its `archive.intent`; the card's only copy when it is in neither file, so never pruned: it stays, and the desk names it in its `problems`, until the developer removes it |
+| `archive.md` | the cards archived from the board, each with its lines as written, under a `## Done` heading, in the board's format and read by the same parser (several cards may share a title); written only by the desk's archive and restore, with `board.md` in one change; absent, it holds no card |
+| `archive.intent` | there only while a change of both `board.md` and `archive.md` is made: what its second write still has to do (JSON: `what`, `by`, the first file with the sha256 of its text before and after and the lines of the card it gains, the second file with the sha256 of its text before and after and its new text) |
 
 Each is opened without following a symbolic link (`O_NOFOLLOW`) and refused unless a plain file
 (`outside` unless a plain folder), as `board.md` is: `history.jsonl is a symbolic link; the desk writes
@@ -210,6 +216,25 @@ than the 64 KiB the writer reads, which no write makes, is refused instead, exit
 failure after the rename exits 1 saying what was written: when the history line failed, that the next
 write records the change as an outside one; when only `board.last` failed, that until the next write a
 hand edit's replaced text is not kept in `outside/`.
+A change of both files (a card archived or restored) writes, after its temp files, `archive.intent`,
+then the file that gains the card, then the one that loses it, then removes the note, so the card is
+in one file at least at every instant; it is refused, as a bug, unless one file gains exactly the
+cards the other loses. Every write, before it reads `board.md`, finishes a change it finds noted: when
+the first file is exactly what the note says it wrote and the second exactly what it read, it writes
+the second; when the change is whole it adds the history line and `board.last` its writer did not
+reach; when both files are as it read them, the change never began and it leaves both as they are.
+Then it removes the note. In any other state either file was changed by hand once the change may have
+begun, so its card may be in both, or in neither (a first file put back as it was read, by an editor's
+stale buffer or an undo, once the second was written): it leaves both as they are, records a hand edit
+of `board.md` as any, keeps the card's lines and the note in a mark (`outside/cut-<time>-<rand>.md`),
+adds a history line (`by: { outside: true }`) naming the change, saying the card may be in both or in
+neither and naming the mark, removes the note so the next write goes on, and fails, exit 1, nothing
+else written, saying the same, that only the developer puts it right (the card left in one file, from
+those lines if it is in neither, then the mark removed) and that an AI session stops and tells them,
+editing neither file (the desk logs it as a failed edit). Since that failure may reach only the session
+whose write found it, the desk's state names each mark in its `problems` until it is removed
+(docs/protocol.md). A note that does not read is
+refused, exit 2, nothing written, saying to look for a card in both files and remove the note by hand.
 A dead writer's lock is taken over once its process is gone; its temp files (`.board.md.<pid>.<hex>.tmp`,
-the same for `board.last` and in `outside/`) are never read, and are removed, once their pid is gone and
+the same for `board.last`, `archive.md`, `archive.intent` and in `outside/`) are never read, and are removed, once their pid is gone and
 they are over a minute old, by the next write (in `outside/`, by the next that keeps a text there).

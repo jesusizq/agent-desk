@@ -1,5 +1,6 @@
 // A project's board (board.md): parsed tolerantly, and changed line by line, so what people write by
 // hand (notes, blank lines, other indented text) survives every write untouched.
+import { createHash } from "node:crypto";
 import { compact, InputError } from "../core/check.ts";
 import { ID_PATTERN } from "../core/ids.ts";
 import type { LockRules } from "../core/continued.ts";
@@ -52,6 +53,10 @@ export type ParsedBoard = {
 export type ChangeFacts = { card?: string; from?: ColumnName; to?: ColumnName; held?: string; lock?: string; waits?: string; was?: string };
 /** What an operation did: the board's new text, what it did (its history line) and its facts; or why nothing changed. */
 export type Change = ({ changed: true; text: string; what: string } & ChangeFacts) | { changed: false; why: string };
+/** A change made. */
+export type Written = Change & { changed: true };
+/** A change that takes a card to the board's archive or back from it: `archive`, the archive's whole text after it. */
+export type ArchiveChange = Written & { archive: string };
 
 /** A board line that does not read as the board's format: `line` counts from 1. */
 export class BoardLineError extends InputError {
@@ -354,9 +359,14 @@ function cardTitle(parsed: ParsedBoard, value: string, self?: CardAt): string {
   if (LOCK.test(title)) throw new TitleRefused(`title: ends in "[lock]" (and a word), which the board reads as the session working the card; reword it`);
   if (CHECKBOX.test(`- ${title}`)) throw new TitleRefused(`title: begins like a subtask ("[ ]"); reword it`);
   if (THEMATIC.test(`- ${title}`)) throw new TitleRefused(`title: only dashes, so its line reads as a Markdown thematic break, not a card; reword it`);
+  titleFree(parsed, title, self);
+  return title;
+}
+
+/** Refuses (TitleTaken) a title a card of the board other than `self` carries, in any case. */
+function titleFree(parsed: ParsedBoard, title: string, self?: CardAt): void {
   const twin = parsed.cards.find((c) => c !== self && c.card.title.toLowerCase() === title.toLowerCase());
   if (twin) throw new TitleTaken(`a card titled ${JSON.stringify(twin.card.title)} is already in ${twin.column}; a title names one card`);
-  return title;
 }
 
 /** What `editCard` changes: the card's title, its waits line. */
@@ -531,12 +541,69 @@ export function moveSeen(parsed: ParsedBoard, seen: SeenMove, keeper?: string): 
  */
 export function removeSeen(parsed: ParsedBoard, seen: SeenCard, rules: () => LockRules): Change {
   const at = seenCard(parsed, seen);
-  const title = JSON.stringify(at.card.title);
-  if (at.card.lock !== undefined) {
-    const held = rules();
-    if (held.live.has(held.holder(at.card.lock))) throw lockedBy(title, at.card.lock, held);
-  }
-  return changed(textOf(parsed, withoutCard(parsed, at).kept), `delete ${title} from ${at.column}`, compact({ card: at.card.title, from: at.column, held: at.card.lock }));
+  refuseLive(at, rules);
+  return changed(textOf(parsed, withoutCard(parsed, at).kept), `delete ${JSON.stringify(at.card.title)} from ${at.column}`, compact({ card: at.card.title, from: at.column, held: at.card.lock }));
+}
+
+/** Refuses (CardLocked) taking off the board a card a session still running holds; `rules` are read only for a card that carries a lock. */
+function refuseLive(at: CardAt, rules: () => LockRules): void {
+  if (at.card.lock === undefined) return;
+  const held = rules();
+  if (held.live.has(held.holder(at.card.lock))) throw lockedBy(JSON.stringify(at.card.title), at.card.lock, held);
+}
+
+/** The column a card is archived from, and restored to the end of. */
+export const ARCHIVED_FROM = "Done" satisfies ColumnName;
+
+/**
+ * An archived card as the desk's page saw it in the archive: its exact title, its place among the archive's cards
+ * (from 0) and the sha256 of its lines (`cardSha`), as the archive may hold several cards of one title.
+ */
+export type SeenArchived = { card: string; at: number; sha: string };
+
+/** The sha256 of a text, as a board's history names board.md's. */
+export const boardSha = (text: string): string => createHash("sha256").update(text).digest("hex");
+
+/** A card's lines as written, from its title to its last non-blank line, each ended by "\n" but the last. */
+export const cardLines = (parsed: ParsedBoard, at: ParsedBoard["cards"][number]): string => parsed.lines.slice(at.start, at.end).join("\n");
+
+/** The sha256 of a card's lines (`cardLines`): what tells twins of one title apart. */
+export const cardSha = (parsed: ParsedBoard, at: ParsedBoard["cards"][number]): string => boardSha(cardLines(parsed, at));
+
+/**
+ * Archives a Done card as the desk's page saw it (seenCard): its lines leave the board as a delete takes them
+ * and go, as written (its lock too), to the end of the archive's Done, which is added when missing; an archive
+ * without a line takes the board's line ending. One a session still running holds is CardLocked, as a delete's.
+ */
+export function archiveSeen(parsed: ParsedBoard, archive: ParsedBoard, seen: SeenCard & { from: typeof ARCHIVED_FROM }, rules: () => LockRules): ArchiveChange {
+  const at = seenCard(parsed, seen);
+  refuseLive(at, rules);
+  const what = `archive ${JSON.stringify(at.card.title)} from ${at.column}`;
+  const { kept, cut } = withoutCard(parsed, at);
+  const into = archive.lines.length === 0 ? { ...archive, eol: parsed.eol } : archive;
+  return { ...changed(textOf(parsed, kept), what, compact({ card: at.card.title, from: at.column, held: at.card.lock })), archive: archiveText(insertCard(into, ARCHIVED_FROM, cut, what), what) };
+}
+
+/**
+ * Restores an archived card as the page saw it (SeenArchived) to the end of the board's Done, its lines as
+ * written: BoardChanged when the archive's card at that place is no longer so titled or has other lines (a twin
+ * of its title moved there), TitleTaken when a card of the board carries its title, in any case. Its lines leave
+ * the archive as a delete takes a card's.
+ */
+export function restoreSeen(parsed: ParsedBoard, archive: ParsedBoard, seen: SeenArchived): ArchiveChange {
+  const at = archive.cards[seen.at];
+  if (at === undefined || at.card.title !== seen.card || cardSha(archive, at) !== seen.sha) throw new BoardChanged(`${JSON.stringify(seen.card)} is no longer card ${seen.at + 1} of the archive${at === undefined ? "" : at.card.title === seen.card ? " (another card of that title is)" : ` (${JSON.stringify(at.card.title)} is)`}: the archive changed; look at it again`);
+  titleFree(parsed, at.card.title);
+  const what = `restore ${JSON.stringify(at.card.title)} to ${ARCHIVED_FROM}`;
+  const { kept, cut } = withoutCard(archive, at);
+  return { ...changed(insertCard(parsed, ARCHIVED_FROM, cut, what), what, { card: at.card.title, to: ARCHIVED_FROM }), archive: archiveText(textOf(archive, kept), what) };
+}
+
+/** An archive's new text, read back before it is written, as a board's is (`changed`); one larger than a board may be is refused, as it could not be read again. */
+function archiveText(text: string, what: string): string {
+  if (text.length > BOARD_MAX_CHARS) throw new InputError(`the archive would hold ${text.length} characters, more than the ${BOARD_MAX_CHARS} it may, so nothing was written: move its oldest cards to another file, then do it again`);
+  reread(text, what);
+  return text;
 }
 
 /** The card the page saw, while the board still has it so: none titled exactly so is UnknownName, several AmbiguousName, in another column BoardChanged. */
@@ -576,7 +643,7 @@ export function heldToday<B extends Pick<Board, "columns">>(board: B, holder: Lo
 }
 
 /** A board's whole earlier text put back (the desk's undo of its move), read back first as any change is. */
-export function restoreBoard(text: string, what: string, facts: ChangeFacts): Change {
+export function restoreBoard(text: string, what: string, facts: ChangeFacts): Written {
   return changed(text, what, facts);
 }
 
@@ -735,7 +802,7 @@ function width(indent: string): number {
 }
 
 /** A change, read back before it is written: what an operation writes must parse as a board. */
-function changed(text: string, what: string, facts: ChangeFacts): Change {
+function changed(text: string, what: string, facts: ChangeFacts): Written {
   reread(text, what);
   return { changed: true, text, what, ...facts };
 }
