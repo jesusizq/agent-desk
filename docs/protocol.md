@@ -426,7 +426,8 @@ takes its pending notices to its new title (`Store.renameBoardNotices`, under th
 still refuse once and still give the card back. A notice is dropped when its
 session ends or is forgotten; when its conversation went on under another id (`continuedAs`), it passes
 to the session that runs it today instead, which holds the card (`Store.passNotices`: when the session is
-retired, and before and after a desk move writes its notices, so none waits under a retired id), unless
+retired, before and after a desk move writes its notices, and before a desk move names the card's keeper or
+a session's write leaves the card locked, so none is read under a retired id), unless
 that session already has a notice of the same card. One that cannot pass stays for the next pass (a desk
 move, the tidy pass) and is reported.
 

@@ -927,16 +927,10 @@ export class Store {
    */
   noteBoardMove(move: DeskMove, holder: string | undefined, problems?: string[]): void {
     const key = noticeKey(move.project, move.card);
-    const pending = (sid: string) => {
-      const file = this.paths.notice(sid, key);
-      return fs.existsSync(file) || claimsIn(path.dirname(file), listNames(path.dirname(file)), CLAIMS).some((c) => c.file === file);
-    };
+    const pending = (sid: string) => noticeStands(this.paths.notice(sid, key));
     // No notice waits under an id whose conversation went on: passed before this move's are written, and after,
     // for a session retired meanwhile (its hook retires, then passes; this writes, then looks again: one sees the other's).
-    const passOn = (sids: Iterable<string>) => {
-      for (const sid of sids) this.passNotices(sid, problems);
-    };
-    passOn(this.noticeSessions().filter(pending));
+    this.passNoticesOf(key, problems);
     const told = new Set(this.noticeSessions().filter(pending));
     // The holder's and the lock's records, read as getSession reads them: one that cannot be read fails the telling.
     const session = this.readOnce();
@@ -968,17 +962,28 @@ export class Store {
         writeJson(file, next);
       }
     }
-    passOn(told);
+    for (const sid of told) this.passNotices(sid, problems);
+  }
+
+  /**
+   * Passes on (passNotices) what every session with a notice of `key`, taken or not yet, was still to be told,
+   * when its conversation went on: what reads that card's notices then finds each under the session it tells
+   * today. One that cannot pass stays under the retired id, which gives the card back to no session.
+   */
+  private passNoticesOf(key: string, problems?: string[]): void {
+    for (const sid of this.noticeSessions()) if (noticeStands(this.paths.notice(sid, key))) this.passNotices(sid, problems);
   }
 
   /**
    * The session a desk move of `card` on `project`'s board gives the card back to (moveSeen's `keeper`): the
    * one running session whose pending notice says the desk released the card from it and no other session
    * held it since (BoardNotice.yours); none when there is none, or several (no notice then says it stays theirs).
-   * Read under the board's lock, before the move, so the move and its notices agree.
+   * Read under the board's lock, before the move, so the move and its notices agree, once the notices of a
+   * conversation that went on are passed to the session that runs it (passNoticesOf): an earlier pass may have failed.
    */
   boardKeeper(project: string, card: string, problems?: string[]): string | undefined {
     const key = noticeKey(project, card);
+    this.passNoticesOf(key, problems);
     const keepers = this.noticeSessions().filter((sid) => {
       const s = this.getSession(sid);
       if (s === undefined || sessionFinished(s)) return false;
@@ -1002,16 +1007,27 @@ export class Store {
    * of it no longer say no session held it since the desk released it from them (BoardNotice.yours), so no
    * later desk move gives it back to one of them (boardKeeper). Each is claimed while it is rewritten, so a
    * taker gets it once, before or after; one that cannot be read gives nothing back already, and is said in
-   * `problems` (raised without them), as is one that cannot be rewritten. Called under the board's lock, as noteBoardMove is.
+   * `problems` (raised without them), as is one that cannot be rewritten. The notices of a conversation that went
+   * on are passed first (passNoticesOf), so `session`'s own, kept under an id it went on from, stay its, as
+   * they do when that pass fails: an id `session` went on from is its own (lockHolder).
+   * Called under the board's lock, as noteBoardMove is.
    */
   noteBoardLock(project: string, card: string, session: string, problems?: string[]): void {
     const key = noticeKey(project, card);
+    this.passNoticesOf(key, problems);
     const failed = (problem: string, error: unknown) => {
       if (!problems) throw new Error(problem, { cause: error });
       problems.push(problem);
     };
+    const read = this.readOnce();
     for (const sid of this.noticeSessions()) {
       if (sid === session) continue;
+      try {
+        if (lockHolder(sid, read) === session) continue;
+      } catch (error) {
+        failed(`board notice ${this.paths.notice(sid, key)} was left as it is: whether session ${sid} went on as session ${session}, which locked ${card}, could not be read, so a desk move may still give the card back to it; repair or delete that record: ${reasonOf(error)}`, error);
+        continue;
+      }
       const file = this.paths.notice(sid, key);
       const claim = this.claim(file, HELD);
       if (claim === undefined) continue; // none, or a taker has it: told as it was
@@ -3514,6 +3530,11 @@ function putBackClaim(claim: string, file: string): void {
   } catch (error) {
     if (!isCode(error, "ENOENT") || fs.existsSync(path.dirname(file))) throw new Error(`${file} could not be put back from its claim ${claim}, which stays until it is recovered: ${reasonOf(error)}`, { cause: error });
   }
+}
+
+/** Whether a board notice is kept at `file`, or claimed by a taker (who tells it) or a rewrite (which puts it back). */
+function noticeStands(file: string): boolean {
+  return fs.existsSync(file) || claimsIn(path.dirname(file), listNames(path.dirname(file)), CLAIMS).some((c) => c.file === file);
 }
 
 /** Links a claimed notice to `file`, never over one written there meanwhile, which a rename would replace: that one stands. */

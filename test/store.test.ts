@@ -2946,7 +2946,7 @@ describe("board notices", () => {
     assert.equal(store.passNotices("s1", problems), false);
     assert.equal(store.pendingNotices("s1").length, 2, "while it runs, they are its own");
     store.updateSession("s1", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
-    assert.equal(store.boardKeeper("shop", "Pay"), undefined, "under the retired id it gives the card back to no session");
+    assert.deepEqual(store.pendingNotices("s1").length, 2, "not passed yet");
     assert.equal(store.passNotices("s1", problems), false, "none stays");
     assert.deepEqual(problems, []);
     assert.deepEqual(store.pendingNotices("s1"), []);
@@ -2955,6 +2955,59 @@ describe("board notices", () => {
     assert.deepEqual(store.takeNotices("s2", undefined, problems).length, 2, "taken as its own");
     assert.equal(store.passNotices("s1", problems), false);
     assert.deepEqual([store.pendingNotices("s2"), problems], [[], []], "nothing left to pass twice");
+  });
+
+  it("passes a retired id's notices before naming the card's keeper or clearing yours, and gives nothing back while they cannot pass", () => {
+    const store = testStore();
+    for (const id of ["s1", "s2", "s3"]) addSession(store, id);
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    store.noteBoardMove(move("Logo", "Doing", "Todo"), "s1");
+    store.noteBoardMove(move("Other", "Doing", "Todo"), "s2"); // its folder exists
+    // Retired with no pass after it (its hook's pass failed): the desk's next move back still gives the card to s2.
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
+    const to = store.paths.sessionNotices("s2");
+    const problems: string[] = [];
+    fs.chmodSync(to, 0o500);
+    try {
+      assert.equal(store.boardKeeper("shop", "Pay", problems), undefined, "under the retired id it gives the card back to no session");
+    } finally {
+      fs.chmodSync(to, 0o700);
+    }
+    assert.match(problems.join("\n"), /could not pass to session s2, which the conversation of s1 went on as, so it stays with s1 until the next pass/);
+    assert.equal(store.boardKeeper("shop", "Pay", problems), "s2", "the next pass completes it");
+    assert.deepEqual(store.pendingNotices("s2").map((n) => [n.sessionId, n.card, n.yours]).sort(), [["s2", "Logo", true], ["s2", "Other", true], ["s2", "Pay", true]]);
+    // Back under s1 unpassed, then s2's own write locks Logo: its notice stays its, and s3's write takes it away.
+    store.updateSession("s2", (s) => ({ ...s, state: "ended", continuedAs: "s3" }));
+    store.noteBoardLock("shop", "Logo", "s3", problems);
+    assert.deepEqual(store.pendingNotices("s3").map((n) => [n.sessionId, n.card, n.yours]).sort(), [["s3", "Logo", true], ["s3", "Other", true], ["s3", "Pay", true]], "passed, then left as the locking session's own");
+    assert.equal(store.boardKeeper("shop", "Logo"), "s3");
+    assert.deepEqual(problems.filter((p) => !/could not pass to session s2/.test(p)), []);
+  });
+
+  it("leaves a locking session's own notice its own while it is still kept under an id it went on from", () => {
+    const store = testStore();
+    for (const id of ["s1", "s2", "s9"]) addSession(store, id);
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    store.noteBoardMove(move("Other", "Doing", "Todo"), "s2"); // its folder exists
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
+    const to = store.paths.sessionNotices("s2");
+    const problems: string[] = [];
+    fs.chmodSync(to, 0o500); // the pass to s2 fails
+    try {
+      store.noteBoardLock("shop", "Pay", "s2", problems);
+    } finally {
+      fs.chmodSync(to, 0o700);
+    }
+    assert.match(problems.join("\n"), /could not pass to session s2/);
+    assert.deepEqual(store.pendingNotices("s1").map((n) => [n.card, n.yours]), [["Pay", true]], "s2's own, under the id it went on from");
+    assert.equal(store.boardKeeper("shop", "Pay"), "s2");
+    // One whose session's record cannot be read is left as it is, said.
+    store.noteBoardMove(move("Logo", "Doing", "Todo"), "s9");
+    fs.writeFileSync(store.paths.session("s9"), "{");
+    const unread: string[] = [];
+    store.noteBoardLock("shop", "Logo", "s2", unread);
+    assert.match(unread.join("\n"), /board notice \S+ was left as it is: whether session s9 went on as session s2, which locked Logo, could not be read/);
+    assert.deepEqual(store.pendingNotices("s9").map((n) => [n.card, n.yours]), [["Logo", true]]);
   });
 
   it("passes only to a session that runs today, the last of the conversation's ids: else it is dropped by the tidy pass", () => {
