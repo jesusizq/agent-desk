@@ -299,11 +299,16 @@ export function findCard(parsed: ParsedBoard, ref: string): CardAt {
 
 const LISTED = 30;
 
+/** Two titles that look the same: equal but for case and emoji variation selectors (U+FE0E, U+FE0F), which draw the same text. */
+const lookKey = (title: string): string => title.replace(/[\uFE0E\uFE0F]/g, "").toLowerCase();
+
 function pick<T>(items: readonly T[], ref: string, name: (item: T) => string, what: string, label: (item: T) => string): T {
-  const want = ref.trim().toLowerCase();
+  const want = ref.trim();
   if (want === "") throw new InputError(`name the ${what}: its title, or the start of it`);
-  const exact = items.filter((item) => name(item).toLowerCase() === want);
-  const found = exact.length > 0 ? exact : items.filter((item) => name(item).toLowerCase().startsWith(want));
+  // Closest first, so of two titles that look alike (written by hand) each is still found by its exact title, in any case.
+  const key = lookKey(want);
+  const tiers = [(n: string) => n.toLowerCase() === want.toLowerCase(), (n: string) => lookKey(n) === key, (n: string) => lookKey(n).startsWith(key)];
+  const found = tiers.map((is) => items.filter((item) => is(name(item)))).find((f) => f.length > 0) ?? [];
   if (found.length === 1 && found[0] !== undefined) return found[0];
   if (found.length > 1) throw new AmbiguousName(`${JSON.stringify(ref)} names more than one ${what}: ${listed(found, label)}; give more of the title`);
   throw new UnknownName(`no ${what} titled or beginning ${JSON.stringify(ref)}; ${items.length === 0 ? "there is none" : `there are: ${listed(items, label)}`}`);
@@ -334,7 +339,7 @@ export function addCard(parsed: ParsedBoard, card: { title: string; column: Colu
   const subtasks: string[] = [];
   for (const s of card.subtasks ?? []) {
     const text = boardLine(s, "subtask");
-    if (subtasks.some((t) => t.toLowerCase() === text.toLowerCase())) throw new InputError(`subtask ${JSON.stringify(text)} is given twice; a subtask names one item of its card`);
+    if (subtasks.some((t) => lookKey(t) === lookKey(text))) throw new InputError(`subtask ${JSON.stringify(text)} is given twice; a subtask names one item of its card`);
     subtasks.push(text);
   }
   if (card.column === "Waiting" && card.waits === undefined) throw new WaitsMissing(`${JSON.stringify(title)} would be added to Waiting without a waits line, and a card in Waiting says what it waits for`);
@@ -363,10 +368,12 @@ function cardTitle(parsed: ParsedBoard, value: string, self?: CardAt): string {
   return title;
 }
 
-/** Refuses (TitleTaken) a title a card of the board other than `self` carries, in any case. */
+/** Refuses (TitleTaken) a title that looks the same as one a card of the board other than `self` carries (lookKey). */
 function titleFree(parsed: ParsedBoard, title: string, self?: CardAt): void {
-  const twin = parsed.cards.find((c) => c !== self && c.card.title.toLowerCase() === title.toLowerCase());
-  if (twin) throw new TitleTaken(`a card titled ${JSON.stringify(twin.card.title)} is already in ${twin.column}; a title names one card`);
+  const twin = parsed.cards.find((c) => c !== self && lookKey(c.card.title) === lookKey(title));
+  if (!twin) return;
+  const looks = twin.card.title.toLowerCase() === title.toLowerCase() ? "" : `, which looks the same: they differ only in emoji variation selectors (U+FE0E, U+FE0F)`;
+  throw new TitleTaken(`a card titled ${JSON.stringify(twin.card.title)} is already in ${twin.column}${looks}; a title names one card`);
 }
 
 /** What `editCard` changes: the card's title, its waits line. */
@@ -421,7 +428,7 @@ export function addSubtask(parsed: ParsedBoard, ref: string, subtask: string, wr
   const at = findCard(parsed, ref);
   refuseHeld(at, writer);
   const text = boardLine(subtask, "subtask");
-  const twin = at.card.subtasks.find((s) => s.text.toLowerCase() === text.toLowerCase());
+  const twin = at.card.subtasks.find((s) => lookKey(s.text) === lookKey(text));
   if (twin) throw new InputError(`${JSON.stringify(at.card.title)} already has the subtask ${JSON.stringify(twin.text)}; a subtask names one item of its card`);
   const rows = rowsOf(parsed);
   const depth = (i: number) => width(leadOf(parsed.lines[i] ?? ""));

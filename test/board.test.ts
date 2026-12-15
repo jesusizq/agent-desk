@@ -189,6 +189,12 @@ describe("board format", () => {
     assert.throws(() => addCard(p, { title: "Pay 1\u{FE0F} button", column: "Todo" }), /character 6 is U\+FE0F,/);
     assert.throws(() => addCard(p, { title: "#\u{FE0F} tag", column: "Todo" }), /character 2 is U\+FE0F,/);
     assert.throws(() => addCard(p, { title: "\u{1F1FA}\u{FE0F} flag", column: "Todo" }), /character 2 is U\+FE0F,/);
+    // A selector takes only an emoji: not an unassigned pictograph, a skin tone or another selector.
+    assert.throws(() => addCard(p, { title: "Ship \u{1FAFF}\u{FE0F}", column: "Todo" }), /character 7 is U\+FE0F,/);
+    assert.throws(() => addCard(p, { title: "Ship \u{1F44D}\u{1F3FD}\u{FE0F}", column: "Todo" }), /character 8 is U\+FE0F,/);
+    assert.throws(() => addCard(p, { title: "Ship \u{2B50}\u{FE0F}\u{FE0F}", column: "Todo" }), /character 8 is U\+FE0F,/);
+    // The sequences phone keyboards type, each a selector after an emoji.
+    for (const c of ["\u{2B50}", "\u{26A1}", "\u{2615}", "\u{26BD}", "\u{231A}", "\u{231B}", "\u{2614}", "\u{26C4}"]) assert.match(changed(addCard(p, { title: `Ship ${c}\u{FE0F}`, column: "Todo" })), new RegExp(`^- Ship ${c}\u{FE0F}$`, "mu"), c);
     const emoji = [
       "Ship \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family",
       "\u{2764}\u{FE0F} and \u{2764}\u{FE0F}\u{200D}\u{1F525}",
@@ -202,6 +208,23 @@ describe("board format", () => {
     for (const title of emoji) {
       assert.match(changed(addCard(p, { title, column: "Todo" })), new RegExp(`^- ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "mu"), title);
     }
+  });
+
+  it("refuses a card or subtask that looks the same as another, but for its emoji variation selectors, and still finds each of two such cards written by hand by its exact title", () => {
+    const deploy = parseBoard("## Todo\n- Deploy \u{1F680}\n  - [ ] Ship \u{2B50}\n");
+    const said = /^a card titled "Deploy \u{1F680}" is already in Todo, which looks the same: they differ only in emoji variation selectors \(U\+FE0E, U\+FE0F\); a title names one card$/u;
+    for (const title of ["Deploy \u{1F680}\u{FE0F}", "Deploy \u{1F680}\u{FE0E}", "deploy \u{1F680}\u{FE0F}"]) {
+      assert.throws(() => addCard(deploy, { title, column: "Todo" }), (e: unknown) => e instanceof TitleTaken && said.test(e.message), JSON.stringify(title));
+    }
+    assert.throws(() => addCard(deploy, { title: "Deploy \u{1F680}", column: "Todo" }), (e: unknown) => e instanceof TitleTaken && /^a card titled "Deploy \u{1F680}" is already in Todo; a title names one card$/u.test(e.message));
+    assert.throws(() => addSubtask(deploy, "Deploy", "Ship \u{2B50}\u{FE0F}"), /already has the subtask "Ship \u{2B50}"/u);
+    assert.throws(() => addCard(deploy, { title: "Other", column: "Todo", subtasks: ["Ship \u{2B50}", "ship \u{2B50}\u{FE0F}"] }), /is given twice/);
+    const twins = parseBoard("## Todo\n- Deploy \u{1F680}\n- Deploy \u{1F680}\u{FE0F}\n");
+    assert.equal(findCard(twins, "Deploy \u{1F680}").start, 1);
+    assert.equal(findCard(twins, "Deploy \u{1F680}\u{FE0F}").start, 2);
+    assert.match(changed(moveCard(twins, "Deploy \u{1F680}\u{FE0F}", "Done")), /^## Todo\n- Deploy \u{1F680}\n\n## Done\n- Deploy \u{1F680}\u{FE0F}$/mu);
+    assert.throws(() => findCard(twins, "Deploy \u{1F680}\u{FE0E}"), AmbiguousName, "a look-alike of both names neither");
+    assert.equal(findCard(deploy, "deploy \u{1F680}\u{FE0F}").start, 1, "a look-alike of one finds it");
   });
 
   it("reads a board file whose card title holds an invisible character, which commands still find and move by its title", () => {

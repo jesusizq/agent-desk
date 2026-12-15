@@ -12,8 +12,9 @@ export const INVISIBLE = new RegExp(`[${INVISIBLE_CHARS}]`, "u");
 export const HIDDEN = new RegExp(`[${CONTROL_CHARS}${INVISIBLE_CHARS}]`, "gu");
 // An emoji sequence, whose joiners, selectors and tags draw one picture: one of the three tag flags Unicode
 // lists (England, Scotland, Wales), pictographs joined by U+200D each with a skin tone or a selector, or a keycap.
+// A selector only after an emoji (not a skin tone, an unassigned pictograph or another selector); twins that differ by one are the board's to refuse.
 const TAG_FLAG = String.raw`\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`;
-const PICTOGRAPH = String.raw`\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|[\u{FE0E}\u{FE0F}])?`;
+const PICTOGRAPH = String.raw`(?:(?=\p{Emoji})\p{Extended_Pictographic}[\u{FE0E}\u{FE0F}]|\p{Extended_Pictographic}\p{Emoji_Modifier}?)`;
 const EMOJI = String.raw`${TAG_FLAG}|${PICTOGRAPH}(?:\u{200D}${PICTOGRAPH})*|[#*0-9]\u{FE0F}?\u{20E3}`;
 const HIDDEN_OR_EMOJI = new RegExp(`(${EMOJI})|[${CONTROL_CHARS}${INVISIBLE_CHARS}]`, "gu");
 /**
