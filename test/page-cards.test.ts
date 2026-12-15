@@ -263,6 +263,12 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
         await page.eval(`${card(hidden)}.querySelector('.mv-more').click()`);
         await page.waitFor(arrived("board-move"));
         assert.deepEqual(await page.eval(marks("#mv-sh-t mark.cp-mark")), [mark("\u{200B}", "U+200B")], "the «Move to…» sheet's title");
+        await page.click("#board-move .mv-row", "Done");
+        await page.waitFor("!!document.querySelector('#move-bar .mv-bar .mv-act')");
+        assert.deepEqual(await page.eval(marks("#move-bar mark.cp-mark")), [mark("\u{200B}", "U+200B")], "the bar that says it moved");
+        await page.click("#move-bar .mv-act", "Undo");
+        await page.waitFor("document.querySelector('#move-bar .mv-bar')?.dataset.key === 'undone'");
+        assert.deepEqual(await page.eval(marks("#move-bar mark.cp-mark")), [mark("\u{200B}", "U+200B")], "the bar that says it is back");
       }),
     ),
   );

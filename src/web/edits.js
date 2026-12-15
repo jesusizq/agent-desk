@@ -2,7 +2,7 @@
 // The developer's edits of a board, whatever their kind (a move's is made by moves.js, an add's by adds.js, a
 // delete's by deletes.js, an archive's and a restore's by archive.js): each is sent to the desk, which answers with the board as written, drawn at once,
 // and the bar says what it did, with its Undo.
-import { byId, h, icon, patch } from "./dom.js";
+import { byId, codePointMarks, h, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
 import { COLUMN_ORDER, UNDO_MS } from "./board-status.js";
 import { DeskError, OfflineError, postShown, refresh, run } from "./server.js";
@@ -59,7 +59,8 @@ function barView(b) {
     "div",
     { class: "mv-bar", "data-key": b.key },
     b.notice ? h("i", { class: "mv-dot", "aria-hidden": "true" }) : null,
-    h("span", { class: "mv-bt" }, h("b", {}, b.head), " ", h("small", {}, b.detail)),
+    // Its texts carry titles read from a hand-edited file: a hidden character in one shows its code point.
+    h("span", { class: "mv-bt" }, h("b", {}, codePointMarks(b.head)), " ", h("small", {}, codePointMarks(b.detail))),
     undo ? h("button", { class: "secondary mv-act", onclick: once(() => run(undone(undo))) }, t.undo) : null,
     // Not read aloud: the bar is a live region, and a count each second would be said each second.
     undo ? h("em", { class: "mv-left num", title: t.leftLong(left), "aria-hidden": "true" }, t.left(left)) : null,
