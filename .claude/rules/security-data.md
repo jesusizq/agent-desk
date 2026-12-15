@@ -16,8 +16,12 @@ Part of `security.md` (always loaded), moved here word for word; it loads when y
 
 - Store files 0600, directories 0700, under `~/.cache/agent-desk/` only.
 - The boards (`~/boards/`: its mark `.agent-desk-boards`, each project's folder and its lock beside
-  it, directories 0700, files 0600) are the only data outside the store: `board.md`, its history and
-  the text a change from outside replaced, each a plain file (never a link), written atomically
+  it, directories 0700, files 0600) are the only data outside the store: `board.md`, its history, its
+  archive (`archive.md`: the cards archived, in the board's format), its last write (`board.last`),
+  the note of a two-file change under way (`archive.intent`), the texts a change from outside
+  replaced (`outside/`, the latest 50 kept) and the marks of a two-file change a hand edit cut short
+  (`outside/cut-*.md`: the card's lines and the note, never pruned, kept until the developer removes
+  them), each a plain file (never a link), written atomically
   under the board's lock by one board writer, in its own process: no git, no other process.
 - The desk server reads the boards for the desk state through the same guards as a write, and
   writes one only through the board writer, only at the developer's own action on the page (moving
