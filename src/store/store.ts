@@ -1105,7 +1105,7 @@ export class Store {
    */
   takeNotices(sessionId: string, only: { project: string; card: string } | undefined, problems: string[]): BoardNotice[] {
     const dir = this.paths.sessionNotices(sessionId);
-    this.recoverClaims(claimsIn(dir, listNames(dir), CLAIMS), problems, (c) => this.recoverNotice(c));
+    this.recoverClaims(claimsIn(dir, listNames(dir), CLAIMS), problems, (c) => this.recoverNotice(c, problems));
     const names = only === undefined ? listJson(dir) : [path.basename(this.paths.notice(sessionId, noticeKey(only.project, only.card)))];
     const taken: BoardNotice[] = [];
     for (const name of names) {
@@ -1113,14 +1113,8 @@ export class Store {
       try {
         const claim = this.claim(file, TAKEN);
         if (claim === undefined) continue; // none, or another taker claimed it first
-        let notice: BoardNotice;
-        try {
-          notice = readBoardNotice(readJson(claim), file);
-        } catch (error) {
-          fs.renameSync(claim, rejectedPath(file));
-          problems.push(`board notice ${file} could not be read, so it was set aside as ${rejectedPath(file)}: ${reasonOf(error)}`);
-          continue;
-        }
+        const notice = readClaimedNotice(claim, file, problems, (aside) => `board notice ${file} could not be read, so it was set aside as ${aside}`);
+        if (notice === undefined) continue;
         taken.push(notice);
         fs.rmSync(claim, { force: true }); // a taker that dies before this leaves the claim: the next take recovers it (recoverNotice)
       } catch (error) {
@@ -1136,16 +1130,11 @@ export class Store {
    * It no longer gives the card back (`yours` false): whether a session locked it while it stood claimed is not
    * known. One that cannot be read is set aside as `.<name>.rejected`. False when another process took it over first.
    */
-  private recoverNotice(c: Claim): boolean {
+  private recoverNotice(c: Claim, problems: string[]): boolean {
     const claim = this.claim(c.file, HELD, c.path);
     if (claim === undefined) return false;
-    let notice: BoardNotice;
-    try {
-      notice = readBoardNotice(readJson(claim), c.file);
-    } catch (error) {
-      fs.renameSync(claim, rejectedPath(c.file));
-      throw new Error(`board notice ${c.file}, left claimed by process ${c.pid}, cannot be read, so it was set aside as ${rejectedPath(c.file)}: ${reasonOf(error)}`, { cause: error });
-    }
+    const notice = readClaimedNotice(claim, c.file, problems, (aside) => `board notice ${c.file}, left claimed by process ${c.pid}, cannot be read, so it was set aside as ${aside}`);
+    if (notice === undefined) return true;
     if (notice.yours) writeJson(claim, { ...notice, yours: false });
     try {
       linkUnlessThere(claim, c.file);
@@ -1198,7 +1187,7 @@ export class Store {
     }
     if (to === from || receiver === undefined || sessionFinished(receiver)) return false;
     const dir = this.paths.sessionNotices(from);
-    this.recoverClaims(claimsIn(dir, listNames(dir), CLAIMS), said, (c) => this.recoverNotice(c));
+    this.recoverClaims(claimsIn(dir, listNames(dir), CLAIMS), said, (c) => this.recoverNotice(c, said));
     let stays = false;
     for (const name of listJson(dir)) {
       const file = path.join(dir, name);
@@ -1206,14 +1195,8 @@ export class Store {
       try {
         const claim = this.claim(file, HELD);
         if (claim === undefined) continue; // none now, or a taker of `from` has it
-        let notice: BoardNotice;
-        try {
-          notice = readBoardNotice(readJson(claim), file);
-        } catch (error) {
-          fs.renameSync(claim, rejectedPath(file));
-          said.push(`board notice ${file} could not be read, so it does not pass to session ${to}, which the conversation of ${from} went on as: set aside as ${rejectedPath(file)} while ${from} keeps its notices: ${reasonOf(error)}`);
-          continue;
-        }
+        const notice = readClaimedNotice(claim, file, said, (aside) => `board notice ${file} could not be read, so it does not pass to session ${to}, which the conversation of ${from} went on as: set aside as ${aside} while ${from} keeps its notices`);
+        if (notice === undefined) continue;
         try {
           writeJson(claim, { ...notice, sessionId: to });
           ensureDir(path.dirname(target));
@@ -3532,6 +3515,20 @@ function linkUnlessThere(claim: string, file: string): void {
     fs.linkSync(claim, file);
   } catch (error) {
     if (!isCode(error, "EEXIST")) throw error;
+  }
+}
+
+/**
+ * A board notice this process claimed, as read; one that cannot be read is set aside as `.<name>.rejected`, so it
+ * is never claimed again, and is said in `problems` (`said`, given where it went), with why: undefined then.
+ */
+function readClaimedNotice(claim: string, file: string, problems: string[], said: (aside: string) => string): BoardNotice | undefined {
+  try {
+    return readBoardNotice(readJson(claim), file);
+  } catch (error) {
+    fs.renameSync(claim, rejectedPath(file));
+    problems.push(`${said(rejectedPath(file))}: ${reasonOf(error)}`);
+    return undefined;
   }
 }
 
