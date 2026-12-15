@@ -17,7 +17,7 @@ import { tempHome, testStore } from "./helpers.ts";
 const MAIN = path.join(import.meta.dirname, "..", "adapters", "claude-code", "main.ts");
 const block = (body: string, fence = "```") => `${fence}\n${body}\n${fence}`;
 /** Every kind of character that could type something else: line breaks, Enter, Ctrl-C, Escape sequences, bidi overrides. */
-const HOSTILE = "keep the plan\r\nand the decisions\n\nthen\tthe next steps\x03\x1b[2J\x7f\u0085 ‮evil‬ done;";
+const HOSTILE = "keep the plan\r\nand the decisions\n\nthen\tthe next steps\x03\x1b[2J\x7f\u0085\u2028\u202eevil\u202c done;";
 const HOSTILE_LINE = "keep the plan and the decisions then the next steps[2J evil done";
 
 function setup() {

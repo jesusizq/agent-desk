@@ -276,7 +276,7 @@ function readImage(folder: string, file: string): string | { reason: string } {
 function avifOrSvg(data: Buffer, file: string): "avif" | "svg" | undefined {
   if (data.subarray(4, 8).toString("latin1") === "ftyp" && /^avi[fs]$/.test(data.subarray(8, 12).toString("latin1"))) return "avif";
   // An SVG is text: named so, and opening with its root element after any prolog.
-  const head = data.subarray(0, 4096).toString("utf8").replace(/^﻿/, "");
+  const head = data.subarray(0, 4096).toString("utf8").replace(/^\uFEFF/, "");
   if (/\.svg$/i.test(file) && /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*|<!DOCTYPE[^>]*>\s*)*<svg[\s>]/i.test(head)) return "svg";
   return undefined;
 }

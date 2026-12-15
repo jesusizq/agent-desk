@@ -44,11 +44,11 @@ describe("a card archived and restored", () => {
 
   it("keeps each line's own ending, a BOM and a missing final newline, in both files", () => {
     // The last card of a CRLF board without a final newline: its last line takes an ending in the archive, which takes the board's.
-    const crlf = archive("﻿# shop\r\n\r\n## Todo\r\n- A\r\n\r\n## Done\r\n- First\r\n- Last\r\n  note", "", "Last");
-    assert.deepEqual(texts(crlf), ["﻿# shop\r\n\r\n## Todo\r\n- A\r\n\r\n## Done\r\n- First", "## Done\r\n- Last\r\n  note\r\n"]);
+    const crlf = archive("\u{FEFF}# shop\r\n\r\n## Todo\r\n- A\r\n\r\n## Done\r\n- First\r\n- Last\r\n  note", "", "Last");
+    assert.deepEqual(texts(crlf), ["\u{FEFF}# shop\r\n\r\n## Todo\r\n- A\r\n\r\n## Done\r\n- First", "## Done\r\n- Last\r\n  note\r\n"]);
     assert.deepEqual(texts(archive("## Done\n- Only", "", "Only")), ["## Done", "## Done\n- Only\n"], "the board still without a final newline");
     // An archive as written by hand: its BOM, its endings and its missing final newline stay, the card's lines keep theirs.
-    assert.deepEqual(texts(archive("## Done\n- Y\n  n\n", "﻿## Done\r\n- X", "Y")), ["## Done\n", "﻿## Done\r\n- X\r\n- Y\n  n"]);
+    assert.deepEqual(texts(archive("## Done\n- Y\n  n\n", "\u{FEFF}## Done\r\n- X", "Y")), ["## Done\n", "\u{FEFF}## Done\r\n- X\r\n- Y\n  n"]);
     // The blank line that parted it from its neighbour leaves the board with it, and one parts it in an archive whose cards are parted.
     assert.deepEqual(texts(archive("## Done\n- A\n\n- B\n\n- C\n", "## Done\n- X\n\n- Y\n", "B")), ["## Done\n- A\n\n- C\n", "## Done\n- X\n\n- Y\n\n- B\n"]);
     // An archive without the column gets it, as a board does.
@@ -99,7 +99,7 @@ describe("a card archived and restored", () => {
     assert.deepEqual([back.what, back.card, back.from, back.to], ['restore "Old cart (4f2a9c1)" to Done', "Old cart (4f2a9c1)", undefined, "Done"]);
     assert.deepEqual(texts(restore(back.text, back.archive, "Weekly", 0)), [`# shop\n\n## Todo\n- A\n\n## Done\n- Prices\n${CART}- Weekly\n`, "## Done\n"], "the archive's last card leaves its column, empty");
     // Its lines keep their endings; the archive keeps its BOM; a board without Done gets the column.
-    assert.deepEqual(texts(restore("## Todo\n- A\n", "﻿## Done\r\n- X\r\n  n\r\n- Y\r\n", "X", 0)), ["## Todo\n- A\n\n## Done\n- X\r\n  n\r\n", "﻿## Done\r\n- Y\r\n"]);
+    assert.deepEqual(texts(restore("## Todo\n- A\n", "\u{FEFF}## Done\r\n- X\r\n  n\r\n- Y\r\n", "X", 0)), ["## Todo\n- A\n\n## Done\n- X\r\n  n\r\n", "\u{FEFF}## Done\r\n- Y\r\n"]);
     // Archived from the middle of Done, it comes back at its end.
     const gone = archive("## Done\n- A\n- B\n- C\n", "", "B");
     assert.equal(restore(gone.text, gone.archive, "B", 0).text, "## Done\n- A\n- C\n- B\n");
