@@ -1,6 +1,7 @@
 // @ts-check
-// Closing a project and reopening it: the one item of a chosen project's menu, and the filter's last entry
+// Closing a project and reopening it: the last item of a chosen project's menu, and the filter's last entry
 // with the list of the projects closed.
+import { archivedButton } from "./archive.js";
 import { armedButton } from "./control.js";
 import { byId, h, patch } from "./dom.js";
 import { ago, stamp } from "./format.js";
@@ -22,8 +23,9 @@ function focusOn(...places) {
 const filterChoice = () => byId("projects").querySelector('button[aria-pressed="true"]');
 
 /**
- * The menu of a chosen project's header, its one item: Close project, which a second click confirms (the
- * project then leaves the board, the filter and the counts), or says why it cannot while a session of it runs.
+ * The menu of a chosen project's header: «Archived · N», opening its archive's list while it holds a card
+ * (archive.js), and Close project, which a second click confirms (the project then leaves the board, the filter
+ * and the counts), or says why it cannot while a session of it runs.
  * @param {string} name
  */
 export function projectMenu(name) {
@@ -31,10 +33,11 @@ export function projectMenu(name) {
   const running = data.sessions.filter((s) => s.project.name === name && isLive(s)).length;
   const key = `project ${name}`;
   return drawnMenu(key, t.more(name), (close) => {
-    if (running) return h("button", { class: "menu-item", disabled: true }, t.close, h("small", {}, t.closeRunning(running)));
+    const archived = archivedButton([name], "menu-item", close);
+    if (running) return [archived, h("button", { class: "menu-item", disabled: true }, t.close, h("small", {}, t.closeRunning(running)))];
     // Confirmed, its menu closes at once: the project leaves with its header, or why not is said under it.
     const act = () => (close(), send(name, "close").then(() => focusOn(filterChoice())));
-    return armedButton({ key: `${key} close`, id: "close", text: t.close, ask: t.closeConfirm, act, redraw: () => page.render(), cls: "menu-item danger" });
+    return [archived, armedButton({ key: `${key} close`, id: "close", text: t.close, ask: t.closeConfirm, act, redraw: () => page.render(), cls: "menu-item danger" })];
   });
 }
 

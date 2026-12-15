@@ -192,6 +192,19 @@ dialog.result { width: min(1040px, 96vw); max-height: 92vh; margin-block: 4vh au
 /* The window (window.js): a session's conversation beside its card takes the screen but 20 px on each side; a card alone, its own height. */
 dialog.sess { --gap-out: 40px; width: calc(100vw - var(--gap-out)); max-width: none; height: calc(100dvh - var(--gap-out)); max-height: none; overflow: hidden; }
 dialog.sess[data-solo] { width: min(760px, calc(100vw - var(--gap-out))); height: fit-content; max-height: calc(100dvh - var(--gap-out)); }
+/* The archive's list: the large window, narrowed to a list's width. */
+dialog.sess.arch { width: min(860px, calc(100vw - var(--gap-out))); }
+.arch-body { flex: 1 1 auto; min-height: 0; }
+.arch-body .bad { color: var(--danger); }
+.arch-filter { width: 100%; margin-bottom: 8px; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-btn); background: var(--surface); color: var(--text); font: inherit; }
+.arch-filter:focus-visible { outline: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+ul.arch-list { padding: 0; list-style: none; }
+.arch-p { display: flex; align-items: center; gap: 6px; margin: 14px 0 2px; }
+.arch-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.arch-t { flex: 1; min-width: 0; color: var(--text); text-align: left; overflow-wrap: anywhere; }
+.arch-line.open .act-chev { transform: rotate(90deg); }
+.arch-more { padding: 2px 0 10px 22px; }
+.arch-more > p { margin: 6px 0 0; font-size: var(--fs-2); }
 .dhead { display: flex; align-items: flex-start; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--surface); z-index: 1; }
 .dhead h3 { margin: 2px 0 0; font: 600 var(--fs-3) var(--sans); }
 .dbody { padding: 16px 18px 24px; overflow: auto; }
@@ -390,6 +403,8 @@ dialog.zoom { width: 100vw; height: 100vh; max-width: none; max-height: none; bo
 .pv-add-f input::placeholder { color: var(--muted); }
 button.pv-add-p { flex: 0 1 auto; max-width: 50%; color: var(--text); font-weight: 600; cursor: pointer; }
 .pv-add-p .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Done's foot: its fold, and the way to its archive. */
+.pv-done-foot { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 4px 6px 2px; font-size: var(--fs-1); }
 .pv-add-p::after { content: "▾"; color: var(--muted); font-weight: 400; }
 .pv-add-list { position: absolute; left: 0; top: calc(100% + 4px); z-index: 5; display: grid; gap: 2px; width: max-content; min-width: min(220px, 100%); max-width: 100%; padding: 6px; }
 .pv-add-list button { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; border: 0; border-radius: var(--r-btn); background: none; color: var(--text); font: inherit; text-align: left; }
@@ -1162,7 +1177,7 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
   .answer .compose .thumb .secondary::after { content: ""; position: absolute; inset: -4px -2px -20px -22px; }
 
   /* Dialogs fill the screen; the head stays, the body scrolls. */
-  dialog.result, dialog.sess, dialog.sess[data-solo] { margin: 0; inset: var(--viewport-top, 0px) 0 auto; width: 100%; max-width: 100%; height: var(--viewport-height, 100dvh); max-height: var(--viewport-height, 100dvh); border-radius: 0; }
+  dialog.result, dialog.sess, dialog.sess[data-solo], dialog.sess.arch { margin: 0; inset: var(--viewport-top, 0px) 0 auto; width: 100%; max-width: 100%; height: var(--viewport-height, 100dvh); max-height: var(--viewport-height, 100dvh); border-radius: 0; }
   dialog.result, dialog.sess { flex-direction: column; }
   dialog.result[open], dialog.sess[open] { display: flex; }
   /* A session or result is a screen pushed in from the right, opaque all the way, and back out the same way. */

@@ -12,10 +12,11 @@ import { standDot, standWord } from "./agents.js";
 import { askKind, openAsk, waitAge } from "./answer.js";
 import { COLUMN_ORDER, drawnAs, holderOf, markOf, needsNow, projectStatusOf } from "./board-status.js";
 import { NOTHING_HELD, needLines, newMessage, newResults, onControl, sessionWords, standTag } from "./cards.js";
+import { archivedButton } from "./archive.js";
 import { projectMenu } from "./closed.js";
 import { ago } from "./format.js";
 import { folded, ONE_COLUMN, showWaitingElsewhere } from "./layout.js";
-import { emptyState, projectMark } from "./pieces.js";
+import { emptyState, moreButton, projectMark } from "./pieces.js";
 import { forgetGoneFolds } from "./services.js";
 import { inToReview } from "./review-rules.js";
 import { moving } from "./moves.js";
@@ -39,7 +40,7 @@ import { openCard, openSession } from "./window.js";
  * @typedef {{ name: string, board: DeskBoard | undefined, sessions: Session[], groups: Group[] }} Project
  */
 
-/** @param {string} name @param {boolean} whole @returns {Project} */
+/** @param {string} name @param {boolean} whole Done unfolded @returns {Project} */
 function projectOf(name, whole) {
   const board = data.boards.find((b) => b.project === name);
   const sessions = data.sessions.filter((s) => s.project.name === name);
@@ -95,10 +96,10 @@ function setFold(name, fold, part) {
 ONE_COLUMN.addEventListener("change", () => page.render({ instant: true }));
 
 /**
- * The board: with nothing chosen in the filter, every project, each task in brief and only the latest done,
- * and a line above for projects not on the board; with projects chosen, only those, a header for each and
- * all of their detail. The one project open has its header too, with no filter to choose it in: its menu is
- * the way to close it.
+ * The board: with nothing chosen in the filter, every project, each task in brief, and a line above for
+ * projects not on the board; with projects chosen, only those, a header for each and all of their detail.
+ * Done draws each project's latest (DONE_LATEST) until its foot unfolds it whole. The one project open has
+ * its header too, with no filter to choose it in: its menu is the way to close it.
  */
 export function projectsView() {
   forgetGoneFolds();
@@ -106,7 +107,7 @@ export function projectsView() {
   const names = projectNames();
   const shown = names
     .filter(inSelected)
-    .map((name) => projectOf(name, whole))
+    .map((name) => projectOf(name, ui.doneWhole))
     .sort(byNeed);
   // The item shown open, the oldest unless another was chosen.
   const lead = selectedItem(openItems());
@@ -119,7 +120,7 @@ export function projectsView() {
       h(
         "div",
         { class: `pv${whole ? " whole" : ""}`, "data-key": "projects" },
-        shown.length === 0 ? emptyState("no-projects", data.closedProjects.length ? TEXT.projects.allClosed : TEXT.projects.none) : [whole || names.length === 1 ? h("div", { class: "pv-heads", "data-key": "heads" }, shown.map(header)) : offBoard(shown), h("div", { class: "pv-board", "data-key": "board" }, COLUMN_ORDER.map((name) => column(name, shown, whole, lead)))],
+        shown.length === 0 ? emptyState("no-projects", data.closedProjects.length ? TEXT.projects.allClosed : TEXT.projects.none) : [whole || names.length === 1 ? h("div", { class: "pv-heads", "data-key": "heads" }, shown.map(header)) : offBoard(shown), h("div", { class: "pv-board", "data-key": "board" }, COLUMN_ORDER.map((name) => column(name, shown, ui.doneWhole, lead)))],
       ),
     ),
   );
@@ -188,13 +189,16 @@ function header(p) {
 /**
  * One column: its head, then each project's cards under its name, in the projects' order. Waiting on you
  * holds first the cards that need the developer now, then, under a line of their own, the board's Waiting
- * cards, which wait on something else. To do's head carries «+ Add», whose line opens over its cards.
- * @param {ColumnName} name @param {Project[]} projects @param {boolean} whole @param {Item | undefined} lead
+ * cards, which wait on something else. To do's head carries «+ Add», whose line opens over its cards; Done's
+ * foot unfolds it whole, or folds it to each project's latest, and opens the archive (doneFoot).
+ * @param {ColumnName} name @param {Project[]} projects @param {boolean} whole Done unfolded @param {Item | undefined} lead
  */
 function column(name, projects, whole, lead) {
   // Board cards are counted; a dotted card is a session, not one of them.
   const cards = (/** @type {Row[]} */ rows) => rows.filter((r) => r.kind === "task").length;
-  const n = projects.reduce((sum, p) => sum + cards(rowsIn(p, name)), 0);
+  // Done counts the cards its fold leaves out too.
+  const folds = name === "Done" && !whole ? projects.reduce((sum, p) => sum + foldsIn(p), 0) : 0;
+  const n = projects.reduce((sum, p) => sum + cards(rowsIn(p, name)), folds);
   const label = TEXT.work.groups[name];
   const now = name === "Waiting" ? projects.reduce((sum, p) => sum + needing(p).length, 0) : 0;
   const parked = name === "Waiting" ? projects.reduce((sum, p) => sum + rowsIn(p, name).filter((r) => !needsNow(r)).length, 0) : 0;
@@ -213,18 +217,38 @@ function column(name, projects, whole, lead) {
   const bare = adding === null && parts.every((part) => part === null);
   return h(
     "section",
-    { class: `pv-col pv-${name.toLowerCase()}${bare ? " bare" : ""}`, "data-key": `col-${name}`, "data-column": name, "aria-label": label },
+    { class: `pv-col pv-${name.toLowerCase()}${bare ? " bare" : ""}`, id: `pv-col-${name}`, "data-key": `col-${name}`, "data-column": name, "aria-label": label },
     h(
       "h2",
       { class: "pv-ch" },
       mark(HEAD_MARK[name]),
-      name === "Done" && !whole ? TEXT.projects.latestDone : TEXT.work.counted(label, n),
+      TEXT.work.counted(label, n),
       elsewhere ? h("button", { class: "linkish elsewhere", onclick: showWaitingElsewhere }, TEXT.waitingElsewhere(elsewhere)) : null,
       name === "Todo" ? addButton() : null,
     ),
     adding,
     parts,
+    name === "Done" ? doneFoot(projects, whole) : null,
   );
+}
+
+/** How many of a project's Done cards Done folded leaves out. @param {Project} p */
+const foldsIn = (p) => p.groups.find((g) => g.name === "Done")?.folds ?? 0;
+
+/**
+ * Done's foot: «+N more» unfolds Done whole in place, and «Show fewer» folds it back to each project's latest;
+ * «Archived · N» opens the list of the shown projects' archives (archive.js). Nothing while neither has anything.
+ * @param {Project[]} projects @param {boolean} whole
+ */
+function doneFoot(projects, whole) {
+  const folds = projects.reduce((sum, p) => sum + foldsIn(p), 0);
+  const unfold = () => {
+    ui.doneWhole = !ui.doneWhole;
+    page.render();
+  };
+  const more = folds ? moreButton("pv-col-Done", whole, folds, unfold) : null;
+  const archived = archivedButton(projects.map((p) => p.name), "linkish faint");
+  return more || archived ? h("div", { class: "pv-done-foot", "data-key": "done-foot" }, more, archived) : null;
 }
 
 /**

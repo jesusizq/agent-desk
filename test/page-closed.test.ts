@@ -129,7 +129,7 @@ describe("page: closing a project", SKIP, () => {
   it("closes a project at the second click on Close project, which then leaves the filter, the columns and the counts, the filter back on All", () =>
     ownDesk(async (page, own) => {
       const before = await page.eval<{ title: number; heads: string[] }>(`({ title: ${COUNTED}, heads: ${texts(".pv-ch")} })`);
-      assert.deepEqual(before, { title: 4, heads: ["Waiting on you · 5", "In progress · 3", "To do · 8+Add", "Done · latest"] });
+      assert.deepEqual(before, { title: 4, heads: ["Waiting on you · 5", "In progress · 3", "To do · 8+Add", "Done · 5"] });
       assert.deepEqual(await page.eval<string[]>(OFFERED), ["docs-site", "infra", "invoices-api", "web-shop"]);
       await choose(page, "invoices-api");
       await openMenu(page);
@@ -159,7 +159,7 @@ describe("page: closing a project", SKIP, () => {
       assert.equal(await page.eval<string | null>(`localStorage.getItem('${KEY}')`), null, "nor kept as chosen on this device");
       assert.deepEqual(await page.eval<string[]>(ON_BOARD), ["docs-site", "web-shop"], "out of every column");
       assert.equal(await page.eval<number>("document.querySelectorAll('.pv-ph, .pv-ph .menu').length"), 0, "its header gone with it");
-      assert.deepEqual(await page.eval<{ title: number; heads: string[] }>(`({ title: ${COUNTED}, heads: ${texts(".pv-ch")} })`), { title: 3, heads: ["Waiting on you · 3", "In progress · 3", "To do · 6+Add", "Done · latest"] }, "out of the counts: its question, and its cards");
+      assert.deepEqual(await page.eval<{ title: number; heads: string[] }>(`({ title: ${COUNTED}, heads: ${texts(".pv-ch")} })`), { title: 3, heads: ["Waiting on you · 3", "In progress · 3", "To do · 6+Add", "Done · 3"] }, "out of the counts: its question, and its cards");
       assert.equal(await page.eval<boolean>("!document.querySelector('.pv-ch .elsewhere')"), true, "nor counted as waiting in another project");
       assert.equal(await page.eval<boolean>("!document.body.textContent.includes('Should VAT be rounded')"), true, "its question is on no card");
       assert.equal(await page.eval<string>(FOCUSED), " | All", "the focus on the filter's choice, not lost with the header");

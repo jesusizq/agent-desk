@@ -105,7 +105,7 @@ function dropped(e) {
   letGo();
   const over = was?.over;
   if (!was || !over) return;
-  const before = beforeAt(without(drawnTitles(was.project, over.column), was.title), over.at, drawnAs(over.column, ui.projects.size > 0));
+  const before = beforeAt(without(drawnTitles(was.project, over.column), was.title), over.at, drawnAs(over.column, ui.doneWhole));
   if (over.column === was.from && staysPut(titlesIn(was.project, was.from), was.title, before)) return;
   moveCard({ project: was.project, body: { card: was.title, from: was.from, to: over.column, ...(before === undefined ? {} : { before }) } });
 }

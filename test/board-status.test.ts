@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { boardView, parseBoard } from "../src/board/board.ts";
 import type { DeskBoard } from "../src/core/protocol.ts";
 import { UNDO_MS as SERVER_UNDO_MS } from "../src/server/board-moves.ts";
-import { beforeAt, cardCarrying, cardTitled, COLUMN_ORDER, drawnAs, markOf, needsNow, projectStatusOf, stoppedAt, staysPut, stepped, UNDO_MS, without } from "../src/web/board-status.js";
+import { beforeAt, cardCarrying, cardTitled, COLUMN_ORDER, DONE_LATEST, drawnAs, markOf, needsNow, projectStatusOf, stoppedAt, staysPut, stepped, UNDO_MS, without } from "../src/web/board-status.js";
 
 /** A board as the desk's state gives it, read from `text` by the board's own parser. */
 const board = (text: string): DeskBoard => ({ ...boardView("shop", true, parseBoard(text).board), exists: true, updatedAt: "2026-12-04T10:00:00.000Z", archived: 0 });
@@ -76,15 +76,22 @@ describe("a project's columns in the Projects view", () => {
   /** Since when each session waits on the developer, by id: the rest wait on nothing. */
   const waits = (since: Record<string, string>) => (id: string) => since[id] ?? null;
 
-  it("are the board's columns in the desk's order, Done cut to its latest with nothing selected and whole, latest first, with a selection", () => {
+  it("are the board's columns in the desk's order, Done folded to its latest 3, latest first, saying how many the fold leaves out, and whole unfolded", () => {
     assert.deepEqual(COLUMN_ORDER, ["Waiting", "Doing", "Todo", "Done"]);
+    assert.equal(DONE_LATEST, 3);
     assert.deepEqual(titles(projectStatusOf(pof())), [
       ["Waiting", ["Ship it this week", "Logo"]],
       ["Doing", ["Pay button", "Webhooks", "Rebase"]],
       ["Todo", ["Coupons", "Saved cards"]],
-      ["Done", ["Old drawer removed"]],
+      ["Done", ["Old drawer removed", "Older fix"]],
     ]);
-    assert.deepEqual(rows(projectStatusOf(pof({ whole: true })), "Done").map((r) => r.kind === "task" && r.card.title), ["Old drawer removed", "Older fix"]);
+    assert.deepEqual(projectStatusOf(pof()).map((g) => g.folds), [0, 0, 0, 0], "two done: none left out");
+    // In the file: D1, D2, D3, Older fix, Old drawer removed; the latest is the list's end.
+    const five = board(SHOP_DONE.replace("- Older fix [lock] s3", "- D1\n- D2\n- D3\n- Older fix [lock] s3"));
+    const done = (whole: boolean) => rows(projectStatusOf(pof({ board: five, whole })), "Done").map((r) => r.kind === "task" && r.card.title);
+    assert.deepEqual(done(false), ["Old drawer removed", "Older fix", "D3"]);
+    assert.deepEqual(done(true), ["Old drawer removed", "Older fix", "D3", "D2", "D1"]);
+    for (const whole of [false, true]) assert.deepEqual(projectStatusOf(pof({ board: five, whole })).map((g) => g.folds), [0, 0, 0, 2], "what folding leaves out, folded or not");
   });
 
   it("names no session's own card and keeps who holds each; a session nothing waits on leaves its card in its column", () => {
@@ -170,7 +177,7 @@ describe("where a card moved on the desk lands", () => {
     assert.equal(UNDO_MS, SERVER_UNDO_MS);
   });
 
-  it("draws Done latest first with projects chosen, only its latest with All, every other column as the file", () => {
+  it("draws Done latest first, whole unfolded or its latest folded, every other column as the file", () => {
     assert.equal(drawnAs("Doing", false), "file");
     assert.equal(drawnAs("Todo", true), "file");
     assert.equal(drawnAs("Done", true), "reversed");

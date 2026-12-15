@@ -1,7 +1,9 @@
 // The page in a real headless Chrome, over the demo store and the Projects mock's boards: the developer's edits
 // of a board. Moving cards (a drag on a computer, «Move to…» from the keyboard or a phone's ⋯), the bar that says
 // what moved with its Undo, the Waiting window, what stops a move, and a session at work without a card; then
-// To do as a list, quick add from «+ Add», and «Delete» in a card's window.
+// To do as a list, quick add from «+ Add», «Delete» in a card's window, and Done folded to its latest with its
+// archive: «Archive» in a Done card's window, the archive's list and its «Restore».
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import assert from "node:assert/strict";
@@ -304,7 +306,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.release(await inside(page, card("web-shop", "Price formatting per locale"), 3)());
     await page.waitFor(`${barText}.includes('Moved')`);
     assert.deepEqual((await moves(page)).map((m) => m.body), [{ card: "Saved cards", from: "Todo", to: "Done" }]);
-    await page.waitFor(`${titles("done", "web-shop")}.join() === 'Saved cards'`);
+    await page.waitFor(`${titles("done", "web-shop")}.join() === 'Saved cards,Price formatting per locale,Remove the old cart drawer (4f2a9c1)'`);
     assert.equal(inFile("Done").at(-1), "Saved cards");
   });
 
@@ -919,5 +921,154 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.waitFor(`${barText}.includes('busy')`);
     assert.equal(await page.eval(barText), `web-shop's board is busy: a session is writing it. "Saved cards" was not deleted.Try again`);
     assert.equal(shopFile(), SHOP_BOARD.replace("- Coupon field\n", "- Saved cards\n"), "nothing deleted");
+  });
+
+  const archiveFile = () => path.join(root, "web-shop", "archive.md");
+  const archived = () => (fs.existsSync(archiveFile()) ? fs.readFileSync(archiveFile(), "utf8") : null);
+  const doneFoot = "(document.querySelector('.pv-done .pv-done-foot')?.textContent ?? '')";
+  const doneHead = "document.querySelector('.pv-done .pv-ch').textContent";
+  const arch = "document.querySelector('#session .win-acts .win-arch')";
+  /** The archive's window: each project's part, its name (when several) and its lines' titles. */
+  const listed = "[...document.querySelectorAll('#board-archive .arch-part')].map((p) => [p.querySelector('.arch-p')?.textContent ?? '', [...p.querySelectorAll('.arch-line .arch-t')].map((t) => t.textContent)])";
+
+  it("draws Done as each project's latest 3, latest first: «+N more» unfolds it whole in place, «Show fewer» folds it back, and its head counts every card", async () => {
+    fs.writeFileSync(path.join(root, "web-shop", "board.md"), SHOP_BOARD.replace("## Done\n", "## Done\n- First done\n- Second done\n- Third done\n"));
+    const page = await openBoard();
+    const latest = ["Price formatting per locale", "Remove the old cart drawer (4f2a9c1)", "Third done"];
+    assert.deepEqual(await page.eval(titles("done", "web-shop")), latest);
+    assert.deepEqual(await page.eval(titles("done", "invoices-api")), ["Migration 0041: each line stores its VAT rate", "Upgrade to Node 22 (b71e3d0)"], "two: both");
+    assert.equal(await page.eval(doneFoot), "+2 more", "nothing archived: no «Archived»");
+    const drawn = await page.eval<number>("document.querySelectorAll('.pv-done .pv-card[data-title]').length");
+    assert.equal(await page.eval(doneHead), `Done · ${drawn + 2}`, "the two folded counted");
+    await page.click(".pv-done .pv-done-foot button", "more");
+    await page.waitFor(`${doneFoot} === 'Show fewer'`);
+    assert.deepEqual(await page.eval(titles("done", "web-shop")), [...latest, "Second done", "First done"], "whole, latest first, in place");
+    assert.equal(await page.eval(doneHead), `Done · ${drawn + 2}`);
+    assert.equal(await page.eval("document.querySelector('.pv-done .pv-done-foot button').getAttribute('aria-expanded')"), "true");
+    await page.click(".pv-done .pv-done-foot button", "Show fewer");
+    await page.waitFor(`${doneFoot} === '+2 more'`);
+    // The two folded leave as cards leave the board, animated out.
+    await page.waitFor(`${titles("done", "web-shop")}.join() === ${JSON.stringify(latest.join())}`);
+  });
+
+  it("«Archive» in a Done card's window archives it at once: the window closes, the card leaves Done, the bar says where to find it, and Undo puts it back", async () => {
+    const page = await openBoard();
+    const before = shopFile();
+    await openCard(page, "Saved cards");
+    assert.equal(await page.eval(arch), null, "only a Done card's window offers it");
+    await page.eval("document.querySelector('#session .dclose').click()");
+    await openCard(page, "Price formatting per locale");
+    assert.deepEqual(await page.eval(`[${arch}.textContent, ${arch}.disabled, document.querySelector('#session .win-acts .win-del')?.textContent]`), ["Archive", false, "Delete"]);
+    await stub(page, { hold: true });
+    await page.click("#session .win-acts .win-arch");
+    await page.waitFor("window.held.length === 1");
+    assert.equal(await page.eval("document.getElementById('session').open"), false, "one click: no question");
+    await page.eval("window.held.shift()()");
+    await page.waitFor(`${barText}.includes('Archived "')`);
+    assert.deepEqual(await moves(page), [{ route: "/api/boards/web-shop/archive", body: { card: "Price formatting per locale", from: "Done" } }]);
+    assert.equal(await page.eval(barText), 'Archived "Price formatting per locale". Find it under Archived · 1.Undo30 s');
+    assert.deepEqual(await page.eval(titles("done", "web-shop")), ["Remove the old cart drawer (4f2a9c1)"]);
+    assert.equal(await page.eval(doneFoot), "Archived · 1", "counted at once, from the desk's answer");
+    assert.equal(archived(), "## Done\n- Price formatting per locale\n");
+    await page.click("#move-bar .mv-act", "Undo");
+    await page.waitFor(`${barText}.includes('Back in Done')`);
+    assert.equal(await page.eval(barText), 'Back in Done. "Price formatting per locale" is where it was in Done.');
+    assert.deepEqual([shopFile(), archived()], [before, ""], "the board byte for byte, the archive empty again");
+    assert.deepEqual(await page.eval(titles("done", "web-shop")), ["Price formatting per locale", "Remove the old cart drawer (4f2a9c1)"]);
+    assert.equal(await page.eval(doneFoot), "", "nothing archived: no «Archived»");
+  });
+
+  it("«Archived · N» opens the archives' list in the large window, the latest first, a line opening on its subtasks, a filter; «Restore» puts the card at the top of Done, with the bar's Undo", async () => {
+    fs.writeFileSync(archiveFile(), '## Done\n- Old A\n  - [x] Step one\n  - [ ] Step two\n  Shipped on Monday.\n- Old B\n- <img src=x onerror="window.pwned=1"> old\n');
+    fs.writeFileSync(path.join(root, "invoices-api", "archive.md"), "## Done\n- Invoice PDF v1\n");
+    const page = await openBoard();
+    const kept = archived();
+    assert.equal(await page.eval(doneFoot), "Archived · 4");
+    await page.click(".pv-done .pv-done-foot button", "Archived");
+    await page.waitFor(`${arrived("board-archive")} && document.querySelectorAll('#board-archive .arch-line').length === 4`);
+    assert.deepEqual(await page.eval("[document.getElementById('board-archive-title').textContent, document.querySelector('#board-archive .meta').textContent]"), ["Archived · 4", "All projects · the latest archived first"]);
+    assert.deepEqual(await page.eval(listed), [
+      ["invoices-api", ["Invoice PDF v1"]],
+      ["web-shop", ['<img src=x onerror="window.pwned=1"> old', "Old B", "Old A"]],
+    ]);
+    assert.equal(await page.eval("window.pwned"), undefined, "a title is text");
+    // A line with subtasks or notes opens on them; one without has nothing to open.
+    assert.equal(await page.eval("[...document.querySelectorAll('#board-archive .arch-line')].find((l) => l.textContent.includes('Old B')).querySelector('button.arch-t')"), null);
+    await page.click("#board-archive button.arch-t", "Old A");
+    await page.waitFor("document.querySelector('#board-archive .arch-line.open')");
+    assert.equal(await page.eval("document.querySelector('#board-archive .arch-line.open .arch-more').textContent"), "Step oneStep twoShipped on Monday.");
+    assert.equal(await page.eval("document.querySelector('#board-archive .arch-line.open .st-prog').textContent"), "1/2");
+    // The filter keeps the lines whose title has its text, in any case, and keeps its box as the list redraws.
+    await page.eval("document.querySelector('#board-archive .arch-filter').focus()");
+    await page.type("OLD B");
+    await page.waitFor("document.querySelectorAll('#board-archive .arch-line').length === 1");
+    assert.deepEqual(await page.eval(listed), [["web-shop", ["Old B"]]]);
+    assert.equal(await page.eval("document.activeElement === document.querySelector('#board-archive .arch-filter')"), true);
+    await page.type("Z");
+    await page.waitFor("document.querySelector('#board-archive .dbody > p')?.textContent === 'No archived card\\'s title has \"OLD BZ\".'");
+    await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+    await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+    await page.waitFor("document.querySelectorAll('#board-archive .arch-line').length === 1");
+    await page.click("#board-archive .arch-restore", "Restore");
+    await page.waitFor(`${barText}.includes('Restored')`);
+    assert.equal(await page.eval("document.getElementById('board-archive').open"), false, "the window closes: the bar is in view");
+    assert.deepEqual(await moves(page), [{ route: "/api/boards/web-shop/restore", body: { card: "Old B", at: 1, sha: createHash("sha256").update("- Old B").digest("hex") } }], "named by its title, its place in the archive and the sha256 of its lines");
+    assert.equal(await page.eval(barText), 'Restored "Old B" to Done. Undo30 s');
+    assert.deepEqual(await page.eval(titles("done", "web-shop")), ["Old B", "Price formatting per locale", "Remove the old cart drawer (4f2a9c1)"], "at the end of Done: the latest");
+    assert.deepEqual(await page.eval(glowing), [["web-shop", "Done", "Old B"]]);
+    assert.equal(await page.eval(doneFoot), "Archived · 3", "three in Done: none folded");
+    assert.equal(inFile("Done").at(-1), "Old B");
+    assert.doesNotMatch(archived() ?? "", /Old B/);
+    await page.click("#move-bar .mv-act", "Undo");
+    await page.waitFor(`${barText}.includes('Back in the archive')`);
+    assert.equal(await page.eval(barText), 'Back in the archive. "Old B" is archived again.');
+    assert.equal(archived(), kept, "the archive byte for byte");
+    assert.equal(await page.eval(doneFoot), "Archived · 4");
+  });
+
+  it("«Archive» is off on a Done card a running session holds, as «Delete» is; a restore under a title the board has is refused, and an archive that cannot be read is said, never counted as empty", async () => {
+    fs.writeFileSync(path.join(root, "web-shop", "board.md"), SHOP_BOARD.replace("- Price formatting per locale\n", "- Price formatting per locale [lock] demo-pagos\n"));
+    fs.writeFileSync(archiveFile(), "## Done\n- Saved cards\n");
+    fs.writeFileSync(path.join(root, "invoices-api", "archive.md"), "- A card before any column\n");
+    const page = await openBoard();
+    await openCard(page, "Price formatting per locale");
+    const off = await page.eval("[...document.querySelectorAll('#session .win-held > button')].map((b) => [b.textContent, b.disabled, b.title, b.getAttribute('aria-describedby')])");
+    assert.deepEqual(off, [["Archive", true, "A session is working on it", "win-held-why"], ["Delete", true, "A session is working on it", "win-held-why"]], "one reason for both");
+    await page.eval("document.querySelector('#session .dclose').click()");
+    await page.waitFor("!document.getElementById('session').open");
+    // invoices-api's archive does not read: «Archived» is marked, and its list says why.
+    assert.deepEqual(await page.eval("(() => { const b = [...document.querySelectorAll('.pv-done .pv-done-foot button')].find((x) => x.textContent.startsWith('Archived')); return [b.textContent, b.classList.contains('bad'), b.title]; })()"), ["Archived · 1", true, "An archive can't be read: open it to see why"]);
+    await keepLog(page);
+    await page.click(".pv-done .pv-done-foot button", "Archived");
+    await page.waitFor(`${arrived("board-archive")} && !document.querySelector('#board-archive .arch-body').textContent.includes('Reading')`);
+    assert.match(await page.eval<string>("document.querySelector('#board-archive .arch-part .bad').textContent"), /^invoices-api's archive can't be read: archive\.md line 1: /);
+    // A card of the board carries the title: refused, said on the bar, nothing written.
+    const [board, kept] = [shopFile(), archived()];
+    await page.click("#board-archive .arch-restore", "Restore");
+    await page.waitFor(`${barText}.includes('not restored')`);
+    assert.equal(await page.eval(barText), '"Saved cards" was not restored. A card on the board is called "Saved cards": rename one to restore it.');
+    assert.deepEqual([shopFile(), archived()], [board, kept]);
+    assert.ok((await logged(page)).every((line) => !line.includes("422")), "said on the bar: not kept in the desk's errors");
+    const origin = await page.eval<string>("location.origin");
+    assert.deepEqual(page.errors.splice(0), [
+      `Failed to load resource: the server responded with a status of 400 (Bad Request) ${origin}/api/boards/invoices-api/archive`,
+      `Failed to load resource: the server responded with a status of 422 (Unprocessable Entity) ${origin}/api/boards/web-shop/restore`,
+    ], "the browser's own lines of the two refusals the page says");
+  });
+
+  it("a chosen project's «⋯» menu opens its own archive, and offers none while it holds no card", async () => {
+    fs.writeFileSync(archiveFile(), "## Done\n");
+    fs.writeFileSync(path.join(root, "invoices-api", "archive.md"), "## Done\n- Old A\n- Old B\n");
+    const page = await openBoard();
+    await chooseProject(page, "web-shop");
+    await page.click('.pv-ph[data-key="ph-web-shop"] .more');
+    assert.deepEqual(await page.eval("[...document.querySelectorAll('.pv-ph .menu button')].map((b) => b.textContent)"), ["Close project3 sessions are running"], "an empty archive: nothing to open, only Close");
+    await page.press("Escape");
+    await chooseProject(page, "invoices-api");
+    await page.click('.pv-ph[data-key="ph-invoices-api"] .more');
+    await page.click('.pv-ph[data-key="ph-invoices-api"] .menu button', "Archived");
+    await page.waitFor(`${arrived("board-archive")} && document.querySelectorAll('#board-archive .arch-line').length === 2`);
+    assert.deepEqual(await page.eval("[document.getElementById('board-archive-title').textContent, document.querySelector('#board-archive .meta').textContent, document.querySelector('.pv-ph .menu')]"), ["Archived · 2", "invoices-api·The latest archived first", null], "the menu closed, the window on its project alone");
+    assert.deepEqual(await page.eval(listed), [["", ["Old B", "Old A"]]], "one project: no name above its lines");
   });
 });

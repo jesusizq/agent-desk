@@ -527,7 +527,6 @@ export const TEXT = {
   projects: {
     none: "No project yet: a session or a board under the boards root makes one.",
     allClosed: "Every project is closed: reopen one from Closed, in the header.",
-    latestDone: "Done · latest",
     offBoard: "Not on the board",
     noBoard: "no board yet",
     unreadable: "its board can't be read:",
@@ -691,6 +690,37 @@ export const TEXT = {
     where: (title, column) => `"${title}" is where it was in ${column}.`,
     rename: "Rename one in the board file to delete it.",
   },
+  /** A Done card archived from its window, the archive's list in its window and Restore there (archive.js), and what the bar says of each. */
+  archive: {
+    archive: "Archive",
+    /** Done's foot and a project's menu: what opens the archive's list. */
+    entry: "Archived",
+    /** @param {string} title */
+    archived: (title) => `Archived "${title}".`,
+    /** @param {number} n how many cards the archive holds now */
+    findIt: (n) => `Find it under Archived · ${n}.`,
+    undone: "Back in Done.",
+    restore: "Restore",
+    /** @param {string} title */
+    restored: (title) => `Restored "${title}" to Done.`,
+    backIn: "Back in the archive.",
+    /** @param {string} title */
+    again: (title) => `"${title}" is archived again.`,
+    all: "All projects · the latest archived first",
+    one: "The latest archived first",
+    filter: "Filter by title",
+    reading: "Reading the archive…",
+    none: "Nothing archived.",
+    /** @param {string} q */
+    noMatch: (q) => `No archived card's title has "${q}".`,
+    /** @param {string} project @param {string} why */
+    unreadable: (project, why) => `${project}'s archive can't be read: ${why}`,
+    /** Why «Archived» is marked: one of its archives cannot be read. */
+    someUnreadable: "An archive can't be read: open it to see why",
+    /** @param {string} title */
+    taken: (title) => `A card on the board is called "${title}": rename one to restore it.`,
+    rename: "Rename one in the board file to archive it.",
+  },
   /** The bar of the desk's edits of a board (edits.js): its own words, then each kind's. */
   edits: {
     undo: "Undo",
@@ -736,6 +766,26 @@ export const TEXT = {
         byHand: (title) => `Add "${title}" again by hand: the desk no longer has its lines.`,
         failed: (title) => `Couldn't delete "${title}".`,
         failedBack: (title) => `Couldn't undo the delete of "${title}".`,
+      },
+      archive: {
+        changed: (project, title) => `${project}'s board changed while you archived "${title}".`,
+        shownNow: "Shown as it is now; nothing was archived.",
+        notDone: (title) => `"${title}" was not archived.`,
+        notUndone: (title) => `"${title}" is still in the archive.`,
+        undoRefused: (project) => `Can't undo: ${project}'s board or archive changed since that archive.`,
+        byHand: (title) => `Restore "${title}" from the archive.`,
+        failed: (title) => `Couldn't archive "${title}".`,
+        failedBack: (title) => `Couldn't undo the archive of "${title}".`,
+      },
+      restore: {
+        changed: (project, title) => `${project}'s archive changed while you restored "${title}".`,
+        shownNow: "Shown as it is now; nothing was restored.",
+        notDone: (title) => `"${title}" was not restored.`,
+        notUndone: (title) => `"${title}" is still in Done.`,
+        undoRefused: (project) => `Can't undo: ${project}'s board or archive changed since that restore.`,
+        byHand: (title) => `Archive "${title}" again from its window.`,
+        failed: (title) => `Couldn't restore "${title}".`,
+        failedBack: (title) => `Couldn't undo the restore of "${title}".`,
       },
     }),
   },

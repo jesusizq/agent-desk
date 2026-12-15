@@ -461,7 +461,7 @@ describe("page: dictation", SKIP, () => {
           `(async () => { const s = await import("/state.js"); s.ui.panelDrawn = ""; ${inPanel(".dict-wave")}.remove(); s.page.render(); await Promise.resolve(); return [${fitOf(inView(".dict-wave"))}, ${fitOf(inPanel(".dict-wave"))}]; })()`,
         );
         assert.deepEqual(fits, [
-          { bars: 28, clipped: 0, roomForOneMore: false },
+          { bars: 37, clipped: 0, roomForOneMore: false },
           { bars: 48, clipped: 0, roomForOneMore: false },
         ]);
         await page.eval(`${inPanel(".dict-x")}.focus()`);

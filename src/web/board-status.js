@@ -28,7 +28,11 @@
  */
 /** A session of the project that holds none of its cards: a dotted card of its own. @typedef {{ kind: "loose", sessionId: string }} LooseRow */
 /** @typedef {TaskRow | LooseRow} Row */
-/** One group, named by its board column: Waiting is Waiting on you, Doing is In progress, then To do and Done. @typedef {{ name: ColumnName, rows: Row[] }} Group */
+/**
+ * One group, named by its board column: Waiting is Waiting on you, Doing is In progress, then To do and Done;
+ * `folds`, how many of its cards Done drawn folded leaves out (0 in the other columns).
+ * @typedef {{ name: ColumnName, rows: Row[], folds: number }} Group
+ */
 /** A card on its board, and its column there. @typedef {{ card: Card, column: ColumnName }} Placed */
 
 /** The columns in the order the desk draws them: Waiting on you first, where the developer acts. */
@@ -62,7 +66,7 @@ export const countOf = (card) => (card.subtasks.length ? { done: card.subtasks.f
  * holding none of the cards gets a dotted card of its own: in Waiting on you while it needs the developer,
  * else In progress while it runs, else Done (In progress would claim it works). Waiting on you holds those
  * first, the one that needs the developer most first, then the board's Waiting cards. `whole`: Done complete, latest first; else
- * only Done's latest (its list's end: `board move` appends).
+ * only Done's DONE_LATEST latest (its list's end: `board move` appends), latest first.
  * `left`: what a session that runs no more left (Left), asked only of a lock that ended.
  * @param {{ board: DeskBoard | undefined, live: (id: string) => boolean, atWork: (id: string) => boolean, left: (id: string) => Left, needs: (id: string) => string | null, shown: readonly string[], whole: boolean }} of
  * @returns {Group[]}
@@ -117,7 +121,8 @@ export function projectStatusOf({ board, live, atWork, left, needs, shown, whole
   const risen = rising.sort((a, b) => a.rank.localeCompare(b.rank)).map((x) => x.row);
   /** @type {Record<ColumnName, Row[]>} */
   const rows = { Waiting: [...risen, ...waiting], Doing: [...doing, ...idle], Todo: todo, Done: [...done, ...over] };
-  return COLUMN_ORDER.map((name) => ({ name, rows: rows[name] }));
+  const folds = Math.max(0, cardsIn(board, "Done").length - DONE_LATEST);
+  return COLUMN_ORDER.map((name) => ({ name, rows: rows[name], folds: name === "Done" ? folds : 0 }));
 }
 
 /**
@@ -145,22 +150,25 @@ export const holderOf = (r) => (r.kind === "loose" ? r.sessionId : r.carries ? r
 /** Whether a row of Waiting on you needs the developer now, above the board's Waiting cards: a card risen there, or a dotted one. @param {Row} r */
 export const needsNow = (r) => r.kind === "loose" || r.rose !== null;
 
-// Where a card the developer moves on the desk lands: the page draws Done latest first, or only its
+// Where a card the developer moves on the desk lands: the page draws Done latest first, whole or only its
 // latest, while a move names its place by the card that follows it in the file.
 /** How long a move can be undone: the server's UNDO_MS (src/server/board-moves.ts), checked equal by a test. */
 export const UNDO_MS = 30_000;
 
+/** How many of each project's Done cards the board draws while Done is folded. */
+export const DONE_LATEST = 3;
+
 /**
- * How a column's cards are drawn: as in the file, latest first (Done, projects chosen), or only the
- * latest (Done with All), where a card dropped goes to the end and becomes the latest.
+ * How a column's cards are drawn: as in the file, latest first (Done unfolded), or only the latest
+ * DONE_LATEST, latest first (Done folded), where a card dropped goes to the end and becomes the latest.
  * @typedef {"file" | "reversed" | "latest"} Drawn
  */
 
-/** @param {ColumnName} column @param {boolean} whole @returns {Drawn} */
+/** @param {ColumnName} column @param {boolean} whole Done unfolded @returns {Drawn} */
 export const drawnAs = (column, whole) => (column !== "Done" ? "file" : whole ? "reversed" : "latest");
 
 /** A column's cards in the order drawn. @template T @param {T[]} cards @param {Drawn} drawn @returns {T[]} */
-const inDrawnOrder = (cards, drawn) => (drawn === "reversed" ? [...cards].reverse() : drawn === "latest" ? cards.slice(-1) : cards);
+const inDrawnOrder = (cards, drawn) => (drawn === "file" ? cards : drawn === "reversed" ? [...cards].reverse() : cards.slice(-DONE_LATEST).reverse());
 
 /**
  * A move's `before`: the title of the card that follows the moved one in the file once it lands at `at`,
@@ -180,7 +188,7 @@ export function staysPut(titles, card, before) {
 
 /**
  * The `before` of one step up (-1) or down (1) of a card in its column, in the order drawn; null when it
- * cannot take that step (the first going up, the last going down, Done with All).
+ * cannot take that step (the first going up, the last going down, Done folded).
  * @param {string[]} titles the column's cards in the file's order @param {string} card @param {-1 | 1} step @param {Drawn} drawn
  * @returns {{ before: string | undefined } | null}
  */

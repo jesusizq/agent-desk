@@ -122,6 +122,7 @@ const PLACES: {
 const NO_DRAFT: Record<string, string> = {
   "adds.js input": "a card's title in quick add, one line typed in a moment: Escape or a press outside closes the line and drops it, as the developer asked, and so does its project leaving those a card can be added to (the filter changed, its board no longer readable)",
   "find.js input": "words to find in the conversation, worth nothing once the bar closes",
+  "archive.js input": "words to find among the archived cards' titles, worth nothing once the archive's window closes",
   "unlock.js input": "the PIN, which is never stored",
   "review-shim.js textarea": "a note on an option inside a review's page, saved on the desk with its marks as it is typed (review.js)",
 };

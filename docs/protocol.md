@@ -295,7 +295,7 @@ then refused with 503. It runs no process.
 | «+ Add» in To do's head, or in a chosen project's header: one line at the top of To do, Enter adds and the line stays for the next, Escape or a press outside closes it; with several projects shown, a chip in the line picks the project, among those whose board exists | `add` | nobody: no session holds a new card |
 | «Delete» in a card's window, one click with no question; off, saying why, while a session still running holds the card | `delete` | nobody: the card had no running holder |
 | «Archive» in a Done card's window; off, saying why, while a session still running holds the card | `archive` | nobody: the card had no running holder |
-| «Restore» beside a card in the archive's list, which «Archived · N» at Done's foot opens in the large window | `restore` | nobody: nobody holds an archived card |
+| «Restore» beside a card in the archive's list, which «Archived · N» at Done's foot opens in the large window; the window closes, so the bar that says it is in view | `restore` | nobody: nobody holds an archived card |
 | «Undo» on the bar that says what was done, for 30 s | `undo` | as a move back, for a move; nobody else |
 
 Every edit answers `{ token, board }` (`BoardView` as written; with `archived`, how many cards the archive
@@ -465,12 +465,17 @@ session it opened on, whoever holds the card later, and on the card it opened on
 the card that session carries now. While its board cannot be read, it keeps the card and says why. What it shows is read and seen: the session's message
 (`src/web/seen.js`) and its results, a failed one staying until dismissed. Escape closes it, the focus back
 on the card, what was being written kept. Enter on a card opens «Move to…», as its ⋯ does. With nothing chosen in the
-filter, what a card waits for is cut to one line, Done shows only each project's latest card (the end of
-its list: `board move` appends, and cards carry no date), and a line above names the projects with no
-board yet or a board that cannot be read, and why. With projects chosen, only those show, each under a
+filter, what a card waits for is cut to one line, and a line above names the projects with no board yet
+or a board that cannot be read, and why. Done shows each project's latest 3 cards, latest first (the end
+of its list: `board move` appends, and cards carry no date), and its head counts them all; at its foot
+«+N more» unfolds it whole in place and «Show fewer» folds it back, and «Archived · N», the cards the
+shown projects' archives hold (marked, never counted as empty, while one cannot be read; absent while
+none holds a card), opens their list in the large window: per project, the latest archived first, a
+filter by title, a line opening on its subtasks and notes, and «Restore» (The developer edits a board).
+A chosen project's «⋯» menu opens its own archive the same way. With projects chosen, only those show, each under a
 header with when its board changed, its main checkout's branch, folder and what is not pushed (from its
 last scan; without one, none of them), and its sessions on the desk and how each stands; waits show
-whole, and Done whole with the latest first. A project folds in every column at once, Waiting on you
+whole. A project folds in every column at once, Waiting on you
 included, to one line per column (and per part of Waiting on you) naming what it holds of the project;
 its line of what needs the developer says how many cards (a dotted one included; none, no count).
 Projects start folded on a phone (the columns one under another) and unfolded on a computer. Each board

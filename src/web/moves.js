@@ -41,6 +41,23 @@ export const later = (lock) => (asking(lock).length ? ` ${TEXT.moves.later}` : "
 
 /** A card as the board draws it now, by its project and exact title; null when it draws none. @param {string} project @param {string} title @returns {HTMLElement | null} */
 export const drawnCard = (project, title) => document.querySelector(`.pv-board .pv-card[data-project="${CSS.escape(project)}"][data-title="${CSS.escape(title)}"]`);
+/**
+ * What an edit that takes a card off its column or puts one there does as it lands: the card glows where it is
+ * (back, at an undo); the focus the window had as it closed goes to the card, else to the one after it in its
+ * column as the page had it, else the one before. @param {string} project @param {ColumnName} column @param {string} title
+ */
+export function landsBeside(project, column, title) {
+  const titles = titlesIn(project, column);
+  const at = titles.indexOf(title);
+  const beside = at === -1 ? undefined : (titles[at + 1] ?? titles[at - 1]);
+  return () => {
+    glow(project, title);
+    return () => {
+      if (document.activeElement !== document.body) return;
+      (drawnCard(project, title) ?? (beside === undefined ? null : drawnCard(project, beside)))?.focus({ preventScroll: true });
+    };
+  };
+}
 /** A column's titles, in the file's order. @param {string} project @param {ColumnName} column */
 export const titlesIn = (project, column) => (readBoard(project)?.columns.find((c) => c.name === column)?.cards ?? []).map((c) => c.title);
 /** The session holding a card now, as the page has the board. @param {string} project @param {string} title */

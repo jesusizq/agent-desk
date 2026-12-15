@@ -1,6 +1,6 @@
 // @ts-check
 // The developer's edits of a board, whatever their kind (a move's is made by moves.js, an add's by adds.js, a
-// delete's by deletes.js): each is sent to the desk, which answers with the board as written, drawn at once,
+// delete's by deletes.js, an archive's and a restore's by archive.js): each is sent to the desk, which answers with the board as written, drawn at once,
 // and the bar says what it did, with its Undo.
 import { byId, h, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
@@ -29,7 +29,7 @@ import { page, putBoard, readBoard } from "./state.js";
  *   a refusal only its kind meets (`why`, the desk's reason; `answered`, the rest of its answer): what the bar says
  *   of it, or "there" once its kind said it where the developer acted, the bar left as it is
  */
-/** What the desk answers an edit: the token of its undo and the board as written. @typedef {{ token: string, board: BoardView }} Written */
+/** What the desk answers an edit: the token of its undo, the board as written and, when it wrote the archive, how many cards that holds. @typedef {{ token: string, board: BoardView, archived?: number }} Written */
 /**
  * The bar at the bottom: the latest edit, with its Undo (`undo`, while `ends`), its undo, or what stopped
  * one, then `notice` (a quiet dot, never red) and maybe `again`, what Try again repeats; it leaves at `ends`.
@@ -92,9 +92,16 @@ function showBar(next) {
 
 /** What an edit answered, checked; undefined for anything else. @param {unknown} v @returns {Written | undefined} */
 function writtenOf(v) {
-  if (typeof v !== "object" || v === null || !("token" in v) || typeof v.token !== "string" || !TOKEN.test(v.token) || !("board" in v)) return undefined;
-  const board = boardIn(v.board);
-  return board && { token: v.token, board };
+  if (typeof v !== "object" || v === null || !("token" in v) || typeof v.token !== "string" || !TOKEN.test(v.token)) return undefined;
+  const put = putOf(v);
+  return put && { token: v.token, ...put };
+}
+/** The board an edit or its undo answered, and the archive's count when it wrote that too; undefined when either does not read. @param {object} v @returns {{ board: BoardView, archived?: number } | undefined} */
+function putOf(v) {
+  const board = "board" in v ? boardIn(v.board) : undefined;
+  if (!board) return undefined;
+  if (!("archived" in v)) return { board };
+  return typeof v.archived === "number" && Number.isInteger(v.archived) && v.archived >= 0 ? { board, archived: v.archived } : undefined;
 }
 /** A board the desk answered, checked as far as the page reads it. @param {unknown} v @returns {BoardView | undefined} */
 function boardIn(v) {
@@ -118,10 +125,10 @@ export function twins(status, project, titles, how) {
   return twin === undefined ? undefined : { key: "twins", head: TEXT.edits.twoCards(project, twin), detail: how };
 }
 
-/** Draws a board as the desk wrote it, at once; the bar that says so is drawn in the same task. @param {Edit} edit @param {BoardView} board */
-function land(edit, board) {
+/** Draws a board as the desk wrote it, at once; the bar that says so is drawn in the same task. @param {Edit} edit @param {{ board: BoardView, archived?: number }} put */
+function land(edit, { board, archived }) {
   const drawn = edit.lands();
-  putBoard(edit.project, board);
+  putBoard(edit.project, board, archived);
   page.render({ instant: true });
   drawn?.();
 }
@@ -142,7 +149,7 @@ async function posted(edit) {
   try {
     const written = writtenOf(await postShown(`/api/boards/${encodeURIComponent(project)}/${kind}`, body, SHOWN));
     if (!written) throw new Error(`the desk answered the ${kind} of ${JSON.stringify(card)} without its undo token and board`);
-    land(edit, written.board);
+    land(edit, written);
     showBar(writtenBar(edit, written, say, false, started));
   } catch (error) {
     if (!(error instanceof DeskError || error instanceof OfflineError)) throw error;
@@ -179,7 +186,7 @@ function refusedBar(edit, error, say, started) {
   const status = error instanceof DeskError ? error.status : 0;
   const written = status === 500 && error instanceof DeskError ? writtenOf(error.body) : undefined;
   if (written) {
-    land(edit, written.board);
+    land(edit, written);
     return writtenBar(edit, written, say, true, started);
   }
   if (status === 409) return { key: "changed", head: t.changed(project, card), detail: t.shownNow, notice: true };
@@ -196,9 +203,9 @@ async function undone(undo) {
   const { project, card, text: t } = edit;
   try {
     const answer = await postShown(`/api/boards/${encodeURIComponent(project)}/undo`, { token }, [503]);
-    const board = typeof answer === "object" && answer !== null && "board" in answer ? boardIn(answer.board) : undefined;
-    if (!board) throw new Error(`the desk answered the undo of ${JSON.stringify(card)} without the board`);
-    land(edit, board);
+    const put = typeof answer === "object" && answer !== null ? putOf(answer) : undefined;
+    if (!put) throw new Error(`the desk answered the undo of ${JSON.stringify(card)} without the board`);
+    land(edit, put);
     showBar({ key: "undone", ...undo.undone(), ends: Date.now() + UNDONE_MS });
   } catch (error) {
     if (!(error instanceof DeskError || error instanceof OfflineError)) throw error;

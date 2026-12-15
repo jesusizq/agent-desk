@@ -22,7 +22,7 @@ export function openMoves(project, column, title, at, keys) {
   const d = dialog("board-move");
   const t = TEXT.moves;
   const lock = lockOf(project, title);
-  const drawn = drawnAs(column, ui.projects.size > 0);
+  const drawn = drawnAs(column, ui.doneWhole);
   /** @param {ColumnName} to @param {string | undefined} before */
   const go = (to, before) => {
     d.close();

@@ -47,7 +47,7 @@ describe("page: the window of a card and its session", SKIP, () => {
       await openCard(page, "Order summary beside the cart");
       await page.waitFor(STILL);
       const acts = "[...document.querySelectorAll('#session .win-acts > *')]";
-      assert.deepEqual(await page.eval<string[]>(`${acts}.map((b) => b.dataset.key ?? b.getAttribute('aria-label') ?? b.textContent.trim())`), ["compact", "fresh", "interrupt", "delete", "Go to session", "Find in the conversation"]);
+      assert.deepEqual(await page.eval<string[]>(`${acts}.map((b) => b.dataset.key ?? b.getAttribute('aria-label') ?? b.textContent.trim())`), ["compact", "fresh", "interrupt", "held", "Go to session", "Find in the conversation"]);
       assert.equal(await page.eval<string>("document.querySelector('#session .dhead > :last-child').getAttribute('aria-label')"), "Close", "then Close");
       assert.equal(await page.eval<boolean>(`${acts}.every((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })`), true, "in sight, nothing over them");
       // On a computer's narrowest window they do not all fit beside the title: it keeps the width it starts from, they wrap under themselves, and Close stays by the corner.

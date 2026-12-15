@@ -68,11 +68,14 @@ export function setData(next) {
 }
 /** How many boards the page drew as a write answered them (a move, an undo): a read of the state begun before is older. */
 export let boardWrites = 0;
-/** A project's readable board as a write answered it, in place of the one fetched. @param {string} project @param {import("../core/protocol.ts").BoardView} board */
-export function putBoard(project, board) {
+/**
+ * A project's readable board as a write answered it, in place of the one fetched, with `archived`, how many cards its
+ * archive holds, when the write took a card there or back; else what the page had of the archive stays until the next state.
+ * @param {string} project @param {import("../core/protocol.ts").BoardView} board @param {number} [archived]
+ */
+export function putBoard(project, board, archived) {
   const had = readBoard(project);
-  // A write answers the board's columns: what the page had of its archive stays until the next state.
-  const archive = had === undefined ? undefined : "archived" in had ? { archived: had.archived } : { archiveUnreadable: had.archiveUnreadable };
+  const archive = had === undefined ? undefined : archived !== undefined ? { archived } : "archived" in had ? { archived: had.archived } : { archiveUnreadable: had.archiveUnreadable };
   data.boards = data.boards.map((b) => (b === had && archive !== undefined ? { ...board, project, exists: true, updatedAt: new Date().toISOString(), ...archive } : b));
   boardWrites++;
 }
@@ -122,6 +125,7 @@ export const ui = {
   /** @type {string | null} what the window's session had said when its conversation was fetched */ panelHeard: null,
   /** @type {PanelTab} the window's part shown while only one fits */ panelTab: /** @type {PanelTab} */ ("conversation"),
   /** @type {Map<string, boolean>} projects the developer folded (true) or unfolded on the board; the rest fold on a phone only */ folds: new Map(),
+  /** Done drawn whole, from «+N more», rather than each project's latest (DONE_LATEST) */ doneWhole: false,
   /** @type {string | null} the item the window shows, when its session asks several things */ panelAsk: null,
   /** @type {Set<string>} items the window shows folded to one line, by item key: still open, answered later */ askFolded: new Set(),
   /** @type {Set<string>} questions whose earlier conversation is unfolded */ unfolded: new Set(),

@@ -57,8 +57,11 @@ function subtasks(card) {
   const n = countOf(card);
   const t = TEXT.window;
   if (!n) return part(t.subtasks, h("p", { class: "muted" }, t.noSubtasks), "subtasks");
-  return part(t.subtasksDone(n.done, n.total), h("ul", { class: "st-sub" }, card.subtasks.map((x) => h("li", { class: x.done ? "" : "open" }, mark(x.done ? "done" : "todo"), h("span", {}, x.text)))), "subtasks");
+  return part(t.subtasksDone(n.done, n.total), subtaskList(card), "subtasks");
 }
+
+/** A card's subtasks, each with its mark: in its window, and an archived card's in the archive's list. @param {Pick<Card, "subtasks">} card */
+export const subtaskList = (card) => h("ul", { class: "st-sub" }, card.subtasks.map((x) => h("li", { class: x.done ? "" : "open" }, mark(x.done ? "done" : "todo"), h("span", {}, x.text))));
 
 /** The session's reviews, each with where it stands too, and its failed results; its failed agents are in their own list. @param {Session} s */
 function needs(s) {
