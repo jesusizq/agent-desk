@@ -462,7 +462,7 @@ describe("who may change a board", () => {
   const WRITERS = ["src/cli/", "src/board/", "src/server/board-moves.ts"];
 
   // The store keeps the desk's notices of moved cards (src/board/notice.ts) with these, which touch no board.
-  for (const name of ["nextNotice", "noticeKey", "readBoardNotice"]) READS.add(name);
+  for (const name of ["nextNotice", "joinNotices", "noticeKey", "readBoardNotice"]) READS.add(name);
 
   function sources(dir: string): string[] {
     return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {

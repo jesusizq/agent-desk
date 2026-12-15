@@ -29,9 +29,24 @@ const HOLDS_LOCK = { Doing: true, Waiting: true, Todo: false, Done: false } as c
  */
 export function nextNotice(existing: BoardNotice | undefined, sessionId: string, move: DeskMove, holder: string | undefined, at: string): BoardNotice | undefined {
   const from = existing?.from ?? move.from;
-  if (from === move.to && move.lock === sessionId) return undefined;
+  if (backAsKnown(from, move.to, move.lock === sessionId)) return undefined;
   const yours = HOLDS_LOCK[move.to] ? move.lock === sessionId : holder === sessionId || (holder === undefined && existing?.yours === true);
   return compact({ sessionId, project: move.project, card: move.card, from, to: move.to, yours, waits: move.to === "Waiting" ? move.waits : undefined, at });
+}
+
+/** Whether a notice of a card moved from `from` to `to`, `locked` by the session now, tells nothing: it is back where the session knew it. */
+const backAsKnown = (from: ColumnName, to: ColumnName, locked: boolean): boolean => from === to && locked;
+
+/**
+ * One notice out of two of a card a session was told neither of (one left claimed by a taker that died, one
+ * written over it since): the later, from where the earlier left the card when it goes on from there, so the
+ * session hears the whole move; none when that brings the card back where the session knew it, locked by it.
+ */
+export function joinNotices(a: BoardNotice, b: BoardNotice): BoardNotice | undefined {
+  const [earlier, later] = a.at <= b.at ? [a, b] : [b, a];
+  if (later.card !== earlier.card || later.from !== earlier.to) return later;
+  if (backAsKnown(earlier.from, later.to, HOLDS_LOCK[later.to] && later.yours)) return undefined;
+  return { ...later, from: earlier.from };
 }
 
 /** What a move to each column asks of the session that held the card (the owner's meaning of a desk move). */

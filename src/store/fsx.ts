@@ -169,7 +169,7 @@ export function writeJson(file: string, value: unknown): void {
  * a rename does not change ctime on every filesystem.
  */
 export function claimFile(file: string, tag: string, from = file, at = Date.now()): string | undefined {
-  const claim = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${at}.${randomBytes(4).toString("hex")}.${tag}`);
+  const claim = claimName(file, tag, at);
   try {
     fs.renameSync(from, claim);
   } catch (error) {
@@ -177,6 +177,11 @@ export function claimFile(file: string, tag: string, from = file, at = Date.now(
     throw error;
   }
   return claim;
+}
+
+/** A fresh name for a claim of `file` by this process at `at`, as `claimFile` names one (and `claimsIn` reads it). */
+export function claimName(file: string, tag: string, at: number): string {
+  return path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${at}.${randomBytes(4).toString("hex")}.${tag}`);
 }
 
 /**

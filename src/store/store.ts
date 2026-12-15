@@ -63,9 +63,9 @@ import {
 } from "../core/model.ts";
 import { optionsText, readOptionMarks } from "../core/options.ts";
 import { latestRoundAt, OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine, roundUnopened } from "../web/review-rules.js";
-import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, moveInto, readJson, sleep, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
+import { type Claim, claimFile, claimName, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, moveInto, readJson, sleep, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import { StorePaths } from "./paths.ts";
-import { type DeskMove, nextNotice, noticeKey, readBoardNotice } from "../board/notice.ts";
+import { type DeskMove, joinNotices, nextNotice, noticeKey, readBoardNotice } from "../board/notice.ts";
 import { ErrorLog, reasonOf } from "./error-log.ts";
 import { IMAGE_MAX_BYTES, IMAGE_MAX_MB, IMAGE_TYPES, type ImageExt, imageType } from "../web/image-rules.js";
 
@@ -1126,7 +1126,7 @@ export class Store {
    */
   takeNotices(sessionId: string, only: { project: string; card: string } | undefined, problems: string[]): BoardNotice[] {
     const dir = this.paths.sessionNotices(sessionId);
-    this.recoverClaims(claimsIn(dir, listNames(dir), CLAIMS), problems, (c) => this.recoverNotice(c, problems));
+    this.recoverNotices(dir, problems);
     const names = only === undefined ? listJson(dir) : [path.basename(this.paths.notice(sessionId, noticeKey(only.project, only.card)))];
     const taken: BoardNotice[] = [];
     for (const name of names) {
@@ -1146,24 +1146,79 @@ export class Store {
   }
 
   /**
+   * Recovers the notices of `dir` a process left claimed when it died or stood still (recoverNotice), and drops
+   * the spent markers whose claims are all gone (SPENT).
+   */
+  private recoverNotices(dir: string, problems: string[]): void {
+    const names = listNames(dir);
+    this.recoverClaims(claimsIn(dir, names, CLAIMS), problems, (c) => this.recoverNotice(c, problems));
+    for (const marker of claimsIn(dir, names, [SPENT])) {
+      try {
+        dropSpentIfDone(marker.path, readSpent(marker.path));
+      } catch (error) {
+        problems.push(reasonOf(error));
+      }
+    }
+  }
+
+  /**
    * Puts back a notice a taker or a rewrite (noteBoardLock) left claimed when it died or stood still, for the
-   * next take; dropped when a desk move wrote a newer one meanwhile (noteBoardMove counts the claim as pending).
-   * It no longer gives the card back (`yours` false): whether a session locked it while it stood claimed is not
-   * known. One that cannot be read is set aside as `.<name>.rejected`. False when another process took it over first.
+   * next take. The session was told neither it nor one a desk move wrote over it meanwhile (noteBoardMove counts
+   * the claim as pending, so it tells from where the claimed one left the card): the two become one (joinNotices),
+   * the newer held while they do. It no longer gives the card back (`yours` false): whether a session locked it
+   * while it stood claimed is not known. One that cannot be read is set aside: the claimed one as
+   * `.<name>.left.rejected`, apart from the newer's `.<name>.rejected`. False when another process took it over first. Each step leaves what any later
+   * recovery, whatever order it reads the claims in, resolves the same: the join is written over the newer's
+   * claim, which outlives the older; two that tell nothing are named spent first (SPENT), then removed.
    */
   private recoverNotice(c: Claim, problems: string[]): boolean {
+    const dir = path.dirname(c.file);
+    const spent = claimsIn(dir, listNames(dir), [SPENT]).filter((m) => m.file === c.file).find((m) => readSpent(m.path).includes(path.basename(c.path)));
     const claim = this.claim(c.file, HELD, c.path);
     if (claim === undefined) return false;
-    const notice = readClaimedNotice(claim, c.file, problems, (aside) => `board notice ${c.file}, left claimed by process ${c.pid}, cannot be read, so it was set aside as ${aside}`);
-    if (notice === undefined) return true;
-    if (notice.yours) writeJson(claim, { ...notice, yours: false });
+    if (spent !== undefined) {
+      fs.rmSync(claim);
+      dropSpentIfDone(spent.path, readSpent(spent.path));
+      return true;
+    }
+    const unread = (whose: string) => (aside: string) => `board notice ${c.file}, ${whose}, cannot be read, so it was set aside as ${aside}`;
+    const left = readClaimedNotice(claim, c.file, problems, unread(`left claimed by process ${c.pid}`), rejectedPath(c.file, "left"));
+    if (left === undefined) return true;
+    const unsure = { ...left, yours: false };
+    const standing = this.claim(c.file, HELD);
+    let ahead = false; // the newer's claim no longer holds the newer alone: the join, or spent with the older
     try {
-      linkUnlessThere(claim, c.file);
+      const newer = standing === undefined ? undefined : readClaimedNotice(standing, c.file, problems, unread("written over one left claimed"));
+      const kept = newer === undefined ? unsure : joinNotices(unsure, newer);
+      if (standing === undefined || newer === undefined) {
+        writeJson(claim, unsure);
+        linkUnlessThere(claim, c.file);
+        fs.rmSync(claim);
+        return true;
+      } else if (kept === undefined) {
+        const marker = claimName(c.file, SPENT, this.now().getTime());
+        writeJson(marker, [path.basename(claim), path.basename(standing)]);
+        ahead = true;
+        fs.rmSync(standing);
+        fs.rmSync(claim);
+        fs.rmSync(marker, { force: true }); // a recovery may have dropped it already, its claims gone
+        return true;
+      } else {
+        writeJson(standing, kept);
+        ahead = true;
+        fs.rmSync(claim);
+        linkUnlessThere(standing, c.file);
+        fs.rmSync(standing);
+        return true;
+      }
     } catch (error) {
       throw new Error(`board notice ${c.file}, left claimed by process ${c.pid}, could not be put back: ${reasonOf(error)}`, { cause: error });
+    } finally {
+      if (!ahead && standing !== undefined && fs.existsSync(standing)) {
+        linkUnlessThere(standing, c.file); // the newer stands again; the claim is recovered later
+        fs.rmSync(standing);
+      }
     }
-    fs.rmSync(claim);
-    return true;
   }
 
   /** The sessions with a notices folder: only those named as an id are ever read (paths.sessionNotices makes no other). */
@@ -1208,7 +1263,7 @@ export class Store {
     }
     if (to === from || receiver === undefined || sessionFinished(receiver)) return false;
     const dir = this.paths.sessionNotices(from);
-    this.recoverClaims(claimsIn(dir, listNames(dir), CLAIMS), said, (c) => this.recoverNotice(c, said));
+    this.recoverNotices(dir, said);
     let stays = false;
     for (const name of listJson(dir)) {
       const file = path.join(dir, name);
@@ -1218,6 +1273,10 @@ export class Store {
         if (claim === undefined) continue; // none now, or a taker of `from` has it
         const notice = readClaimedNotice(claim, file, said, (aside) => `board notice ${file} could not be read, so it does not pass to session ${to}, which the conversation of ${from} went on as: set aside as ${aside} while ${from} keeps its notices`);
         if (notice === undefined) continue;
+        if (noticeStands(target)) {
+          fs.rmSync(claim); // the receiver's own, a taker's too, stands: a move told it since
+          continue;
+        }
         let readdressed = false; // the claim names the receiver
         try {
           writeJson(claim, { ...notice, sessionId: to });
@@ -3494,6 +3553,11 @@ function bounded(answer: string): string {
 const TAKEN = "taken";
 const HELD = "held";
 const CLAIMS = [TAKEN, HELD];
+/**
+ * A board notice's marker naming the claims a recovery found to tell nothing together (recoverNotice), written
+ * before they go: a crash between their removals leaves them spent, removed by the next recovery, never told.
+ */
+const SPENT = "spent";
 /** A claim older than this is abandoned even while its pid runs (reused, or a hold whose rollback failed): far above any take or hold. */
 const CLAIM_STALE_MS = 2 * 60_000;
 /** How often an edit or a delete tries to claim an entry that changes hands meanwhile, and how long it waits for a take under way. */
@@ -3550,19 +3614,39 @@ function linkUnlessThere(claim: string, file: string): void {
  * A board notice this process claimed, as read; one that cannot be read is set aside as `.<name>.rejected`, so it
  * is never claimed again, and is said in `problems` (`said`, given where it went), with why: undefined then.
  */
-function readClaimedNotice(claim: string, file: string, problems: string[], said: (aside: string) => string): BoardNotice | undefined {
+function readClaimedNotice(claim: string, file: string, problems: string[], said: (aside: string) => string, aside = rejectedPath(file)): BoardNotice | undefined {
   try {
     return readBoardNotice(readJson(claim), file);
   } catch (error) {
-    fs.renameSync(claim, rejectedPath(file));
-    problems.push(`${said(rejectedPath(file))}: ${reasonOf(error)}`);
+    fs.renameSync(claim, aside);
+    problems.push(`${said(aside)}: ${reasonOf(error)}`);
     return undefined;
   }
 }
 
-/** Where an unreadable inbox entry is set aside. */
-function rejectedPath(file: string): string {
-  return path.join(path.dirname(file), `.${path.basename(file)}.rejected`);
+/** The claim names a spent marker holds (SPENT), none once it is gone; one that cannot be read is raised, naming it, so its claims stay. */
+function readSpent(marker: string): string[] {
+  let names: unknown;
+  try {
+    names = readJson(marker);
+  } catch (error) {
+    throw new Error(`${marker}, which names board notice claims that tell nothing, cannot be read, so they stay claimed; delete it and its claims: ${reasonOf(error)}`, { cause: error });
+  }
+  if (names === undefined) return []; // dropped by another recovery since it was listed: its claims are gone
+  if (!Array.isArray(names) || names.length === 0 || !names.every((n): n is string => typeof n === "string" && n !== "" && path.basename(n) === n)) {
+    throw new Error(`${marker}, which names board notice claims that tell nothing, does not hold a list of claim names, so they stay claimed; delete it and its claims`);
+  }
+  return names;
+}
+
+/** Removes a spent marker once none of the claims it names is left. */
+function dropSpentIfDone(marker: string, names: readonly string[]): void {
+  if (!names.some((n) => fs.existsSync(path.join(path.dirname(marker), n)))) fs.rmSync(marker, { force: true });
+}
+
+/** Where an unreadable inbox entry or board notice is set aside (`as`: which of two of one file, kept apart). */
+function rejectedPath(file: string, as?: string): string {
+  return path.join(path.dirname(file), `.${path.basename(file)}${as === undefined ? "" : `.${as}`}.rejected`);
 }
 
 /** The question id an inbox file name stands for; undefined when it names none. */
