@@ -107,7 +107,7 @@ function settle() {
 
 // ---------- The focus, back where it was ----------
 
-const boardCards = () => [...document.querySelectorAll(".pv-board .pv-card")].flatMap((c) => (c instanceof HTMLElement ? [c] : []));
+const boardCards = () => [...document.querySelectorAll(".pv-board .pv-card:not([data-leaving])")].flatMap((c) => (c instanceof HTMLElement ? [c] : []));
 /** A card as the board tells it from the rest: its key is one per project. @param {HTMLElement} c */
 const cardId = (c) => `${c.dataset.project ?? ""} ${c.dataset.key}`;
 /** The board cards (cardId) that take the focus as the window closes: its own, else the ones after it, else those before it, as the board was. @type {string[]} */

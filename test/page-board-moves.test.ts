@@ -843,6 +843,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await openCard(page, "Saved cards");
     assert.deepEqual(await page.eval(`[${del}.textContent, ${del}.disabled, document.querySelector('#session .win-held')]`), ["Delete", false, null]);
     await stub(page, { hold: true });
+    await page.eval("window.holdState = true"); // the desk's answer lands first: the board it wrote is read after it
     await page.click("#session .win-acts .win-del");
     await page.waitFor("window.held.length === 1");
     assert.equal(await page.eval("document.getElementById('session').open"), false, "one click: no question, the window closed before the desk answers");
@@ -853,6 +854,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     assert.equal(await page.eval(card("web-shop", "Saved cards")), null);
     assert.deepEqual(inFile("Todo"), ["Coupon field", '<img src=x onerror="window.pwned=1"> & <b>bold</b>']);
     assert.deepEqual(await focused(page), ["Todo", '<img src=x onerror="window.pwned=1"> & <b>bold</b>'], "the focus on the card after it, not lost with its own");
+    await letStatesGo(page);
     await page.click("#move-bar .mv-act", "Undo");
     await page.waitFor(`${barText}.includes('Back on the board')`);
     assert.equal(await page.eval(barText), 'Back on the board. "Saved cards" is where it was in To do.');
@@ -866,6 +868,42 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.waitFor(`${barText}.includes('Cart rebase')`);
     assert.equal(await page.eval(barText), 'Deleted "Cart rebase on the new summary". No session held it: nobody is told.Undo30 s');
     assert.deepEqual(inFile("Doing"), ["Order summary beside the cart", "Stripe webhooks"]);
+  });
+
+  it("«Delete» whose card the board read meanwhile already took off, still leaving as the desk's answer lands: the focus goes to the card after it", async () => {
+    const page = await openBoard();
+    await openCard(page, "Saved cards");
+    await stub(page, { hold: true });
+    await page.click("#session .win-acts .win-del");
+    await page.waitFor("window.held.length === 1");
+    await page.send("Animation.enable");
+    await page.send("Animation.setPlaybackRate", { playbackRate: 0.01 }); // its fold lasts long enough for the answer to land inside it
+    try {
+      await page.waitFor(`${card("web-shop", "Saved cards")}?.hasAttribute('data-leaving')`);
+      await page.eval("window.held.shift()()");
+      await page.waitFor(`${barText}.includes('Deleted')`);
+    } finally {
+      await page.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    }
+    await page.waitFor(`${card("web-shop", "Saved cards")} === null`);
+    assert.deepEqual(await focused(page), ["Todo", '<img src=x onerror="window.pwned=1"> & <b>bold</b>'], "not on its own card, which cannot take it as it leaves");
+  });
+
+  it("a card's window closed as the board, changed meanwhile, takes its card off: the focus goes to the card after it, not to the one leaving", async () => {
+    const page = await openBoard();
+    await openCard(page, "Saved cards");
+    await page.send("Animation.enable");
+    await page.send("Animation.setPlaybackRate", { playbackRate: 0.01 }); // its fold lasts long enough for the window to close inside it
+    try {
+      fs.writeFileSync(path.join(root, "web-shop", "board.md"), SHOP_BOARD.replace("- Saved cards\n", ""));
+      await page.waitFor(`${card("web-shop", "Saved cards")}?.hasAttribute('data-leaving')`);
+      await page.press("Escape");
+      await page.waitFor("!document.getElementById('session').open");
+    } finally {
+      await page.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    }
+    await page.waitFor(`${card("web-shop", "Saved cards")} === null`);
+    assert.deepEqual(await focused(page), ["Todo", '<img src=x onerror="window.pwned=1"> & <b>bold</b>']);
   });
 
   it("«Delete» is off on a card a running session holds, why in its tooltip and, where nothing hovers, beside it; the desk refuses one a session took meanwhile, and the bar says why", async () => {
