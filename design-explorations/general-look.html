@@ -1,0 +1,1474 @@
+<!--
+  Agent Desk: general look, three directions (header, columns, session window, type, colour, spacing, buttons).
+  Source: the developer's note of 2026-12-15 and the live desk of that morning; card faces "A" chosen 2026-12-15.
+  Date: 2026-12-15
+-->
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agent Desk: aspecto general, tres direcciones</title>
+  <style>
+    /* ----------------------------------------------------------------
+       NEUTRAL DEFAULTS — override these with the host repo's brand
+       tokens when detected (see header comment). Deliberately quiet so
+       the chrome reads as neutral tooling, not a competing brand.
+    ---------------------------------------------------------------- */
+    :root {
+      --brand-50: #eef0fd;
+      --brand-100: #dcdffb;
+      --brand-300: #8f8cf0;
+      --brand-500: #4f46e5;
+      --brand-700: #3730a3;
+      --accent-50: #fff1e8;
+      --accent-500: #f5650f;
+      --accent-700: #b8470a;
+      --ink: #151a25;
+      --ink-soft: #3d4657;
+      --ink-mute: #5a6577;
+      --line: #e1e4ea;
+      --line-soft: #eceef2;
+      --paper: #ffffff;
+      --bg: #f3f4f7;
+      --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      --shadow-sm: 0 1px 2px rgb(16 24 40 / .05), 0 1px 3px rgb(16 24 40 / .07);
+      --shadow-md: 0 14px 34px rgb(16 24 40 / .10), 0 3px 8px rgb(16 24 40 / .05);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      line-height: 1.5;
+    }
+
+    .page {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 72px 48px 160px;
+    }
+
+    /* ---------- Page header ---------- */
+    .doc-header {
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 40px;
+      margin-bottom: 80px;
+    }
+    .doc-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      font-family: var(--mono);
+      color: var(--brand-500);
+      background: var(--brand-50);
+      padding: 6px 12px;
+      border-radius: 999px;
+      margin-bottom: 20px;
+    }
+    .doc-eyebrow::before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--brand-500);
+    }
+    .doc-title {
+      font-family: var(--sans);
+      font-size: 46px;
+      line-height: 1.08;
+      font-weight: 750;
+      letter-spacing: -0.02em;
+      margin: 0 0 16px;
+      color: var(--ink);
+    }
+    .doc-subtitle {
+      font-size: 19px;
+      color: var(--ink-soft);
+      max-width: 720px;
+      margin: 0 0 32px;
+      line-height: 1.45;
+    }
+    .doc-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 24px;
+      font-size: 13px;
+      color: var(--ink-mute);
+    }
+    .doc-meta > div { display: flex; gap: 6px; }
+    .doc-meta b {
+      color: var(--ink-soft);
+      font-weight: 600;
+    }
+
+    /* ---------- Variant section ---------- */
+    .variant {
+      margin-bottom: 96px;
+    }
+    .variant:last-child { margin-bottom: 0; }
+
+    .variant-head {
+      display: grid;
+      grid-template-columns: 64px 1fr;
+      gap: 20px;
+      align-items: start;
+      margin-bottom: 28px;
+    }
+    .variant-letter {
+      width: 48px;
+      height: 48px;
+      border-radius: 999px;
+      background: var(--ink);
+      color: white;
+      font-family: var(--sans);
+      font-weight: 500;
+      font-size: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      letter-spacing: -0.02em;
+    }
+    .variant-meta h2 {
+      margin: 4px 0 6px;
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+    }
+    .rec, .ref {
+      display: inline-block;
+      margin-left: 10px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      vertical-align: middle;
+    }
+    .rec { background: #16a34a; color: white; }
+    .ref { background: var(--line-soft); color: var(--ink-soft); }
+
+    /* ---------- Preview frame ---------- */
+    .preview-frame {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+      margin-left: 84px;
+      position: relative;
+    }
+    .preview-frame::before {
+      content: '';
+      position: absolute;
+      top: 14px;
+      left: 16px;
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: #dfe2e8;
+      box-shadow: 18px 0 0 #dfe2e8, 36px 0 0 #dfe2e8;
+      z-index: 2;
+    }
+    .preview-frame-bar {
+      background: #f7f8fa;
+      font-family: var(--mono);
+      border-bottom: 1px solid var(--line-soft);
+      padding: 14px 16px 14px 76px;
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink-mute);
+      font-weight: 600;
+    }
+    .preview {
+      padding: 0;
+      min-height: 200px;
+    }
+
+    /* ---------- Surface tabs ---------- */
+    .tabs {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 14px 0;
+      margin: 0 0 32px;
+      background: var(--bg);
+      border-bottom: 1px solid var(--line);
+    }
+    .tab {
+      padding: 10px 18px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--paper);
+      font: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink-soft);
+      cursor: pointer;
+    }
+    .tab.on { background: var(--ink); border-color: var(--ink); color: white; }
+    .panel { display: none; }
+    .panel.on { display: block; }
+
+    /* ---------- Today (current state) ---------- */
+    .today { margin: 0 0 32px; }
+    .today-head { display: flex; align-items: baseline; gap: 12px; margin: 0 0 12px; }
+    .today-head h2 { margin: 0; font-size: 22px; font-weight: 700; color: var(--ink); }
+    .today-head p { margin: 0; font-size: 15px; color: var(--ink-soft); }
+    .today-shots { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+    .today-shots figure { margin: 0; }
+    .today-shots figcaption { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-mute); }
+    .today-shots img { display: block; max-width: 100%; border: 1px solid var(--line-soft); border-radius: 10px; }
+    .today-shots .is-phone img { width: 300px; max-height: 720px; object-fit: cover; object-position: top; }
+    .pick a { color: var(--brand-500); font-weight: 700; text-decoration: none; white-space: nowrap; }
+    .variant { scroll-margin-top: 90px; }
+
+    /* ---------- The agent's pick ---------- */
+    .pick {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 6px 14px;
+      padding: 18px 22px;
+      margin: 0 0 40px;
+      border-radius: 12px;
+      background: var(--brand-50);
+      border: 1px solid var(--brand-100);
+      font-size: 15px;
+      line-height: 1.5;
+      color: var(--ink-soft);
+    }
+    .pick-label { font-weight: 800; color: var(--brand-500); white-space: nowrap; }
+    .pick b { color: var(--ink); }
+
+    /* ---------- Gains / loses ---------- */
+    .gl {
+      margin: 16px 0 0 84px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    .gl > div { padding: 12px 16px; border-radius: 12px; }
+    .gl .gain { background: #f0fdf4; color: #14532d; }
+    .gl .lose { background: #fef2f2; color: #7f1d1d; }
+    .gl b {
+      display: block;
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 2px;
+    }
+
+    /* ---------- Desktop + phone side by side ---------- */
+    .dual { display: grid; grid-template-columns: 1fr; gap: 24px; padding: 24px; background: var(--bg); }
+    .dual-label {
+      margin: 0 0 10px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-mute);
+    }
+    .desk { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+    .phone {
+      width: 390px;
+      max-width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 28px;
+      background: var(--paper);
+      overflow: hidden;
+      box-shadow: var(--shadow-md);
+    }
+    .cq { container-type: inline-size; }
+
+    /* ---------- Responsive ---------- */
+    @media (max-width: 900px) {
+      .page { padding: 40px 20px 80px; }
+      .doc-title { font-size: 36px; }
+      .variant-head { grid-template-columns: 48px 1fr; gap: 12px; }
+      .preview-frame { margin-left: 0; }
+      .gl { margin-left: 0; grid-template-columns: 1fr; }
+    }
+
+    /* ---------- Variant preview reset ----------
+       Anything inside .preview is the variant's own canvas.
+       Use scoped class prefixes per variant (.va-, .vb-, .vc-, .vd-)
+       to avoid cross-bleed of styles between variants.
+    */
+  </style>
+<style id="gl-css">
+.gl-preview { padding: 0; background: #e9ebf0; }
+.gl-stage { padding: 20px 20px 4px; }
+.gl-cap { margin: 0 0 8px; font: 600 11px/1.4 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-mute); }
+.gl-fit { width: 100%; overflow: hidden; border-radius: 10px; box-shadow: 0 0 0 1px #dfe2e8, 0 8px 24px rgb(16 24 40 / .08); background: #fff; }
+.gl-fit > .m-app { width: 1280px; }
+.gl-phones { display: flex; flex-wrap: wrap; gap: 24px; padding: 20px; }
+.gl-phone { width: 390px; max-width: 100%; height: 844px; overflow: auto; border-radius: 28px; box-shadow: 0 0 0 1px #dfe2e8, 0 8px 24px rgb(16 24 40 / .08); background: #fff; }
+.gl-phone.short { height: auto; }
+.gl-phone > .m-app { min-height: 100%; }
+.gl-phone.full { height: auto; overflow: visible; }
+.gl-strip { padding-bottom: 8px; }
+.gl-strip .m-win { min-height: 0; }
+.gl-strip:has(.m-menu) { min-height: 330px; }
+.m-b > .mk { left: auto; right: -12px; top: -12px; }
+.gl-armed { padding: 4px 20px 20px; }
+.gl-armbox { display: inline-block; padding: 12px 16px; border-radius: 10px; background: #fff; box-shadow: 0 0 0 1px #dfe2e8; max-width: 100%; }
+.m-b.sm.armed { background: #4f46e5; color: #fff; }
+.gl-armhint { font-size: 12px; color: #586274; }
+.gl-changes { margin: 0; font-size: 15px; color: var(--ink-soft); max-width: 70ch; }
+.gl-look { margin: 18px 0 14px 84px; font-size: 15px; color: var(--ink-soft); }
+.gl-look ul, .gl-wrong ul { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+.gl-wrong { margin: 16px 0 0; font-size: 15px; color: var(--ink-soft); }
+.gl-same { margin: 0 0 32px; padding: 12px 16px; border-radius: 12px; background: var(--paper); border: 1px solid var(--line); font-size: 15px; color: var(--ink-soft); }
+.gl-n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #e11d74; color: #fff; font: 700 12px/1 system-ui, sans-serif; vertical-align: 1px; }
+.gl-pinwrap { position: relative; }
+.gl-pin { position: absolute; transform: translate(-50%, -50%); width: 24px; height: 24px; border-radius: 50%; background: #e11d74; color: #fff; font: 700 13px/24px system-ui, sans-serif; text-align: center; box-shadow: 0 0 0 2px #fff; pointer-events: none; }
+.today-shots figure:not(.is-phone) { flex: 1 1 560px; }
+.variant { margin-bottom: 72px; }
+.shooting .preview-frame, .shooting .preview, .shooting .gl-stage { overflow: visible; }
+.shooting .page { max-width: none; }
+.today-shots .is-phone img { max-height: none; }
+.today-shots figcaption { font-size: 14px; letter-spacing: 0; text-transform: none; font-weight: 600; }
+@media (max-width: 900px) { .gl-look { margin-left: 0; } .doc-title { font-size: 28px; } }
+@media (max-height: 500px) { .tabs { position: static; } }
+@media (max-width: 500px) {
+  .doc-title { font-size: 28px; }
+  .gl-stage, .gl-phones { padding: 12px; }
+  .gl-phone { height: 720px; }
+  .today-shots .is-phone img { width: 100%; }
+}
+
+.m-app { --ink:#151a25; --muted:#586274; --faint:#8a93a3; --line:#e4e7ec; --accent:#4f46e5; --accent-50:#eef0fd; --doing:#ee6a1a; --done:#1f9d4f; --todo:#0e8fcf; --amber:#d97706;
+  font: 14px/1.45 Ubuntu, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; color: var(--ink); text-align: left; -webkit-font-smoothing: antialiased; }
+.m-app * { box-sizing: border-box; }
+:where(.m-app) button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:where(.m-app) :is(h2, h3, h4, p) { margin: 0; }
+.m-app .mk { position: absolute; z-index: 5; top: -10px; left: -16px; width: 22px; height: 22px; border-radius: 50%; background: #e11d74; color: #fff; font: 700 12px/22px system-ui, sans-serif; font-style: normal; text-align: center; box-shadow: 0 0 0 2px #fff; pointer-events: none; }
+.m-app [class] { }
+.m-top, .m-tabs, .m-tab, .m-warnword, .m-filter-btn, .m-ch, .m-sub, .m-gl, .m-card, .m-word, .m-new, .m-ag, .m-fold, .m-lane, .m-quiet, .m-b, .m-crow, .m-menuwrap, .m-whr, .m-wm { position: relative; }
+.m-top { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; }
+.m-logo { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; width: 22px; height: 22px; padding: 4px; border-radius: 6px; background: var(--accent); flex: none; }
+.m-logo i { border-radius: 2px; background: #c7c9ff; } .m-logo i:last-child { background: #fbbf24; }
+.m-brand { font-size: 16px; font-weight: 600; margin-right: 8px; white-space: nowrap; }
+.m-tabs { display: flex; gap: 2px; min-width: 0; }
+.m-tab { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; color: var(--muted); white-space: nowrap; }
+.m-tab.on { color: var(--ink); }
+.m-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--g); flex: none; }
+.m-sp { flex: 1; }
+.m-icon { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; color: var(--muted); flex: none; }
+.m-icon:hover { background: #f1f2f5; }
+.m-warnword { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; color: var(--muted); white-space: nowrap; }
+.m-amber { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
+.m-warn { position: relative; width: auto; padding: 0 8px; gap: 4px; display: inline-flex; align-items: center; }
+.m-warn b { font-weight: 600; font-size: 12px; color: var(--amber); }
+.m-filter-btn { display: none; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; white-space: nowrap; }
+.m-board { display: grid; grid-template-columns: minmax(0, 14.5fr) minmax(0, 12.5fr) minmax(0, 8fr) minmax(0, 8fr); gap: 20px; padding: 20px; align-items: start; }
+.m-col { display: grid; gap: 8px; min-width: 0; align-content: start; }
+.m-ch, .m-sub { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; height: 28px; }
+.m-sub { margin-top: 12px; }
+.m-cn { font-size: 12px; font-weight: 400; color: var(--muted); }
+.m-add { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border-radius: 7px; font-size: 14px; color: var(--muted); }
+.m-si { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; flex: none; font: 700 11px/1 system-ui, sans-serif; color: #fff; }
+.m-si.you { background: var(--accent); } .m-si.done { background: var(--done); } .m-si.doing { border: 2px dashed var(--doing); } .m-si.todo { border: 1.5px dotted var(--faint); }
+.m-gl { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.m-lane { display: grid; gap: 8px; }
+.m-card { display: grid; gap: 4px; padding: 12px 14px; min-width: 0; }
+.m-t { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.m-tt { flex: 1; min-width: 0; font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.m-tm { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; background: var(--accent); color: #fff; font: 700 11px/1 system-ui, sans-serif; }
+.m-n { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; padding-top: 2px; font-variant-numeric: tabular-nums; }
+.m-l { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.m-l.ink { color: var(--ink); }
+.m-card.you .m-l, .m-card.you .m-revs, .m-card.you .m-foot { margin-left: 24px; }
+.m-word { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; padding-top: 2px; }
+.m-orange { width: 7px; height: 7px; border-radius: 50%; background: var(--doing); flex: none; }
+.m-new { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--accent); }
+.m-new::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.m-revs { display: grid; gap: 2px; }
+.m-rev { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: baseline; padding: 4px 0; }
+.m-rt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-rr { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.m-link { color: var(--accent); white-space: nowrap; cursor: pointer; }
+.m-foot { font-size: 12px; color: var(--muted); }
+.m-card.joined { gap: 0; padding: 0; }
+.m-card.joined > .m-t { padding: 10px 14px; }
+.m-ag { display: flex; align-items: baseline; gap: 8px; padding: 10px 14px; min-width: 0; }
+.m-ag b { font-weight: 600; flex: none; }
+.m-agl { flex: 1; min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-chev { flex: none; color: var(--faint); align-self: center; }
+.m-list { display: grid; }
+.m-row { display: flex; align-items: baseline; gap: 8px; padding: 7px 12px; min-width: 0; }
+.m-i { flex: none; width: 14px; font-size: 12px; color: var(--faint); }
+.m-rtt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-ck { flex: none; color: var(--done); align-self: center; display: inline-flex; }
+.m-more { font-size: 12px; color: var(--muted); padding: 4px 2px; cursor: pointer; }
+.m-quiet { display: grid; gap: 8px; }
+/* phone board */
+.m-board.m-phone { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 12px 14px 24px; }
+.m-fold { display: grid; gap: 2px; width: 100%; padding: 10px 12px; text-align: left; }
+.m-fp { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.m-fm { margin-left: auto; font-weight: 400; }
+.m-fm .m-new { margin-left: 2px; }
+.m-ft { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.m-credits { text-align: center; font-size: 12px; color: var(--muted); padding: 8px 0 0; }
+.phone-shell .m-tabs, .phone-shell .m-brand, .phone-shell .m-warnword { display: none; }
+.phone-shell .m-filter-btn { display: inline-flex; }
+.phone-shell .m-top { padding: 0 10px 0 14px; gap: 8px; }
+/* window */
+.m-win { display: grid; grid-template-rows: auto 1fr; min-height: 720px; }
+.m-wh { display: flex; align-items: flex-start; gap: 16px; padding: 16px 20px 14px; }
+.m-whl { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.m-wt { font-size: 16px; font-weight: 600; line-height: 1.35; }
+.m-wt .m-n { font-weight: 400; }
+.m-wm { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--muted); }
+.m-sep { color: var(--faint); }
+.m-ctx { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.m-bar { width: 44px; height: 4px; border-radius: 2px; background: #e4e7ec; overflow: hidden; }
+.m-bar i { display: block; height: 100%; background: var(--done); }
+.m-whr { display: flex; align-items: center; gap: 4px; flex: none; }
+.m-b { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; font-size: 14px; white-space: nowrap; }
+.m-b.sm { height: 24px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 600; color: var(--ink); background: #f1f2f5; }
+.m-b.sm:hover { background: #e7e9ee; }
+.m-b.quiet { color: var(--muted); padding: 0 8px; }
+.m-b.quiet:hover { color: var(--ink); background: #f1f2f5; }
+.m-b.sec { color: var(--ink); }
+.m-b.primary { background: var(--accent); color: #fff; font-weight: 600; height: 34px; padding: 0 14px; border-radius: 999px; }
+.m-crow { display: flex; align-items: center; gap: 6px; padding: 0 20px 10px; }
+.m-wb { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 0; }
+.m-conv { display: grid; gap: 16px; align-content: start; padding: 20px 20px 18px; min-width: 0; }
+.m-you { justify-self: end; max-width: 78%; padding: 10px 14px; border-radius: 14px 14px 4px 14px; background: #f1f2f5; }
+.m-you small, .m-msg small { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.m-you small { text-align: right; }
+.m-msg { display: grid; gap: 8px; max-width: 72ch; line-height: 1.55; }
+.m-now { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.m-comp { margin-top: 6px; border: 1px solid var(--line); border-radius: 14px; padding: 12px 12px 10px 14px; display: grid; gap: 10px; }
+.m-ph { color: var(--faint); }
+.m-compb { display: flex; align-items: center; }
+.m-icon.round { border: 1px solid var(--line); border-radius: 50%; }
+.m-side { padding: 18px 20px; display: grid; gap: 6px; align-content: start; }
+.m-sl { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.m-sh { display: flex; gap: 8px; align-items: baseline; margin-top: 12px; font-size: 14px; font-weight: 600; }
+.m-sub-r, .m-agr { display: flex; align-items: center; gap: 10px; padding: 3px 0; min-width: 0; }
+.m-agr span:nth-child(2) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-o { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid #c9ced8; flex: none; }
+.m-win.m-phone { min-height: 0; grid-template-rows: none; }
+.m-win.m-phone .m-wh { padding: 14px 14px 10px; gap: 8px; }
+.m-win.m-phone .m-wtabs { display: flex; gap: 20px; padding: 0 14px; }
+.m-wtabs button { height: 40px; color: var(--muted); }
+.m-wtabs button.on { color: var(--ink); box-shadow: inset 0 -2px 0 var(--ink); }
+.m-win.m-phone .m-conv { padding: 16px 14px; }
+.m-win.m-phone .m-you { max-width: 88%; }
+.m-win.m-phone .m-crow { padding: 0 14px 10px; }
+.m-menuwrap { display: inline-block; }
+.m-menu { position: absolute; right: 0; top: 38px; z-index: 4; width: 260px; padding: 6px; border-radius: 12px; background: #fff; box-shadow: 0 14px 34px rgb(16 24 40 / .16), 0 0 0 1px rgb(16 24 40 / .06); display: grid; }
+.m-menu > div { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; padding: 7px 10px; border-radius: 8px; }
+.m-menu > div:not(:has(svg)) { grid-template-columns: 1fr; padding-left: 32px; }
+.m-menu > div:first-child { background: #f1f2f5; }
+.m-menu small { grid-column: 2; font-size: 12px; color: var(--muted); }
+.m-menu > div:not(:has(svg)) small { grid-column: 1; }
+.m-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.m-menu .bad { color: #cc2b2b; }
+
+.m-warn-d { display: none; }
+.vc .m-warn-d { display: inline-flex; }
+.m-ctxg { display: inline-flex; align-items: center; gap: 8px; }
+:is(.m-ch, .m-sub, .m-tabs, .m-filter-btn, .m-word, .m-new, .m-ag, .m-crow) > .mk { position: static; order: 99; flex: none; margin-left: 2px; box-shadow: none; }
+.m-ch .m-add { margin-block: -4px; }
+.c-done .m-rtt { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.c-done .m-row { align-items: flex-start; }
+.c-done .m-ck { margin-top: 3px; }
+.phone-shell .m-rev { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
+.phone-shell .m-rt { grid-column: 1 / -1; white-space: normal; }
+.m-win.m-phone .m-wh { flex-direction: column-reverse; align-items: stretch; gap: 2px; }
+.m-win.m-phone .m-whr { justify-content: flex-end; margin: -6px -6px 0 0; }
+.m-win.m-phone .m-ctxg { flex-basis: 100%; }
+.m-win.m-phone .m-ctxg > .m-sep { display: none; }
+
+.va { background: #f3f4f7; }
+.va .m-top { background: #fff; box-shadow: 0 1px 0 #e4e7ec; }
+.va .m-tab.on { box-shadow: inset 0 -2px 0 var(--accent); border-radius: 0; }
+.va .m-icon:hover, .va .m-warnword:hover { background: #f1f2f5; }
+.va .m-ch .m-si { display: none; }
+.va .m-lane.you { background: var(--accent-50); border-radius: 14px; padding: 8px 10px 10px; margin: -8px -10px 0; }
+.va .m-lane.you .m-ch { color: #3730a3; }
+.va .m-card, .va .m-list, .va .m-fold { background: #fff; border-radius: 10px; box-shadow: 0 1px 2px rgb(16 24 40 / .06), 0 0 0 1px rgb(16 24 40 / .04); }
+.va .m-card.joined > .m-t + .m-t { box-shadow: inset 0 1px 0 #eef0f3; }
+.va .m-ag { background: #f8f9fb; border-radius: 0 0 10px 10px; box-shadow: inset 0 1px 0 #eef0f3; }
+.va .m-row + .m-row { box-shadow: inset 0 1px 0 #eef0f3; }
+.va .m-b.sec { background: #fff; box-shadow: 0 0 0 1px #dde1e7; }
+.va .m-win { background: #fff; }
+.va .m-wh { box-shadow: 0 1px 0 #eceef2; }
+.va .m-side { background: #f8f9fb; box-shadow: inset 1px 0 0 #eceef2; }
+.va .m-win.m-phone .m-wtabs { box-shadow: 0 1px 0 #eceef2; }
+.va .m-win.m-phone .m-wh { box-shadow: none; }
+
+.vb { background: #fff; --line: #eceef2; }
+.vb .m-top { box-shadow: 0 1px 0 #eceef2; }
+.vb .m-tab.on { color: var(--ink); font-weight: 400; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 8px; text-decoration-color: var(--ink); }
+.vb .m-board { gap: 36px; padding: 24px 28px; }
+.vb .m-col { gap: 0; }
+.vb .m-ch { height: auto; padding-bottom: 10px; margin-bottom: 4px; box-shadow: inset 0 -2px 0 var(--ink); }
+.vb .m-ch .m-si { display: none; }
+.vb .m-lane.you .m-ch { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+.vb .m-sub { margin-top: 28px; padding-bottom: 10px; box-shadow: inset 0 -1px 0 #c9ced8; height: auto; }
+.vb .m-lane { gap: 0; }
+.vb .m-gl { margin-top: 16px; margin-bottom: 2px; }
+.vb .m-card { padding: 12px 0 14px; line-height: 1.55; box-shadow: inset 0 -1px 0 var(--line); }
+.vb .m-card.you { padding-left: 14px; box-shadow: inset 3px 0 0 var(--accent), inset 0 -1px 0 var(--line); }
+.vb .m-card.joined { padding: 4px 0 10px; }
+.vb .m-card.joined > .m-t { padding: 8px 0 0; }
+.vb .m-ag { padding: 10px 0 0 14px; margin-top: 6px; box-shadow: inset 2px 0 0 #e4e7ec; }
+.vb .m-list { margin-top: 2px; }
+.vb .m-row { padding: 8px 0; box-shadow: inset 0 -1px 0 var(--line); }
+.vb .m-quiet { gap: 0; }
+.vb .m-board.m-phone { gap: 36px; padding: 16px 18px 28px; }
+.vb .m-fold { padding: 12px 0; box-shadow: inset 0 -1px 0 var(--line); }
+.vb .m-b.sm { background: none; box-shadow: inset 0 0 0 1px #d5d9e0; }
+.vb .m-b.sec { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #c9ced8; padding: 0 8px; }
+.vb .m-wh { box-shadow: 0 1px 0 #eceef2; }
+.vb .m-side { box-shadow: inset 1px 0 0 #eceef2; }
+.vb .m-you { background: none; box-shadow: inset 0 0 0 1px #e4e7ec; }
+.vb .m-win.m-phone .m-wtabs { box-shadow: 0 1px 0 #eceef2; }
+.vb .m-win.m-phone .m-wh { box-shadow: none; }
+
+.vc { background: #fff; --doing: #8a93a3; --done: #8a93a3; }
+.vc .m-top { box-shadow: 0 1px 0 #e4e7ec; }
+.vc .m-tabs, .vc .m-warnword { display: none; }
+.vc .m-filter-btn { display: inline-flex; box-shadow: inset 0 0 0 1px #d5d9e0; }
+.vc .m-warn b { color: var(--ink); }
+.vc .m-top::after { content: ""; }
+.vc .m-dot, .vc .m-si, .vc .m-orange { display: none; }
+.vc .m-tm { display: none; }
+.vc .m-card.you .m-l, .vc .m-card.you .m-revs, .vc .m-card.you .m-foot { margin-left: 0; }
+.vc .m-ch { color: var(--ink); }
+.vc .m-ch .m-cn { color: var(--muted); }
+.vc .m-lane.you .m-ch { color: var(--accent); }
+.vc .m-gl { color: var(--ink); }
+.vc .m-card { border: 1px solid #e4e7ec; border-radius: 8px; }
+.vc .m-card.you { border: 1.5px solid var(--accent); background: #f7f7ff; }
+.vc .m-card.joined > .m-t + .m-t { border-top: 1px solid #eef0f3; }
+.vc .m-ag { border-top: 1px solid #eef0f3; }
+.vc .m-new { color: var(--ink); }
+.vc .m-new::before { background: var(--ink); }
+.vc .m-list { color: var(--muted); }
+.vc .m-row { padding: 4px 0; }
+.vc .m-i { display: none; }
+.vc .m-ck { display: none; }
+.vc .m-fold { border: 1px solid #e4e7ec; border-radius: 8px; }
+.vc .m-fp { color: var(--ink); }
+.vc .m-b.sm { background: none; box-shadow: inset 0 0 0 1px #c9ced8; }
+.vc .m-b.sec { box-shadow: inset 0 0 0 1px #d5d9e0; }
+.vc .m-bar i { background: var(--ink); }
+.vc .m-wh { box-shadow: 0 1px 0 #e4e7ec; }
+.vc .m-side { box-shadow: inset 1px 0 0 #e4e7ec; }
+.vc .m-win.m-phone .m-wtabs { box-shadow: 0 1px 0 #e4e7ec; }
+.vc .m-win.m-phone .m-wh { box-shadow: none; }
+</style>
+<style id="xd-lightbox-css">
+.xd-lb-zoomable { cursor: zoom-in; }
+.xd-lb-zoomable:focus-visible { outline: 3px solid #4f6bed; outline-offset: 3px; }
+html.xd-lb-lock, html.xd-lb-lock body { overflow: hidden !important; }
+.xd-lb {
+  --xd-lb-bg: #f6f5f1;
+  --xd-lb-fg: #16161d;
+  --xd-lb-soft: #555563;
+  --xd-lb-btn: rgba(255, 255, 255, 0.92);
+  --xd-lb-btn-hover: #ffffff;
+  --xd-lb-line: rgba(20, 20, 30, 0.14);
+  --xd-lb-ring: #4f6bed;
+  position: fixed; inset: 0; z-index: 2147483000;
+  width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; overflow: hidden;
+  background: var(--xd-lb-bg); color: var(--xd-lb-fg);
+  font: 500 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  touch-action: none; overscroll-behavior: contain;
+  -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+@media (prefers-color-scheme: dark) {
+  .xd-lb {
+    --xd-lb-bg: #0b0b0f;
+    --xd-lb-fg: #f2f2f5;
+    --xd-lb-soft: #b4b4c0;
+    --xd-lb-btn: rgba(40, 40, 50, 0.9);
+    --xd-lb-btn-hover: #3a3a48;
+    --xd-lb-line: rgba(255, 255, 255, 0.16);
+    --xd-lb-ring: #8ea2ff;
+  }
+}
+.xd-lb:not([open]) { display: none; }
+.xd-lb:focus { outline: none; }
+.xd-lb::backdrop { background: transparent; }
+.xd-lb-stage { position: absolute; inset: 0; overflow: hidden; cursor: default; }
+.xd-lb-stage.is-zoomed { cursor: grab; }
+.xd-lb-stage.is-dragging { cursor: grabbing; }
+.xd-lb .xd-lb-img {
+  position: absolute; left: 0; top: 0; display: block;
+  max-width: none !important; max-height: none !important; min-width: 0 !important;
+  margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent;
+  object-fit: fill; transform-origin: 0 0; cursor: zoom-in;
+  -webkit-user-drag: none; -webkit-touch-callout: none; opacity: 0;
+}
+.xd-lb .xd-lb-img.is-ready { opacity: 1; }
+.xd-lb-stage.is-zoomed .xd-lb-img { cursor: inherit; }
+.xd-lb .xd-lb-img.is-pixelated { image-rendering: pixelated; }
+.xd-lb .xd-lb-img.is-anim { transition: transform 0.22s ease, width 0.22s ease, height 0.22s ease, opacity 0.15s ease; }
+.xd-lb-bar {
+  position: absolute; left: 0; right: 0; top: 0; z-index: 2;
+  display: flex; align-items: center; gap: 8px;
+  padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+.xd-lb-count { margin-right: auto; padding: 6px 10px; border-radius: 999px; background: var(--xd-lb-btn); border: 1px solid var(--xd-lb-line); font-variant-numeric: tabular-nums; }
+.xd-lb-btn {
+  pointer-events: auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px; padding: 0; margin: 0; border-radius: 999px;
+  border: 1px solid var(--xd-lb-line); background: var(--xd-lb-btn); color: var(--xd-lb-fg);
+  cursor: pointer; font: inherit;
+}
+.xd-lb-btn:hover { background: var(--xd-lb-btn-hover); }
+.xd-lb-btn:focus-visible { outline: 3px solid var(--xd-lb-ring); outline-offset: 2px; }
+.xd-lb-btn:disabled { opacity: 0.35; cursor: default; }
+.xd-lb-btn svg { width: 20px; height: 20px; display: block; }
+.xd-lb-nav { position: absolute; top: 50%; z-index: 2; width: 52px; height: 52px; margin-top: -26px; }
+.xd-lb-prev { left: max(14px, env(safe-area-inset-left)); }
+.xd-lb-next { right: max(14px, env(safe-area-inset-right)); }
+.xd-lb-nav[hidden], .xd-lb-count[hidden] { display: none; }
+.xd-lb-cap {
+  position: absolute; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 2;
+  transform: translateX(-50%); max-width: min(760px, calc(100% - 140px));
+  padding: 8px 14px; border-radius: 12px; background: var(--xd-lb-btn); border: 1px solid var(--xd-lb-line);
+  color: var(--xd-lb-soft); text-align: center; pointer-events: none;
+  overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.xd-lb-cap:empty { display: none; }
+.xd-lb-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 640px) {
+  .xd-lb-nav { top: auto; bottom: max(10px, env(safe-area-inset-bottom)); margin-top: 0; width: 44px; height: 44px; }
+  .xd-lb-prev { left: max(10px, env(safe-area-inset-left)); }
+  .xd-lb-next { right: max(10px, env(safe-area-inset-right)); }
+  .xd-lb-cap { max-width: calc(100% - 124px); font-size: 13px; padding: 6px 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xd-lb .xd-lb-img.is-anim { transition: none; }
+}
+</style>
+<style id="xd-choices-css">
+.variant-head:has(> .xd-acts) { grid-template-columns: 64px 1fr auto; }
+.xd-acts { display: flex; gap: 8px; align-self: center; justify-self: end; }
+.xd-choose, .xd-iter, .xd-none { border: 1px solid var(--line, #e6e4dc); background: var(--paper, #fff);
+  color: var(--ink, #1a1a24); border-radius: 8px; padding: 9px 16px; font-family: inherit; font-size: 14px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: background .18s cubic-bezier(.2,.8,.2,1), border-color .18s cubic-bezier(.2,.8,.2,1), color .18s cubic-bezier(.2,.8,.2,1); }
+.xd-choose:hover, .xd-iter:hover, .xd-none:hover { border-color: var(--accent-500, #4f9d97); }
+.xd-iter[aria-pressed="true"], .xd-none[aria-pressed="true"] { border-color: var(--ink, #1a1a24); }
+.xd-choose[aria-pressed="true"] { background: var(--accent-500, #4f9d97); border-color: var(--accent-500, #4f9d97); color: #fff; }
+section.variant.xd-chosen { outline: 2px solid var(--accent-500, #4f9d97); outline-offset: 6px; border-radius: 12px; }
+.tab[data-xd-chosen]:not([data-xd-chosen=""])::after { content: " " attr(data-xd-chosen); color: var(--accent-700, #3a7771); font-weight: 700; }
+section.variant.xd-faded:not(.xd-chosen) { opacity: .55; transition: opacity .18s cubic-bezier(.2,.8,.2,1); }
+.xd-surface { margin: 28px 0 8px; padding: 16px; border: 1px dashed var(--line, #e6e4dc); border-radius: 12px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.xd-note, .xd-iter-note, .xd-none-note { display: block; width: 100%; box-sizing: border-box; min-height: 64px; margin: 0; padding: 10px 12px; border: 1px solid var(--line, #e6e4dc);
+  border-radius: 10px; font-family: inherit; font-size: 14px; line-height: 1.45; color: var(--ink, #1a1a24); background: var(--paper, #fff); resize: vertical; }
+.xd-choices { position: fixed; right: 16px; bottom: 16px; z-index: 50; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px;
+  background: var(--paper, #fff); border: 1px solid var(--line, #e6e4dc); border-radius: 12px; box-shadow: 0 10px 30px rgb(16 24 40 / .14);
+  font-family: inherit; font-size: 14px; color: var(--ink-soft, #4a4a5a); white-space: nowrap; }
+.xd-copy { border: 0; border-radius: 8px; padding: 9px 14px; background: var(--ink, #1a1a24); color: #fff; font-family: inherit; font-size: 14px; font-weight: 600; line-height: 1; cursor: pointer; }
+.xd-iter-note { margin: -12px 0 24px 84px; width: calc(100% - 84px); }
+.xd-surface textarea[hidden], .xd-iter-note[hidden] { display: none; }
+@media print { .xd-acts, .xd-choices, .xd-surface, .xd-iter-note { display: none; } }
+body:has(.xd-choices) { padding-bottom: 88px; }
+@media (max-width: 900px), (max-height: 600px) and (pointer: coarse) {
+  .tab[data-xd-chosen]:not([data-xd-chosen=""])::after { font-size: 12px; }
+}
+/* Phone, portrait or landscape (short touch screen): a thin full-width bar on the bottom edge. */
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  .xd-choices { left: 0; right: 0; bottom: 0; justify-content: space-between; border-width: 1px 0 0; border-radius: 0; box-shadow: 0 -6px 20px rgb(16 24 40 / .08);
+    padding: 5px 12px 5px 16px; }
+  body:has(.xd-choices) { padding-bottom: 48px; }
+  .variant-head:has(> .xd-acts) { grid-template-columns: auto 1fr auto; }
+  .xd-iter-note { margin: -4px 0 16px 0; width: 100%; }
+}
+@media (max-width: 600px) {
+  .variant-head:has(> .xd-acts) { grid-template-columns: auto 1fr; }
+  .xd-acts { grid-column: 2; justify-self: start; flex-wrap: wrap; }
+  .xd-choose, .xd-iter, .xd-none { padding: 11px 16px; }
+}
+</style>
+</head>
+<body>
+  <main class="page">
+    <header class="doc-header">
+      <div class="doc-eyebrow">Exploración de diseño</div>
+      <h1 class="doc-title">El desk entero: tres direcciones de aspecto</h1>
+      <p class="doc-subtitle">Tu nota del 15/12: «la interfaz sigue viéndose ilegible y, sobre todo, fea; no basta con las caras de las tarjetas». Aquí va todo lo demás: cabecera, columnas, ventana de la sesión, letra, color, espacio y botones, en el ordenador y en el móvil. Primero que se lea, después que sea bonito.</p>
+      <div class="doc-meta"><div><b>Contenido</b> tu tablero en vivo del 15/12</div><div><b>Fecha</b> 2026-12-15</div><div><b>Superficies</b> 2</div></div>
+    </header>
+    <nav class="tabs"><button class="tab on" data-tab="s1">Aspecto general</button><button class="tab" data-tab="s2">Botones de la sesión</button></nav>
+
+    <div class="panel on" id="s1" data-agent-desk-group="¿Qué aspecto general para el desk?">
+      <section class="today">
+        <div class="today-head"><h2>Hoy</h2><p>El desk de esta mañana, tal cual: el tablero y la ventana de una sesión.</p></div>
+        <div class="today-shots">
+          <figure class=""><figcaption>Ordenador</figcaption><div class="gl-pinwrap"><img src="captures/general-look/today-desktop.png" alt="Ordenador: el tablero en vivo, 15/12"><span class="gl-pin" style="left:2.5%;top:6.6%">1</span><span class="gl-pin" style="left:37.5%;top:19.5%">2</span><span class="gl-pin" style="left:22%;top:43.5%">3</span></div></figure>
+          <figure class="is-phone"><figcaption>Móvil</figcaption><div class="gl-pinwrap"><img src="captures/general-look/today-phone.png" alt="Móvil: el mismo tablero a 390 px"><span class="gl-pin" style="left:60%;top:43.5%">4</span></div></figure>
+          <figure class=""><figcaption>Ventana de una sesión (imagen de las pruebas visuales)</figcaption><div class="gl-pinwrap"><img src="captures/general-look/today-window-desktop.png" alt="Ventana de una sesión (imagen de las pruebas visuales)"><span class="gl-pin" style="left:58%;top:5.5%">5</span></div></figure>
+          <figure class="is-phone"><figcaption>Ventana en el móvil</figcaption><div class="gl-pinwrap"><img src="captures/general-look/today-window-phone.png" alt="Ventana en el móvil"><span class="gl-pin" style="left:62%;top:14.5%">5</span></div></figure>
+        </div>
+        <div class="gl-wrong"><b>Qué falla hoy</b><ul>
+          <li><span class="gl-n">1</span> Casi todo va en negrita: títulos, proyectos, cabeceras en mayúsculas, «Review». Como todo destaca, nada destaca.</li>
+          <li><span class="gl-n">2</span> Cada cosa lleva su caja: tarjetas, etiquetas («Working», «New», «Its session ended»), pestañas y botones. La página es una red de líneas.</li>
+          <li><span class="gl-n">3</span> Lo que se lee va en gris pequeño y cortado: «waits: Los primeros envíos de los 4 buzones nuevos (desde la 1:0…».</li>
+          <li><span class="gl-n">4</span> En el móvil todo se pliega en una línea cortada a media palabra, y la cabecera ocupa un cuarto de pantalla.</li>
+          <li><span class="gl-n">5</span> Los botones de la sesión son cajas grandes iguales; en el móvil no caben y se salen por la derecha.</li>
+        </ul></div>
+      </section>
+      <div class="pick"><span class="pick-label">Mi elección: A</span><span>A separa con fondos, no con líneas: el gris hace de mesa y cada tarjeta blanca se lee sola, sin un borde más. Las tarjetas siguen pareciendo piezas que se arrastran, y solo «Waiting on you» lleva color. B lee mejor los textos largos, pero las tarjetas dejan de parecer tarjetas. C es la más tranquila, pero quita los colores de proyecto y de estado que decidiste conservar. <a href="#s1-a">Ver A ↓</a></span></div>
+      <p class="gl-same">Igual en las tres: las caras «A» de las tarjetas (título y una línea, a 14 px; contadores y tiempos a 12 px; solo la marca «New»), la negrita solo en los títulos, los textos sin cortar a media palabra en el móvil y los botones de la sesión de la pestaña siguiente (opción B).</p>
+      
+      <section class="variant" id="s1-a" data-agent-desk-option="A · Carriles grises, tarjetas blancas">
+        <div class="variant-head"><div class="variant-letter">A</div><div class="variant-meta"><h2>Carriles grises, tarjetas blancas<span class="rec">RECOMENDADA</span></h2><p class="gl-changes"><b>Qué cambia:</b> La página pasa a gris claro y cada tarjeta es una hoja blanca sin borde. La negrita queda solo en los títulos y el único color de fondo es el de lo que te espera.</p></div></div>
+        <div class="preview-frame"><div class="preview-frame-bar">A · Carriles grises, tarjetas blancas</div><div class="preview gl-preview">
+    <div class="gl-stage"><div class="gl-cap">Ordenador · tablero</div><div class="gl-fit" data-w="1280" data-shot="va-desktop"><div class="m-app va"><header class="m-top"><span class="m-logo"><i></i><i></i><i></i><i></i></span><b class="m-brand">Agent Desk</b><nav class="m-tabs"><button class="m-tab on">All</button><button class="m-tab"><span class="m-dot" style="--g:#84cc16"></span>Projects</button><button class="m-tab"><span class="m-dot" style="--g:#a855f7"></span>agent-desk</button><button class="m-tab"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</button><button class="m-tab"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</button><button class="m-tab"><span class="m-dot" style="--g:#c98a1a"></span>reclamacion-trenes-2026-12</button></nav><button class="m-filter-btn">All projects <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></button><span class="m-sp"></span><button class="m-icon m-warn m-warn-d" title="2 warnings"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3z"/><path d="M6.5 14h3"/></svg><b>2</b></button><button class="m-warnword"><span class="m-amber"></span>2 warnings</button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4.5h12M2 11.5h12"/><circle cx="10" cy="4.5" r="1.6" fill="#fff"/><circle cx="5.5" cy="11.5" r="1.6" fill="#fff"/></svg></button></header><div class="m-board">
+    <section class="m-col c-wait"><div class="m-lane you"><h3 class="m-ch"><i class="mk">1</i><span class="m-si you">?</span>Waiting on you<span class="m-cn">7</span></h3><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><article class="m-card you"><i class="mk">2</i><div class="m-t"><span class="m-tm you">?</span><span class="m-tt">Outreach: revisar y programar primeros correos a partners (tandas 30 y 35, Eva Molero)</span><span class="m-word"><i class="mk">3</i><span class="m-orange"></span>Working</span></div><div class="m-l ink">Jesús revisa en agent-desk: «30» (quedan 18), «35» (quedan 30) y COPAO (2)</div></article><article class="m-card you"><div class="m-t"><span class="m-tm you">?</span><span class="m-tt">2 review rounds to open</span><span class="m-n">3 d 23 h</span></div>
+      <div class="m-revs"><div class="m-rev"><span class="m-rt">Primeros correos a asociaciones (formato enviado)</span><span class="m-rr">Round 25 · 0 of 18</span><a class="m-link">Open ›</a></div><div class="m-rev"><span class="m-rt">Primeros correos pendientes (formato enviado): 35</span><span class="m-rr">Round 21 · Not started</span><a class="m-link">Open ›</a></div></div>
+      <div class="m-foot">Session «Revisión primeros correos a asociaciones» · no card</div></article></div>
+      <h4 class="m-sub">Waiting<span class="m-cn">6</span></h4><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><article class="m-card"><div class="m-t"><span class="m-tt">Instantly: contratar Growth y calentar los 4 buzones que faltan (16/12)</span><span class="m-n">4/5</span></div><div class="m-l">Los primeros envíos de los 4 buzones nuevos (desde la 1:00 del 15/12): comprobarlos con calentamiento.py</div></article><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</div><article class="m-card"><div class="m-t"><span class="m-tt">Home Connect: app en el móvil y emparejar la caja</span><span class="m-n">2/4</span></div><div class="m-l">Respuesta de sistemas (controlador FTDI, programa de consola serie, permisos); después, el número del puerto…</div></article><article class="m-card"><div class="m-t"><span class="m-tt">Menú técnico: revisión general y ajustes</span></div><div class="m-l">Que Jesús mande los ajustes a Aymen y Amina y suban los…</div></article><article class="m-card"><div class="m-t"><span class="m-tt">Pruebas del modo demo con la UIM nueva (martes 15/12)</span><span class="m-n">2/3</span></div><div class="m-l">Jesús en la caja: pruebas 21-27 y 34-36 del HTML</div></article><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>Projects</div><article class="m-card"><div class="m-t"><span class="m-tt">Reclamación retraso tren FR 9544 (Trenitalia)</span><span class="m-n">2/3</span></div><div class="m-l">El usuario reclama el lunes 14/12 con su PNR y datos</div></article><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>reclamacion-trenes-2026-12</div><article class="m-card"><div class="m-t"><span class="m-tt">Reclamar a Trenitalia 26 € por el retraso del FR 9544</span><span class="m-n">2/5</span></div><div class="m-l">que Jesús envíe la reclamación (plazo: 08/12/2027)</div></article></section>
+    <section class="m-col c-doing"><h3 class="m-ch"><span class="m-si doing"></span>In progress<span class="m-cn">11</span></h3><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</div><article class="m-card joined"><div class="m-t"><span class="m-tt">Tanda bsh 3: arreglos vistos en la caja el 15/12</span><span class="m-n">5/8</span></div><div class="m-t"><span class="m-tt">Startup: análisis y parche para Fernando</span><span class="m-n">1/4</span></div><div class="m-ag"><b>1 agent</b><span class="m-agl">Write the Startup patch for Fernando</span><span class="m-n">15 min</span><span class="m-new">New</span><span class="m-chev"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></span></div></article><div class="m-gl"><span class="m-dot" style="--g:#a855f7"></span>agent-desk</div><article class="m-card joined"><div class="m-t"><span class="m-tt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12)</span><span class="m-n">0/4</span></div><div class="m-t"><span class="m-tt">Intermitente: shell-words «reads a long hostile one fast» falla con la máquina cargada</span><span class="m-n">0/1</span></div><div class="m-t"><span class="m-tt">Intermitente: el foco tras borrar una tarjeta falla a veces en la suite completa</span><span class="m-n">0/2</span></div><div class="m-ag"><b>6 agents</b><span class="m-agl">Build card faces direction A · Fix two intermittent tests · Board titles and archive leftovers · Review lifecycle: Done and rounds · Board notices leftovers · Explore desk general look</span><span class="m-new">New</span><span class="m-chev"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></span></div></article></section>
+    <section class="m-col c-todo"><h3 class="m-ch"><span class="m-si todo"></span>To do<span class="m-cn">12</span><button class="m-add"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>Add</button></h3><div class="m-quiet"><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><div class="m-list"><div class="m-row"><span class="m-i">1</span><span class="m-rtt">Outreach: elegir formato y enviar los 2…</span></div><div class="m-row"><span class="m-i">2</span><span class="m-rtt">Outreach: formato de los correos…</span></div><div class="m-row"><span class="m-i">3</span><span class="m-rtt">Outreach: seguimiento de Da…</span></div><div class="m-row"><span class="m-i">4</span><span class="m-rtt">Seguridad: subir Next.js d…</span><span class="m-n">1/3</span></div><div class="m-row"><span class="m-i">5</span><span class="m-rtt">BPA: correo pagado a so…</span></div></div><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</div><div class="m-list"><div class="m-row"><span class="m-i">1</span><span class="m-rtt">7834: BBL2 del valor «1» de c8 a pl…</span></div><div class="m-row"><span class="m-i">2</span><span class="m-rtt">bsh nuevo: primer flash…</span></div><div class="m-row"><span class="m-i">3</span><span class="m-rtt">Relevo al portátil: b…</span><span class="m-n">0/3</span></div></div><div class="m-gl"><span class="m-dot" style="--g:#a855f7"></span>agent-desk</div><div class="m-list"><div class="m-row"><span class="m-i">1</span><span class="m-rtt">Desbloquear el desk en el móvil con F…</span></div><div class="m-row"><span class="m-i">2</span><span class="m-rtt">Tablero editable desde la página…</span></div><div class="m-row"><span class="m-i">3</span><span class="m-rtt">Nota, resumen al coger y regl…</span></div><div class="m-row"><span class="m-i">4</span><span class="m-rtt">Agentes en segundo plano…</span><span class="m-n">0/2</span></div></div></div></section>
+    <section class="m-col c-done"><h3 class="m-ch"><span class="m-si done"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span>Done<span class="m-cn">28</span></h3><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><div class="m-list"><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">BPA: responder a Natasha sobre el envío pagado (50 £)</span></div></div><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</div><div class="m-list"><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Tanda bsh 2: reconciliar registro y compilación adaptada a cada portátil</span><span class="m-n">4/4</span></div><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Viaje 11/12: arreglo 7826 en la rama de caja + recogida de entorno</span></div><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Semanal 15/12: informe, sensorless temporal y relevo</span><span class="m-n">2/3</span></div></div><div class="m-gl"><span class="m-dot" style="--g:#a855f7"></span>agent-desk</div><div class="m-list"><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Archivar, borrar, cerrar proyecto y añadir rápido (paso 4 de task-life.plan.md)</span><span class="m-n">10/10</span></div><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Mejorar las skills handoff y handoff-load de ahorro</span><span class="m-n">4/4</span></div><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Mostrar «parada»: una tarjeta cuya sesión acabó deja de dibujarse como trabajo vivo</span><span class="m-n">5/5</span></div></div><a class="m-more">21 more</a></section>
+  </div></div></div></div>
+    <div class="gl-phones">
+      <div><div class="gl-cap">Móvil · tablero</div><div class="gl-phone" data-shot="va-phone"><div class="m-app va phone-shell"><header class="m-top"><span class="m-logo"><i></i><i></i><i></i><i></i></span><button class="m-filter-btn">All projects <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></button><span class="m-sp"></span><button class="m-icon m-warn" title="2 warnings"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3z"/><path d="M6.5 14h3"/></svg><b>2</b></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4.5h12M2 11.5h12"/><circle cx="10" cy="4.5" r="1.6" fill="#fff"/><circle cx="5.5" cy="11.5" r="1.6" fill="#fff"/></svg></button></header><div class="m-board m-phone">
+    <section class="m-col c-wait"><div class="m-lane you"><h3 class="m-ch"><span class="m-si you">?</span>Waiting on you<span class="m-cn">7</span></h3><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><article class="m-card you"><div class="m-t"><span class="m-tm you">?</span><span class="m-tt">Outreach: revisar y programar primeros correos a partners (tandas 30 y 35, Eva Molero)</span><span class="m-word"><span class="m-orange"></span>Working</span></div><div class="m-l ink">Jesús revisa en agent-desk: «30» (quedan 18), «35» (quedan 30) y COPAO (2)</div></article><article class="m-card you"><div class="m-t"><span class="m-tm you">?</span><span class="m-tt">2 review rounds to open</span><span class="m-n">3 d 23 h</span></div>
+      <div class="m-revs"><div class="m-rev"><span class="m-rt">Primeros correos a asociaciones (formato enviado)</span><span class="m-rr">Round 25 · 0 of 18</span><a class="m-link">Open ›</a></div><div class="m-rev"><span class="m-rt">Primeros correos pendientes (formato enviado): 35</span><span class="m-rr">Round 21 · Not started</span><a class="m-link">Open ›</a></div></div>
+      <div class="m-foot">Session «Revisión primeros correos a asociaciones» · no card</div></article></div><h4 class="m-sub">Waiting<span class="m-cn">6</span></h4><button class="m-fold"><i class="mk">4</i><span class="m-fp"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</span><span class="m-ft">Instantly: contratar Growth y calentar los 4 buzones que faltan (16/12)</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng<span class="m-fm">+2 more</span></span><span class="m-ft">Home Connect: app en el móvil y emparejar la caja</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>Projects</span><span class="m-ft">Reclamación retraso tren FR 9544 (Trenitalia)</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#c98a1a"></span>reclamacion-trenes-2026-12</span><span class="m-ft">Reclamar a Trenitalia 26 € por el retraso del FR 9544</span></button></section>
+    <section class="m-col c-doing"><h3 class="m-ch"><span class="m-si doing"></span>In progress<span class="m-cn">11</span></h3><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng<span class="m-fm">2 cards · 1 agent · <b class="m-new">New</b></span></span><span class="m-ft">Tanda bsh 3: arreglos vistos en la caja el 15/12</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#a855f7"></span>agent-desk<span class="m-fm">3 cards · 6 agents · <b class="m-new">New</b></span></span><span class="m-ft">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12)</span></button></section>
+    <section class="m-col c-todo"><h3 class="m-ch"><span class="m-si todo"></span>To do<span class="m-cn">12</span><button class="m-add"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>Add</button></h3><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz<span class="m-fm">5 cards</span></span><span class="m-ft">Outreach: elegir formato y enviar los 2…</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng<span class="m-fm">3 cards</span></span><span class="m-ft">7834: BBL2 del valor «1» de c8 a pl…</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#a855f7"></span>agent-desk<span class="m-fm">4 cards</span></span><span class="m-ft">Desbloquear el desk en el móvil con F…</span></button></section>
+    <section class="m-col c-done"><h3 class="m-ch"><span class="m-si done"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span>Done<span class="m-cn">28</span></h3><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</span><span class="m-ft">BPA: responder a Natasha sobre el envío pagado (50 £)</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng<span class="m-fm">+2 more</span></span><span class="m-ft">Tanda bsh 2: reconciliar registro y compilación adaptada a cada portátil</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#a855f7"></span>agent-desk<span class="m-fm">+2 more</span></span><span class="m-ft">Archivar, borrar, cerrar proyecto y añadir rápido (paso 4 de task-life.plan.md)</span></button><a class="m-more">21 more</a></section>
+    <footer class="m-credits">© 2026 Jesús Izquierdo</footer>
+  </div></div></div></div>
+      <div><div class="gl-cap">Móvil · ventana de la sesión</div><div class="gl-phone" data-shot="va-window-phone"><div class="m-app va phone-shell"><div class="m-win m-phone"><div class="m-wh"><div class="m-whl"><h2 class="m-wt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12) <span class="m-n">0/4</span></h2>
+      <div class="m-wm"><span class="m-dot" style="--g:#a855f7"></span><span>agent-desk</span><span class="m-sep">·</span><span>In progress</span><span class="m-sep">·</span><span class="m-word"><span class="m-orange"></span>Working</span><span class="m-ctxg"><span class="m-sep">·</span><span class="m-ctx"><span class="m-bar"><i style="width:64%"></i></span>Context 64%</span><button class="m-b sm">Compact</button></span></div></div>
+      <div class="m-whr"><button class="m-b quiet"><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>Interrupt</button><button class="m-icon" title="Delete card · End session"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><nav class="m-wtabs"><button class="on">Conversation</button><button>Card <span class="m-cn">0/4</span></button></nav><div class="m-conv"><div class="m-you"><p>la interfaz sigue viéndose ilegible y, sobre todo, fea; no basta con las caras de las tarjetas</p><small>You · 10:52</small></div><div class="m-msg"><p>De acuerdo. Cuando un bloque pase su revisión y scripts/verify, lo subo a feature/come-back y reinicio el desk.</p><p>Mientras tanto exploro el aspecto general: cabecera, columnas, ventanas, letra, color, espacio y botones, con el móvil al lado.</p><small>10:53</small></div>
+      <div class="m-now"><span class="m-orange"></span>Working · 6 agents</div>
+      <div class="m-comp"><span class="m-ph">Write to it while it works…</span><div class="m-compb"><button class="m-icon round"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button><span class="m-sp"></span><button class="m-b primary"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 7.5 13.5 2.5 9 13.5 7.5 9z"/></svg>Send</button></div></div></div></div></div></div></div>
+    </div>
+    <div class="gl-stage"><div class="gl-cap">Ordenador · ventana de la sesión</div><div class="gl-fit gl-dim" data-w="1280" data-shot="va-window-desktop"><div class="m-app va"><div class="m-win"><div class="m-wh"><div class="m-whl"><h2 class="m-wt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12) <span class="m-n">0/4</span></h2>
+      <div class="m-wm"><span class="m-dot" style="--g:#a855f7"></span><span>agent-desk</span><span class="m-sep">·</span><span>In progress</span><span class="m-sep">·</span><span class="m-word"><span class="m-orange"></span>Working</span><span class="m-ctxg"><span class="m-sep">·</span><span class="m-ctx"><span class="m-bar"><i style="width:64%"></i></span>Context 64%</span><button class="m-b sm">Compact</button></span></div></div>
+      <div class="m-whr"><button class="m-b quiet"><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>Interrupt</button><button class="m-b sec"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 4h6v6M12 4 4.5 11.5"/></svg>Go to session</button><button class="m-icon" title="Delete card · End session"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><div class="m-wb"><div class="m-conv"><div class="m-you"><p>la interfaz sigue viéndose ilegible y, sobre todo, fea; no basta con las caras de las tarjetas</p><small>You · 10:52</small></div><div class="m-msg"><p>De acuerdo. Cuando un bloque pase su revisión y scripts/verify, lo subo a feature/come-back y reinicio el desk.</p><p>Mientras tanto exploro el aspecto general: cabecera, columnas, ventanas, letra, color, espacio y botones, con el móvil al lado.</p><small>10:53</small></div>
+      <div class="m-now"><span class="m-orange"></span>Working · 6 agents</div>
+      <div class="m-comp"><span class="m-ph">Write to it while it works…</span><div class="m-compb"><button class="m-icon round"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button><span class="m-sp"></span><button class="m-b primary"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 7.5 13.5 2.5 9 13.5 7.5 9z"/></svg>Send</button></div></div></div><aside class="m-side"><div class="m-sl">Skills de handoff y trabajos de agent-desk</div><h4 class="m-sh">Subtasks <span class="m-cn">0 of 4</span></h4><div class="m-sub-r"><span class="m-o"></span>Caras A en Waiting</div><div class="m-sub-r"><span class="m-o"></span>Caras A en In progress</div><div class="m-sub-r"><span class="m-o"></span>Tarjetas de una sesión, unidas</div><div class="m-sub-r"><span class="m-o"></span>Probado en el móvil</div>
+      <h4 class="m-sh">Agents <span class="m-cn">6 working</span></h4><div class="m-agr"><span class="m-orange"></span><span>Build card faces direction A</span><span class="m-n">12 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Fix two intermittent tests</span><span class="m-n">4 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Board titles and archive leftovers</span><span class="m-n">4 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Review lifecycle: Done and rounds</span><span class="m-n">4 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Board notices leftovers</span><span class="m-n">4 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Explore desk general look</span><span class="m-n">3 min</span></div></aside></div></div></div></div></div></div></div>
+        <div class="gl-look"><b>Qué mirar</b><ul><li><span class="gl-n">1</span> Las cabeceras de columna dicen su nombre en letra normal, con el número al lado; sin mayúsculas espaciadas ni icono.</li><li><span class="gl-n">2</span> «Waiting on you» es el único carril con color, un índigo muy claro: se ve desde lejos.</li><li><span class="gl-n">3</span> «Working» y «New» son palabras con un punto, ya no etiquetas con borde.</li><li><span class="gl-n">4</span> En el móvil, cada proyecto plegado enseña su primera tarjeta entera, en dos líneas, debajo del nombre del proyecto.</li></ul></div>
+        <div class="gl"><div class="gain"><b>Gana</b>Se distingue cada tarjeta de un vistazo, con la mitad de líneas que hoy, y lo tuyo se encuentra sin buscar.</div><div class="lose"><b>Pierde</b>El fondo deja de ser blanco; en una pantalla con poco contraste la sombra de las tarjetas casi no se ve.</div></div>
+      </section>
+      
+      <section class="variant" id="s1-b" data-agent-desk-option="B · Filas con aire, sin cajas">
+        <div class="variant-head"><div class="variant-letter">B</div><div class="variant-meta"><h2>Filas con aire, sin cajas</h2><p class="gl-changes"><b>Qué cambia:</b> Blanco entero. Las tarjetas son filas separadas por una línea fina, con más espacio entre líneas, y cada columna se abre con una raya bajo su nombre.</p></div></div>
+        <div class="preview-frame"><div class="preview-frame-bar">B · Filas con aire, sin cajas</div><div class="preview gl-preview">
+    <div class="gl-stage"><div class="gl-cap">Ordenador · tablero</div><div class="gl-fit" data-w="1280" data-shot="vb-desktop"><div class="m-app vb"><header class="m-top"><span class="m-logo"><i></i><i></i><i></i><i></i></span><b class="m-brand">Agent Desk</b><nav class="m-tabs"><button class="m-tab on">All</button><button class="m-tab"><span class="m-dot" style="--g:#84cc16"></span>Projects</button><button class="m-tab"><span class="m-dot" style="--g:#a855f7"></span>agent-desk</button><button class="m-tab"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</button><button class="m-tab"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</button><button class="m-tab"><span class="m-dot" style="--g:#c98a1a"></span>reclamacion-trenes-2026-12</button></nav><button class="m-filter-btn">All projects <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></button><span class="m-sp"></span><button class="m-icon m-warn m-warn-d" title="2 warnings"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3z"/><path d="M6.5 14h3"/></svg><b>2</b></button><button class="m-warnword"><span class="m-amber"></span>2 warnings</button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4.5h12M2 11.5h12"/><circle cx="10" cy="4.5" r="1.6" fill="#fff"/><circle cx="5.5" cy="11.5" r="1.6" fill="#fff"/></svg></button></header><div class="m-board">
+    <section class="m-col c-wait"><div class="m-lane you"><h3 class="m-ch"><i class="mk">1</i><span class="m-si you">?</span>Waiting on you<span class="m-cn">7</span></h3><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><article class="m-card you"><i class="mk">2</i><div class="m-t"><span class="m-tm you">?</span><span class="m-tt">Outreach: revisar y programar primeros correos a partners (tandas 30 y 35, Eva Molero)</span><span class="m-word"><span class="m-orange"></span>Working</span></div><div class="m-l ink">Jesús revisa en agent-desk: «30» (quedan 18), «35» (quedan 30) y COPAO (2)</div></article><article class="m-card you"><div class="m-t"><span class="m-tm you">?</span><span class="m-tt">2 review rounds to open</span><span class="m-n">3 d 23 h</span></div>
+      <div class="m-revs"><div class="m-rev"><span class="m-rt">Primeros correos a asociaciones (formato enviado)</span><span class="m-rr">Round 25 · 0 of 18</span><a class="m-link">Open ›</a></div><div class="m-rev"><span class="m-rt">Primeros correos pendientes (formato enviado): 35</span><span class="m-rr">Round 21 · Not started</span><a class="m-link">Open ›</a></div></div>
+      <div class="m-foot">Session «Revisión primeros correos a asociaciones» · no card</div></article></div>
+      <h4 class="m-sub">Waiting<span class="m-cn">6</span></h4><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><article class="m-card"><div class="m-t"><span class="m-tt">Instantly: contratar Growth y calentar los 4 buzones que faltan (16/12)</span><span class="m-n">4/5</span></div><div class="m-l">Los primeros envíos de los 4 buzones nuevos (desde la 1:00 del 15/12): comprobarlos con calentamiento.py</div></article><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</div><article class="m-card"><div class="m-t"><span class="m-tt">Home Connect: app en el móvil y emparejar la caja</span><span class="m-n">2/4</span></div><div class="m-l">Respuesta de sistemas (controlador FTDI, programa de consola serie, permisos); después, el número del puerto…</div></article><article class="m-card"><div class="m-t"><span class="m-tt">Menú técnico: revisión general y ajustes</span></div><div class="m-l">Que Jesús mande los ajustes a Aymen y Amina y suban los…</div></article><article class="m-card"><div class="m-t"><span class="m-tt">Pruebas del modo demo con la UIM nueva (martes 15/12)</span><span class="m-n">2/3</span></div><div class="m-l">Jesús en la caja: pruebas 21-27 y 34-36 del HTML</div></article><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>Projects</div><article class="m-card"><div class="m-t"><span class="m-tt">Reclamación retraso tren FR 9544 (Trenitalia)</span><span class="m-n">2/3</span></div><div class="m-l">El usuario reclama el lunes 14/12 con su PNR y datos</div></article><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>reclamacion-trenes-2026-12</div><article class="m-card"><div class="m-t"><span class="m-tt">Reclamar a Trenitalia 26 € por el retraso del FR 9544</span><span class="m-n">2/5</span></div><div class="m-l">que Jesús envíe la reclamación (plazo: 08/12/2027)</div></article></section>
+    <section class="m-col c-doing"><h3 class="m-ch"><span class="m-si doing"></span>In progress<span class="m-cn">11</span></h3><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</div><article class="m-card joined"><div class="m-t"><span class="m-tt">Tanda bsh 3: arreglos vistos en la caja el 15/12</span><span class="m-n">5/8</span></div><div class="m-t"><span class="m-tt">Startup: análisis y parche para Fernando</span><span class="m-n">1/4</span></div><div class="m-ag"><b>1 agent</b><span class="m-agl">Write the Startup patch for Fernando</span><span class="m-n">15 min</span><span class="m-new">New</span><span class="m-chev"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></span></div></article><div class="m-gl"><span class="m-dot" style="--g:#a855f7"></span>agent-desk</div><article class="m-card joined"><div class="m-t"><span class="m-tt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12)</span><span class="m-n">0/4</span></div><div class="m-t"><span class="m-tt">Intermitente: shell-words «reads a long hostile one fast» falla con la máquina cargada</span><span class="m-n">0/1</span></div><div class="m-t"><span class="m-tt">Intermitente: el foco tras borrar una tarjeta falla a veces en la suite completa</span><span class="m-n">0/2</span></div><div class="m-ag"><i class="mk">3</i><b>6 agents</b><span class="m-agl">Build card faces direction A · Fix two intermittent tests · Board titles and archive leftovers · Review lifecycle: Done and rounds · Board notices leftovers · Explore desk general look</span><span class="m-new">New</span><span class="m-chev"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></span></div></article></section>
+    <section class="m-col c-todo"><h3 class="m-ch"><span class="m-si todo"></span>To do<span class="m-cn">12</span><button class="m-add"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>Add</button></h3><div class="m-quiet"><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><div class="m-list"><div class="m-row"><span class="m-i">1</span><span class="m-rtt">Outreach: elegir formato y enviar los 2…</span></div><div class="m-row"><span class="m-i">2</span><span class="m-rtt">Outreach: formato de los correos…</span></div><div class="m-row"><span class="m-i">3</span><span class="m-rtt">Outreach: seguimiento de Da…</span></div><div class="m-row"><span class="m-i">4</span><span class="m-rtt">Seguridad: subir Next.js d…</span><span class="m-n">1/3</span></div><div class="m-row"><span class="m-i">5</span><span class="m-rtt">BPA: correo pagado a so…</span></div></div><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</div><div class="m-list"><div class="m-row"><span class="m-i">1</span><span class="m-rtt">7834: BBL2 del valor «1» de c8 a pl…</span></div><div class="m-row"><span class="m-i">2</span><span class="m-rtt">bsh nuevo: primer flash…</span></div><div class="m-row"><span class="m-i">3</span><span class="m-rtt">Relevo al portátil: b…</span><span class="m-n">0/3</span></div></div><div class="m-gl"><span class="m-dot" style="--g:#a855f7"></span>agent-desk</div><div class="m-list"><div class="m-row"><span class="m-i">1</span><span class="m-rtt">Desbloquear el desk en el móvil con F…</span></div><div class="m-row"><span class="m-i">2</span><span class="m-rtt">Tablero editable desde la página…</span></div><div class="m-row"><span class="m-i">3</span><span class="m-rtt">Nota, resumen al coger y regl…</span></div><div class="m-row"><span class="m-i">4</span><span class="m-rtt">Agentes en segundo plano…</span><span class="m-n">0/2</span></div></div></div></section>
+    <section class="m-col c-done"><h3 class="m-ch"><span class="m-si done"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span>Done<span class="m-cn">28</span></h3><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><div class="m-list"><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">BPA: responder a Natasha sobre el envío pagado (50 £)</span></div></div><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</div><div class="m-list"><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Tanda bsh 2: reconciliar registro y compilación adaptada a cada portátil</span><span class="m-n">4/4</span></div><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Viaje 11/12: arreglo 7826 en la rama de caja + recogida de entorno</span></div><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Semanal 15/12: informe, sensorless temporal y relevo</span><span class="m-n">2/3</span></div></div><div class="m-gl"><span class="m-dot" style="--g:#a855f7"></span>agent-desk</div><div class="m-list"><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Archivar, borrar, cerrar proyecto y añadir rápido (paso 4 de task-life.plan.md)</span><span class="m-n">10/10</span></div><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Mejorar las skills handoff y handoff-load de ahorro</span><span class="m-n">4/4</span></div><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Mostrar «parada»: una tarjeta cuya sesión acabó deja de dibujarse como trabajo vivo</span><span class="m-n">5/5</span></div></div><a class="m-more">21 more</a></section>
+  </div></div></div></div>
+    <div class="gl-phones">
+      <div><div class="gl-cap">Móvil · tablero</div><div class="gl-phone" data-shot="vb-phone"><div class="m-app vb phone-shell"><header class="m-top"><span class="m-logo"><i></i><i></i><i></i><i></i></span><button class="m-filter-btn">All projects <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></button><span class="m-sp"></span><button class="m-icon m-warn" title="2 warnings"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3z"/><path d="M6.5 14h3"/></svg><b>2</b></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4.5h12M2 11.5h12"/><circle cx="10" cy="4.5" r="1.6" fill="#fff"/><circle cx="5.5" cy="11.5" r="1.6" fill="#fff"/></svg></button></header><div class="m-board m-phone">
+    <section class="m-col c-wait"><div class="m-lane you"><h3 class="m-ch"><span class="m-si you">?</span>Waiting on you<span class="m-cn">7</span></h3><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><article class="m-card you"><div class="m-t"><span class="m-tm you">?</span><span class="m-tt">Outreach: revisar y programar primeros correos a partners (tandas 30 y 35, Eva Molero)</span><span class="m-word"><span class="m-orange"></span>Working</span></div><div class="m-l ink">Jesús revisa en agent-desk: «30» (quedan 18), «35» (quedan 30) y COPAO (2)</div></article><article class="m-card you"><div class="m-t"><span class="m-tm you">?</span><span class="m-tt">2 review rounds to open</span><span class="m-n">3 d 23 h</span></div>
+      <div class="m-revs"><div class="m-rev"><span class="m-rt">Primeros correos a asociaciones (formato enviado)</span><span class="m-rr">Round 25 · 0 of 18</span><a class="m-link">Open ›</a></div><div class="m-rev"><span class="m-rt">Primeros correos pendientes (formato enviado): 35</span><span class="m-rr">Round 21 · Not started</span><a class="m-link">Open ›</a></div></div>
+      <div class="m-foot">Session «Revisión primeros correos a asociaciones» · no card</div></article></div><h4 class="m-sub">Waiting<span class="m-cn">6</span></h4><button class="m-fold"><i class="mk">4</i><span class="m-fp"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</span><span class="m-ft">Instantly: contratar Growth y calentar los 4 buzones que faltan (16/12)</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng<span class="m-fm">+2 more</span></span><span class="m-ft">Home Connect: app en el móvil y emparejar la caja</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>Projects</span><span class="m-ft">Reclamación retraso tren FR 9544 (Trenitalia)</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#c98a1a"></span>reclamacion-trenes-2026-12</span><span class="m-ft">Reclamar a Trenitalia 26 € por el retraso del FR 9544</span></button></section>
+    <section class="m-col c-doing"><h3 class="m-ch"><span class="m-si doing"></span>In progress<span class="m-cn">11</span></h3><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng<span class="m-fm">2 cards · 1 agent · <b class="m-new">New</b></span></span><span class="m-ft">Tanda bsh 3: arreglos vistos en la caja el 15/12</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#a855f7"></span>agent-desk<span class="m-fm">3 cards · 6 agents · <b class="m-new">New</b></span></span><span class="m-ft">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12)</span></button></section>
+    <section class="m-col c-todo"><h3 class="m-ch"><span class="m-si todo"></span>To do<span class="m-cn">12</span><button class="m-add"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>Add</button></h3><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz<span class="m-fm">5 cards</span></span><span class="m-ft">Outreach: elegir formato y enviar los 2…</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng<span class="m-fm">3 cards</span></span><span class="m-ft">7834: BBL2 del valor «1» de c8 a pl…</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#a855f7"></span>agent-desk<span class="m-fm">4 cards</span></span><span class="m-ft">Desbloquear el desk en el móvil con F…</span></button></section>
+    <section class="m-col c-done"><h3 class="m-ch"><span class="m-si done"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span>Done<span class="m-cn">28</span></h3><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</span><span class="m-ft">BPA: responder a Natasha sobre el envío pagado (50 £)</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng<span class="m-fm">+2 more</span></span><span class="m-ft">Tanda bsh 2: reconciliar registro y compilación adaptada a cada portátil</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#a855f7"></span>agent-desk<span class="m-fm">+2 more</span></span><span class="m-ft">Archivar, borrar, cerrar proyecto y añadir rápido (paso 4 de task-life.plan.md)</span></button><a class="m-more">21 more</a></section>
+    <footer class="m-credits">© 2026 Jesús Izquierdo</footer>
+  </div></div></div></div>
+      <div><div class="gl-cap">Móvil · ventana de la sesión</div><div class="gl-phone" data-shot="vb-window-phone"><div class="m-app vb phone-shell"><div class="m-win m-phone"><div class="m-wh"><div class="m-whl"><h2 class="m-wt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12) <span class="m-n">0/4</span></h2>
+      <div class="m-wm"><span class="m-dot" style="--g:#a855f7"></span><span>agent-desk</span><span class="m-sep">·</span><span>In progress</span><span class="m-sep">·</span><span class="m-word"><span class="m-orange"></span>Working</span><span class="m-ctxg"><span class="m-sep">·</span><span class="m-ctx"><span class="m-bar"><i style="width:64%"></i></span>Context 64%</span><button class="m-b sm">Compact</button></span></div></div>
+      <div class="m-whr"><button class="m-b quiet"><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>Interrupt</button><button class="m-icon" title="Delete card · End session"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><nav class="m-wtabs"><button class="on">Conversation</button><button>Card <span class="m-cn">0/4</span></button></nav><div class="m-conv"><div class="m-you"><p>la interfaz sigue viéndose ilegible y, sobre todo, fea; no basta con las caras de las tarjetas</p><small>You · 10:52</small></div><div class="m-msg"><p>De acuerdo. Cuando un bloque pase su revisión y scripts/verify, lo subo a feature/come-back y reinicio el desk.</p><p>Mientras tanto exploro el aspecto general: cabecera, columnas, ventanas, letra, color, espacio y botones, con el móvil al lado.</p><small>10:53</small></div>
+      <div class="m-now"><span class="m-orange"></span>Working · 6 agents</div>
+      <div class="m-comp"><span class="m-ph">Write to it while it works…</span><div class="m-compb"><button class="m-icon round"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button><span class="m-sp"></span><button class="m-b primary"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 7.5 13.5 2.5 9 13.5 7.5 9z"/></svg>Send</button></div></div></div></div></div></div></div>
+    </div>
+    <div class="gl-stage"><div class="gl-cap">Ordenador · ventana de la sesión</div><div class="gl-fit gl-dim" data-w="1280" data-shot="vb-window-desktop"><div class="m-app vb"><div class="m-win"><div class="m-wh"><div class="m-whl"><h2 class="m-wt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12) <span class="m-n">0/4</span></h2>
+      <div class="m-wm"><span class="m-dot" style="--g:#a855f7"></span><span>agent-desk</span><span class="m-sep">·</span><span>In progress</span><span class="m-sep">·</span><span class="m-word"><span class="m-orange"></span>Working</span><span class="m-ctxg"><span class="m-sep">·</span><span class="m-ctx"><span class="m-bar"><i style="width:64%"></i></span>Context 64%</span><button class="m-b sm">Compact</button></span></div></div>
+      <div class="m-whr"><button class="m-b quiet"><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>Interrupt</button><button class="m-b sec"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 4h6v6M12 4 4.5 11.5"/></svg>Go to session</button><button class="m-icon" title="Delete card · End session"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><div class="m-wb"><div class="m-conv"><div class="m-you"><p>la interfaz sigue viéndose ilegible y, sobre todo, fea; no basta con las caras de las tarjetas</p><small>You · 10:52</small></div><div class="m-msg"><p>De acuerdo. Cuando un bloque pase su revisión y scripts/verify, lo subo a feature/come-back y reinicio el desk.</p><p>Mientras tanto exploro el aspecto general: cabecera, columnas, ventanas, letra, color, espacio y botones, con el móvil al lado.</p><small>10:53</small></div>
+      <div class="m-now"><span class="m-orange"></span>Working · 6 agents</div>
+      <div class="m-comp"><span class="m-ph">Write to it while it works…</span><div class="m-compb"><button class="m-icon round"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button><span class="m-sp"></span><button class="m-b primary"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 7.5 13.5 2.5 9 13.5 7.5 9z"/></svg>Send</button></div></div></div><aside class="m-side"><div class="m-sl">Skills de handoff y trabajos de agent-desk</div><h4 class="m-sh">Subtasks <span class="m-cn">0 of 4</span></h4><div class="m-sub-r"><span class="m-o"></span>Caras A en Waiting</div><div class="m-sub-r"><span class="m-o"></span>Caras A en In progress</div><div class="m-sub-r"><span class="m-o"></span>Tarjetas de una sesión, unidas</div><div class="m-sub-r"><span class="m-o"></span>Probado en el móvil</div>
+      <h4 class="m-sh">Agents <span class="m-cn">6 working</span></h4><div class="m-agr"><span class="m-orange"></span><span>Build card faces direction A</span><span class="m-n">12 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Fix two intermittent tests</span><span class="m-n">4 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Board titles and archive leftovers</span><span class="m-n">4 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Review lifecycle: Done and rounds</span><span class="m-n">4 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Board notices leftovers</span><span class="m-n">4 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Explore desk general look</span><span class="m-n">3 min</span></div></aside></div></div></div></div></div></div></div>
+        <div class="gl-look"><b>Qué mirar</b><ul><li><span class="gl-n">1</span> Una raya bajo el nombre de cada columna; índigo solo en «Waiting on you».</li><li><span class="gl-n">2</span> Lo que te espera lleva un filo índigo a la izquierda; el resto, ninguna caja.</li><li><span class="gl-n">3</span> Los agentes cuelgan de sus tarjetas con una línea gris, como un índice.</li><li><span class="gl-n">4</span> En el móvil se lee como una lista de notas, sin un solo recuadro.</li></ul></div>
+        <div class="gl"><div class="gain"><b>Gana</b>Lo que más se lee, lo que espera cada tarjeta y lo que hacen los agentes, es lo más cómodo de leer de las tres.</div><div class="lose"><b>Pierde</b>Las tarjetas dejan de parecer piezas: al arrastrar una cuesta ver dónde empieza y dónde acaba.</div></div>
+      </section>
+      
+      <section class="variant" id="s1-c" data-agent-desk-option="C · Monocromo y un solo color">
+        <div class="variant-head"><div class="variant-letter">C</div><div class="variant-meta"><h2>Monocromo y un solo color</h2><p class="gl-changes"><b>Qué cambia:</b> Todo en negro y grises; el índigo es el único color de la página y sale solo en lo que te espera. Sin puntos de proyecto ni iconos de estado.</p></div></div>
+        <div class="preview-frame"><div class="preview-frame-bar">C · Monocromo y un solo color</div><div class="preview gl-preview">
+    <div class="gl-stage"><div class="gl-cap">Ordenador · tablero</div><div class="gl-fit" data-w="1280" data-shot="vc-desktop"><div class="m-app vc"><header class="m-top"><span class="m-logo"><i></i><i></i><i></i><i></i></span><b class="m-brand">Agent Desk</b><nav class="m-tabs"><i class="mk">4</i><button class="m-tab on">All</button><button class="m-tab"><span class="m-dot" style="--g:#84cc16"></span>Projects</button><button class="m-tab"><span class="m-dot" style="--g:#a855f7"></span>agent-desk</button><button class="m-tab"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</button><button class="m-tab"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</button><button class="m-tab"><span class="m-dot" style="--g:#c98a1a"></span>reclamacion-trenes-2026-12</button></nav><button class="m-filter-btn"><i class="mk">4</i>All projects <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></button><span class="m-sp"></span><button class="m-icon m-warn m-warn-d" title="2 warnings"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3z"/><path d="M6.5 14h3"/></svg><b>2</b></button><button class="m-warnword"><span class="m-amber"></span>2 warnings</button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4.5h12M2 11.5h12"/><circle cx="10" cy="4.5" r="1.6" fill="#fff"/><circle cx="5.5" cy="11.5" r="1.6" fill="#fff"/></svg></button></header><div class="m-board">
+    <section class="m-col c-wait"><div class="m-lane you"><h3 class="m-ch"><i class="mk">1</i><span class="m-si you">?</span>Waiting on you<span class="m-cn">7</span></h3><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><article class="m-card you"><i class="mk">2</i><div class="m-t"><span class="m-tm you">?</span><span class="m-tt">Outreach: revisar y programar primeros correos a partners (tandas 30 y 35, Eva Molero)</span><span class="m-word"><span class="m-orange"></span>Working</span></div><div class="m-l ink">Jesús revisa en agent-desk: «30» (quedan 18), «35» (quedan 30) y COPAO (2)</div></article><article class="m-card you"><div class="m-t"><span class="m-tm you">?</span><span class="m-tt">2 review rounds to open</span><span class="m-n">3 d 23 h</span></div>
+      <div class="m-revs"><div class="m-rev"><span class="m-rt">Primeros correos a asociaciones (formato enviado)</span><span class="m-rr">Round 25 · 0 of 18</span><a class="m-link">Open ›</a></div><div class="m-rev"><span class="m-rt">Primeros correos pendientes (formato enviado): 35</span><span class="m-rr">Round 21 · Not started</span><a class="m-link">Open ›</a></div></div>
+      <div class="m-foot">Session «Revisión primeros correos a asociaciones» · no card</div></article></div>
+      <h4 class="m-sub">Waiting<span class="m-cn">6</span></h4><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><article class="m-card"><div class="m-t"><span class="m-tt">Instantly: contratar Growth y calentar los 4 buzones que faltan (16/12)</span><span class="m-n">4/5</span></div><div class="m-l">Los primeros envíos de los 4 buzones nuevos (desde la 1:00 del 15/12): comprobarlos con calentamiento.py</div></article><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</div><article class="m-card"><div class="m-t"><span class="m-tt">Home Connect: app en el móvil y emparejar la caja</span><span class="m-n">2/4</span></div><div class="m-l">Respuesta de sistemas (controlador FTDI, programa de consola serie, permisos); después, el número del puerto…</div></article><article class="m-card"><div class="m-t"><span class="m-tt">Menú técnico: revisión general y ajustes</span></div><div class="m-l">Que Jesús mande los ajustes a Aymen y Amina y suban los…</div></article><article class="m-card"><div class="m-t"><span class="m-tt">Pruebas del modo demo con la UIM nueva (martes 15/12)</span><span class="m-n">2/3</span></div><div class="m-l">Jesús en la caja: pruebas 21-27 y 34-36 del HTML</div></article><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>Projects</div><article class="m-card"><div class="m-t"><span class="m-tt">Reclamación retraso tren FR 9544 (Trenitalia)</span><span class="m-n">2/3</span></div><div class="m-l">El usuario reclama el lunes 14/12 con su PNR y datos</div></article><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>reclamacion-trenes-2026-12</div><article class="m-card"><div class="m-t"><span class="m-tt">Reclamar a Trenitalia 26 € por el retraso del FR 9544</span><span class="m-n">2/5</span></div><div class="m-l">que Jesús envíe la reclamación (plazo: 08/12/2027)</div></article></section>
+    <section class="m-col c-doing"><h3 class="m-ch"><span class="m-si doing"></span>In progress<span class="m-cn">11</span></h3><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</div><article class="m-card joined"><div class="m-t"><span class="m-tt">Tanda bsh 3: arreglos vistos en la caja el 15/12</span><span class="m-n">5/8</span></div><div class="m-t"><span class="m-tt">Startup: análisis y parche para Fernando</span><span class="m-n">1/4</span></div><div class="m-ag"><b>1 agent</b><span class="m-agl">Write the Startup patch for Fernando</span><span class="m-n">15 min</span><span class="m-new">New</span><span class="m-chev"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></span></div></article><div class="m-gl"><span class="m-dot" style="--g:#a855f7"></span>agent-desk</div><article class="m-card joined"><div class="m-t"><span class="m-tt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12)</span><span class="m-n">0/4</span></div><div class="m-t"><span class="m-tt">Intermitente: shell-words «reads a long hostile one fast» falla con la máquina cargada</span><span class="m-n">0/1</span></div><div class="m-t"><span class="m-tt">Intermitente: el foco tras borrar una tarjeta falla a veces en la suite completa</span><span class="m-n">0/2</span></div><div class="m-ag"><b>6 agents</b><span class="m-agl">Build card faces direction A · Fix two intermittent tests · Board titles and archive leftovers · Review lifecycle: Done and rounds · Board notices leftovers · Explore desk general look</span><span class="m-new">New</span><span class="m-chev"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></span></div></article></section>
+    <section class="m-col c-todo"><h3 class="m-ch"><span class="m-si todo"></span>To do<span class="m-cn">12</span><button class="m-add"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>Add</button></h3><div class="m-quiet"><i class="mk">3</i><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><div class="m-list"><div class="m-row"><span class="m-i">1</span><span class="m-rtt">Outreach: elegir formato y enviar los 2…</span></div><div class="m-row"><span class="m-i">2</span><span class="m-rtt">Outreach: formato de los correos…</span></div><div class="m-row"><span class="m-i">3</span><span class="m-rtt">Outreach: seguimiento de Da…</span></div><div class="m-row"><span class="m-i">4</span><span class="m-rtt">Seguridad: subir Next.js d…</span><span class="m-n">1/3</span></div><div class="m-row"><span class="m-i">5</span><span class="m-rtt">BPA: correo pagado a so…</span></div></div><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</div><div class="m-list"><div class="m-row"><span class="m-i">1</span><span class="m-rtt">7834: BBL2 del valor «1» de c8 a pl…</span></div><div class="m-row"><span class="m-i">2</span><span class="m-rtt">bsh nuevo: primer flash…</span></div><div class="m-row"><span class="m-i">3</span><span class="m-rtt">Relevo al portátil: b…</span><span class="m-n">0/3</span></div></div><div class="m-gl"><span class="m-dot" style="--g:#a855f7"></span>agent-desk</div><div class="m-list"><div class="m-row"><span class="m-i">1</span><span class="m-rtt">Desbloquear el desk en el móvil con F…</span></div><div class="m-row"><span class="m-i">2</span><span class="m-rtt">Tablero editable desde la página…</span></div><div class="m-row"><span class="m-i">3</span><span class="m-rtt">Nota, resumen al coger y regl…</span></div><div class="m-row"><span class="m-i">4</span><span class="m-rtt">Agentes en segundo plano…</span><span class="m-n">0/2</span></div></div></div></section>
+    <section class="m-col c-done"><h3 class="m-ch"><span class="m-si done"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span>Done<span class="m-cn">28</span></h3><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><div class="m-list"><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">BPA: responder a Natasha sobre el envío pagado (50 £)</span></div></div><div class="m-gl"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng</div><div class="m-list"><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Tanda bsh 2: reconciliar registro y compilación adaptada a cada portátil</span><span class="m-n">4/4</span></div><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Viaje 11/12: arreglo 7826 en la rama de caja + recogida de entorno</span></div><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Semanal 15/12: informe, sensorless temporal y relevo</span><span class="m-n">2/3</span></div></div><div class="m-gl"><span class="m-dot" style="--g:#a855f7"></span>agent-desk</div><div class="m-list"><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Archivar, borrar, cerrar proyecto y añadir rápido (paso 4 de task-life.plan.md)</span><span class="m-n">10/10</span></div><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Mejorar las skills handoff y handoff-load de ahorro</span><span class="m-n">4/4</span></div><div class="m-row"><span class="m-ck"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span><span class="m-rtt">Mostrar «parada»: una tarjeta cuya sesión acabó deja de dibujarse como trabajo vivo</span><span class="m-n">5/5</span></div></div><a class="m-more">21 more</a></section>
+  </div></div></div></div>
+    <div class="gl-phones">
+      <div><div class="gl-cap">Móvil · tablero</div><div class="gl-phone" data-shot="vc-phone"><div class="m-app vc phone-shell"><header class="m-top"><span class="m-logo"><i></i><i></i><i></i><i></i></span><button class="m-filter-btn"><i class="mk">4</i>All projects <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></button><span class="m-sp"></span><button class="m-icon m-warn" title="2 warnings"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3z"/><path d="M6.5 14h3"/></svg><b>2</b></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4.5h12M2 11.5h12"/><circle cx="10" cy="4.5" r="1.6" fill="#fff"/><circle cx="5.5" cy="11.5" r="1.6" fill="#fff"/></svg></button></header><div class="m-board m-phone">
+    <section class="m-col c-wait"><div class="m-lane you"><h3 class="m-ch"><span class="m-si you">?</span>Waiting on you<span class="m-cn">7</span></h3><div class="m-gl"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</div><article class="m-card you"><div class="m-t"><span class="m-tm you">?</span><span class="m-tt">Outreach: revisar y programar primeros correos a partners (tandas 30 y 35, Eva Molero)</span><span class="m-word"><span class="m-orange"></span>Working</span></div><div class="m-l ink">Jesús revisa en agent-desk: «30» (quedan 18), «35» (quedan 30) y COPAO (2)</div></article><article class="m-card you"><div class="m-t"><span class="m-tm you">?</span><span class="m-tt">2 review rounds to open</span><span class="m-n">3 d 23 h</span></div>
+      <div class="m-revs"><div class="m-rev"><span class="m-rt">Primeros correos a asociaciones (formato enviado)</span><span class="m-rr">Round 25 · 0 of 18</span><a class="m-link">Open ›</a></div><div class="m-rev"><span class="m-rt">Primeros correos pendientes (formato enviado): 35</span><span class="m-rr">Round 21 · Not started</span><a class="m-link">Open ›</a></div></div>
+      <div class="m-foot">Session «Revisión primeros correos a asociaciones» · no card</div></article></div><h4 class="m-sub">Waiting<span class="m-cn">6</span></h4><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</span><span class="m-ft">Instantly: contratar Growth y calentar los 4 buzones que faltan (16/12)</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng<span class="m-fm">+2 more</span></span><span class="m-ft">Home Connect: app en el móvil y emparejar la caja</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>Projects</span><span class="m-ft">Reclamación retraso tren FR 9544 (Trenitalia)</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#c98a1a"></span>reclamacion-trenes-2026-12</span><span class="m-ft">Reclamar a Trenitalia 26 € por el retraso del FR 9544</span></button></section>
+    <section class="m-col c-doing"><h3 class="m-ch"><span class="m-si doing"></span>In progress<span class="m-cn">11</span></h3><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng<span class="m-fm">2 cards · 1 agent · <b class="m-new">New</b></span></span><span class="m-ft">Tanda bsh 3: arreglos vistos en la caja el 15/12</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#a855f7"></span>agent-desk<span class="m-fm">3 cards · 6 agents · <b class="m-new">New</b></span></span><span class="m-ft">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12)</span></button></section>
+    <section class="m-col c-todo"><h3 class="m-ch"><span class="m-si todo"></span>To do<span class="m-cn">12</span><button class="m-add"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>Add</button></h3><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz<span class="m-fm">5 cards</span></span><span class="m-ft">Outreach: elegir formato y enviar los 2…</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng<span class="m-fm">3 cards</span></span><span class="m-ft">7834: BBL2 del valor «1» de c8 a pl…</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#a855f7"></span>agent-desk<span class="m-fm">4 cards</span></span><span class="m-ft">Desbloquear el desk en el móvil con F…</span></button></section>
+    <section class="m-col c-done"><h3 class="m-ch"><span class="m-si done"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3l2.6 2.5L12 5.5"/></svg></span>Done<span class="m-cn">28</span></h3><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#c98a1a"></span>miniaturz</span><span class="m-ft">BPA: responder a Natasha sobre el envío pagado (50 £)</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#84cc16"></span>cooktops-ng<span class="m-fm">+2 more</span></span><span class="m-ft">Tanda bsh 2: reconciliar registro y compilación adaptada a cada portátil</span></button><button class="m-fold"><span class="m-fp"><span class="m-dot" style="--g:#a855f7"></span>agent-desk<span class="m-fm">+2 more</span></span><span class="m-ft">Archivar, borrar, cerrar proyecto y añadir rápido (paso 4 de task-life.plan.md)</span></button><a class="m-more">21 more</a></section>
+    <footer class="m-credits">© 2026 Jesús Izquierdo</footer>
+  </div></div></div></div>
+      <div><div class="gl-cap">Móvil · ventana de la sesión</div><div class="gl-phone" data-shot="vc-window-phone"><div class="m-app vc phone-shell"><div class="m-win m-phone"><div class="m-wh"><div class="m-whl"><h2 class="m-wt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12) <span class="m-n">0/4</span></h2>
+      <div class="m-wm"><span class="m-dot" style="--g:#a855f7"></span><span>agent-desk</span><span class="m-sep">·</span><span>In progress</span><span class="m-sep">·</span><span class="m-word"><span class="m-orange"></span>Working</span><span class="m-ctxg"><span class="m-sep">·</span><span class="m-ctx"><span class="m-bar"><i style="width:64%"></i></span>Context 64%</span><button class="m-b sm">Compact</button></span></div></div>
+      <div class="m-whr"><button class="m-b quiet"><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>Interrupt</button><button class="m-icon" title="Delete card · End session"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><nav class="m-wtabs"><button class="on">Conversation</button><button>Card <span class="m-cn">0/4</span></button></nav><div class="m-conv"><div class="m-you"><p>la interfaz sigue viéndose ilegible y, sobre todo, fea; no basta con las caras de las tarjetas</p><small>You · 10:52</small></div><div class="m-msg"><p>De acuerdo. Cuando un bloque pase su revisión y scripts/verify, lo subo a feature/come-back y reinicio el desk.</p><p>Mientras tanto exploro el aspecto general: cabecera, columnas, ventanas, letra, color, espacio y botones, con el móvil al lado.</p><small>10:53</small></div>
+      <div class="m-now"><span class="m-orange"></span>Working · 6 agents</div>
+      <div class="m-comp"><span class="m-ph">Write to it while it works…</span><div class="m-compb"><button class="m-icon round"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button><span class="m-sp"></span><button class="m-b primary"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 7.5 13.5 2.5 9 13.5 7.5 9z"/></svg>Send</button></div></div></div></div></div></div></div>
+    </div>
+    <div class="gl-stage"><div class="gl-cap">Ordenador · ventana de la sesión</div><div class="gl-fit gl-dim" data-w="1280" data-shot="vc-window-desktop"><div class="m-app vc"><div class="m-win"><div class="m-wh"><div class="m-whl"><h2 class="m-wt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12) <span class="m-n">0/4</span></h2>
+      <div class="m-wm"><span class="m-dot" style="--g:#a855f7"></span><span>agent-desk</span><span class="m-sep">·</span><span>In progress</span><span class="m-sep">·</span><span class="m-word"><span class="m-orange"></span>Working</span><span class="m-ctxg"><span class="m-sep">·</span><span class="m-ctx"><span class="m-bar"><i style="width:64%"></i></span>Context 64%</span><button class="m-b sm">Compact</button></span></div></div>
+      <div class="m-whr"><button class="m-b quiet"><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>Interrupt</button><button class="m-b sec"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 4h6v6M12 4 4.5 11.5"/></svg>Go to session</button><button class="m-icon" title="Delete card · End session"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><div class="m-wb"><div class="m-conv"><div class="m-you"><p>la interfaz sigue viéndose ilegible y, sobre todo, fea; no basta con las caras de las tarjetas</p><small>You · 10:52</small></div><div class="m-msg"><p>De acuerdo. Cuando un bloque pase su revisión y scripts/verify, lo subo a feature/come-back y reinicio el desk.</p><p>Mientras tanto exploro el aspecto general: cabecera, columnas, ventanas, letra, color, espacio y botones, con el móvil al lado.</p><small>10:53</small></div>
+      <div class="m-now"><span class="m-orange"></span>Working · 6 agents</div>
+      <div class="m-comp"><span class="m-ph">Write to it while it works…</span><div class="m-compb"><button class="m-icon round"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button><span class="m-sp"></span><button class="m-b primary"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 7.5 13.5 2.5 9 13.5 7.5 9z"/></svg>Send</button></div></div></div><aside class="m-side"><div class="m-sl">Skills de handoff y trabajos de agent-desk</div><h4 class="m-sh">Subtasks <span class="m-cn">0 of 4</span></h4><div class="m-sub-r"><span class="m-o"></span>Caras A en Waiting</div><div class="m-sub-r"><span class="m-o"></span>Caras A en In progress</div><div class="m-sub-r"><span class="m-o"></span>Tarjetas de una sesión, unidas</div><div class="m-sub-r"><span class="m-o"></span>Probado en el móvil</div>
+      <h4 class="m-sh">Agents <span class="m-cn">6 working</span></h4><div class="m-agr"><span class="m-orange"></span><span>Build card faces direction A</span><span class="m-n">12 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Fix two intermittent tests</span><span class="m-n">4 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Board titles and archive leftovers</span><span class="m-n">4 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Review lifecycle: Done and rounds</span><span class="m-n">4 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Board notices leftovers</span><span class="m-n">4 min</span></div><div class="m-agr"><span class="m-orange"></span><span>Explore desk general look</span><span class="m-n">3 min</span></div></aside></div></div></div></div></div></div></div>
+        <div class="gl-look"><b>Qué mirar</b><ul><li><span class="gl-n">1</span> Sin iconos ni colores de estado: la columna ya dice el estado.</li><li><span class="gl-n">2</span> Las tarjetas que te esperan llevan borde índigo; las demás, una línea gris.</li><li><span class="gl-n">3</span> To do y Done son listas grises, sin números ni marcas.</li><li><span class="gl-n">4</span> La cabecera se queda en un selector, «All projects», en el ordenador y en el móvil.</li></ul></div>
+        <div class="gl"><div class="gain"><b>Gana</b>Lo que te necesita es lo único con color: salta desde el otro lado de la habitación.</div><div class="lose"><b>Pierde</b>Pierdes el color de cada proyecto, que ayuda a encontrarlo entre columnas, y los colores de estado que decidiste conservar.</div></div>
+      </section>
+    </div>
+
+    <div class="panel" id="s2" data-agent-desk-group="¿Cómo quedan los botones de la ventana de una sesión?">
+      <section class="today">
+        <div class="today-head"><h2>Hoy</h2><p><span class="gl-n">5</span> /compact, la tecla del relevo, Interrupt, Delete y Go to session: cinco cajas grandes del mismo peso, en letra de máquina; en el móvil se salen de la pantalla. Ver las capturas de la pestaña anterior.</p></div>
+      </section>
+      <div class="pick"><span class="pick-label">Mi elección: B</span><span>«Compact» va al lado de «Context 64%», que es su motivo: lo ves cuando hace falta y no ocupa sitio propio. Interrupt queda a un toque en el móvil, pequeño y gris, para parar un agente desbocado. A ocupa una fila más; C esconde Interrupt detrás de un menú, dos toques justo cuando corre prisa. <a href="#s2-b">Ver B ↓</a></span></div>
+      <p class="gl-same">En las tres: sin la tecla del relevo; «Delete» (la tarjeta) y «End session» pasan al menú ⋯; los botones se ven de 24 a 32 px de alto (hoy, 30 en el ordenador y 44 en el móvil), y en el móvil la zona que responde al dedo sigue midiendo 44; letra normal, no de máquina.</p>
+      
+      <section class="variant" id="s2-a" data-agent-desk-option="A · Una fila pequeña bajo el título">
+        <div class="variant-head"><div class="variant-letter">A</div><div class="variant-meta"><h2>Una fila pequeña bajo el título</h2><p class="gl-changes"><b>Qué cambia:</b> Compact e Interrupt en una fila propia, pequeña, bajo el título; Go to session y la búsqueda arriba a la derecha.</p></div></div>
+        <div class="preview-frame"><div class="preview-frame-bar">A · Una fila pequeña bajo el título</div><div class="preview gl-preview"><div class="gl-stage"><div class="gl-cap">Ordenador · cabecera de la ventana</div><div class="gl-fit" data-w="1280" data-shot="row-row-desktop"><div class="m-app va gl-strip"><div class="m-win"><div class="m-wh"><div class="m-whl"><h2 class="m-wt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12) <span class="m-n">0/4</span></h2>
+      <div class="m-wm"><span class="m-dot" style="--g:#a855f7"></span><span>agent-desk</span><span class="m-sep">·</span><span>In progress</span><span class="m-sep">·</span><span class="m-word"><span class="m-orange"></span>Working</span><span class="m-ctxg"><span class="m-sep">·</span><span class="m-ctx"><span class="m-bar"><i style="width:64%"></i></span>Context 64%</span></span></div></div>
+      <div class="m-whr"><button class="m-b sec"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 4h6v6M12 4 4.5 11.5"/></svg>Go to session</button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><div class="m-crow"><i class="mk">1</i><button class="m-b sm">Compact</button><button class="m-b quiet"><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>Interrupt</button><span class="m-sp"></span><button class="m-icon" title="Delete card · End session"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button></div></div></div></div></div>
+    <div class="gl-phones"><div><div class="gl-cap">Móvil · cabecera de la ventana</div><div class="gl-phone short" data-shot="row-row-phone"><div class="m-app va phone-shell gl-strip"><div class="m-win m-phone"><div class="m-wh"><div class="m-whl"><h2 class="m-wt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12) <span class="m-n">0/4</span></h2>
+      <div class="m-wm"><span class="m-dot" style="--g:#a855f7"></span><span>agent-desk</span><span class="m-sep">·</span><span>In progress</span><span class="m-sep">·</span><span class="m-word"><span class="m-orange"></span>Working</span><span class="m-ctxg"><span class="m-sep">·</span><span class="m-ctx"><span class="m-bar"><i style="width:64%"></i></span>Context 64%</span></span></div></div>
+      <div class="m-whr"><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><div class="m-crow"><i class="mk">1</i><button class="m-b sm">Compact</button><button class="m-b quiet"><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>Interrupt</button><span class="m-sp"></span><button class="m-icon" title="Delete card · End session"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button></div><nav class="m-wtabs"><button class="on">Conversation</button><button>Card <span class="m-cn">0/4</span></button></nav></div></div></div></div></div></div></div>
+        <div class="gl-look"><b>Qué mirar</b><ul><li><span class="gl-n">1</span> La fila: «Compact» como botón gris pequeño, «Interrupt» como texto gris con un cuadrado de parar.</li></ul></div>
+        <div class="gl"><div class="gain"><b>Gana</b>Los dos controles de la sesión están juntos y siempre en el mismo sitio.</div><div class="lose"><b>Pierde</b>Una fila más de alto en la ventana, también en el móvil.</div></div>
+      </section>
+      
+      <section class="variant" id="s2-b" data-agent-desk-option="B · Compact junto a su motivo">
+        <div class="variant-head"><div class="variant-letter">B</div><div class="variant-meta"><h2>Compact junto a su motivo<span class="rec">RECOMENDADA</span></h2><p class="gl-changes"><b>Qué cambia:</b> «Compact» va pegado a «Context 64%» en la línea de datos; «Interrupt», pequeño y gris, a la derecha; Delete y End session en ⋯.</p></div></div>
+        <div class="preview-frame"><div class="preview-frame-bar">B · Compact junto a su motivo</div><div class="preview gl-preview"><div class="gl-stage"><div class="gl-cap">Ordenador · cabecera de la ventana</div><div class="gl-fit" data-w="1280" data-shot="row-meta-desktop"><div class="m-app va gl-strip"><div class="m-win"><div class="m-wh"><div class="m-whl"><h2 class="m-wt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12) <span class="m-n">0/4</span></h2>
+      <div class="m-wm"><span class="m-dot" style="--g:#a855f7"></span><span>agent-desk</span><span class="m-sep">·</span><span>In progress</span><span class="m-sep">·</span><span class="m-word"><span class="m-orange"></span>Working</span><span class="m-ctxg"><span class="m-sep">·</span><span class="m-ctx"><span class="m-bar"><i style="width:64%"></i></span>Context 64%</span><button class="m-b sm"><i class="mk">1</i>Compact</button></span></div></div>
+      <div class="m-whr"><button class="m-b quiet"><i class="mk">2</i><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>Interrupt</button><button class="m-b sec"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 4h6v6M12 4 4.5 11.5"/></svg>Go to session</button><button class="m-icon" title="Delete card · End session"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div></div></div></div></div>
+    <div class="gl-phones"><div><div class="gl-cap">Móvil · cabecera de la ventana</div><div class="gl-phone short" data-shot="row-meta-phone"><div class="m-app va phone-shell gl-strip"><div class="m-win m-phone"><div class="m-wh"><div class="m-whl"><h2 class="m-wt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12) <span class="m-n">0/4</span></h2>
+      <div class="m-wm"><span class="m-dot" style="--g:#a855f7"></span><span>agent-desk</span><span class="m-sep">·</span><span>In progress</span><span class="m-sep">·</span><span class="m-word"><span class="m-orange"></span>Working</span><span class="m-ctxg"><span class="m-sep">·</span><span class="m-ctx"><span class="m-bar"><i style="width:64%"></i></span>Context 64%</span><button class="m-b sm"><i class="mk">1</i>Compact</button></span></div></div>
+      <div class="m-whr"><button class="m-b quiet"><i class="mk">2</i><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>Interrupt</button><button class="m-icon" title="Delete card · End session"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><nav class="m-wtabs"><button class="on">Conversation</button><button>Card <span class="m-cn">0/4</span></button></nav></div></div></div></div></div><div class="gl-armed"><div class="gl-cap">Al pulsar «Compact», antes de enviarlo</div><div class="m-app va gl-strip gl-armbox"><div class="m-wm"><span class="m-ctx"><span class="m-bar"><i style="width:64%"></i></span>Context 64%</span><button class="m-b sm armed">Send /compact?</button><span class="gl-armhint">with: keep the decisions on faces A and the open review</span></div></div></div></div></div>
+        <div class="gl-look"><b>Qué mirar</b><ul><li><span class="gl-n">1</span> «Compact» al lado de la barra de contexto: dice para qué sirve sin explicarlo.</li><li><span class="gl-n">2</span> «Interrupt» sin caja, en gris: está, pero no llama.</li><li>Al pulsar Compact, el botón pide confirmación y enseña las instrucciones que propuso la sesión (debajo).</li></ul></div>
+        <div class="gl"><div class="gain"><b>Gana</b>Ninguna fila de más, y en el móvil cabe todo sin deslizar.</div><div class="lose"><b>Pierde</b>Compact se vuelve pequeño: hay que saber que vive al lado del contexto.</div></div>
+      </section>
+      
+      <section class="variant" id="s2-c" data-agent-desk-option="C · Un solo menú «Session»">
+        <div class="variant-head"><div class="variant-letter">C</div><div class="variant-meta"><h2>Un solo menú «Session»</h2><p class="gl-changes"><b>Qué cambia:</b> Un solo botón, «Session ▾», que abre Compact, Interrupt, Go to session, Delete card y End session, cada uno con una línea que dice qué hace.</p></div></div>
+        <div class="preview-frame"><div class="preview-frame-bar">C · Un solo menú «Session»</div><div class="preview gl-preview"><div class="gl-stage"><div class="gl-cap">Ordenador · cabecera de la ventana</div><div class="gl-fit" data-w="1280" data-shot="row-menu-desktop"><div class="m-app va gl-strip"><div class="m-win"><div class="m-wh"><div class="m-whl"><h2 class="m-wt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12) <span class="m-n">0/4</span></h2>
+      <div class="m-wm"><span class="m-dot" style="--g:#a855f7"></span><span>agent-desk</span><span class="m-sep">·</span><span>In progress</span><span class="m-sep">·</span><span class="m-word"><span class="m-orange"></span>Working</span><span class="m-ctxg"><span class="m-sep">·</span><span class="m-ctx"><span class="m-bar"><i style="width:64%"></i></span>Context 64%</span></span></div></div>
+      <div class="m-whr"><span class="m-menuwrap"><button class="m-b sec"><i class="mk">1</i>Session <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></button><div class="m-menu"><div>Compact<small>keep the decisions on faces A and the open review</small></div><div><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>Interrupt<small>Esc: stops what it is doing</small></div><div><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 4h6v6M12 4 4.5 11.5"/></svg>Go to session</div><hr><div>Delete card</div><div class="bad">End session</div></div></span><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div></div></div></div></div>
+    <div class="gl-phones"><div><div class="gl-cap">Móvil · cabecera de la ventana</div><div class="gl-phone short" data-shot="row-menu-phone"><div class="m-app va phone-shell gl-strip"><div class="m-win m-phone"><div class="m-wh"><div class="m-whl"><h2 class="m-wt">Legibilidad de las tarjetas de Waiting e In progress: caras A (elegidas el 15/12) <span class="m-n">0/4</span></h2>
+      <div class="m-wm"><span class="m-dot" style="--g:#a855f7"></span><span>agent-desk</span><span class="m-sep">·</span><span>In progress</span><span class="m-sep">·</span><span class="m-word"><span class="m-orange"></span>Working</span><span class="m-ctxg"><span class="m-sep">·</span><span class="m-ctx"><span class="m-bar"><i style="width:64%"></i></span>Context 64%</span></span></div></div>
+      <div class="m-whr"><span class="m-menuwrap"><button class="m-b sec"><i class="mk">1</i>Session <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></button><div class="m-menu"><div>Compact<small>keep the decisions on faces A and the open review</small></div><div><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>Interrupt<small>Esc: stops what it is doing</small></div><hr><div>Delete card</div><div class="bad">End session</div></div></span><button class="m-icon"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><nav class="m-wtabs"><button class="on">Conversation</button><button>Card <span class="m-cn">0/4</span></button></nav></div></div></div></div></div></div></div>
+        <div class="gl-look"><b>Qué mirar</b><ul><li><span class="gl-n">1</span> El menú abierto: cada acción explica qué hace, y las peligrosas van al final, en rojo.</li></ul></div>
+        <div class="gl"><div class="gain"><b>Gana</b>La cabecera más limpia de las tres: un botón y la cruz.</div><div class="lose"><b>Pierde</b>Interrupt pasa a dos toques, justo cuando tienes prisa por parar un agente desde el móvil.</div></div>
+      </section>
+    </div>
+    <script>
+      document.querySelectorAll('.tab').forEach(function (t) {
+        t.addEventListener('click', function () {
+          document.querySelectorAll('.tab').forEach(function (x) { x.classList.toggle('on', x === t); });
+          document.querySelectorAll('.panel').forEach(function (p) { p.classList.toggle('on', p.id === t.dataset.tab); });
+          window.scrollTo({ top: 0 });
+        });
+      });
+
+(function () {
+  function fit() { if (document.body.classList.contains('shooting')) return; document.querySelectorAll('.gl-fit').forEach(function (f) { var w = +f.dataset.w, m = f.firstElementChild; var z = Math.min(1, f.clientWidth / w); m.style.zoom = z; }); }
+  fit(); addEventListener('resize', fit);
+  document.querySelectorAll('.tab').forEach(function (t) { t.addEventListener('click', function () { setTimeout(fit, 0); }); });
+})();
+    </script>
+  </main>
+<script id="xd-lightbox-js">
+(function () {
+  'use strict';
+  if (window.__xdLightbox) return;
+  window.__xdLightbox = true;
+
+  var ES = /^es\b/i.test(document.documentElement.lang || '');
+  var T = ES
+    ? { open: 'Ampliar imagen', dialog: 'Imagen ampliada', close: 'Cerrar', prev: 'Imagen anterior', next: 'Imagen siguiente', zin: 'Acercar', zout: 'Alejar', of: ' de ' }
+    : { open: 'Enlarge image', dialog: 'Enlarged image', close: 'Close', prev: 'Previous image', next: 'Next image', zin: 'Zoom in', zout: 'Zoom out', of: ' of ' };
+  var ICON = {
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
+    next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
+    zin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2M11 8v6M8 11h6"/></svg>',
+    zout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2M8 11h6"/></svg>'
+  };
+  var OPT_OUT = '[data-no-lightbox]';
+  var GROUP = '[data-lightbox-group], section, .panel, article';
+  var BLOCKERS = 'a[href], button, [role="button"]:not(.xd-lb-zoomable), label, summary';
+
+  function isCandidate(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.closest('.xd-lb') || el.closest(OPT_OUT)) return false;
+    if (el.hasAttribute('data-lightbox')) return true;
+    if (el.tagName !== 'IMG') return false;
+    var p = el.parentElement && el.parentElement.closest(BLOCKERS);
+    if (p) return false;
+    var w = parseInt(el.getAttribute('width'), 10), h = parseInt(el.getAttribute('height'), 10);
+    if ((w && w < 48) || (h && h < 48)) return false;
+    return true;
+  }
+  function isVisible(el) {
+    var r = el.getBoundingClientRect();
+    return el.getClientRects().length > 0 && r.width >= 24 && r.height >= 24;
+  }
+  function srcOf(el) {
+    var v = el.getAttribute('data-lightbox');
+    if (v) return v;
+    if (el.tagName === 'IMG') return el.getAttribute('data-lightbox-src') || el.currentSrc || el.src;
+    var img = el.querySelector('img');
+    return el.getAttribute('href') || (img && (img.currentSrc || img.src)) || '';
+  }
+  function captionOf(el) {
+    var img = el.tagName === 'IMG' ? el : el.querySelector('img');
+    var alt = img ? (img.getAttribute('alt') || '').trim() : '';
+    if (alt) return alt;
+    var lbl = (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+    if (lbl && lbl.indexOf(T.open) !== 0) return lbl;
+    var fig = el.closest('figure');
+    var fc = fig && fig.querySelector('figcaption');
+    return fc ? fc.textContent.replace(/\s+/g, ' ').trim() : '';
+  }
+  function enhance(el) {
+    if (el.__xdLb || !isCandidate(el)) return;
+    el.__xdLb = true;
+    el.classList.add('xd-lb-zoomable');
+    if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+    el.setAttribute('role', 'button');
+    el.setAttribute('aria-haspopup', 'dialog');
+    var c = captionOf(el);
+    el.setAttribute('aria-label', c ? T.open + ': ' + c : T.open);
+  }
+  function scan(root) {
+    if (root.nodeType !== 1) return;
+    if (root.matches('img, [data-lightbox]')) enhance(root);
+    root.querySelectorAll('img, [data-lightbox]').forEach(enhance);
+  }
+
+  var dlg, stage, img, capEl, countEl, liveEl, btnPrev, btnNext, btnClose, btnIn, btnOut;
+  var items = [], index = 0, opener = null, isOpen = false;
+  var nw = 1, nh = 1, fitW = 1, fitH = 1, s = 1, tx = 0, ty = 0, maxS = 4;
+  var area = { cx: 0, cy: 0, w: 0, h: 0, sw: 0, sh: 0 };
+  var pointers = new Map(), gesture = null, lastTap = null, gestureScale0 = 1;
+
+  function build() {
+    var native = typeof HTMLDialogElement === 'function';
+    dlg = document.createElement(native ? 'dialog' : 'div');
+    dlg.className = 'xd-lb';
+    if (!native) dlg.setAttribute('role', 'dialog');
+    dlg.setAttribute('aria-modal', 'true');
+    dlg.setAttribute('tabindex', '-1');
+    dlg.innerHTML =
+      '<div class="xd-lb-stage"><img class="xd-lb-img" alt="" draggable="false"></div>' +
+      '<div class="xd-lb-bar"><span class="xd-lb-count" aria-hidden="true"></span>' +
+      '<button type="button" class="xd-lb-btn xd-lb-out" aria-label="' + T.zout + '" title="' + T.zout + '">' + ICON.zout + '</button>' +
+      '<button type="button" class="xd-lb-btn xd-lb-in" aria-label="' + T.zin + '" title="' + T.zin + '">' + ICON.zin + '</button>' +
+      '<button type="button" class="xd-lb-btn xd-lb-close" aria-label="' + T.close + '" title="' + T.close + ' (Esc)">' + ICON.close + '</button></div>' +
+      '<button type="button" class="xd-lb-btn xd-lb-nav xd-lb-prev" aria-label="' + T.prev + '" title="' + T.prev + '">' + ICON.prev + '</button>' +
+      '<button type="button" class="xd-lb-btn xd-lb-nav xd-lb-next" aria-label="' + T.next + '" title="' + T.next + '">' + ICON.next + '</button>' +
+      '<p class="xd-lb-cap" aria-hidden="true"></p><p class="xd-lb-sr" aria-live="polite"></p>';
+    document.body.appendChild(dlg);
+    stage = dlg.querySelector('.xd-lb-stage');
+    img = dlg.querySelector('.xd-lb-img');
+    capEl = dlg.querySelector('.xd-lb-cap');
+    countEl = dlg.querySelector('.xd-lb-count');
+    liveEl = dlg.querySelector('.xd-lb-sr');
+    btnPrev = dlg.querySelector('.xd-lb-prev');
+    btnNext = dlg.querySelector('.xd-lb-next');
+    btnClose = dlg.querySelector('.xd-lb-close');
+    btnIn = dlg.querySelector('.xd-lb-in');
+    btnOut = dlg.querySelector('.xd-lb-out');
+
+    btnClose.addEventListener('click', close);
+    btnPrev.addEventListener('click', function () { go(-1); });
+    btnNext.addEventListener('click', function () { go(1); });
+    btnIn.addEventListener('click', function () { zoomTo(s * 1.6, area.cx, area.cy, true); });
+    btnOut.addEventListener('click', function () { zoomTo(s / 1.6, area.cx, area.cy, true); });
+    img.addEventListener('load', onImgLoad);
+    dlg.addEventListener('cancel', function (e) { e.preventDefault(); close(); });
+    dlg.addEventListener('close', function () { if (isOpen) close(); });
+    stage.addEventListener('pointerdown', onDown);
+    stage.addEventListener('pointermove', onMove);
+    stage.addEventListener('pointerup', onUp);
+    stage.addEventListener('pointercancel', onUp);
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    dlg.addEventListener('touchmove', function (e) { e.preventDefault(); }, { passive: false });
+    dlg.addEventListener('gesturestart', onGestureStart, { passive: false });
+    dlg.addEventListener('gesturechange', onGestureChange, { passive: false });
+    dlg.addEventListener('gestureend', function (e) { e.preventDefault(); settle(); }, { passive: false });
+    dlg.addEventListener('dragstart', function (e) { e.preventDefault(); });
+    window.addEventListener('resize', function () { if (isOpen) { layout(); clamp(); render(); } });
+  }
+
+  function open(el, viaKey) {
+    if (!dlg) build();
+    var group = el.closest(GROUP) || document.body;
+    items = Array.prototype.filter.call(group.querySelectorAll('img, [data-lightbox]'), function (x) {
+      return isCandidate(x) && (x === el || isVisible(x)) && !(x.tagName === 'IMG' && x.parentElement.closest('[data-lightbox]'));
+    });
+    index = Math.max(0, items.indexOf(el));
+    if (items.indexOf(el) < 0) { items = [el]; index = 0; }
+    opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : el;
+    isOpen = true;
+    document.documentElement.classList.add('xd-lb-lock');
+    if (dlg.showModal) { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+    show(index);
+    (viaKey ? btnClose : dlg).focus({ preventScroll: true });
+  }
+
+  function close() {
+    if (!isOpen) return;
+    isOpen = false;
+    pointers.clear(); gesture = null; lastTap = null;
+    if (dlg.close && dlg.open) dlg.close(); else dlg.removeAttribute('open');
+    document.documentElement.classList.remove('xd-lb-lock');
+    img.removeAttribute('src');
+    img.classList.remove('is-ready');
+    var back = items[index] && document.contains(items[index]) ? items[index] : opener;
+    if (back && back.focus) back.focus();
+  }
+
+  function show(i) {
+    index = i;
+    var el = items[i];
+    var cap = captionOf(el);
+    var n = items.length;
+    s = 1; tx = 0; ty = 0;
+    img.classList.remove('is-ready', 'is-anim', 'is-pixelated');
+    capEl.textContent = cap;
+    countEl.textContent = (i + 1) + ' / ' + n;
+    countEl.hidden = n < 2;
+    var had = document.activeElement;
+    btnPrev.hidden = btnNext.hidden = n < 2;
+    btnPrev.disabled = i === 0;
+    btnNext.disabled = i === n - 1;
+    if (isOpen && had && had.disabled) {
+      var other = had === btnNext ? btnPrev : btnNext;
+      (other.disabled ? btnClose : other).focus();
+    }
+    var label = (cap || T.dialog) + (n > 1 ? ' (' + (i + 1) + T.of + n + ')' : '');
+    dlg.setAttribute('aria-label', label);
+    img.setAttribute('alt', cap);
+    liveEl.textContent = label;
+    var src = srcOf(el);
+    if (img.getAttribute('src') === src && img.complete && img.naturalWidth) onImgLoad();
+    else img.setAttribute('src', src);
+    [i - 1, i + 1].forEach(function (k) { if (items[k]) { var p = new Image(); p.src = srcOf(items[k]); } });
+  }
+
+  function go(d) {
+    var j = index + d;
+    if (j < 0 || j >= items.length) { snapBack(); return; }
+    show(j);
+  }
+
+  function onImgLoad() {
+    nw = img.naturalWidth || 1; nh = img.naturalHeight || 1;
+    layout(); render();
+    img.classList.add('is-ready');
+  }
+
+  function layout() {
+    var sw = stage.clientWidth, sh = stage.clientHeight;
+    var narrow = sw <= 640;
+    var side = narrow ? 8 : 84, top = narrow ? 64 : 68, bottom = narrow ? 64 : 68;
+    var aw = Math.max(80, sw - side * 2), ah = Math.max(80, sh - top - bottom);
+    var f = Math.min(aw / nw, ah / nh, 2);
+    fitW = nw * f; fitH = nh * f;
+    area = { cx: sw / 2, cy: top + ah / 2, w: aw, h: ah, sw: sw, sh: sh };
+    var nativeS = nw / fitW;
+    maxS = Math.max(4, nativeS * 4);
+  }
+
+  function clampAxis(t, size, c, S) {
+    var left = c - size / 2 + t;
+    var lo = Math.min(0, S - size), hi = Math.max(0, S - size);
+    left = Math.min(hi, Math.max(lo, left));
+    return left - (c - size / 2);
+  }
+  function clamp() {
+    if (s <= 1.001) { tx = 0; ty = 0; return; }
+    tx = clampAxis(tx, fitW * s, area.cx, area.sw);
+    ty = clampAxis(ty, fitH * s, area.cy, area.sh);
+  }
+  function render() {
+    var w = fitW * s, h = fitH * s;
+    img.style.width = w + 'px';
+    img.style.height = h + 'px';
+    img.style.transform = 'translate3d(' + (area.cx - w / 2 + tx) + 'px,' + (area.cy - h / 2 + ty) + 'px,0)';
+    img.classList.toggle('is-pixelated', w / nw >= 3);
+    stage.classList.toggle('is-zoomed', s > 1.01);
+  }
+  function animate(on) {
+    img.classList.toggle('is-anim', !!on);
+    if (on) { clearTimeout(animate.t); animate.t = setTimeout(function () { img.classList.remove('is-anim'); }, 260); }
+  }
+
+  function zoomTo(ns, px, py, anim) {
+    ns = Math.min(maxS, Math.max(1, ns));
+    var k = ns / s;
+    tx = (px - area.cx) - ((px - area.cx) - tx) * k;
+    ty = (py - area.cy) - ((py - area.cy) - ty) * k;
+    s = ns;
+    clamp(); animate(anim); render();
+  }
+  function toggleZoom(px, py) {
+    if (s > 1.05) { s = 1; tx = 0; ty = 0; animate(true); render(); return; }
+    var nativeS = nw / fitW;
+    zoomTo(nativeS > 1.5 ? Math.min(nativeS, 4) : 2.5, px, py, true);
+  }
+  function snapBack() { if (s < 1) s = 1; clamp(); animate(true); render(); }
+  function settle() { if (s < 1) { s = 1; tx = 0; ty = 0; } clamp(); animate(true); render(); }
+
+  function pos(e) { var r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  function pinchInfo() {
+    var p = Array.from(pointers.values());
+    return { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
+  }
+  function startPan(p) { gesture = { type: 'pan', x0: p.x, y0: p.y, tx0: tx, ty0: ty, t0: Date.now(), moved: false, axis: null, onImg: false }; }
+
+  function onDown(e) {
+    if (e.button !== undefined && e.button > 0) return;
+    var p = pos(e);
+    pointers.set(e.pointerId, p);
+    try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+    animate(false);
+    if (pointers.size === 1) {
+      startPan(p);
+      gesture.onImg = e.target === img;
+      gesture.pointerType = e.pointerType;
+    } else if (pointers.size === 2) {
+      var pi = pinchInfo();
+      gesture = { type: 'pinch', d0: pi.d, x0: pi.x, y0: pi.y, s0: s, tx0: tx, ty0: ty, moved: true };
+    }
+  }
+  function onMove(e) {
+    if (!pointers.has(e.pointerId) || !gesture) return;
+    var p = pos(e);
+    pointers.set(e.pointerId, p);
+    if (gesture.type === 'pinch' && pointers.size >= 2) {
+      var pi = pinchInfo();
+      var ns = Math.min(maxS, Math.max(0.6, gesture.s0 * pi.d / gesture.d0));
+      var k = ns / gesture.s0;
+      tx = (pi.x - area.cx) - ((gesture.x0 - area.cx) - gesture.tx0) * k;
+      ty = (pi.y - area.cy) - ((gesture.y0 - area.cy) - gesture.ty0) * k;
+      s = ns;
+      if (s >= 1) clamp();
+      render();
+      return;
+    }
+    if (gesture.type !== 'pan') return;
+    var dx = p.x - gesture.x0, dy = p.y - gesture.y0;
+    if (!gesture.moved && Math.hypot(dx, dy) > 8) gesture.moved = true;
+    if (!gesture.moved) return;
+    stage.classList.add('is-dragging');
+    if (s > 1.01) {
+      tx = gesture.tx0 + dx; ty = gesture.ty0 + dy;
+      clamp(); render();
+    } else {
+      if (!gesture.axis) gesture.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+      if (gesture.axis === 'x') { tx = dx; ty = 0; } else { tx = 0; ty = Math.max(0, dy); }
+      render();
+    }
+  }
+  function onUp(e) {
+    if (!pointers.has(e.pointerId)) return;
+    var p = pos(e);
+    pointers.delete(e.pointerId);
+    stage.classList.remove('is-dragging');
+    if (!gesture) return;
+    if (gesture.type === 'pinch') {
+      if (pointers.size === 1) { startPan(Array.from(pointers.values())[0]); gesture.moved = true; gesture.fromPinch = true; }
+      else { gesture = null; settle(); }
+      return;
+    }
+    var g = gesture;
+    gesture = null;
+    if (e.type === 'pointercancel') { settle(); return; }
+    var dx = p.x - g.x0, dy = p.y - g.y0, dt = Date.now() - g.t0;
+    if (g.moved) {
+      if (g.fromPinch || s < 1) { settle(); return; }
+      if (s <= 1.01) {
+        var fast = dt < 300;
+        if (g.axis === 'x' && (Math.abs(dx) > Math.min(120, area.sw * 0.18) || (fast && Math.abs(dx) > 40))) {
+          var dir = dx < 0 ? 1 : -1;
+          if (index + dir >= 0 && index + dir < items.length) { go(dir); return; }
+        } else if (g.axis === 'y' && (dy > 120 || (fast && dy > 60))) { close(); return; }
+        tx = 0; ty = 0; animate(true); render();
+      }
+      return;
+    }
+    if (dt > 500) return;
+    var now = Date.now();
+    if (g.onImg) {
+      if (lastTap && now - lastTap.t < 320 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30) {
+        lastTap = null;
+        toggleZoom(p.x, p.y);
+      } else lastTap = { t: now, x: p.x, y: p.y };
+    } else {
+      lastTap = null;
+      close();
+    }
+  }
+
+  function onWheel(e) {
+    e.preventDefault();
+    var p = pos(e);
+    var dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+    var k = Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0022));
+    zoomTo(s * k, p.x, p.y, false);
+  }
+  function onGestureStart(e) { e.preventDefault(); gestureScale0 = s; }
+  function onGestureChange(e) {
+    e.preventDefault();
+    if (pointers.size) return;
+    var p = pos(e);
+    zoomTo(gestureScale0 * e.scale, p.x, p.y, false);
+  }
+
+  function focusables() {
+    return Array.prototype.filter.call(dlg.querySelectorAll('button'), function (b) { return !b.disabled && !b.hidden && b.offsetParent !== null; });
+  }
+  function onKey(e) {
+    if (!isOpen) return;
+    var k = e.key;
+    if (k === 'Escape') { e.preventDefault(); close(); }
+    else if (k === 'ArrowRight') { e.preventDefault(); go(1); }
+    else if (k === 'ArrowLeft') { e.preventDefault(); go(-1); }
+    else if (k === '+' || k === '=') { e.preventDefault(); zoomTo(s * 1.6, area.cx, area.cy, true); }
+    else if (k === '-' || k === '_') { e.preventDefault(); zoomTo(s / 1.6, area.cx, area.cy, true); }
+    else if (k === '0') { e.preventDefault(); s = 1; tx = 0; ty = 0; animate(true); render(); }
+    else if (k === 'Tab') {
+      var f = focusables();
+      if (!f.length) return;
+      var i = f.indexOf(document.activeElement);
+      e.preventDefault();
+      var j = e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i === f.length - 1 ? 0 : i + 1);
+      f[j].focus();
+    }
+  }
+
+  function trigger(e) {
+    if (e.defaultPrevented || isOpen) return;
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var el = t.closest('[data-lightbox]') || (t.tagName === 'IMG' ? t : null);
+    if (!el || !isCandidate(el)) return;
+    if (el.tagName === 'IMG' && !isVisible(el)) return;
+    e.preventDefault();
+    open(el, e.type === 'keydown');
+  }
+  document.addEventListener('click', trigger);
+  document.addEventListener('keydown', onKey, true);
+  document.addEventListener('keydown', function (e) {
+    if (isOpen || (e.key !== 'Enter' && e.key !== ' ')) return;
+    var el = e.target;
+    if (el && el.classList && el.classList.contains('xd-lb-zoomable')) trigger(e);
+  });
+
+  function init() {
+    scan(document.body);
+    new MutationObserver(function (ms) {
+      ms.forEach(function (m) { m.addedNodes.forEach(scan); });
+    }).observe(document.body, { childList: true, subtree: true });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>
+<script id="xd-choices-js">
+/* explore-design choices: per variant "Choose this" and "Iterate" (what to change in it), per surface
+   "None of these" (why) and a free note, kept in this browser (localStorage, so agent-desk can keep them
+   across devices); a counter and "Copy choices", whose text goes back to the session.
+   Marked for agent-desk: data-agent-desk-progress / data-agent-desk-answers. */
+(function () {
+  'use strict';
+  var ES = /^es\b/i.test(document.documentElement.lang || '');
+  var T = ES
+    ? { choose: 'Elegir esta', chosen: 'Elegida', iterate: 'Iterar', iterating: 'Iterando', iterNote: function (l) { return '¿Qué cambiarías de ' + l + '?'; },
+        none: 'Ninguna me convence', noneOn: 'Ninguna: probar otras', noneNote: '¿Qué falta o qué no te gusta de ninguna?', note: 'Algo más (opcional)',
+        done: ' decididas', copy: 'Copiar elección', copied: 'Copiado: pégalo en el chat', head: 'Elección', undecided: 'sin decidir',
+        noneLine: 'ninguna, probar otras', iterLine: 'iterar', why: 'por qué', change: function (l) { return 'cambiar en ' + l; }, noteLbl: 'nota' }
+    : { choose: 'Choose this', chosen: 'Chosen', iterate: 'Iterate', iterating: 'Iterating', iterNote: function (l) { return 'What would you change in ' + l + '?'; },
+        none: 'None of these', noneOn: 'None: try others', noneNote: 'What is missing, or what do you dislike in all of them?', note: 'Anything else (optional)',
+        done: ' decided', copy: 'Copy choices', copied: 'Copied: paste it in the chat', head: 'Choices', undecided: 'not decided',
+        noneLine: 'none of these, try others', iterLine: 'iterate', why: 'why', change: function (l) { return 'change in ' + l; }, noteLbl: 'note' };
+  var KEY = 'xd-choices:' + (document.title || location.pathname);
+  var st;
+  try { st = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { st = {}; }
+  function save() { localStorage.setItem(KEY, JSON.stringify(st)); paint(); }
+  function of(p) { return (st[p.id] = st[p.id] || {}); }
+
+  var panels = [].slice.call(document.querySelectorAll('.panel')).filter(function (p) { return p.querySelector('section.variant'); });
+  if (!panels.length) return;
+  function variants(p) { return [].slice.call(p.querySelectorAll('section.variant')); }
+  function surfaceName(p) {
+    var tab = document.querySelector('.tab[data-tab="' + p.id + '"]');
+    return (tab ? tab.textContent : p.id).trim();
+  }
+  function variantName(v) {
+    var h = v.querySelector('.variant-meta h2');
+    if (!h) return '';
+    var c = h.cloneNode(true);
+    [].forEach.call(c.querySelectorAll('.rec, .ref'), function (r) { r.remove(); });
+    return c.textContent.trim();
+  }
+  function letterOf(v) { var l = v.querySelector('.variant-letter'); return (l ? l.textContent : v.id).trim(); }
+  function area(cls, placeholder, value, onInput) {
+    var t = document.createElement('textarea');
+    t.className = cls;
+    t.placeholder = placeholder;
+    t.value = value || '';
+    t.addEventListener('input', function () { onInput(t.value); save(); });
+    return t;
+  }
+  function button(cls, onClick) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+  function decided(s) {
+    var iter = s.it && Object.keys(s.it).some(function (k) { return s.it[k] && s.it[k].trim(); });
+    return !!(s.v || s.none || iter);
+  }
+
+  panels.forEach(function (p) {
+    variants(p).forEach(function (v) {
+      var L = letterOf(v);
+      var head = v.querySelector('.variant-head') || v;
+      var acts = document.createElement('div');
+      acts.className = 'xd-acts';
+      acts.appendChild(button('xd-choose', function () {
+        var s = of(p);
+        s.v = s.v === L ? undefined : L;
+        if (s.v) s.none = false;
+        save();
+      }));
+      var it = area('xd-iter-note', T.iterNote(L), (of(p).it || {})[L], function (val) { (of(p).it = of(p).it || {})[L] = val; });
+      acts.appendChild(button('xd-iter', function () {
+        var s = of(p);
+        s.open = s.open || {};
+        s.open[L] = !s.open[L];
+        if (s.open[L]) s.none = false;
+        save();
+        if (s.open[L]) it.focus();
+      }));
+      head.appendChild(acts);
+      head.insertAdjacentElement('afterend', it);
+    });
+    var box = document.createElement('div');
+    box.className = 'xd-surface';
+    var noneNote = area('xd-none-note', T.noneNote, of(p).nt, function (val) { of(p).nt = val; });
+    box.appendChild(button('xd-none', function () {
+      var s = of(p);
+      s.none = !s.none;
+      if (s.none) s.v = undefined;
+      save();
+      if (s.none) noneNote.focus();
+    }));
+    box.appendChild(noneNote);
+    box.appendChild(area('xd-note', T.note, of(p).n, function (val) { of(p).n = val; }));
+    p.appendChild(box);
+  });
+
+  var bar = document.createElement('div');
+  bar.className = 'xd-choices';
+  bar.innerHTML = '<span class="xd-count" data-agent-desk-progress></span><button type="button" class="xd-copy" data-agent-desk-answers></button>';
+  document.body.appendChild(bar);
+  var copyBtn = bar.querySelector('.xd-copy');
+  copyBtn.textContent = T.copy;
+  copyBtn.addEventListener('click', function () {
+    var lines = [T.head + ' — ' + (document.title || location.pathname)];
+    panels.forEach(function (p) {
+      var s = st[p.id] || {};
+      var chosen = s.v && variants(p).filter(function (x) { return letterOf(x) === s.v; })[0];
+      var line = '- ' + surfaceName(p) + ': ';
+      if (chosen) line += s.v + ' (' + variantName(chosen) + ')';
+      else if (s.none) line += T.noneLine + (s.nt && s.nt.trim() ? ' · ' + T.why + ': ' + s.nt.trim() : '');
+      else if (decided(s)) line += T.iterLine;
+      else line += T.undecided;
+      lines.push(line);
+      variants(p).forEach(function (v) {
+        var L = letterOf(v), t = s.it && s.it[L];
+        if (t && t.trim()) lines.push('  · ' + T.change(L) + ' (' + variantName(v) + '): ' + t.trim());
+      });
+      if (s.n && s.n.trim()) lines.push('  · ' + T.noteLbl + ': ' + s.n.trim());
+    });
+    var text = lines.join('\n');
+    var done = function () { copyBtn.textContent = T.copied; setTimeout(function () { copyBtn.textContent = T.copy; }, 2200); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { window.prompt(T.copy, text); });
+    else window.prompt(T.copy, text);
+  });
+
+  function paint() {
+    var n = 0;
+    panels.forEach(function (p) {
+      var s = st[p.id] || {};
+      if (decided(s)) n++;
+      variants(p).forEach(function (v) {
+        var L = letterOf(v);
+        var on = s.v === L;
+        var text = s.it && s.it[L] && s.it[L].trim();
+        var open = !!((s.open && s.open[L]) || text);
+        v.classList.toggle('xd-chosen', on);
+        v.classList.toggle('xd-faded', !!s.none);
+        var c = v.querySelector('.xd-choose');
+        c.textContent = on ? '✓ ' + T.chosen : T.choose;
+        c.setAttribute('aria-pressed', String(on));
+        var i = v.querySelector('.xd-iter');
+        i.textContent = open ? '✎ ' + T.iterating : T.iterate;
+        i.setAttribute('aria-pressed', String(open));
+        v.querySelector('.xd-iter-note').hidden = !open;
+      });
+      var none = p.querySelector('.xd-none');
+      none.textContent = s.none ? '✓ ' + T.noneOn : T.none;
+      none.setAttribute('aria-pressed', String(!!s.none));
+      p.querySelector('.xd-none-note').hidden = !s.none;
+      var tab = document.querySelector('.tab[data-tab="' + p.id + '"]');
+      if (tab) tab.setAttribute('data-xd-chosen', s.v ? '✓ ' + s.v : s.none ? '✗' : '');
+    });
+    bar.querySelector('.xd-count').textContent = n + '/' + panels.length + T.done;
+  }
+  paint();
+})();
+</script>
+</body>
+</html>
