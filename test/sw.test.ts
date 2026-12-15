@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import * as path from "node:path";
 import { after, before, describe, it, mock } from "node:test";
 import { pathToFileURL } from "node:url";
-import { reviewCsp, reviewDocument, reviewHeaders } from "../src/web/review-rules.js";
+import { reviewCsp, REVIEW_ROUND_HEADER, reviewDocument, reviewHeaders } from "../src/web/review-rules.js";
 import { Browser, findChrome } from "./browser.ts";
 
 const chrome = findChrome();
@@ -211,8 +211,8 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
         if (mode === "dropped") return req.socket.destroy();
         const unlock = unlockEnds === undefined ? {} : { "X-Agent-Desk-Unlock-Ends": String(unlockEnds) };
         if (req.url === "/review-shim.js") return res.writeHead(200, { "Content-Type": "text/javascript", ...unlock }).end(REVIEW_SHIM);
-        if (req.url === `/review/${REVIEW}/raw`) return res.writeHead(200, { ...reviewHeaders(base), ...unlock }).end(REVIEW_HTML);
-        if (req.url === `/review/${REVIEW}`) return res.writeHead(200, { ...reviewHeaders(base), ...unlock }).end(reviewDocument(REVIEW_HTML, reviewSaved, REVIEW_SHIM));
+        if (req.url === `/review/${REVIEW}/raw`) return res.writeHead(200, { ...reviewHeaders(base), [REVIEW_ROUND_HEADER]: "3", ...unlock }).end(REVIEW_HTML);
+        if (req.url === `/review/${REVIEW}`) return res.writeHead(200, { ...reviewHeaders(base), [REVIEW_ROUND_HEADER]: "3", ...unlock }).end(reviewDocument(REVIEW_HTML, reviewSaved, REVIEW_SHIM, 3));
         if (req.url === `/api/reviews/${REVIEW}/state` && req.method === "GET") return res.writeHead(200, { "Content-Type": "application/json", ...unlock }).end(JSON.stringify(reviewSaved));
         if (req.url === `/api/reviews/${REVIEW}/state` && req.method === "POST") {
           let body = "";
@@ -432,7 +432,8 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
     // Its saved page too, as the desk sent it.
     const raw = await get(`/review/${REVIEW}/raw`);
     assert.ok(raw !== "failed" && raw.headers["content-security-policy"] === reviewCsp(base));
-    assert.equal(offline.text, reviewDocument(REVIEW_HTML, { data: { a: "1", b: "2", c: "3" }, rev: 2 }, REVIEW_SHIM), "the page with every change kept, sent or not");
+    assert.equal(offline.text, reviewDocument(REVIEW_HTML, { data: { a: "1", b: "2", c: "3" }, rev: 2 }, REVIEW_SHIM, 3), "the page with every change kept, sent or not");
+    assert.ok(offline.text.includes("window.__agentDeskRound=3;"), "saying the round its copy is, as the desk's header named it");
 
     mode = "locked";
     assert.match(await page.eval<string>("fetch('/api/state').then((r) => r.text())"), /locked/);

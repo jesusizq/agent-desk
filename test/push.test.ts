@@ -198,7 +198,7 @@ describe("push", () => {
     fs.rmSync(before.paths.reviewAlerts);
     let t = Date.parse("2026-11-20T08:00:00.000Z");
     const store = new Store(before.paths.home, () => new Date((t += 1000)));
-    const already = store.publishReview({ sessionId: "s1", title: "Already there", html: page });
+    const already = store.publishReview({ sessionId: "s1", title: "Already there", html: page, separate: true });
     const push = new Push(store.paths.push);
     const ua = createECDH("prime256v1");
     const device = phone(APPLE, ua);
@@ -211,7 +211,7 @@ describe("push", () => {
     const check = pushWhatNeedsYou(store, push, post);
     await check();
     assert.deepEqual(payloads, [], "a round unopened when the desk started was already there to see");
-    const review = store.publishReview({ sessionId: "s1", title: "Proposals", html: page });
+    const review = store.publishReview({ sessionId: "s1", title: "Proposals", html: page, separate: true });
     await check();
     await check();
     assert.deepEqual(payloads, [{ count: 2 }], "told once, counting the round left unopened from before");

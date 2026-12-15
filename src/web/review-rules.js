@@ -5,6 +5,7 @@
 import { CONTROL, everyMatchFlags } from "./input-rules.js";
 
 /** @typedef {import("../core/protocol.ts").Review} Review */
+/** @typedef {import("../core/protocol.ts").ReviewLate} ReviewLate */
 /** @typedef {import("../core/protocol.ts").ReviewProgress} ReviewProgress */
 /** @typedef {import("../core/protocol.ts").ReviewState} ReviewState */
 
@@ -30,6 +31,9 @@ export function reviewHeaders(origin) {
   };
 }
 
+/** The header a review's page comes with naming its round, which a device's offline copy of it keeps (sw.js). */
+export const REVIEW_ROUND_HEADER = "X-Agent-Desk-Round";
+
 /** The saved-state key the shim keeps the page's option marks under (src/core/options.ts reads them). */
 export const OPTIONS_KEY = "agent-desk:options";
 /** An option's label or a group's question, and a note on a mark, at most. */
@@ -40,13 +44,14 @@ const scriptJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 /**
  * A review's page as the desk frames it, online (src/server) and offline (sw.js): `shim` puts the
- * desk's saved state and its rules in front of the page, right after its <head> tag, or at its very
- * start without one.
- * @param {string} html @param {ReviewState} state @param {string} shim @returns {string}
+ * desk's saved state, the round `html` is (each change the page makes says it; unknown offline when
+ * this device's copy cannot tell) and its rules in front of the page, right after its <head> tag, or
+ * at its very start without one.
+ * @param {string} html @param {ReviewState} state @param {string} shim @param {number} [round] @returns {string}
  */
-export function reviewDocument(html, state, shim) {
-  const injected = `<script>window.__agentDeskReview=${scriptJson(state)};window.__agentDeskRules=${scriptJson(SHIM_RULES)};</script><script>${shim}</script>`;
-  const head = /<head(?=[\s>/])[^>]*>/i.exec(html);
+export function reviewDocument(html, state, shim, round) {
+  const injected = `<script>window.__agentDeskReview=${scriptJson(state)};window.__agentDeskRound=${scriptJson(round ?? null)};window.__agentDeskRules=${scriptJson(SHIM_RULES)};</script><script>${shim}</script>`;
+  const head = /<head(?=[\s>/])[^<>]*>/i.exec(html);
   if (!head) return injected + html;
   const at = head.index + head[0].length;
   return html.slice(0, at) + injected + html.slice(at);
@@ -103,6 +108,24 @@ export function reviewLine(review, round, progress, to, note) {
   // The developer's own words follow, verbatim, in the same message.
   return note === undefined ? line : `${line}\n\n${note}`;
 }
+
+/**
+ * The line a send of round `round`'s late answers hands over, as reviewLine builds its own: from the
+ * review's validated fields only, saying they are that round's, never the round after it.
+ * @param {Pick<Review, "id" | "title">} review @param {number} round @param {"session" | "other"} to @returns {string}
+ */
+export function lateLine(review, round, to) {
+  const what = `late answers to round ${round}, changed in its page after round ${round + 1} was published (round ${round}'s, not round ${round + 1}'s)`;
+  return to === "session"
+    ? `Review «${review.title}»: ${what}, sent from agent-desk. Read them with: agent-desk review ${review.id}`
+    : `Pick up the ${what} of the review «${review.title}» from agent-desk: agent-desk review ${review.id}`;
+}
+
+/**
+ * The rounds whose late answers the session has not got (neither sent from the desk nor read with agent-desk
+ * review since the last arrived), oldest first. @param {Pick<Review, "late">} review @returns {ReviewLate[]}
+ */
+export const lateUnseen = (review) => (review.late ?? []).filter((x) => x.rev > (x.seenRev ?? 0));
 
 /**
  * Its latest round, opened on the desk, was answered in the session's terminal (`Review.answered`) and not sent from the desk since.

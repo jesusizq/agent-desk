@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 import { handleHook, type HookContext, readHookInput } from "../adapters/claude-code/hooks.ts";
 import { notPublished, openedPages } from "../adapters/claude-code/pages.ts";
 import type { Store } from "../src/store/store.ts";
-import { reviewNeedsYou } from "../src/web/review-rules.js";
+import { OPTIONS_KEY, reviewNeedsYou } from "../src/web/review-rules.js";
 import { PNG, tempHome, testStore } from "./helpers.ts";
 
 const PAGE = '<!doctype html><html><head><title>Propuestas &amp; variantes\n  del checkout</title></head><body><img src="shot.png"><p>3 options</p></body></html>';
@@ -53,6 +53,71 @@ describe("pages opened in the browser", () => {
       "npx playwright test --reporter=html",
     ];
     for (const command of none) assert.deepEqual(openedPages(command, "/work/shop", "/home/dev"), [], command);
+  });
+
+  it("takes a page opened as the next round only when its title ends in a round marker or its tag names the review; an unrelated page is a new review, nothing of the open one carried over", () => {
+    const { dir } = project();
+    const write = (name: string, title: string, head = "") => {
+      const file = path.join(dir, "docs", name);
+      fs.writeFileSync(file, `<!doctype html><html><head><title>${title}</title>${head}</head><body><p data-agent-desk-option="Green">${name}</p></body></html>`);
+      return file;
+    };
+    const store = testStore();
+    const c = ctx(store, dir);
+    const nextTurn = () => {
+      handleHook(event(dir, "Stop", { last_assistant_message: "Done." }), c);
+      handleHook(event(dir, "UserPromptSubmit", { prompt: "go on" }), c);
+    };
+    const told = (file: string) => JSON.parse(handleHook(bash(dir, `xdg-open ${file}`), c).stdout ?? "{}").hookSpecificOutput?.additionalContext as string | undefined;
+    handleHook(event(dir, "SessionStart", { source: "startup" }), c);
+    assert.equal(told(write("review-r4.html", "Respuesta a Karen, ronda 4")), undefined, "a first review: nothing to tell");
+    const [first] = store.listReviews();
+    assert.ok(first);
+    store.markReviewOpened(first.id);
+    nextTurn();
+    const r5 = write("review-r5.html", "Respuesta a Karen, ronda 5");
+    assert.equal(told(r5), `agent-desk: the page ${r5} you opened in the browser is on the desk as round 2 of your open review ${first.id}, before titled "Respuesta a Karen, ronda 4", now "Respuesta a Karen, ronda 5": its earlier round waits on the developer no more. For a separate review instead, publish with agent-desk review "<title>" --page <file> --new.`);
+    assert.deepEqual(store.listReviews().map((r) => [r.id, r.title, r.rounds.length]), [[first.id, "Respuesta a Karen, ronda 5", 2]], "its next round: the earlier one waits no more");
+    nextTurn();
+    assert.equal(told(r5), undefined, "unchanged in a later turn: not published again");
+    assert.equal(store.listReviews()[0]?.rounds.length, 2);
+    // The developer marks the open review; the session then opens a page of its own on something else.
+    store.changeReviewState(first.id, { round: 2, ops: [{ op: "set", key: OPTIONS_KEY, value: JSON.stringify({ groups: [{ name: "", options: [{ label: "Green", pick: "choose" }] }] }) }], progress: "1/1", summary: "Green" }, "local");
+    const before = JSON.stringify(store.getReview(first.id));
+    nextTurn();
+    const arch = write("arch.html", "Architecture");
+    const unrelated = told(arch);
+    const added = store.listReviews().find((r) => r.title === "Architecture") ?? assert.fail("published as a new review");
+    assert.notEqual(added.id, first.id);
+    assert.deepEqual(added.mayContinue, [first.id], "naming the open one on the desk");
+    assert.deepEqual([store.reviewState(added.id), added.progress, added.hasSummary], [{ data: {}, rev: 0 }, undefined, false], "nothing of the open review carried over");
+    assert.equal(JSON.stringify(store.getReview(first.id)), before, "the open review untouched, still waiting");
+    assert.equal(reviewNeedsYou(store.getReview(first.id) ?? assert.fail(), store.reviewAlertsSince([])), true, "its round 2, not opened, still calls the developer");
+    assert.equal(unrelated, `agent-desk: the page ${arch} you opened in the browser is on the desk as a new review ${added.id} "Architecture". Your open reviews of this project ${first.id} "Respuesta a Karen, ronda 5" still wait on the developer (the desk names them on its line): if this page is the next round of one, close that one (agent-desk review <its id> --close --reason "next round: ${added.id}"). For a page you open to continue a review, put <meta name="agent-desk-round-of" content="<the review's id>"> in its <head>.`);
+    // Its tag names the review: its next round, whatever its title.
+    nextTurn();
+    const tagged = write("karen-final.html", "Karen: final", `<meta name="agent-desk-round-of" content="${first.id}">`);
+    assert.match(told(tagged) ?? "", new RegExp(`^agent-desk: the page ${tagged} you opened in the browser is on the desk as round 3 of your open review ${first.id}, before titled "Respuesta a Karen, ronda 5", now "Karen: final"`));
+    assert.equal(store.getReview(first.id)?.rounds.length, 3);
+    // A tag naming no review of this conversation is not followed, and the session told why.
+    nextTurn();
+    const stray = write("stray.html", "Stray", '<meta name="agent-desk-round-of" content="rv-gone">');
+    assert.match(told(stray) ?? "", /is on the desk as a new review rv-[^ ]+ "Stray"\. The page's agent-desk-round-of tag was not followed: no review rv-gone in the store, named by the page's agent-desk-round-of tag; agent-desk reviews lists this project's\. Your open reviews of this project /);
+    // Its tag names one review and its title is another's: nothing published, the session told why.
+    nextTurn();
+    const reviews = JSON.stringify(store.listReviews());
+    const crossed = write("crossed.html", "Architecture", `<meta name="agent-desk-round-of" content="${first.id}">`);
+    assert.equal(
+      told(crossed),
+      `agent-desk: the page ${crossed} you opened in the browser was not published as a review: the page's agent-desk-round-of tag names review ${first.id}, and its title "Architecture" continues review ${added.id} "Architecture"; write in the tag the review it continues, or give the page another title; nothing was published.`,
+    );
+    assert.equal(JSON.stringify(store.listReviews()), reviews, "neither review took it");
+    // A tag that is no markup (in a comment, or in a script's text) names nothing.
+    nextTurn();
+    const quoted = write("quoted.html", "Notes", `<!-- <meta name="agent-desk-round-of" content="${first.id}"> --><script>const tag = '<meta name="agent-desk-round-of" content="${first.id}">';</script>`);
+    told(quoted);
+    assert.equal(store.getReview(first.id)?.rounds.length, 3, "not a round of the review the quoted tag names");
+    assert.ok(store.listReviews().some((r) => r.title === "Notes" && r.rounds.length === 1), "a review of its own");
   });
 
   it("publishes a page the session opens as a review titled after the page, its images inlined, once a turn", () => {

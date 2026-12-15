@@ -3,6 +3,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { InputError } from "../core/check.ts";
+import { attribute, decodeEntities } from "../core/html.ts";
+import { ID_PATTERN } from "../core/ids.ts";
 import { REVIEW_PAGE_MAX, REVIEW_TITLE_MAX } from "../web/review-rules.js";
 import { isCode } from "../store/fsx.ts";
 import { IMAGE_TYPES, imageType } from "../web/image-rules.js";
@@ -289,8 +291,12 @@ const SPACING = new RegExp(String.raw`(?:\s|${CONTROL.source})+`, everyMatchFlag
  * decoded, spacing collapsed, cut to a review title's length), else the file's name.
  */
 export function pageTitle(html: string, file: string): string {
-  const written = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(html)?.[1] ?? "";
-  const title = decodeEntities(written.replace(/<[^>]*>/g, "")).replace(SPACING, " ").trim() || path.basename(file);
+  // The first <title> and the first end tag after it, each found in one pass: a page's markup may never close.
+  const open = /<title\b[^<>]*>/i.exec(html);
+  const from = open ? open.index + open[0].length : -1;
+  const end = from < 0 ? undefined : /<\/title\s*>/i.exec(html.slice(from));
+  const written = open && end ? html.slice(from, from + end.index) : "";
+  const title = decodeEntities(written.replace(/<[^<>]*>/g, "")).replace(SPACING, " ").trim() || path.basename(file);
   return title.length > REVIEW_TITLE_MAX ? `${title.slice(0, REVIEW_TITLE_MAX - 1).trimEnd()}…` : title;
 }
 
@@ -301,17 +307,28 @@ export function pageTitle(html: string, file: string): string {
  */
 export function localAssets(html: string): string[] {
   const local = (ref: string | undefined) => ref !== undefined && ref !== "" && !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(ref);
-  const value = (tag: string, name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag)?.slice(1).find((v) => v !== undefined);
   const found: string[] = [];
-  for (const [tag] of html.matchAll(/<(?:script|link)\b[^>]*>/gi)) {
-    const ref = /^<script/i.test(tag) ? value(tag, "src") : /stylesheet/i.test(value(tag, "rel") ?? "") ? value(tag, "href") : undefined;
+  for (const [tag] of html.matchAll(/<(?:script|link)\b[^<>]*>/gi)) {
+    const ref = /^<script/i.test(tag) ? attribute(tag, "src") : /stylesheet/i.test(attribute(tag, "rel") ?? "") ? attribute(tag, "href") : undefined;
     if (local(ref)) found.push(decodeEntities(ref ?? ""));
   }
   return found;
 }
 
-const ENTITIES: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", "#39": "'", "#34": '"' };
+// Markup, comments and the text of the elements whose content is no markup, each read once from where the one before ended.
+const MARKUP = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title|xmp|noscript)\b[^<>]*>[\s\S]*?(?:<\/\1\s*>|$)|<meta\b[^<>]*>/gi;
 
-function decodeEntities(value: string): string {
-  return value.replace(/&(amp|quot|apos|lt|gt|#39|#34);/g, (whole, e: string) => ENTITIES[e] ?? whole);
+/**
+ * The review a page says it is the next round of: `<meta name="agent-desk-round-of" content="<id>">`,
+ * written by the session that iterates it, read only where it is markup (not in a comment, nor in a
+ * script's or a style's text). `{ bad }` says why a tag there names no review id.
+ */
+export function pageRoundOf(html: string): { id: string } | { bad: string } | undefined {
+  for (const [tag] of html.matchAll(MARKUP)) {
+    if (!/^<meta\b/i.test(tag)) continue;
+    if (decodeEntities(attribute(tag, "name") ?? "").trim().toLowerCase() !== "agent-desk-round-of") continue;
+    const value = decodeEntities(attribute(tag, "content") ?? "").trim();
+    return ID_PATTERN.test(value) ? { id: value } : { bad: `it names no review id (such as rv-…): ${JSON.stringify(value.slice(0, 80))}` };
+  }
+  return undefined;
 }

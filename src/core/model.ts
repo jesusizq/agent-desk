@@ -38,6 +38,8 @@ import {
   type QuestionGroup,
   type Result,
   type Review,
+  type LateAnswers,
+  type ReviewLate,
   type ReviewProgress,
   type ReviewRound,
   type ReviewSend,
@@ -247,9 +249,10 @@ function readDescriptions(value: unknown, where: string, options: number): strin
 }
 
 /** `note`: the question holds the developer's note sent with that round, not the page's answers. */
-function readReviewRef(value: unknown, where: string): { id: string; round: number; note?: boolean } {
+function readReviewRef(value: unknown, where: string): { id: string; round: number; note?: boolean; late?: boolean } {
   const f = fields(value, where);
-  return compact({ id: id(f.id, `${where}.id`), round: int(f.round, `${where}.round`, 1), note: f.note === undefined || f.note === false ? undefined : bool(f.note, `${where}.note`) });
+  const flag = (v: unknown, w: string) => (v === undefined || v === false ? undefined : bool(v, w));
+  return compact({ id: id(f.id, `${where}.id`), round: int(f.round, `${where}.round`, 1), note: flag(f.note, `${where}.note`), late: flag(f.late, `${where}.late`) });
 }
 
 function readGroup(value: unknown, where: string): QuestionGroup {
@@ -660,6 +663,8 @@ export function readReview(value: unknown, where = "review"): Review {
     closedAt: optional(f.closedAt, `${where}.closedAt`, isoTime),
     closedReason: optional(f.closedReason, `${where}.closedReason`, reviewReason),
     closedBy: optional(f.closedBy, `${where}.closedBy`, id),
+    mayContinue: optional(f.mayContinue, `${where}.mayContinue`, (v, w) => list(v, w, id, 10_000)),
+    late: optional(f.late, `${where}.late`, (v, w) => list(v, w, readReviewLate, 10_000)),
   });
   // A mark an older desk wrote where nothing typed answers is read as none: it is gone at the review's next write.
   if (review.answered === undefined || (answerAfterOpening(review) && (takesTypedAnswer(review) || review.answered.round !== review.rounds.at(-1)?.n))) return review;
@@ -707,6 +712,18 @@ export function reviewNote(value: unknown, where: string): string {
   return t;
 }
 
+function readReviewLate(value: unknown, where: string): ReviewLate {
+  const f = fields(value, where);
+  return compact({
+    round: int(f.round, `${where}.round`, 1),
+    rev: int(f.rev, `${where}.rev`, 1),
+    at: isoTime(f.at, `${where}.at`),
+    seenRev: optional(f.seenRev, `${where}.seenRev`, (v, w) => int(v, w, 1)),
+    seenAt: optional(f.seenAt, `${where}.seenAt`, isoTime),
+    seenBy: optional(f.seenBy, `${where}.seenBy`, oneOf(["sent", "read"] as const)),
+  });
+}
+
 function readCollected(value: unknown, where: string): { at: string; sessionId: string; round: number } {
   const f = fields(value, where);
   return { at: isoTime(f.at, `${where}.at`), sessionId: id(f.sessionId, `${where}.sessionId`), round: int(f.round, `${where}.round`, 1) };
@@ -720,15 +737,34 @@ export function readReviewState(value: unknown, where = "review state"): ReviewS
     Object.entries(fields(f.data ?? {}, `${where}.data`)).map(([key, v]) => [reviewKey(key, `${where}.data key`), text(v, `${where}.data[${JSON.stringify(key.slice(0, 40))}]`, REVIEW_STATE_MAX)]),
   );
   if (stateBytes(data) > REVIEW_STATE_MAX) throw new InputError(`${where}.data: larger than ${REVIEW_STATE_MAX} bytes`);
-  return compact({ data, summary: optional(f.summary, `${where}.summary`, (v, w) => text(v, w, REVIEW_SUMMARY_MAX)), rev: int(f.rev ?? 0, `${where}.rev`) });
+  return compact({ data, summary: optional(f.summary, `${where}.summary`, (v, w) => text(v, w, REVIEW_SUMMARY_MAX)), rev: int(f.rev ?? 0, `${where}.rev`), round: optional(f.round, `${where}.round`, (v, w) => int(v, w, 1)) });
 }
+
+/** A round's late answers; their keys and values are checked against the same limits as a write to the round's state, removed keys counted too. */
+export function readLateAnswers(value: unknown, where = "late answers"): LateAnswers {
+  const f = fields(value, where);
+  const changes: Record<string, string | null> = Object.fromEntries(
+    Object.entries(fields(f.changes ?? {}, `${where}.changes`)).map(([key, v]) => [reviewKey(key, `${where}.changes key`), v === null ? null : text(v, `${where}.changes[${JSON.stringify(key.slice(0, 40))}]`, REVIEW_STATE_MAX)]),
+  );
+  if (stateBytes(changes) > REVIEW_STATE_MAX) throw new InputError(`${where}.changes: larger than ${REVIEW_STATE_MAX} bytes, removed keys included`);
+  return compact({
+    round: int(f.round, `${where}.round`, 1),
+    changes,
+    cleared: bool(f.cleared ?? false, `${where}.cleared`),
+    summary: optional(f.summary, `${where}.summary`, (v, w) => text(v, w, REVIEW_SUMMARY_MAX)),
+    rev: int(f.rev, `${where}.rev`, 1),
+  });
+}
+
+/** The keys changes set, with their values: those removed left out. */
+export const withoutRemoved = (changes: Record<string, string | null>): Record<string, string> => Object.fromEntries(Object.entries(changes).filter((e): e is [string, string] => e[1] !== null));
 
 export function reviewKey(value: unknown, where: string): string {
   return text(value, where, REVIEW_KEY_MAX);
 }
 
 /** The size a review's saved data counts against its limit: its JSON, in UTF-8 bytes. */
-export function stateBytes(data: Record<string, string>): number {
+export function stateBytes(data: Record<string, string | null>): number {
   return Buffer.byteLength(JSON.stringify(data));
 }
 

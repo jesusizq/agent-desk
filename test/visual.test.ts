@@ -139,10 +139,10 @@ describe("what the page looks like", { skip: skipped() }, () => {
     busy.updateSession("demo-checkout", (s) => ({ ...s, takesMessagesWhileWorking: true }));
     // The busy desk and one more review, whose page marks its options for the desk's controls.
     const marked = demoStore();
-    marked.publishReview({ sessionId: "demo-checkout", title: "Empty cart headline", html: MARKED_PAGE });
+    marked.publishReview({ sessionId: "demo-checkout", title: "Empty cart headline", html: MARKED_PAGE, separate: true });
     // And one the desk drew itself from a session's options data, with its screenshots.
     const drawn = renderOptionsPage("Pay button variant", PAY_OPTIONS, path.join(import.meta.dirname, "../scripts/demo-images"));
-    marked.publishReview({ sessionId: "demo-checkout", title: "Pay button variant", html: drawn.html });
+    marked.publishReview({ sessionId: "demo-checkout", title: "Pay button variant", html: drawn.html, separate: true });
     // The busy desk and two messages sent from the desk to a session at work: one it took, one still waiting on the desk.
     const sent = demoStore();
     sent.updateSession("demo-checkout", (s) => ({ ...s, takesMessagesWhileWorking: true }));

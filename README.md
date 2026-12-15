@@ -186,14 +186,29 @@ it from a local server:
 ```sh
 agent-desk review "Pay button variant" --options choice.json        # the desk draws the page from questions and options
 agent-desk review "Checkout copy proposals" --page proposals.html   # the same title again: its next round
+agent-desk review "Checkout copy proposals, round 2" --page r2.html # from the same conversation, the same title but for a round marker: its next round
+agent-desk review "Copy, final" --page final.html --round-of rv-…   # its next round under a new title
+agent-desk review "Pricing table" --page pricing.html --new          # a separate review while another is open
 agent-desk review rv-…                                              # what you answered, read by any later session
 agent-desk reviews                                                  # this project's reviews and where each stands
 agent-desk review rv-… --close --reason "replaced by round 3"       # discard it: off the desk, kept in the store
 ```
 
+A page is a review's next round only when it says so: the same title; from the conversation that
+published the review, the same title ending in a round marker («…, ronda 5», «… (round 3)»; a
+version such as «v2» is no round) when one of its open reviews has it; `--round-of` its id; or
+`<meta name="agent-desk-round-of" content="rv-…">` in the page. Signals that name different reviews
+publish nothing. Anything else from a session (or the conversation it continues) with an open review
+in the project is refused, naming those reviews, until the session says which it is or passes
+`--new`. So an iterated round replaces the round before, which no longer waits on you, and an
+unrelated page never takes over a review.
+
 A page the session simply opens in your browser (`xdg-open proposals.html`) is published the same
 way by its hooks, titled after the page, unless it is a tool's (a dependency's docs, a coverage or
 test report, an app's build) or lies outside the project, its worktrees and the temporary folder.
+What the terminal would refuse for want of a signal becomes a new review whose line on the desk
+names the session's open reviews, for you to close the one it replaces; the session is told how to
+tag its next pages.
 
 With `--options`, the session gives only data (questions, options with a label, title, text,
 screenshots and which it recommends; `agent-desk review --help` has the format) and the desk draws
@@ -203,8 +218,10 @@ that marks each option with `data-agent-desk-option="<label>"` (and each questio
 and None of these on every question, with no code of its own. It shows as a line in its session's card, in Waiting on you, while it is open, and calls you (a chime, a notification and a push) until you open its latest round on any device. The page opens whole on the desk inside a sandbox with no
 origin and no network: its own scripts and styles run, the images beside it are inlined when it is
 published (only those inside its folder), and nothing else loads. What it keeps in `localStorage`
-is kept on the desk instead, so you can go on from the phone or days later, and the next round
-starts with your answers. Send hands the session a line telling it how to read them, or gives you
+is kept on the desk instead, so you can go on from the phone or days later. Each round starts
+empty: what you marked, wrote and copied in a round stays with that round (`agent-desk review <id>`
+shows it by round), and a change a device makes to a round a newer one replaced is kept on that
+device, never saved into the new round, and the review says a new round is out. Send hands the session a line telling it how to read them, or gives you
 that line to paste into another conversation, followed word for word by your note when you write one
 (drop some options, iterate one: a note alone is enough to send); your answers are also kept as a decision, so
 `agent-desk decisions --search` finds them. A new session in the project is told about reviews sent

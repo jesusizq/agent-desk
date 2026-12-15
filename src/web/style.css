@@ -1537,6 +1537,10 @@ dialog.review:not([open]) { transform: translateY(10px) scale(.995); }
 .rv-sync button { border-radius: var(--r-label); }
 @media (prefers-reduced-motion: no-preference) { .rv-sync { animation: rv-rise var(--dur-3) var(--ease-out); } }
 @keyframes rv-rise { from { opacity: 0; transform: translateY(-4px); } }
+/* An earlier round's late answers the session has not seen: said quietly, with the one button that sends them. */
+.rv-late { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-1); }
+.rv-late > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-late > button { flex: none; }
 .rv-link { flex: 0 1 auto; min-width: 0; display: flex; }
 .rv-link .secondary { min-width: 0; max-width: 100%; }
 .rv-link .secondary > span { overflow: hidden; text-overflow: ellipsis; }
@@ -1611,7 +1615,7 @@ button.alert-row:active { background: color-mix(in srgb, var(--text) 6%, transpa
   dialog.review .rv-send { height: 38px; padding: 0 14px; }
   dialog.review .rv-close-bar { height: 38px; padding: 0 10px; }
   .rv-close-bar .lbl { display: none; }
-  .rv-send .lbl-long, .rv-saved .lbl-long { display: none; }
+  .rv-send .lbl-long, .rv-saved .lbl-long, .rv-late > span { display: none; }
   /* Under the bar, over the page's top, so the bar keeps its room */
   .rv-sync { position: absolute; left: 50%; top: calc(100% + 10px); translate: -50% 0; z-index: 2; box-shadow: var(--shadow-lg); white-space: nowrap; }
   dialog.sheet { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: var(--r-card) var(--r-card) 0 0; max-height: 92dvh; opacity: 1; }

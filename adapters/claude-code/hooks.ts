@@ -177,8 +177,8 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
       if (input.event !== "PermissionDenied") recordActivity(input, ctx, problems);
       if (input.event !== "PermissionDenied" && (f.tool_name === "Agent" || f.tool_name === "Task")) launchReturned(input, ctx);
       if (input.event === "PostToolUse" && f.tool_name === "TaskStop") stoppedBySession(input, ctx);
-      if (input.event === "PostToolUse" && f.tool_name === "Bash") publishPages(input, ctx, problems);
       if (input.event === "PostToolUse" && f.tool_name === "Write" && writesHandoff(f.tool_input, ctx.env)) recordResumes(input, ctx, problems);
+      if (input.event === "PostToolUse" && f.tool_name === "Bash") return publishPages(input, ctx, problems);
       return { code: 0 };
 
     case "Notification": {
@@ -1417,10 +1417,15 @@ function worktreeBranch(agent: Agent, worktree: string | undefined): AgentFields
   return branch === undefined || branch === agent.branch ? {} : { branch, branchFromWorktree: true };
 }
 
-/** A page the call opened in the developer's browser goes on the desk by itself (pages.ts). */
-function publishPages(input: Common, ctx: HookContext, problems: string[]): void {
+/**
+ * A page the call opened in the developer's browser goes on the desk by itself (pages.ts); what the
+ * session must know of it goes out as context, which Claude reads at its next turn (the hook is async).
+ */
+function publishPages(input: Common, ctx: HookContext, problems: string[]): HookOutput {
   const command = fields(input.raw.tool_input ?? {}, "hook input.tool_input").command;
-  if (command !== undefined) publishOpenedPages(ctx.store, input.sessionId, text(command, "hook input.tool_input.command", 1_000_000), input.cwd, ctx.env.HOME, problems);
+  if (command === undefined) return { code: 0 };
+  const told = publishOpenedPages(ctx.store, input.sessionId, text(command, "hook input.tool_input.command", 1_000_000), input.cwd, ctx.env.HOME, problems);
+  return told.length === 0 ? { code: 0 } : { code: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: told.join("\n\n") } }) };
 }
 
 /** Tools that wait on work running apart from the call: a monitor, a background task's output, a wake-up. */

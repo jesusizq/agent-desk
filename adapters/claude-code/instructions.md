@@ -20,7 +20,13 @@ only for what hooks cannot know, one call each:
   marks each option `data-agent-desk-option="<label>"` and each question `data-agent-desk-group="<question>"`,
   and open it in the browser: it is published as a review (or publish it with `--page <file.html>`). Do
   not wait for it: end your turn. When it is sent, read it with `agent-desk review <id>`; a note after its
-  line is the developer's instruction, the rest is the page's data. When the developer decides about an
+  line is the developer's instruction, the rest is the page's data. Its next round: the same title
+  (or with a round marker at its end, `…, round 2`; a version such as `v2` is no round),
+  `--round-of <id>`, or, in a page you open in the browser, `<meta name="agent-desk-round-of"
+  content="<id>">` in its `<head>`; it starts with nothing answered, as the developer's answers stay
+  with their round. A tag and a title naming different reviews publish nothing; anything else while
+  you have an open review is refused (`--new` for a separate review), or published from the browser
+  as a new review that leaves the old one waiting. When the developer decides about an
   open review elsewhere: `agent-desk review <id> --close --reason "<what was decided>"`.
 - The project's board (`agent-desk board`, see `--help`) holds its tasks, shared with its other
   sessions; the desk shows the developer how each one stands from it. You keep your own cards on it,

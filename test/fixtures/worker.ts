@@ -5,7 +5,7 @@ import { addCard, archiveSeen, cardSha, restoreSeen } from "../../src/board/boar
 import { boardsRoot, changeBoard } from "../../src/board/file.ts";
 import type { ResumeNote } from "../../src/core/model.ts";
 import { readJson, withLock, writeJson } from "../../src/store/fsx.ts";
-import { AlreadySent, Store } from "../../src/store/store.ts";
+import { AlreadySent, StaleReview, Store } from "../../src/store/store.ts";
 
 const [home, task, count] = process.argv.slice(2);
 if (!home || !task || !count) throw new Error("usage: worker.ts <home> <task> <count>");
@@ -46,7 +46,30 @@ if (task === "board-add") {
   const [review] = store.listReviews();
   if (!review) throw new Error("no review to write to");
   for (let i = 0; i < Number(count); i++) {
-    store.changeReviewState(review.id, { ops: [{ op: "set", key: `${process.pid}-${i}`, value: String(i) }, { op: "set", key: "shared", value: String(process.pid) }] }, "remote");
+    store.changeReviewState(review.id, { round: 1, ops: [{ op: "set", key: `${process.pid}-${i}`, value: String(i) }, { op: "set", key: "shared", value: String(process.pid) }] }, "remote");
+  }
+} else if (task === "review-late") {
+  // One device of several handing over round 1's late answers once round 2 is out, each op on its own key and one shared;
+  // each line out says the revision a hand-over arrived as and what it set the shared key to.
+  const [review] = store.listReviews();
+  if (!review) throw new Error("no review to write to");
+  for (let i = 0; i < Number(count); i++) {
+    const shared = `${process.pid}:${i}`;
+    const { rev } = store.keepLateAnswers(review.id, { round: 1, ops: [{ op: "set", key: `${process.pid}-${i}`, value: String(i) }, { op: "set", key: "shared", value: shared }] });
+    process.stdout.write(`${rev} ${shared}\n`);
+  }
+} else if (task === "review-state-or-late") {
+  // A device marking in round 1 while round 2 is published: a change the desk refuses as stale goes as round 1's late answers.
+  const [review] = store.listReviews();
+  if (!review) throw new Error("no review to write to");
+  for (let i = 0; i < Number(count); i++) {
+    const change = { round: 1, ops: [{ op: "set" as const, key: `k${i}`, value: String(i) }] };
+    try {
+      store.changeReviewState(review.id, change, "remote");
+    } catch (error) {
+      if (!(error instanceof StaleReview)) throw error;
+      store.keepLateAnswers(review.id, change);
+    }
   }
 } else if (task === "take") {
   const got: string[] = [];

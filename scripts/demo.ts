@@ -110,7 +110,7 @@ const checkoutCards = [
 ] as const;
 store.publishReview({ sessionId: "demo-checkout", title: "Checkout copy proposals", html: reviewPage("Checkout copy proposals", "checkout-copy", checkoutCards.slice(0, 5)) });
 const checkout = store.publishReview({ sessionId: "demo-checkout", title: "Checkout copy proposals", html: reviewPage("Checkout copy proposals", "checkout-copy", checkoutCards) });
-store.changeReviewState(checkout.id, { ops: [{ op: "set", key: "checkout-copy", value: JSON.stringify({ 0: "yes", 1: "no", 3: "yes" }) }], progress: "3/6" }, "local");
+store.changeReviewState(checkout.id, { round: 2, ops: [{ op: "set", key: "checkout-copy", value: JSON.stringify({ 0: "yes", 1: "no", 3: "yes" }) }], progress: "3/6" }, "local");
 store.markReviewOpened(checkout.id);
 store.publishReview({
   sessionId: "demo-landing",

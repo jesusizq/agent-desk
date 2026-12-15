@@ -8,7 +8,7 @@
 import { describeError } from "./error-rules.js";
 import { LOCKED_HEADER, SAVED_AT_HEADER, UNLOCK_ENDS_HEADER } from "./headers.js";
 import { dropCaches, SAVED_CACHE as CACHE } from "./saved.js";
-import { reviewDocument, reviewHeaders } from "./review-rules.js";
+import { REVIEW_ROUND_HEADER, reviewDocument, reviewHeaders } from "./review-rules.js";
 
 const sw = /** @type {ServiceWorkerGlobalScope} */ (/** @type {unknown} */ (self));
 /** A computer asleep leaves requests hanging, not failing: past this the saved copy answers. */
@@ -189,7 +189,9 @@ async function keepChanges(id, sent, rev, era) {
 async function reviewOffline(id) {
   const [raw, shim, state] = await Promise.all([savedCopy(`/review/${id}/raw`), savedCopy("/review-shim.js"), savedCopy(`/api/reviews/${id}/state`)]);
   if (!raw || !shim || !state) return undefined;
-  const html = reviewDocument(await raw.text(), /** @type {import("../core/protocol.ts").ReviewState} */ (await state.json()), await shim.text());
+  // The round of this copy of the page, as it came; a copy kept before pages said theirs leaves it to the desk page.
+  const round = Number(raw.headers.get(REVIEW_ROUND_HEADER));
+  const html = reviewDocument(await raw.text(), /** @type {import("../core/protocol.ts").ReviewState} */ (await state.json()), await shim.text(), Number.isSafeInteger(round) && round >= 1 ? round : undefined);
   const headers = new Headers(reviewHeaders(sw.location.origin));
   const ends = raw.headers.get(UNLOCK_ENDS_HEADER);
   if (ends !== null) headers.set(UNLOCK_ENDS_HEADER, ends);

@@ -915,6 +915,8 @@ export const TEXT = {
     new: "New",
     /** @param {number} n */
     round: (n) => `Round ${n}`,
+    /** @param {string[]} titles */
+    mayContinue: (titles) => `may be the next round of ${titles.map((x) => `«${x}»`).join(", ")}: close the one it replaces`,
     /** @param {number} done @param {number} total */
     count: (done, total) => `${done} of ${total}`,
     notStarted: "Not started",
@@ -948,6 +950,23 @@ export const TEXT = {
     offlineSaved: "Kept on this device: saved to the desk once it answers",
     /** @param {"phone" | "computer" | null} from */
     sync: (from) => (from ? `New changes from your ${from}` : "New changes made elsewhere"),
+    newRound: "A new round was published",
+    /** @param {number} n */
+    staleRound: (n) => `A new round was published: your last changes${n ? ` to round ${n}` : ""} were not saved into it (kept on this device)`,
+    /** @param {number} n */
+    lateKept: (n) => `A new round was published: your last changes to round ${n} were kept as its late answers, apart from the new round`,
+    /** @param {number} n @param {string} why */
+    lateRefused: (n, why) => `round ${n}'s late answers were refused (${why}); kept on this device`,
+    /** @param {number} n */
+    late: (n) => `Round ${n} has late answers, changed after the next round was published: the session has not seen them`,
+    /** @param {number} n */
+    lateSend: (n) => `Send round ${n}'s late answers to the session`,
+    lateSendAsk: "Send them?",
+    /** @param {number} n */
+    lateCopy: (n) => `Copy round ${n}'s late answers for another conversation`,
+    lateCopyAsk: "Copy their line?",
+    /** @param {number[]} rounds */
+    lateOn: (rounds) => `late answers to round ${rounds.join(", ")}`,
     update: "Update",
     send: "Send",
     /** @param {string} provider */
@@ -986,6 +1005,8 @@ export const TEXT = {
       copiedOther: "Copied: paste it in the other conversation",
       copyFailed: "Copy failed: select the line and copy it",
       changed: "The review changed meanwhile: check the line and send again",
+      newRound: "A new round was published meanwhile: update the page, look at it, then send",
+      roundUnknown: "This copy of the page does not say which round it is: update the page, look at it, then send",
     },
     /** @param {string} what */
     badMessage: (what) => `The review page sent something the desk does not take: ${what}`,

@@ -7,14 +7,14 @@ import { after, before, describe, it } from "node:test";
 import { promisify } from "node:util";
 import { everyMatchFlags } from "../src/web/input-rules.js";
 import { renderOptionsPage } from "../src/cli/review-options.ts";
-import { inlinePage, pageTitle } from "../src/cli/review-page.ts";
+import { inlinePage, localAssets, pageRoundOf, pageTitle } from "../src/cli/review-page.ts";
 import { InputError } from "../src/core/check.ts";
 import { readReview, REVIEW_ROUNDS_KEPT, reviewStatus } from "../src/core/model.ts";
-import { awaitsDeveloper, inToReview, OPTIONS_KEY, parseProgress, reviewCsp, reviewDocument, REVIEW_STATE_MAX, reviewLine, reviewNeedsYou, roundKey } from "../src/web/review-rules.js";
+import { awaitsDeveloper, inToReview, lateLine, lateUnseen, OPTIONS_KEY, parseProgress, reviewCsp, reviewDocument, REVIEW_STATE_MAX, reviewLine, reviewNeedsYou, roundKey, roundUnopened } from "../src/web/review-rules.js";
 import { optionsText, readOptionMarks } from "../src/core/options.ts";
-import { readReviewChange, StaleReview, Store, Undeliverable } from "../src/store/store.ts";
+import { readReviewChange, ReviewClosed, RoundConflict, roundStem, StaleReview, Store, Undeliverable } from "../src/store/store.ts";
 import { Browser, findChrome } from "./browser.ts";
-import { addSession, PNG, serve, tempHome, testStore } from "./helpers.ts";
+import { addSession, PNG, serve, shownOf, tempHome, testStore, toShow, withFsMock } from "./helpers.ts";
 
 const run = promisify(execFile);
 const WORKER = path.join(import.meta.dirname, "fixtures", "worker.ts");
@@ -47,19 +47,530 @@ function withReview(title = "Proposals"): { store: Store; id: string } {
 }
 
 describe("reviews in the store", () => {
-  it("publishes a page, and the same title again as its next round with the state carried over", () => {
+  it("publishes a page, and the same title again as its next round, which starts with an empty saved state, the round before keeping its own", () => {
     const { store, id } = withReview();
     assert.match(id, /^rv-/);
-    store.changeReviewState(id, { ops: [{ op: "set", key: "card-1", value: "yes" }] }, "local");
+    store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "card-1", value: "yes" }], progress: "1/12", summary: "card 1: yes" }, "local");
     const again = store.publishReview({ sessionId: "s1", title: "  proposals ", html: PAGE.replace("12", "13") });
     assert.equal(again.id, id, "same project and title, case and spaces aside");
     assert.deepEqual(again.rounds.map((r) => r.n), [1, 2]);
     assert.equal(store.reviewPage(id)?.html.includes("13 cards"), true, "the latest round's page");
-    assert.deepEqual(store.reviewState(id).data, { "card-1": "yes" });
+    assert.deepEqual(store.reviewState(id), { data: {}, rev: 1 }, "round 2 starts empty, its revision past round 1's");
+    assert.deepEqual([again.progress, again.hasSummary], [undefined, false], "nor round 1's progress or copied text");
+    assert.deepEqual(store.earlierRoundAnswers(id), [{ round: 1, answers: { data: { "card-1": "yes" }, summary: "card 1: yes", rev: 1 } }], "round 1's answers kept with it");
     store.closeReview(id);
     assert.notEqual(store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE }).id, id, "a closed review is not continued");
     store.upsertSession({ id: "s2", provider: "Test", project: { name: "other", dir: "/work/other" } });
     assert.notEqual(store.publishReview({ sessionId: "s2", title: "Proposals", html: PAGE }).id, id, "nor one of another project");
+  });
+
+  it("records a session's read as of what it was shown: a round published and sent while the review was being shown stays unread", () => {
+    const { store, id } = withReview("Replies, round 1");
+    store.markReviewOpened(id);
+    store.sendReview(id, "other", shownOf(store, id));
+    const shown = toShow(store, id);
+    // While the CLI prints round 1, the session publishes round 2 and the developer sends it.
+    store.publishReview({ sessionId: "s1", title: "Replies, round 2", html: PAGE, roundOf: id });
+    store.markReviewOpened(id);
+    store.sendReview(id, "other", shownOf(store, id));
+    const read = store.recordReviewRead(shown, "s1", new Map());
+    assert.equal(read.collected?.round, 1, "the round it was shown");
+    assert.equal(reviewStatus(read), "sent, not read", "round 2's send not read: the next session is told of it");
+    assert.equal(reviewStatus(store.recordReviewRead(toShow(store, id), "s1", new Map())), "read");
+    assert.equal(store.recordReviewRead(shown, "s1", new Map()).collected?.round, 2, "an older read recorded late does not undo a newer one");
+  });
+
+  it("publishes a page under a new title as the next round of the review it names, its answers and sends kept, the round before waiting no more", () => {
+    const { store, id } = withReview("Replies, round 1");
+    store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "card-1", value: "yes" }], progress: "1/2" }, "local");
+    store.markReviewOpened(id);
+    store.sendReview(id, "other", shownOf(store, id), "Shorter, please.");
+    store.upsertSession({ id: "s2", provider: "Test", project: { name: "shop", dir: "/work/shop" } });
+    const next = store.publishReview({ sessionId: "s2", title: "Replies, round 2", html: PAGE, roundOf: id });
+    assert.equal(next.id, id, "the same review");
+    assert.equal(next.title, "Replies, round 2", "under its new title");
+    assert.deepEqual(next.rounds.map((r) => [r.n, r.sessionId]), [[1, "s1"], [2, "s2"]]);
+    assert.equal(next.sessionId, "s2", "on the card of the session that published it");
+    assert.deepEqual(store.reviewState(id).data, {}, "round 2 starts with an empty saved state");
+    assert.deepEqual(store.earlierRoundAnswers(id).map((x) => [x.round, x.answers.data]), [[1, { "card-1": "yes" }]], "round 1's kept with it");
+    assert.equal(next.sends.length, 1, "the send of round 1 kept");
+    assert.equal(store.decisions({ project: { name: "shop" }, limit: 10 }).decisions.filter((d) => d.source === "question" && d.question.review?.id === id).length, 2, "round 1's answers and note in its history");
+    assert.equal(store.listReviews().filter((r) => !r.closedAt).length, 1, "one review open, its latest round the one that waits");
+    assert.equal(reviewNeedsYou(next, alertsSince(store)), true, "the new round calls the developer");
+    assert.equal(awaitsDeveloper(next), true);
+  });
+
+  it("refuses a title that continues no review while the conversation has open reviews in the project it published the latest round of, naming them, unless it is a separate review", () => {
+    const { store, id } = withReview("Pay button");
+    store.markReviewOpened(id);
+    store.sendReview(id, "other", shownOf(store, id));
+    const before = JSON.stringify(store.listReviews());
+    const refused = (sessionId: string, title: string, message: RegExp) => assert.throws(() => store.publishReview({ sessionId, title, html: PAGE }), (e: Error) => e instanceof InputError && message.test(e.message), title);
+    const named = (...reviews: [string, string][]) =>
+      new RegExp(`^this conversation has open reviews in this project \\(${reviews.map(([i, t]) => `${i} "${t}"`).join(", ")}\\) and the page does not say whether it is the next round of one: if it is, add --round-of <its id> \\(or put <meta name="agent-desk-round-of" content="<its id>"> in the page\\), else --new for a separate review; nothing was published$`);
+    refused("s1", "Architecture", named([id, "Pay button"]));
+    assert.equal(JSON.stringify(store.listReviews()), before, "nothing written, its round sent before included");
+    assert.equal(store.publishReview({ sessionId: "s1", title: "pay BUTTON", html: PAGE }).rounds.length, 2, "its own title is its next round, as before");
+    const separate = store.publishReview({ sessionId: "s1", title: "Pricing", html: PAGE, separate: true });
+    assert.notEqual(separate.id, id);
+    refused("s1", "Architecture", named([separate.id, "Pricing"], [id, "pay BUTTON"]));
+    assert.throws(() => store.publishReview({ sessionId: "s1", title: "pricing", html: PAGE, separate: true }), (e: Error) => e instanceof InputError && e.message.includes(`review ${separate.id} of this project, open, has that title already: publish without --new`));
+    assert.throws(() => store.publishReview({ sessionId: "s1", title: "x", html: PAGE, separate: true, roundOf: id }), /--round-of\) or a separate review \(--new\), not both/);
+    // The conversation went on as s4: its reviews are s4's to continue, and refused the same.
+    store.upsertSession({ id: "s4", provider: "Test", project: { name: "shop", dir: "/work/shop" } });
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T08:00:00.000Z", continuedAs: "s4" }));
+    refused("s4", "Architecture", named([separate.id, "Pricing"], [id, "pay BUTTON"]));
+    // Reviews of other conversations, of other projects, or closed do not count.
+    store.upsertSession({ id: "s2", provider: "Test", project: { name: "shop", dir: "/work/shop" } });
+    assert.equal(store.publishReview({ sessionId: "s2", title: "Checkout", html: PAGE }).rounds.length, 1, "another conversation's open reviews are not this one's");
+    store.upsertSession({ id: "s3", provider: "Test", project: { name: "other", dir: "/work/other" } });
+    assert.equal(store.publishReview({ sessionId: "s3", title: "Elsewhere", html: PAGE }).rounds.length, 1);
+    store.closeReview(separate.id);
+    store.closeReview(id);
+    assert.equal(store.publishReview({ sessionId: "s4", title: "Architecture", html: PAGE }).rounds.length, 1, "closed, nothing to continue");
+  });
+
+  it("reads a round marker at the end of a title, as the real titles write it", () => {
+    const stem = (title: string) => roundStem(title);
+    for (const n of [4, 5, 9]) assert.deepEqual(stem(`Respuesta a Karen, ronda ${n}`), { stem: "respuesta a karen", marked: true });
+    assert.deepEqual(stem("BPA: respuesta a Natasha (envío pagado a socios), ronda 2"), { stem: "bpa: respuesta a natasha (envio pagado a socios)", marked: true });
+    assert.deepEqual(stem("BPA: respuesta a Natasha (envío pagado a socios)"), { stem: "bpa: respuesta a natasha (envio pagado a socios)", marked: false });
+    assert.equal(stem("Lo que Marta no tiene · 2.ª ronda").stem, stem("Lo que Marta no tiene · 3.ª ronda").stem);
+    assert.equal(stem("Lo que Marta no tiene · 3.ª ronda").stem, "lo que marta no tiene");
+    assert.deepEqual(stem("Respuesta a Karen Burke (ronda 2)"), { stem: "respuesta a karen burke", marked: true });
+    assert.deepEqual(stem("Emails de primera sesión y mitad de prueba (ronda 3)"), { stem: "emails de primera sesion y mitad de prueba", marked: true });
+    for (const title of ["Plan, round 12", "Plan [ronda 3]", "Plan, 2nd round", "Plan (iteración 3)", "Plan · iteration 2", "Plan - Round 4"]) assert.deepEqual(stem(title), { stem: "plan", marked: true }, title);
+    // A version or a count names what is reviewed, never its round: real titles that would otherwise continue each other.
+    for (const title of ["Actualizar a Node v20", "Actualizar a Node v22", "Esquema API v1", "Esquema API v2", "Costes R2", "Release v1", "Top 10 r", "Plan v2", "Plan - r5", "Plan [v3]", "Plan versión 2", "Plan version 2"]) {
+      assert.equal(stem(title).marked, false, title);
+    }
+    // Parts of one set, counts and markers inside a title are no rounds.
+    for (const title of ["Correos de ChatGPT 1 de 2 (casos 1-66): marca los aprobados", "Correos de backlink: tu borrador frente a ChatGPT (8)", "Borradores 19/11 (v2): 53 ámbar", "Pruebas (2/3)", "Fase 2", "v2", "Correos de Claude: CFCE y Psychodrama Online, ronda 2 (marca los aprobados)"]) {
+      assert.equal(stem(title).marked, false, title);
+    }
+  });
+
+  it("takes a title ending in a round marker as the next round of the one open review of the same title without it, from the terminal or a page opened in the browser", () => {
+    const { store, id } = withReview("Respuesta a Karen, ronda 4");
+    store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "card-1", value: "yes" }] }, "local");
+    store.markReviewOpened(id);
+    const r5 = store.publishReview({ sessionId: "s1", title: "Respuesta a Karen, ronda 5", html: PAGE });
+    assert.equal(r5.id, id, "no flag needed: the same title but for its round");
+    assert.equal(r5.title, "Respuesta a Karen, ronda 5");
+    const r6 = store.publishOpenedPage({ sessionId: "s1", title: "Respuesta a Karen, ronda 6", html: PAGE, page: "/work/shop/review-r6.html" });
+    assert.equal(r6.review.id, id);
+    assert.equal(r6.continued, "Respuesta a Karen, ronda 5", "its title before, for the session to be told");
+    assert.deepEqual(store.reviewState(id).data, {}, "round 6 starts with an empty saved state");
+    assert.deepEqual(store.earlierRoundAnswers(id).map((x) => [x.round, x.answers.data]), [[1, { "card-1": "yes" }]], "round 1's own keys kept with it, rounds that saved nothing left out");
+    assert.deepEqual(store.listReviews().filter((r) => !r.closedAt).map((r) => r.id), [id], "the earlier rounds pending no more");
+    assert.equal(roundUnopened(r6.review), true, "the new round is New");
+    // In another conversation, the same title without its round is the same.
+    store.upsertSession({ id: "s2", provider: "Test", project: { name: "shop", dir: "/work/shop" } });
+    const bpa = store.publishReview({ sessionId: "s2", title: "BPA: respuesta a Natasha (envío pagado a socios)", html: PAGE });
+    assert.equal(store.publishReview({ sessionId: "s2", title: "BPA: respuesta a Natasha (envío pagado a socios), ronda 2", html: PAGE }).id, bpa.id);
+    assert.equal(store.publishOpenedPage({ sessionId: "s2", title: "BPA: respuesta a Natasha (envío pagado a socios), ronda 3", html: PAGE }).review.rounds.length, 3);
+  });
+
+  it("reads a round marker only within the conversation that published the review: another conversation's page of that title is a review of its own, nothing of the first carried over", () => {
+    const store = testStore();
+    addSession(store);
+    store.upsertSession({ id: "s2", provider: "Test", project: { name: "shop", dir: "/work/shop" } });
+    const node = store.publishReview({ sessionId: "s2", title: "Actualizar a Node, ronda 1", html: PAGE });
+    store.changeReviewState(node.id, { round: 1, ops: [{ op: "set", key: "notes", value: "pin 20.11" }], summary: "keep 20.11" }, "remote");
+    const before = JSON.stringify([store.getReview(node.id), store.reviewState(node.id)]);
+    const mine = store.publishReview({ sessionId: "s1", title: "Actualizar a Node, ronda 2", html: PAGE });
+    assert.notEqual(mine.id, node.id, "s1 never published a round of it: a review of its own");
+    assert.deepEqual(store.reviewState(mine.id), { data: {}, rev: 0 }, "without s2's notes");
+    const opened = store.publishOpenedPage({ sessionId: "s1", title: "Actualizar a Node, ronda 3", html: PAGE });
+    assert.notEqual(opened.review.id, node.id, "nor from the browser");
+    assert.equal(JSON.stringify([store.getReview(node.id), store.reviewState(node.id)]), before, "s2's review untouched, its answers its own");
+    // The versions in the real titles are no round markers: v22 is a review of its own even in the same conversation.
+    const v20 = store.publishReview({ sessionId: "s2", title: "Actualizar a Node v20", html: PAGE, separate: true });
+    assert.throws(() => store.publishReview({ sessionId: "s2", title: "Actualizar a Node v22", html: PAGE }), (e: Error) => e instanceof InputError && e.message.startsWith("this conversation has open reviews"), "no signal: refused, naming them");
+    assert.equal(store.publishOpenedPage({ sessionId: "s2", title: "Actualizar a Node v22", html: PAGE }).review.rounds.length, 1, "from the browser, a review of its own");
+    assert.equal(store.getReview(v20.id)?.rounds.length, 1);
+  });
+
+  it("never takes a page as the next round of a review by guess: two reviews of the same title without its round, or none, make a new review naming the conversation's", () => {
+    const { store, id } = withReview("Design, ronda 1");
+    const other = store.publishReview({ sessionId: "s1", title: "Design (ronda 1)", html: PAGE, separate: true });
+    assert.throws(() => store.publishReview({ sessionId: "s1", title: "Design, ronda 2", html: PAGE }), (e: Error) => e instanceof InputError && e.message.startsWith("this conversation has open reviews"), "two of that title: refused from the terminal");
+    const opened = store.publishOpenedPage({ sessionId: "s1", title: "Design, ronda 2", html: PAGE });
+    assert.equal(opened.review.rounds.length, 1, "a new review");
+    assert.deepEqual(opened.review.mayContinue, [other.id, id], "naming them, the latest first");
+    assert.deepEqual(store.getReview(opened.review.id)?.mayContinue, [other.id, id], "kept in the store");
+    assert.equal(opened.continued, undefined);
+  });
+
+  it("takes an unrelated page opened in the browser as a new review, never as the round of the conversation's one open review, nothing of it carried over", () => {
+    const store = testStore();
+    addSession(store);
+    const options = '<html><head><title>Pay button</title></head><body><div data-agent-desk-option="Green">G</div><div data-agent-desk-option="Blue">B</div></body></html>';
+    const pay = store.publishReview({ sessionId: "s1", title: "Pay button", html: options });
+    const marks = JSON.stringify({ groups: [{ name: "", options: [{ label: "Green", pick: "choose" }] }] });
+    store.changeReviewState(pay.id, { round: 1, ops: [{ op: "set", key: OPTIONS_KEY, value: marks }], progress: "1/1", summary: "Green it is" }, "local");
+    const payBefore = JSON.stringify(store.getReview(pay.id));
+    const opened = store.publishOpenedPage({ sessionId: "s1", title: "Architecture", html: PAGE, page: "/tmp/arch.html" });
+    assert.notEqual(opened.review.id, pay.id, "a review of its own");
+    assert.equal(opened.review.title, "Architecture");
+    assert.deepEqual(opened.review.mayContinue, [pay.id], "naming the one it may continue");
+    assert.equal(opened.continued, undefined);
+    assert.deepEqual(store.reviewState(opened.review.id), { data: {}, rev: 0 }, "no saved state of Pay button");
+    assert.equal(opened.review.progress, undefined, "nor its progress");
+    assert.equal(opened.review.hasSummary, false, "nor its copied text");
+    assert.equal(JSON.stringify(store.getReview(pay.id)), payBefore, "Pay button untouched: its title, round and progress");
+    assert.equal(optionsText(store.reviewState(pay.id).data), 'Options marked in the page:\nChosen: "Green"', "its answers its own");
+    assert.equal(reviewNeedsYou(store.getReview(pay.id)!, alertsSince(store)), true, "still waiting on the developer");
+  });
+
+  it("takes a page whose agent-desk-round-of tag names a review of this conversation as its next round, and says why it does not otherwise", () => {
+    const { store, id } = withReview("Pay button");
+    const marked = store.publishOpenedPage({ sessionId: "s1", title: "Checkout flow", html: PAGE, marked: id });
+    assert.equal(marked.review.id, id, "the review the page names");
+    assert.equal(marked.continued, "Pay button");
+    assert.equal(marked.review.title, "Checkout flow");
+    // From the terminal, the tag is taken the same way.
+    assert.equal(store.publishReview({ sessionId: "s1", title: "Checkout flow, take 3", html: PAGE, marked: id }).id, id);
+    // A conversation that went on under another id is the same conversation.
+    store.upsertSession({ id: "s4", provider: "Test", project: { name: "shop", dir: "/work/shop" } });
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T08:00:00.000Z", continuedAs: "s4" }));
+    assert.equal(store.publishOpenedPage({ sessionId: "s4", title: "Checkout flow 4", html: PAGE, marked: id }).review.id, id);
+    // Another conversation's page naming it is not followed: a new review, the reason said; refused from the terminal.
+    store.upsertSession({ id: "s2", provider: "Test", project: { name: "shop", dir: "/work/shop" } });
+    const before = JSON.stringify(store.getReview(id));
+    const stray = store.publishOpenedPage({ sessionId: "s2", title: "Old page", html: PAGE, marked: id });
+    assert.notEqual(stray.review.id, id);
+    assert.equal(stray.unfollowed, `review ${id}, named by the page's agent-desk-round-of tag, was not published by this conversation; publish this page as its next round with agent-desk review "<title>" --page <file> --round-of ${id}, or take the page's agent-desk-round-of tag out of the page`);
+    assert.throws(() => store.publishReview({ sessionId: "s2", title: "Old page 2", html: PAGE, marked: id }), (e: Error) => e instanceof InputError && e.message.endsWith("out of the page; nothing was published"));
+    assert.equal(JSON.stringify(store.getReview(id)), before, "untouched");
+    // One closed, or unknown, neither.
+    store.closeReview(id);
+    const closed = store.publishOpenedPage({ sessionId: "s4", title: "Checkout flow 5", html: PAGE, marked: id });
+    assert.notEqual(closed.review.id, id);
+    assert.match(closed.unfollowed ?? "", new RegExp(`^review ${id}, named by the page's agent-desk-round-of tag, is closed`));
+    assert.match(store.publishOpenedPage({ sessionId: "s4", title: "Checkout flow 6", html: PAGE, marked: "rv-none" }).unfollowed ?? "", /^no review rv-none in the store, named by/);
+  });
+
+  it("publishes nothing when the signals name different reviews: the page's tag and its title, the tag and --round-of, the tag and --new", () => {
+    const { store, id } = withReview("Pay button");
+    store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "notes", value: "mine" }] }, "local");
+    store.upsertSession({ id: "s2", provider: "Test", project: { name: "shop", dir: "/work/shop" } });
+    const checkout = store.publishReview({ sessionId: "s2", title: "Checkout", html: PAGE });
+    store.changeReviewState(checkout.id, { round: 1, ops: [{ op: "set", key: "notes", value: "s2's" }] }, "remote");
+    const third = store.publishReview({ sessionId: "s1", title: "Pricing", html: PAGE, separate: true });
+    const before = JSON.stringify([store.listReviews(), store.reviewState(id), store.reviewState(checkout.id)]);
+    const conflict = (message: RegExp) => (e: Error) => e instanceof RoundConflict && message.test(e.message) && e.message.endsWith("; nothing was published");
+    // Tagged as s1's Pay button, titled as s2's Checkout: neither is guessed.
+    const tagTitle = new RegExp(`^the page's agent-desk-round-of tag names review ${id}, and its title "Checkout" continues review ${checkout.id} "Checkout"`);
+    assert.throws(() => store.publishOpenedPage({ sessionId: "s1", title: "Checkout", html: PAGE, marked: id }), conflict(tagTitle), "from the browser");
+    assert.throws(() => store.publishReview({ sessionId: "s1", title: "Checkout", html: PAGE, marked: id }), conflict(tagTitle), "from the terminal");
+    assert.throws(() => store.publishReview({ sessionId: "s1", title: "Pay button, ronda 2", html: PAGE, marked: third.id }), conflict(new RegExp(`tag names review ${third.id}, and its title "Pay button, ronda 2" continues review ${id}`)), "a title continuing by its round marker too");
+    assert.throws(() => store.publishReview({ sessionId: "s1", title: "Next", html: PAGE, roundOf: id, marked: third.id }), conflict(new RegExp(`^--round-of names review ${id} and the page's agent-desk-round-of tag names review ${third.id}`)));
+    assert.throws(() => store.publishReview({ sessionId: "s1", title: "Next", html: PAGE, separate: true, marked: id }), conflict(new RegExp(`^the page's agent-desk-round-of tag names review ${id}, and --new asks for a separate review`)));
+    assert.equal(JSON.stringify([store.listReviews(), store.reviewState(id), store.reviewState(checkout.id)]), before, "nothing written, each review's answers its own");
+    // Signals that agree are taken.
+    assert.equal(store.publishReview({ sessionId: "s1", title: "Pay button", html: PAGE, marked: id }).id, id);
+    assert.equal(store.publishReview({ sessionId: "s1", title: "Pay button, ronda 3", html: PAGE, roundOf: id, marked: id }).id, id);
+    // Tag and title agree on a review of another conversation: the title alone continues it, the tag not called unfollowed.
+    assert.equal(store.publishReview({ sessionId: "s2", title: "Pay button, ronda 3", html: PAGE, marked: id }).id, id);
+    const agreed = store.publishOpenedPage({ sessionId: "s2", title: "Pay button, ronda 3", html: PAGE, marked: id });
+    assert.deepEqual([agreed.review.id, agreed.review.rounds.length, agreed.unfollowed], [id, 5, undefined]);
+  });
+
+  it("keeps a round's whole saved state with that round: its next round starts empty, even where its options repeat the same labels, and a send records only its own answers", () => {
+    const store = testStore();
+    addSession(store);
+    const page = (...labels: string[]) => `<html><body><section data-agent-desk-group="Colour">${labels.map((l) => `<div data-agent-desk-option="${l}">${l}</div>`).join("")}</section></body></html>`;
+    const id = store.publishReview({ sessionId: "s1", title: "Pay button", html: page("A", "B") }).id;
+    const marks = JSON.stringify({ groups: [{ name: "Colour", options: [{ label: "A", pick: "choose" }, { label: "B", pick: "discard", note: "too pale" }] }] });
+    // The page's own keys, as real pages name them.
+    const own = { "xd-choices:Pay button": '["A"]', "coprm-propuesta": "A", "miniaturz-gpt-ab-3": "left" };
+    store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: OPTIONS_KEY, value: marks }, ...Object.entries(own).map(([key, value]) => ({ op: "set" as const, key, value }))], summary: "A it is", progress: "1/2" }, "local");
+    const { rev } = store.reviewState(id);
+    const next = store.publishReview({ sessionId: "s1", title: "Pay button, take 2", html: page("A", "B"), roundOf: id });
+    assert.deepEqual(store.reviewState(id), { data: {}, rev }, "round 2 starts empty: no marks of the same labels, none of the page's own keys, no copied text");
+    assert.deepEqual([next.hasSummary, next.progress], [false, undefined]);
+    const [earlier, ...more] = store.earlierRoundAnswers(id);
+    assert.deepEqual(more, []);
+    assert.deepEqual(earlier, { round: 1, answers: { data: { [OPTIONS_KEY]: marks, ...own }, summary: "A it is", rev } }, "round 1's whole saved state, with that round");
+    // Round 2's own answers, and only they, are recorded when it is sent.
+    const mine = JSON.stringify({ groups: [{ name: "Colour", options: [{ label: "B", pick: "choose" }] }] });
+    store.changeReviewState(id, { round: 2, ops: [{ op: "set", key: OPTIONS_KEY, value: mine }] }, "local");
+    store.markReviewOpened(id);
+    store.sendReview(id, "other", shownOf(store, id));
+    const decision = store.decisions({ project: { name: "shop" }, limit: 10 }).decisions.find((d) => d.source === "question" && d.question.review?.id === id);
+    assert.ok(decision?.source === "question");
+    assert.equal(decision.question.text, "Review «Pay button, take 2», round 2");
+    assert.equal(decision.question.answer?.text, 'Options marked in the page:\n[Colour] Chosen: "B"', "round 2's marks alone: nothing of round 1's");
+    // Round 3 starts empty too; every round that saved something keeps it.
+    store.publishReview({ sessionId: "s1", title: "Pay button, take 3", html: "<html><body><script>draw()</script></body></html>", roundOf: id });
+    assert.deepEqual(store.reviewState(id).data, {});
+    assert.deepEqual(store.earlierRoundAnswers(id).map((x) => [x.round, Object.keys(x.answers.data)]), [[1, [OPTIONS_KEY, ...Object.keys(own)]], [2, [OPTIONS_KEY]]]);
+  });
+
+  it("refuses a change made in a round a newer one replaced, saving nothing: a phone back online, or a frame still open, never writes into the new round", () => {
+    const { store, id } = withReview();
+    store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "card-1", value: "yes" }] }, "remote");
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    const before = JSON.stringify([store.getReview(id), store.reviewState(id), store.earlierRoundAnswers(id)]);
+    // What the phone marked offline in round 1, flushed once round 2 is out.
+    assert.throws(
+      () => store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: OPTIONS_KEY, value: JSON.stringify({ groups: [{ name: "", options: [{ label: "A", pick: "choose" }] }] }) }], summary: "A", progress: "2/2" }, "remote"),
+      (e: Error) => e instanceof StaleReview && e.round === 2 && e.message === "the review has a new round, 2, since round 1 was shown; what was changed in round 1 was not saved into it",
+    );
+    assert.equal(JSON.stringify([store.getReview(id), store.reviewState(id), store.earlierRoundAnswers(id)]), before, "nothing written: round 2 empty, round 1's answers as they were");
+    assert.throws(() => store.changeReviewState(id, { round: 3, ops: [] }, "local"), StaleReview, "nor a round not published");
+    assert.equal(store.changeReviewState(id, { round: 2, ops: [{ op: "set", key: "card-2", value: "no" }] }, "local").rev, 2);
+    assert.deepEqual(store.reviewState(id).data, { "card-2": "no" });
+  });
+
+  it("keeps a change made in a round a newer one replaced as that round's late answers, apart from what it held, never the new round's, the round left closed", () => {
+    const { store, id } = withReview();
+    store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "card-1", value: "yes" }], summary: "card 1: yes" }, "remote");
+    store.markReviewOpened(id);
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    store.markReviewOpened(id);
+    const before = store.getReview(id);
+    const held = store.earlierRoundAnswers(id)[0]?.answers;
+    assert.deepEqual(held, { data: { "card-1": "yes" }, summary: "card 1: yes", rev: 1 });
+    // What the phone changed offline in round 1, handed over once round 2 is out; its counter is no answer.
+    const mark = store.keepLateAnswers(id, { round: 1, ops: [{ op: "set", key: "card-2", value: "no" }, { op: "remove", key: "card-1" }], summary: "card 2: no", progress: "2/12" });
+    assert.deepEqual([mark.round, mark.rev, mark.seenRev], [1, 1, undefined]);
+    const after = store.getReview(id);
+    assert.ok(before && after);
+    const { late, ...rest } = after;
+    assert.deepEqual(rest, before, "its rounds, opening, sends and progress as they were: round 1 stays closed, nothing calls");
+    assert.deepEqual(late, [mark]);
+    assert.deepEqual(lateUnseen(after), [mark], "the session has not seen them");
+    assert.deepEqual([reviewNeedsYou(after, ""), awaitsDeveloper(after)], [reviewNeedsYou(before, ""), awaitsDeveloper(before)]);
+    assert.deepEqual(store.reviewState(id), { data: {}, rev: 1 }, "round 2 holds nothing of them");
+    assert.deepEqual(
+      store.earlierRoundAnswers(id),
+      [{ round: 1, answers: held, late: { round: 1, changes: { "card-2": "no", "card-1": null }, cleared: false, summary: "card 2: no", rev: 1 } }],
+      "kept apart from what round 1 held when round 2 was published, which stays as it was",
+    );
+    assert.equal(fs.statSync(store.paths.reviewRoundLate(id, 1)).mode & 0o777, 0o600);
+    // Round 2's send records round 2's answers alone, and leaves round 1's late ones unseen.
+    store.changeReviewState(id, { round: 2, ops: [{ op: "set", key: "card-3", value: "yes" }], summary: "card 3: yes" }, "local");
+    store.sendReview(id, "other", shownOf(store, id));
+    assert.deepEqual(store.listQuestions().map((q) => [q.text, q.answer?.text]), [["Review «Proposals», round 2", "card 3: yes"]]);
+    assert.deepEqual(store.getReview(id)?.late, [mark]);
+  });
+
+  it("merges late answers to one round from two devices by arrival: per key the later wins, and a clear drops what arrived before it", () => {
+    const { store, id } = withReview();
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    const lateOf = () => store.earlierRoundAnswers(id)[0]?.late;
+    store.keepLateAnswers(id, { round: 1, ops: [{ op: "set", key: "a", value: "phone" }, { op: "set", key: "b", value: "phone" }] });
+    store.keepLateAnswers(id, { round: 1, ops: [{ op: "set", key: "b", value: "computer" }, { op: "remove", key: "c" }], summary: "from the computer" });
+    assert.deepEqual(lateOf(), { round: 1, changes: { a: "phone", b: "computer", c: null }, cleared: false, summary: "from the computer", rev: 2 });
+    store.keepLateAnswers(id, { round: 1, ops: [{ op: "clear" }, { op: "set", key: "d", value: "phone" }] });
+    assert.deepEqual(lateOf(), { round: 1, changes: { d: "phone" }, cleared: true, summary: "from the computer", rev: 3 }, "the phone's clear arrived last: what came before it goes");
+    assert.deepEqual(store.getReview(id)?.late?.map((m) => [m.round, m.rev]), [[1, 3]]);
+    assert.deepEqual(store.reviewState(id).data, {}, "round 2 untouched");
+    // Round 3 out: a device still holding round 2's changes, and another round 1's, each keeps them under its own round.
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    store.keepLateAnswers(id, { round: 2, ops: [{ op: "set", key: "e", value: "tablet" }] });
+    store.keepLateAnswers(id, { round: 1, ops: [{ op: "set", key: "f", value: "old phone" }] });
+    assert.deepEqual(store.getReview(id)?.late?.map((m) => [m.round, m.rev]), [[1, 4], [2, 1]]);
+    assert.deepEqual(store.earlierRoundAnswers(id).map((x) => [x.round, x.late?.changes]), [[1, { d: "phone", f: "old phone" }], [2, { e: "tablet" }]]);
+    assert.deepEqual(store.reviewState(id).data, {}, "round 3 untouched");
+  });
+
+  it("refuses late answers to a closed review, to its latest round or one never published, or that do not read, keeping nothing", () => {
+    const { store, id } = withReview();
+    const change = (round: number) => ({ round, ops: [{ op: "set" as const, key: "a", value: "1" }] });
+    assert.throws(() => store.keepLateAnswers(id, change(1)), /round 1 is the latest of review .*: its changes go to its saved state/);
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    assert.throws(() => store.keepLateAnswers(id, change(3)), /has no round 3/);
+    assert.throws(() => store.keepLateAnswers(id, { round: 1, ops: [], progress: "1/2" }), /a counter's text alone is none/);
+    assert.throws(() => store.keepLateAnswers(id, { round: 1, ops: [{ op: "set", key: OPTIONS_KEY, value: "not marks" }] }), /option marks/);
+    assert.throws(() => store.keepLateAnswers(id, { round: 1, ops: [{ op: "set", key: "big", value: "v".repeat(REVIEW_STATE_MAX) }] }), /larger than/);
+    assert.throws(() => store.keepLateAnswers("../rv-x", change(1)), /review id/);
+    assert.throws(() => store.keepLateAnswers("rv-none", change(1)), /no review rv-none/);
+    store.closeReview(id);
+    assert.throws(() => store.keepLateAnswers(id, change(1)), (e: Error) => e instanceof ReviewClosed && /was closed, so round 1's late answers were not kept/.test(e.message));
+    assert.equal(fs.existsSync(store.paths.reviewRoundLate(id, 1)), false, "nothing kept");
+    assert.equal(store.getReview(id)?.late, undefined);
+  });
+
+  it("bounds a round's late answers whole, removed keys included, when kept and when read", () => {
+    const { store, id } = withReview();
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    const removes = (from: number) => ({ round: 1, ops: Array.from({ length: 6000 }, (_, i) => ({ op: "remove" as const, key: `${from + i}`.padEnd(200, "x") })) });
+    const first = store.keepLateAnswers(id, removes(0));
+    const before = fs.readFileSync(store.paths.reviewRoundLate(id, 1), "utf8");
+    assert.throws(() => store.keepLateAnswers(id, removes(6000)), (e: Error) => e instanceof InputError && /round 1's late answers, removed keys included, would be larger than 2097152 bytes; nothing was saved/.test(e.message));
+    assert.equal(fs.readFileSync(store.paths.reviewRoundLate(id, 1), "utf8"), before, "nothing kept");
+    assert.deepEqual(store.getReview(id)?.late, [first]);
+    // A file past the bound (an older desk's) is refused when read, not handed on.
+    const big = { round: 1, changes: Object.fromEntries(Array.from({ length: 12_000 }, (_, i) => [`${i}`.padEnd(200, "x"), null])), cleared: false, rev: 1 };
+    fs.writeFileSync(store.paths.reviewRoundLate(id, 1), JSON.stringify(big));
+    assert.throws(() => store.earlierRoundAnswers(id), /changes: larger than 2097152 bytes, removed keys included/);
+  });
+
+  it("records late answers that only took answers back as such, not as answers never copied", () => {
+    const { store, id } = withReview();
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    const mark = store.keepLateAnswers(id, { round: 1, ops: [{ op: "remove", key: "card-1" }], summary: "" });
+    store.sendLateAnswers(id, 1, "other", mark.rev);
+    assert.deepEqual(store.listQuestions().map((q) => q.answer?.text), [`The page's late answers only cleared or removed answers; agent-desk review ${id} shows its saved state.`]);
+  });
+
+  it("leaves round n's late answers as they were when review.json cannot be written", () => {
+    const { store, id } = withReview();
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    const reviewFile = store.paths.review(id);
+    const failing = (real: typeof fs.renameSync) => (from: fs.PathLike, to: fs.PathLike) => {
+      if (String(to) === reviewFile) throw Object.assign(new Error("EIO: review.json"), { code: "EIO" });
+      return real(from, to);
+    };
+    const change = (value: string) => ({ round: 1, ops: [{ op: "set" as const, key: "a", value }] });
+    withFsMock("renameSync", failing, () => assert.throws(() => store.keepLateAnswers(id, change("first")), /EIO: review.json/));
+    assert.equal(fs.existsSync(store.paths.reviewRoundLate(id, 1)), false, "a first late answer leaves no file");
+    store.keepLateAnswers(id, change("kept"));
+    const before = fs.readFileSync(store.paths.reviewRoundLate(id, 1), "utf8");
+    withFsMock("renameSync", failing, () => assert.throws(() => store.keepLateAnswers(id, change("lost")), /EIO: review.json/));
+    assert.equal(fs.readFileSync(store.paths.reviewRoundLate(id, 1), "utf8"), before, "a later one puts the file back");
+    assert.deepEqual(store.getReview(id)?.late?.map((m) => m.rev), [1]);
+  });
+
+  it("sends a round's late answers under their own line and decision, never as the latest round's nor one of its sends, and then counts them seen", () => {
+    const { store, id } = withReview();
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    const marks = JSON.stringify({ groups: [{ name: "", options: [{ label: "A", pick: "choose" }] }] });
+    const mark = store.keepLateAnswers(id, { round: 1, ops: [{ op: "set", key: OPTIONS_KEY, value: marks }], summary: "A it is" });
+    assert.throws(() => store.sendLateAnswers(id, 1, "session", mark.rev), Undeliverable, "the session takes no message now");
+    assert.throws(() => store.sendLateAnswers(id, 1, "other", 0), (e: Error) => e instanceof StaleReview && /more late answers to round 1 arrived since they were shown/.test(e.message));
+    assert.throws(() => store.sendLateAnswers(id, 2, "other", 1), /no late answers to round 2/);
+    assert.deepEqual([store.listQuestions(), store.getReview(id)?.late], [[], [mark]], "nothing recorded");
+    const stop = store.listen("s1");
+    const { line, review } = store.sendLateAnswers(id, 1, "session", mark.rev);
+    stop();
+    assert.equal(line, `Review «Proposals»: late answers to round 1, changed in its page after round 2 was published (round 1's, not round 2's), sent from agent-desk. Read them with: agent-desk review ${id}`);
+    assert.equal(line, lateLine(review, 1, "session"));
+    assert.deepEqual(store.takeInbox("s1").map((e) => e.answer), [line]);
+    const [decision, ...more] = store.listQuestions();
+    assert.deepEqual(more, []);
+    assert.deepEqual([decision?.text, decision?.answer?.text, decision?.answer?.via, decision?.review], ["Review «Proposals», round 1, late answers", 'Options marked in the page:\nChosen: "A"\n\nA it is', "review", { id, round: 1, late: true }]);
+    assert.deepEqual(review.sends, [], "not one of the review's sends: round 2 still waits");
+    assert.equal(awaitsDeveloper(review), true);
+    assert.deepEqual(lateUnseen(review), [], "seen once sent");
+    assert.deepEqual([review.late?.[0]?.seenRev, review.late?.[0]?.seenBy], [1, "sent"]);
+    // More arrive: unseen again, until a session reads them with agent-desk review.
+    store.keepLateAnswers(id, { round: 1, ops: [{ op: "set", key: "b", value: "2" }] });
+    assert.deepEqual(lateUnseen(store.getReview(id) ?? review).map((m) => m.rev), [2]);
+    store.recordReviewRead(toShow(store, id), undefined, new Map([[1, 2]]));
+    assert.equal(lateUnseen(store.getReview(id) ?? review).length, 1, "read outside a session: not recorded");
+    // A third arrives after the session was shown the second: only what it was shown counts as seen.
+    store.keepLateAnswers(id, { round: 1, ops: [{ op: "set", key: "c", value: "3" }] });
+    const read = store.recordReviewRead(toShow(store, id), "s1", new Map([[1, 2]]));
+    assert.deepEqual([lateUnseen(read).map((m) => [m.rev, m.seenRev]), read.late?.[0]?.seenBy], [[[3, 2]], "read"]);
+    assert.deepEqual(lateUnseen(store.recordReviewRead(toShow(store, id), "s1", new Map([[1, 3]]))), []);
+    assert.equal(store.sendLateAnswers(id, 1, "other", 3).line, `Pick up the late answers to round 1, changed in its page after round 2 was published (round 1's, not round 2's) of the review «Proposals» from agent-desk: agent-desk review ${id}`);
+    // A second device still showing the notice: the same revision is not delivered twice.
+    const asked = store.listQuestions().length;
+    assert.throws(() => store.sendLateAnswers(id, 1, "other", 3), (e: Error) => e instanceof StaleReview && /round 1's late answers were already sent; nothing was sent again/.test(e.message));
+    assert.equal(store.listQuestions().length, asked, "nothing recorded");
+  });
+
+  it("merges two devices handing over late answers at once per key, losing no write", async () => {
+    const { store, id } = withReview();
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    const devices = await Promise.all(Array.from({ length: 2 }, () => run(process.execPath, [WORKER, store.paths.home, "review-late", "25"])));
+    const arrivals = new Map(devices.flatMap(({ stdout }) => stdout.trim().split("\n")).map((l) => [Number(l.split(" ")[0]), l.split(" ")[1]] as const));
+    assert.deepEqual([...arrivals.keys()].sort((a, b) => a - b), Array.from({ length: 50 }, (_, i) => i + 1), "each hand-over its own revision");
+    const late = store.earlierRoundAnswers(id)[0]?.late;
+    assert.ok(late);
+    assert.equal(Object.keys(late.changes).filter((k) => k !== "shared").length, 50);
+    assert.equal(late.rev, 50);
+    assert.equal(late.changes.shared, arrivals.get(50), "the key both wrote holds the last arrival's value");
+    assert.deepEqual(store.getReview(id)?.late?.map((m) => m.rev), [50]);
+    assert.deepEqual(store.reviewState(id).data, {});
+  });
+
+  it("loses no change of round 1 made while round 2 is published: each is in what round 1 held then or in its late answers, none in round 2", async () => {
+    const { store, id } = withReview();
+    const count = 1500;
+    const device = run(process.execPath, [WORKER, store.paths.home, "review-state-or-late", String(count)]);
+    for (const end = Date.now() + 30_000; store.reviewState(id).rev < 20 && Date.now() < end; ) await new Promise((done) => setTimeout(done, 10));
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    await device;
+    const [round1] = store.earlierRoundAnswers(id);
+    assert.ok(round1?.late, "some reached the desk after round 2 was out");
+    const held = Object.keys(round1.answers.data);
+    const late = Object.keys(round1.late.changes);
+    assert.ok(held.length >= 20);
+    assert.deepEqual(held.filter((k) => late.includes(k)), [], "never both");
+    assert.equal(new Set([...held, ...late]).size, count, "every change kept");
+    assert.deepEqual(store.reviewState(id).data, {}, "round 2 holds none of them");
+  });
+
+  it("reads an older store's saved state, which names no round, as its latest round's, and keeps it with that round when the next is published", () => {
+    const { store, id } = withReview();
+    fs.writeFileSync(store.paths.reviewState(id), JSON.stringify({ data: { "card-1": "yes" }, summary: "yes", rev: 4 }));
+    assert.deepEqual(store.reviewState(id), { data: { "card-1": "yes" }, summary: "yes", rev: 4 });
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    assert.deepEqual(store.reviewState(id), { data: {}, rev: 4 }, "round 2 starts empty");
+    assert.deepEqual(store.earlierRoundAnswers(id), [{ round: 1, answers: { data: { "card-1": "yes" }, summary: "yes", rev: 4 } }]);
+    assert.equal(JSON.parse(fs.readFileSync(store.paths.reviewState(id), "utf8")).round, 1, "the file now says its round");
+  });
+
+  it("leaves every file as it was when publishing a next round fails, and never removes a round review.json lists", () => {
+    const { store, id } = withReview();
+    store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "card-1", value: "yes" }] }, "local");
+    const files = () => fs.readdirSync(store.paths.reviewDir(id)).sort();
+    const listed = files();
+    const before = JSON.stringify([store.getReview(id), store.reviewState(id)]);
+    // review.json cannot be replaced: nothing of round 2 stays.
+    const reviewFile = store.paths.review(id);
+    const failing = (after: boolean) => (real: typeof fs.renameSync) => (from: fs.PathLike, to: fs.PathLike) => {
+      if (String(to) !== reviewFile) return real(from, to);
+      if (after) real(from, to);
+      throw Object.assign(new Error(`EIO: ${after ? "after " : ""}review.json`), { code: "EIO" });
+    };
+    withFsMock("renameSync", failing(false), () => assert.throws(() => store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE }), /EIO: review.json/));
+    assert.deepEqual(files(), listed, "round-2.html and round-1-answers.json gone");
+    assert.equal(JSON.stringify([store.getReview(id), store.reviewState(id)]), before, "round 1 and its answers as they were");
+    // Written, then the error: review.json lists round 2, so its page and round 1's answers stay.
+    withFsMock("renameSync", failing(true), () => assert.throws(() => store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE }), /failed after its review.json listed it: the round is published/));
+    assert.deepEqual(store.getReview(id)?.rounds.map((r) => r.n), [1, 2]);
+    assert.equal(store.reviewPage(id)?.html, PAGE, "its page kept");
+    assert.deepEqual(store.earlierRoundAnswers(id).map((x) => x.answers.data), [{ "card-1": "yes" }]);
+  });
+
+  it("refuses to publish as the round of a review that is unknown, closed, of another project, or under the title of another open review", () => {
+    const { store, id } = withReview("Replies");
+    const other = store.publishReview({ sessionId: "s1", title: "Pricing", html: PAGE, separate: true });
+    store.upsertSession({ id: "s2", provider: "Test", project: { name: "other", dir: "/work/other" } });
+    const before = JSON.stringify(store.listReviews());
+    assert.throws(() => store.publishReview({ sessionId: "s1", title: "x", html: PAGE, roundOf: "rv-nothing" }), (e: Error) => e instanceof InputError && /no review rv-nothing/.test(e.message));
+    assert.throws(() => store.publishReview({ sessionId: "s2", title: "x", html: PAGE, roundOf: id }), (e: Error) => e instanceof InputError && /of the project \/work\/shop, not of this session's \/work\/other/.test(e.message));
+    assert.throws(() => store.publishReview({ sessionId: "s1", title: "pricing", html: PAGE, roundOf: id }), (e: Error) => e instanceof InputError && e.message.includes(`review ${other.id} of this project, open, has that title`));
+    assert.equal(JSON.stringify(store.listReviews()), before, "nothing published");
+    assert.equal(store.publishReview({ sessionId: "s1", title: "Replies", html: PAGE, roundOf: id }).rounds.length, 2, "its own title is no clash");
+    store.closeReview(id);
+    const closed = JSON.stringify(store.listReviews());
+    assert.throws(() => store.publishReview({ sessionId: "s1", title: "Replies 2", html: PAGE, roundOf: id }), (e: Error) => e instanceof InputError && /is closed; publish without --round-of/.test(e.message));
+    assert.equal(JSON.stringify(store.listReviews()), closed, "nothing published");
+  });
+
+  it("publishes nothing into a review the developer closed while its next round was being published", () => {
+    for (const roundOf of [undefined, "named"] as const) {
+      const { store, id } = withReview();
+      const list = store.listReviews.bind(store);
+      // The desk closes it between the publish's look at the reviews and its write.
+      store.listReviews = (problems?: string[]) => {
+        const reviews = list(problems);
+        store.closeReview(id);
+        return reviews;
+      };
+      const publish = () => store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE, ...(roundOf ? { roundOf: id } : {}) });
+      assert.throws(publish, (e: Error) => e instanceof InputError && e.message.includes(`review ${id} was closed while this page was published; nothing was published`), String(roundOf));
+      store.listReviews = list;
+      assert.deepEqual(store.listReviews().map((r) => [r.id, r.rounds.length, r.closedAt !== undefined]), [[id, 1, true]], String(roundOf));
+      assert.equal(fs.existsSync(store.paths.reviewRound(id, 2)), false, `${String(roundOf)}: no page of a round 2`);
+    }
   });
 
   it("needs the developer until its latest round is opened, and again at each new round, never once closed", () => {
@@ -87,7 +598,7 @@ describe("reviews in the store", () => {
     assert.equal(awaitsDeveloper(review()), true, "published");
     store.markReviewOpened(id);
     assert.equal(awaitsDeveloper(review()), true, "opened, still the developer's to answer");
-    store.sendReview(id, "other", store.reviewState(id).rev);
+    store.sendReview(id, "other", shownOf(store, id));
     assert.equal(awaitsDeveloper(review()), false, "sent");
     store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
     assert.equal(awaitsDeveloper(review()), true, "its next round, not sent yet");
@@ -110,7 +621,7 @@ describe("reviews in the store", () => {
     assert.equal(inToReview(old), true, "and waits on its session's card");
     assert.equal(old.openedAt, undefined, "still New: no opening is made up for it");
     assert.equal(reviewNeedsYou(later.publishReview({ sessionId: "s1", title: "Before", html: PAGE }), since), true, "its next round calls");
-    assert.equal(reviewNeedsYou(later.publishReview({ sessionId: "s1", title: "After", html: PAGE }), since), true, "as a new review does");
+    assert.equal(reviewNeedsYou(later.publishReview({ sessionId: "s1", title: "After", html: PAGE, separate: true }), since), true, "as a new review does");
     // A store without it gets it at its first publish, before that round's time.
     const fresh = testStore();
     addSession(fresh);
@@ -193,19 +704,19 @@ describe("reviews in the store", () => {
     assert.equal(reviewStatus(answered), "answered in the terminal");
     assert.equal(answered.closedAt, undefined, "not closed");
     assert.deepEqual(store.answerReviewsInTerminal("s1"), [], "a round is answered once");
-    store.changeReviewState(id, { ops: [{ op: "set", key: "card-1", value: "yes" }] }, "local");
+    store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "card-1", value: "yes" }] }, "local");
     const next = store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
     assert.equal(next.id, id, "its next round continues it");
     assert.equal(inToReview(next), true, "and is on its session's card again");
     assert.deepEqual(store.answerReviewsInTerminal("s1"), [], "until its new round is opened too");
-    assert.deepEqual(store.reviewState(id).data, { "card-1": "yes" });
+    assert.deepEqual(store.reviewState(id).data, {}, "its new round starts empty");
     store.markReviewOpened(id);
-    store.sendReview(id, "other", store.reviewState(id).rev);
+    store.sendReview(id, "other", shownOf(store, id));
     assert.deepEqual(store.answerReviewsInTerminal("s1"), [], "a round sent from the desk is answered there");
     store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
     store.markReviewOpened(id);
     assert.equal(store.answerReviewsInTerminal("s1").length, 1);
-    store.sendReview(id, "other", store.reviewState(id).rev);
+    store.sendReview(id, "other", shownOf(store, id));
     assert.equal(inToReview(store.getReview(id) ?? assert.fail()), true, "sent from the desk after its terminal answer, it is back");
     store.closeReview(id);
     store.markReviewOpened(store.publishReview({ sessionId: "s1", title: "Other", html: PAGE }).id);
@@ -216,7 +727,7 @@ describe("reviews in the store", () => {
     const { store, id } = withReview();
     store.markReviewOpened(id);
     for (const progress of ["0/48", "1/48", "48/48"]) {
-      store.changeReviewState(id, { ops: [], progress }, "local");
+      store.changeReviewState(id, { round: 1, ops: [], progress }, "local");
       assert.deepEqual(store.answerReviewsInTerminal("s1"), [], `${progress}: marks not sent are the answer, not the prompt`);
       assert.equal(inToReview(store.getReview(id) ?? assert.fail()), true, progress);
     }
@@ -326,25 +837,25 @@ describe("reviews in the store", () => {
 
   it("applies the page's operations in order and counts one rev per change", () => {
     const { store, id } = withReview();
-    const first = store.changeReviewState(id, { ops: [{ op: "set", key: "a", value: "1" }, { op: "set", key: "b", value: "2" }, { op: "remove", key: "a" }], progress: "12 of 97" }, "remote");
+    const first = store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "a", value: "1" }, { op: "set", key: "b", value: "2" }, { op: "remove", key: "a" }], progress: "12 of 97" }, "remote");
     assert.equal(first.rev, 1);
     assert.deepEqual(store.reviewState(id), { data: { b: "2" }, rev: 1 });
     const review = store.getReview(id);
     assert.deepEqual(review?.progress, { done: 12, total: 97 });
     assert.equal(review?.updatedFrom, "remote");
-    assert.equal(store.changeReviewState(id, { ops: [], progress: "all done" }, "local").rev, 2, "an accepted change counts even with no operation");
+    assert.equal(store.changeReviewState(id, { round: 1, ops: [], progress: "all done" }, "local").rev, 2, "an accepted change counts even with no operation");
     assert.deepEqual(store.getReview(id)?.progress, { done: 12, total: 97 }, "a counter without numbers leaves the progress");
     assert.equal(store.getReview(id)?.updatedFrom, "remote", "nor is it a change of the saved state");
-    store.changeReviewState(id, { ops: [{ op: "clear" }], summary: "✓ 1\n✗ 2" }, "local");
+    store.changeReviewState(id, { round: 1, ops: [{ op: "clear" }], summary: "✓ 1\n✗ 2" }, "local");
     assert.deepEqual(store.reviewState(id), { data: {}, summary: "✓ 1\n✗ 2", rev: 3 });
     assert.equal(store.getReview(id)?.hasSummary, true);
-    store.changeReviewState(id, { ops: [], summary: "" }, "local");
+    store.changeReviewState(id, { round: 1, ops: [], summary: "" }, "local");
     assert.equal(store.getReview(id)?.hasSummary, false, "an empty summary clears it");
   });
 
   it("keeps a key such as __proto__ as a key", () => {
     const { store, id } = withReview();
-    store.changeReviewState(id, readReviewChange(JSON.parse('{"ops":[{"op":"set","key":"__proto__","value":"x"},{"op":"set","key":"constructor","value":"y"}]}')), "local");
+    store.changeReviewState(id, readReviewChange(JSON.parse('{"round":1,"ops":[{"op":"set","key":"__proto__","value":"x"},{"op":"set","key":"constructor","value":"y"}]}')), "local");
     const state = store.reviewState(id);
     assert.equal(Object.getPrototypeOf(state.data), Object.prototype);
     assert.deepEqual(Object.keys(state.data).sort(), ["__proto__", "constructor"]);
@@ -353,14 +864,16 @@ describe("reviews in the store", () => {
 
   it("refuses state past its limits, saving nothing", () => {
     const { store, id } = withReview();
-    assert.throws(() => readReviewChange({ ops: [{ op: "set", key: "k".repeat(201), value: "v" }] }), /longer than 200/);
-    assert.throws(() => readReviewChange({ ops: [{ op: "rename", key: "a" }] }), /expected one of/);
-    assert.throws(() => readReviewChange({ ops: [{ op: "set", key: "a", value: 3 }] }), /expected text/);
-    assert.throws(() => readReviewChange({ ops: [], summary: "s".repeat(200 * 1024 + 1) }), /longer than/);
-    assert.throws(() => readReviewChange({ ops: [], progress: "p".repeat(201) }), /longer than 200/);
+    assert.throws(() => readReviewChange({ round: 1, ops: [{ op: "set", key: "k".repeat(201), value: "v" }] }), /longer than 200/);
+    assert.throws(() => readReviewChange({ round: 1, ops: [{ op: "rename", key: "a" }] }), /expected one of/);
+    assert.throws(() => readReviewChange({ round: 1, ops: [{ op: "set", key: "a", value: 3 }] }), /expected text/);
+    assert.throws(() => readReviewChange({ round: 1, ops: [], summary: "s".repeat(200 * 1024 + 1) }), /longer than/);
+    assert.throws(() => readReviewChange({ round: 1, ops: [], progress: "p".repeat(201) }), /longer than 200/);
+    assert.throws(() => readReviewChange({ ops: [] }), /^InputError: round: missing, as this page is older than the desk/);
+    assert.throws(() => readReviewChange({ round: 0, ops: [] }), /round: expected an integer between 1/);
     const half = "v".repeat(REVIEW_STATE_MAX / 2);
-    store.changeReviewState(id, { ops: [{ op: "set", key: "a", value: half }] }, "local");
-    assert.throws(() => store.changeReviewState(id, { ops: [{ op: "set", key: "b", value: half }] }, "local"), /larger than/);
+    store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "a", value: half }] }, "local");
+    assert.throws(() => store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "b", value: half }] }, "local"), /larger than/);
     assert.deepEqual(Object.keys(store.reviewState(id).data), ["a"]);
     assert.equal(store.reviewState(id).rev, 1);
   });
@@ -392,7 +905,7 @@ describe("reviews in the store", () => {
     fs.mkdirSync(store.paths.inboxDir, { recursive: true });
     fs.writeFileSync(store.paths.sessionInbox("s1"), "not a folder");
     store.isListening = () => true; // the listener check cannot read a broken inbox; this test is about the write
-    assert.throws(() => store.sendReview(id, "session", 0, "with a note"), /nothing was recorded/);
+    assert.throws(() => store.sendReview(id, "session", { rev: 0, round: 1 }, "with a note"), /nothing was recorded/);
     assert.deepEqual(store.getReview(id)?.sends, []);
     assert.deepEqual(store.listQuestions(), []);
     assert.deepEqual(store.listMessages("s1"), []);
@@ -466,14 +979,14 @@ describe("options marked in a page", () => {
 
   it("are checked when the page saves them, and recorded with a send as the page's words, only as shown", () => {
     const { store, id } = withReview();
-    assert.throws(() => store.changeReviewState(id, { ops: [{ op: "set", key: OPTIONS_KEY, value: "{broken" }] }, "local"), /option marks.*nothing was saved/);
+    assert.throws(() => store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: OPTIONS_KEY, value: "{broken" }] }, "local"), /option marks.*nothing was saved/);
     assert.equal(store.reviewState(id).rev, 0, "nothing saved");
     const value = marks([{ name: "Headline", options: [{ label: "A", pick: "choose" }] }]);
-    const { rev } = store.changeReviewState(id, { ops: [{ op: "set", key: OPTIONS_KEY, value }], summary: "copied by the page" }, "local");
+    const { rev } = store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: OPTIONS_KEY, value }], summary: "copied by the page" }, "local");
     const shown = 'Options marked in the page:\n[Headline] Chosen: "A"';
-    assert.throws(() => store.sendReview(id, "other", rev, undefined, "Options marked in the page:\nsomething else"), StaleReview, "what the sheet showed is not what would be recorded");
+    assert.throws(() => store.sendReview(id, "other", { rev, round: 1 }, undefined, "Options marked in the page:\nsomething else"), StaleReview, "what the sheet showed is not what would be recorded");
     assert.equal(store.getReview(id)?.sends.length, 0);
-    store.sendReview(id, "other", rev, "my own words", shown);
+    store.sendReview(id, "other", { rev, round: 1 }, "my own words", shown);
     const recorded = store.listQuestions().filter((q) => q.review?.id === id);
     assert.deepEqual(recorded.map((q) => [q.answer?.via, q.answer?.text]).sort(), [
       ["desk", "my own words"],
@@ -527,6 +1040,11 @@ describe("a page's title", () => {
     assert.equal(pageTitle("<title> \u0000\u2029 </title>", "dir/p.html"), "p.html", "nothing left: the file's name");
   });
 
+  it("reads the first <title> as written, an element in it aside, and none that never closes", () => {
+    assert.equal(pageTitle("<head><title lang=en>Plan <b>B</b></title><title>Other</title></head>", "p.html"), "Plan B");
+    assert.equal(pageTitle("<title>Never closed <p>body", "dir/p.html"), "p.html");
+  });
+
   it("builds the patterns that replace every run with `g` once, whatever flags the rule they come from has", () => {
     assert.equal(new RegExp("a+", everyMatchFlags(/a/u)).flags, "gu");
     assert.equal(new RegExp("a+", everyMatchFlags(/a/gu)).flags, "gu", "a rule with `g` does not get it twice, which throws");
@@ -543,6 +1061,34 @@ function tokensAfter(css: string, opening: string): Map<string, string> {
 const DESK_CSS = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "web", "style.css"), "utf8");
 /** The desk's own colours, light and dark, that every look drawn for a review must use. */
 const DESK_TOKENS = { light: tokensAfter(DESK_CSS, ":root {"), dark: tokensAfter(DESK_CSS, '[data-theme="dark"] {') };
+
+describe("what the desk reads in a page's markup", () => {
+  it("reads the agent-desk-round-of tag only where it is markup: never in a comment, a script's or a style's text", () => {
+    const tag = '<meta name="agent-desk-round-of" content="rv-abc">';
+    assert.deepEqual(pageRoundOf(`<html><head>${tag}</head></html>`), { id: "rv-abc" });
+    assert.deepEqual(pageRoundOf(`<head><META NAME="Agent-Desk-Round-Of" CONTENT=" rv-abc "></head>`), { id: "rv-abc" });
+    assert.deepEqual(pageRoundOf('<meta name="agent-desk-round-of" content="rv x">'), { bad: 'it names no review id (such as rv-…): "rv x"' });
+    for (const html of [`<!-- ${tag} -->`, `<script>const t = '${tag}';</script>`, `<style>/* ${tag} */</style>`, `<textarea>${tag}</textarea>`, `<!-- never closed ${tag}`, `<script>never closed ${tag}`]) {
+      assert.equal(pageRoundOf(`<html><head>${html}</head></html>`), undefined, html);
+    }
+    assert.deepEqual(pageRoundOf(`<script>x</script><!-- a --><meta name="agent-desk-round-of" content="rv-after">`), { id: "rv-after" }, "after a script and a comment that close");
+  });
+
+  it("takes linear time on markup that never closes", () => {
+    for (const [what, read] of [
+      ["the round-of tag", () => pageRoundOf("<meta ".repeat(80_000))],
+      ["the round-of tag in comments and scripts", () => pageRoundOf("<script <!-- <meta ".repeat(40_000))],
+      ["the scripts it loads", () => localAssets("<script ".repeat(80_000) + "<link ".repeat(80_000))],
+      ["its title", () => pageTitle("<title ".repeat(80_000), "p.html")],
+      ["its title's elements", () => pageTitle(`<title>${"<b ".repeat(80_000)}</title>`, "p.html")],
+    ] as const) {
+      const started = performance.now();
+      read();
+      const took = performance.now() - started;
+      assert.ok(took < 1000, `${what}: ${Math.round(took)} ms`);
+    }
+  });
+});
 
 describe("the review document", () => {
   it("draws the option controls in the desk's own colours, light and dark", () => {
@@ -562,10 +1108,17 @@ describe("the review document", () => {
   it("puts the state, the rules and the shim right after <head>, with < escaped", () => {
     // The shim can import nothing: it is handed the store's own option rules.
     const rules = String.raw`window.__agentDeskRules={"optionsKey":"agent-desk:options","labelMax":200,"noteMax":2000,"progressMax":200,"control":"[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]","controlFlags":"g"};`;
-    const doc = reviewDocument('<!doctype html><html><HEAD lang="x"><title>t</title></HEAD><header>h</header></html>', { data: { k: "</script><b>" }, rev: 3 }, "SHIM");
-    assert.equal(doc, `<!doctype html><html><HEAD lang="x"><script>window.__agentDeskReview={"data":{"k":"\\u003c/script>\\u003cb>"},"rev":3};${rules}</script><script>SHIM</script><title>t</title></HEAD><header>h</header></html>`);
-    assert.equal(reviewDocument("<header>no head</header>", { data: {}, rev: 0 }, "S"), `<script>window.__agentDeskReview={"data":{},"rev":0};${rules}</script><script>S</script><header>no head</header>`);
-    assert.equal(reviewDocument("<head/><p>", { data: {}, rev: 0 }, "S"), `<head/><script>window.__agentDeskReview={"data":{},"rev":0};${rules}</script><script>S</script><p>`);
+    const doc = reviewDocument('<!doctype html><html><HEAD lang="x"><title>t</title></HEAD><header>h</header></html>', { data: { k: "</script><b>" }, rev: 3 }, "SHIM", 4);
+    assert.equal(doc, `<!doctype html><html><HEAD lang="x"><script>window.__agentDeskReview={"data":{"k":"\\u003c/script>\\u003cb>"},"rev":3};window.__agentDeskRound=4;${rules}</script><script>SHIM</script><title>t</title></HEAD><header>h</header></html>`);
+    assert.equal(reviewDocument("<header>no head</header>", { data: {}, rev: 0 }, "S"), `<script>window.__agentDeskReview={"data":{},"rev":0};window.__agentDeskRound=null;${rules}</script><script>S</script><header>no head</header>`, "a copy that cannot tell its round says none");
+    assert.equal(reviewDocument("<head/><p>", { data: {}, rev: 0 }, "S", 1), `<head/><script>window.__agentDeskReview={"data":{},"rev":0};window.__agentDeskRound=1;${rules}</script><script>S</script><p>`);
+  });
+
+  it("finds the page's <head> in linear time on markup that never closes", () => {
+    const started = performance.now();
+    const doc = reviewDocument("<head ".repeat(80_000), { data: {}, rev: 0 }, "S", 1);
+    assert.ok(performance.now() - started < 1000, `took ${Math.round(performance.now() - started)} ms`);
+    assert.ok(doc.startsWith("<script>"), "no <head> tag: the shim goes first");
   });
 
   it("has a shim that cannot end its own script element", () => {
@@ -577,7 +1130,7 @@ describe("the review document", () => {
 describe("review routes", () => {
   it("serve the page only with the sandbox CSP, never with the desk's", async () => {
     const { store, id } = withReview();
-    store.changeReviewState(id, { ops: [{ op: "set", key: "a", value: "<x>" }] }, "local");
+    store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "a", value: "<x>" }] }, "local");
     const server = await serve(store);
     try {
       for (const route of [`/review/${id}`, `/review/${id}/raw`]) {
@@ -588,9 +1141,10 @@ describe("review routes", () => {
         assert.equal(res.headers.get("referrer-policy"), "no-referrer");
         assert.equal(res.headers.get("content-type"), "text/html; charset=utf-8");
         assert.equal(res.headers.get("x-frame-options"), null, "the desk frames it");
+        assert.equal(res.headers.get("x-agent-desk-round"), "1", `${route}: the round it is, which a device's offline copy keeps`);
         const body = await res.text();
         assert.equal(body.includes("window.__agentDeskReview"), !route.endsWith("/raw"), route);
-        if (!route.endsWith("/raw")) assert.ok(body.includes(SHIM) && body.includes('"a":"\\u003cx>"'));
+        if (!route.endsWith("/raw")) assert.ok(body.includes(SHIM) && body.includes('"a":"\\u003cx>"') && body.includes("window.__agentDeskRound=1;"));
       }
       assert.equal(reviewCsp(server.base), `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors ${server.base}`);
       const viaLocalhost = await new Promise<string>((resolve, reject) => {
@@ -664,18 +1218,20 @@ describe("review writes", () => {
     const post = (route: string, body: unknown, headers: Record<string, string> = {}) =>
       fetch(server.base + route, { method: "POST", headers: { "Content-Type": "application/json", Origin: server.base, "X-Agent-Desk-Secret": secret, ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
     try {
-      const ops = { ops: [{ op: "set", key: "a", value: "1" }] };
+      const ops = { round: 1, ops: [{ op: "set", key: "a", value: "1" }] };
       for (const headers of [{ Origin: "http://evil.example" }, { Origin: "null" }, { "X-Agent-Desk-Secret": "0".repeat(64) }]) {
         for (const action of ["state", "send", "opened", "close"]) assert.equal((await post(`/api/reviews/${id}/${action}`, action === "send" ? { to: "other", rev: 0 } : ops, headers)).status, 403, `${action} ${JSON.stringify(headers)}`);
       }
       assert.equal(store.reviewState(id).rev, 0, "nothing was written");
       assert.deepEqual(await (await post(`/api/reviews/${id}/state`, { ...ops, progress: "1 of 4" })).json(), { rev: 1 });
       assert.deepEqual(store.getReview(id)?.progress, { done: 1, total: 4 });
-      for (const bad of [{ ops: [{ op: "set", key: "a" }] }, { ops: "set" }, { ops: [], summary: 7 }, { ops: [{ op: "set", key: "k".repeat(201), value: "" }] }]) {
+      const older = await post(`/api/reviews/${id}/state`, { ops: [{ op: "set", key: "a", value: "2" }] });
+      assert.deepEqual([older.status, await older.json()], [400, { error: "round: missing, as this page is older than the desk: reload it, then change the review again" }], "a page that does not say its round");
+      for (const bad of [{ round: 1, ops: [{ op: "set", key: "a" }] }, { round: 1, ops: "set" }, { round: 1, ops: [], summary: 7 }, { round: 1, ops: [{ op: "set", key: "k".repeat(201), value: "" }] }, { round: "1", ops: [] }]) {
         assert.equal((await post(`/api/reviews/${id}/state`, bad)).status, 400, JSON.stringify(bad));
       }
       assert.equal((await post(`/api/reviews/${id}/state`, "{not json")).status, 400);
-      const big = await post(`/api/reviews/${id}/state`, { ops: [{ op: "set", key: "big", value: "v".repeat(REVIEW_STATE_MAX + 1) }] });
+      const big = await post(`/api/reviews/${id}/state`, { round: 1, ops: [{ op: "set", key: "big", value: "v".repeat(REVIEW_STATE_MAX + 1) }] });
       assert.equal(big.status, 400);
       assert.match(((await big.json()) as { error: string }).error, /longer than|larger than/);
       assert.equal((await post(`/api/reviews/${id}/state`, { ops: [{ op: "set", key: "x", value: "v".repeat(6 * 1024 * 1024) }] })).status, 400, "past the body limit");
@@ -691,12 +1247,47 @@ describe("review writes", () => {
     }
   });
 
+  it("keep an earlier round's late answers and send them, behind the secret and the Origin: a closed review 409, a bad body 400", async () => {
+    const { store, id } = withReview();
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    const server = await serve(store);
+    const post = (action: string, body: unknown, headers: Record<string, string> = {}) =>
+      fetch(`${server.base}/api/reviews/${id}/${action}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: server.base, "X-Agent-Desk-Secret": store.secret(), ...headers }, body: JSON.stringify(body) });
+    try {
+      const ops = { round: 1, ops: [{ op: "set", key: "a", value: "1" }] };
+      for (const headers of [{ Origin: "http://evil.example" }, { Origin: "null" }, { "X-Agent-Desk-Secret": "0".repeat(64) }]) {
+        assert.equal((await post("late", ops, headers)).status, 403, JSON.stringify(headers));
+        assert.equal((await post("send-late", { round: 1, to: "other", rev: 1 }, headers)).status, 403, JSON.stringify(headers));
+      }
+      for (const bad of [{ round: "1", ops: [] }, { round: 1, ops: [{ op: "set", key: "a" }] }, { ops: ops.ops }, { round: 2, ops: ops.ops }, { round: 1, ops: [] }]) {
+        assert.equal((await post("late", bad)).status, 400, JSON.stringify(bad));
+      }
+      assert.equal(store.getReview(id)?.late, undefined, "nothing kept");
+      const kept = (await (await post("late", ops)).json()) as { round: number; rev: number };
+      assert.deepEqual([kept.round, kept.rev], [1, 1]);
+      assert.deepEqual(store.earlierRoundAnswers(id)[0]?.late?.changes, { a: "1" });
+      assert.equal((await post("send-late", { round: 1, to: "other", rev: "1" })).status, 400);
+      assert.equal((await post("send-late", { round: 1, to: "everyone", rev: 1 })).status, 400);
+      const stale = await post("send-late", { round: 1, to: "other", rev: 2 });
+      assert.deepEqual([stale.status, ((await stale.json()) as { stale?: boolean }).stale], [409, true]);
+      const refused = await post("send-late", { round: 1, to: "session", rev: 1 });
+      assert.equal(refused.status, 409);
+      assert.match(((await refused.json()) as { error: string }).error, /not taking messages/);
+      assert.deepEqual(await (await post("send-late", { round: 1, to: "other", rev: 1 })).json(), { line: lateLine({ id, title: "Proposals" }, 1, "other") });
+      store.closeReview(id);
+      const closed = await post("late", ops);
+      assert.deepEqual([closed.status, await closed.json()], [409, { error: "review «Proposals» was closed, so round 1's late answers were not kept", closed: true }]);
+    } finally {
+      await server.close();
+    }
+  });
+
   it("send the line the server builds: to the session while it takes messages, else 409 with the reason", async () => {
     const { store, id } = withReview("Proposals «2»");
     const server = await serve(store);
-    const post = (to: string, rev: unknown = 1) => fetch(`${server.base}/api/reviews/${id}/send`, { method: "POST", headers: { "Content-Type": "application/json", Origin: server.base, "X-Agent-Desk-Secret": store.secret() }, body: JSON.stringify({ to, rev }) });
+    const post = (to: string, rev: unknown = 1, round: unknown = 1) => fetch(`${server.base}/api/reviews/${id}/send`, { method: "POST", headers: { "Content-Type": "application/json", Origin: server.base, "X-Agent-Desk-Secret": store.secret() }, body: JSON.stringify({ to, rev, ...(round === "none" ? {} : { round }) }) });
     try {
-      store.changeReviewState(id, { ops: [], progress: "Done: 3/9 <b>", summary: "<b>my answers</b>" }, "local");
+      store.changeReviewState(id, { round: 1, ops: [], progress: "Done: 3/9 <b>", summary: "<b>my answers</b>" }, "local");
       const stale = await post("other", 0);
       assert.equal(stale.status, 409);
       const body = (await stale.json()) as { error: string; stale?: boolean; rev?: number };
@@ -704,6 +1295,10 @@ describe("review writes", () => {
       assert.match(body.error, /changed since it was shown/);
       assert.equal((await post("other", "1")).status, 400, "rev is a number");
       assert.equal((await post("other", null)).status, 400, "and required");
+      const old = await post("other", 1, "none");
+      assert.equal(old.status, 400, "the round shown is required");
+      assert.deepEqual(await old.json(), { error: "this page is older than the desk: reload it, then send the review again" }, "a tab from before rounds were sent says nothing of which it shows");
+      assert.equal((await post("other", 1, 0)).status, 400, "a round is 1 or more");
       const refused = await post("session");
       assert.equal(refused.status, 409);
       assert.match(((await refused.json()) as { error: string }).error, /not taking messages.*another conversation/);
@@ -733,10 +1328,39 @@ describe("review writes", () => {
     }
   });
 
+  it("refuses a send from the page of a round a newer one replaced, recording nothing, and names the new round", async () => {
+    const { store, id } = withReview("Replies, round 1");
+    const server = await serve(store);
+    const post = (round: number) => fetch(`${server.base}/api/reviews/${id}/send`, { method: "POST", headers: { "Content-Type": "application/json", Origin: server.base, "X-Agent-Desk-Secret": store.secret() }, body: JSON.stringify({ to: "other", rev: 1, round }) });
+    try {
+      store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "card-1", value: "yes" }] }, "local");
+      // The developer has round 1 open; the session publishes round 2 before they press Send.
+      store.publishReview({ sessionId: "s1", title: "Replies, round 2", html: PAGE, roundOf: id });
+      const stale = await post(1);
+      assert.equal(stale.status, 409);
+      const body = (await stale.json()) as { error: string; stale?: boolean; rev?: number; round?: number };
+      assert.deepEqual([body.stale, body.rev, body.round], [true, 1, 2]);
+      assert.match(body.error, /^the review has a new round, 2, since round 1 was shown; look at it, then send it$/);
+      assert.deepEqual(store.getReview(id)?.sends, [], "nothing recorded for a round the developer never saw");
+      assert.deepEqual(store.listQuestions(), [], "no answers recorded");
+      assert.throws(() => store.sendReview(id, "other", { rev: 1, round: 1 }), (e: Error) => e instanceof StaleReview && e.round === 2);
+      // Nor is a change round 1's page still makes saved into round 2.
+      const change = await fetch(`${server.base}/api/reviews/${id}/state`, { method: "POST", headers: { "Content-Type": "application/json", Origin: server.base, "X-Agent-Desk-Secret": store.secret() }, body: JSON.stringify({ round: 1, ops: [{ op: "set", key: "card-2", value: "yes" }], summary: "round 1's" }) });
+      assert.equal(change.status, 409);
+      assert.deepEqual(await change.json(), { error: "the review has a new round, 2, since round 1 was shown; what was changed in round 1 was not saved into it", stale: true, rev: 1, round: 2 });
+      assert.deepEqual(store.reviewState(id), { data: {}, rev: 1 }, "round 2 untouched");
+      const sent = await post(2);
+      assert.deepEqual(await sent.json(), { line: `Pick up the review «Replies, round 2» from agent-desk (round 2): agent-desk review ${id}` }, "the round shown, sent");
+      assert.deepEqual(store.getReview(id)?.sends.map((s) => s.round), [2]);
+    } finally {
+      await server.close();
+    }
+  });
+
   it("send the developer's note after the line, verbatim, and keep it as their answer beside the page's", async () => {
     const { store, id } = withReview("Hero");
     const server = await serve(store);
-    const post = (body: Record<string, unknown>) => fetch(`${server.base}/api/reviews/${id}/send`, { method: "POST", headers: { "Content-Type": "application/json", Origin: server.base, "X-Agent-Desk-Secret": store.secret() }, body: JSON.stringify({ rev: 0, ...body }) });
+    const post = (body: Record<string, unknown>) => fetch(`${server.base}/api/reviews/${id}/send`, { method: "POST", headers: { "Content-Type": "application/json", Origin: server.base, "X-Agent-Desk-Secret": store.secret() }, body: JSON.stringify({ rev: 0, round: 1, ...body }) });
     try {
       for (const note of [7, ["a"], "x".repeat(4097)]) assert.equal((await post({ to: "other", note })).status, 400, JSON.stringify(note).slice(0, 40));
       assert.equal(store.getReview(id)?.sends.length, 0, "a bad note sends nothing");
@@ -776,7 +1400,7 @@ describe("review writes", () => {
           resolve(res.statusCode ?? 0);
         });
         req.on("error", reject);
-        req.end(JSON.stringify({ ops: [{ op: "set", key: "phone", value: "yes" }] }));
+        req.end(JSON.stringify({ round: 1, ops: [{ op: "set", key: "phone", value: "yes" }] }));
       });
     try {
       assert.equal(await call({ Origin: `https://${remote.host}` }), 401, "locked without the PIN");
@@ -834,7 +1458,7 @@ describe("the shim in a browser", { skip: chrome ? false : "no Chrome found (set
       await page.click("article[data-i='2'] [data-v='yes']");
       await page.waitFor("seen.some((m) => m.type === 'progress' && m.text === '4/6')");
       const set = await page.eval<{ type: string; key: string; value: string }>("seen.find((m) => m.type === 'set')");
-      assert.deepEqual({ ...set, value: JSON.parse(set.value) }, { agentDesk: 1, type: "set", key: "checkout-copy", value: { 0: "yes", 1: "no", 2: "yes", 3: "yes" } });
+      assert.deepEqual({ ...set, value: JSON.parse(set.value) }, { agentDesk: 1, round: 2, type: "set", key: "checkout-copy", value: { 0: "yes", 1: "no", 2: "yes", 3: "yes" } }, "saying the round the desk served it as");
       await page.eval(`postMessage({ type: "collect" }, "*")`);
       await page.waitFor("seen.some((m) => m.type === 'copy')");
       const copied = await page.eval<string>("seen.find((m) => m.type === 'copy').text");
@@ -856,7 +1480,7 @@ describe("the shim in a browser", { skip: chrome ? false : "no Chrome found (set
 <section data-agent-desk-group="Button"><img data-agent-desk-option="X" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><div data-agent-desk-option="Y">Y</div></section>
 <script>window.clicks = 0; window.keys = 0; document.addEventListener("click", () => clicks++); document.addEventListener("keydown", () => keys++);</script>
 </body></html>`;
-    const review = store.publishReview({ sessionId: "demo-checkout", title: "Marked options", html });
+    const review = store.publishReview({ sessionId: "demo-checkout", title: "Marked options", html, separate: true });
     const page = await browser.newPage(1000, 700);
     /** The shadow root of the controls of the option labelled `option` (its attribute trimmed): inside it, or right after it. */
     const control = (option: string) =>
@@ -880,7 +1504,7 @@ describe("the shim in a browser", { skip: chrome ? false : "no Chrome found (set
       const last = await page.eval<string>(`seen.filter((m) => m.type === 'set' && m.key === ${JSON.stringify(OPTIONS_KEY)}).at(-1).value`);
       assert.equal(optionsText({ [OPTIONS_KEY]: last }), ['Options marked in the page:', '[Headline] Chosen: "A"', '[Headline] Iterate "C": warmer', "[Button] None of these"].join("\n"));
       // Saved on the desk, the page opens with them, on any device.
-      store.changeReviewState(review.id, { ops: [{ op: "set", key: OPTIONS_KEY, value: last }] }, "remote");
+      store.changeReviewState(review.id, { round: 1, ops: [{ op: "set", key: OPTIONS_KEY, value: last }] }, "remote");
       await page.goto(`${server.base}/review/${review.id}`);
       await page.waitFor("document.querySelectorAll('agent-desk-control').length === 7");
       const pressed = (option: string) => page.eval<string>(`[...${control(option)}.querySelectorAll('button')].map((b) => b.getAttribute('aria-pressed')).join()`);
@@ -906,7 +1530,7 @@ describe("the shim in a browser", { skip: chrome ? false : "no Chrome found (set
 <p id="below">below</p>
 <script>document.getElementById("win").addEventListener("click", () => { window.opened = window.open("http://localhost:8792/w"); });</script>
 </body></html>`;
-    const review = store.publishReview({ sessionId: "demo-checkout", title: "Links out", html });
+    const review = store.publishReview({ sessionId: "demo-checkout", title: "Links out", html, separate: true });
     const page = await browser.newPage(1000, 700);
     try {
       await page.goto(`${server.base}/review/${review.id}`);
@@ -962,7 +1586,7 @@ describe("the shim in a browser", { skip: chrome ? false : "no Chrome found (set
     const sessionId = store.listSessions()[0]?.id ?? assert.fail("the demo has sessions");
     const option = (label: string) => `<div data-agent-desk-option="${label}"><h3>${label}</h3><p>${"A line of the letter. ".repeat(40)}</p></div>`;
     const html = `<!doctype html><html><head><style>.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}</style></head><body><section data-agent-desk-group="Letter"><div class="two">${option("yours")}${option("theirs")}</div></section></body></html>`;
-    const review = store.publishReview({ sessionId, title: "Letters shown late", html });
+    const review = store.publishReview({ sessionId, title: "Letters shown late", html, separate: true });
     const page = await browser.newPage(390, 844);
     try {
       await page.goto(`${server.base}/`);

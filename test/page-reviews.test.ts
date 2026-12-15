@@ -54,13 +54,29 @@ paint();
     it("lists each review on its session's card with its round, how far along and the way in, until it is closed", async () => {
       const first = publish("rv-list", "Hero copy");
       store.publishReview({ sessionId: "rv-list", title: "hero copy ", html: reviewHtml(5) });
-      store.changeReviewState(first.id, { ops: [{ op: "set", key: "answers", value: '{"0":"yes","1":"yes"}' }], progress: "2 of 5" }, "remote");
+      store.changeReviewState(first.id, { round: 2, ops: [{ op: "set", key: "answers", value: '{"0":"yes","1":"yes"}' }], progress: "2 of 5" }, "remote");
       const page = await open();
       await page.waitFor(cardLine("hero copy"));
       assert.match(await page.eval<string>(`${cardLine("hero copy")}.textContent`), /^Reviewhero copy · Round 2 · New · 2 of 5Open ›$/, "its round, not opened yet, how far along, and the way in");
       assert.equal(await page.eval<boolean>(`${cardLine("hero copy")}.closest('.pv-card').textContent.includes('Hero copy session')`), true, "on the card of its session");
       store.closeReview(first.id);
       await page.waitFor(`!${cardLine("hero copy")}`);
+    });
+
+    it("names on a review's line the open reviews of its session it may be the next round of, while they are open", async () => {
+      const older = publish("rv-may", "Karen, ronda 4");
+      const other = store.publishReview({ sessionId: "rv-may", title: "BPA, ronda 2", html: reviewHtml(2), separate: true });
+      const added = store.publishOpenedPage({ sessionId: "rv-may", title: "Checkout flow", html: reviewHtml(2) }).review;
+      assert.deepEqual(added.mayContinue, [other.id, older.id]);
+      const page = await open();
+      const line = `${cardLine("Checkout flow")}?.textContent`;
+      await page.waitFor(line);
+      assert.match(await page.eval<string>(line), /^Review\s*Checkout flow · New · Not started · may be the next round of «BPA, ronda 2», «Karen, ronda 4»: close the one it replaces/);
+      store.closeReview(other.id);
+      await page.waitFor(`${line}.includes('may be the next round of «Karen, ronda 4»: close')`);
+      store.closeReview(older.id);
+      await page.waitFor(`!${line}.includes('may be the next round')`);
+      store.closeReview(added.id);
     });
 
     it("calls for a round not opened yet as for a question, New on its session's card, until it is opened on any device; its next round again", async () => {
@@ -103,7 +119,7 @@ paint();
 
     it("marks a review New again, saying so, when a newer round replaced what the developer saw", async () => {
       const r = publish("rv-round", "Footer copy");
-      store.changeReviewState(r.id, { ops: [{ op: "set", key: "answers", value: "{}" }] }, "local");
+      store.changeReviewState(r.id, { round: 1, ops: [{ op: "set", key: "answers", value: "{}" }] }, "local");
       store.markReviewOpened(r.id);
       const page = await open();
       await page.waitFor(cardLine("Footer copy"));
@@ -133,7 +149,9 @@ paint();
         assert.deepEqual(await page.eval<string[]>("window.writes.filter((w) => w.endsWith('/opened'))"), [], why);
         assert.equal(store.getReview(r.id)?.openedAt, first, why);
       };
-      // A newer round while the tab shows the older one: the reload shows it again, as it was, unseen.
+      // A newer round while the tab shows the older one (what round 1's page saved, saved first): the reload shows it again, as it was, unseen.
+      for (const end = Date.now() + 5000; store.getReview(r.id)?.progress === undefined && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+      await page.waitFor(`!JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]?.progress`);
       const round2 = store.publishReview({ sessionId: "rv-restored", title: "Pricing table", html: reviewHtml(2) }).rounds.at(-1)?.at ?? "";
       const shown = `${arrived("review")} && location.hash === '#rv=${r.id}' && document.querySelector('.rv-saved')?.textContent.startsWith('Saved') && window.writing === 0`;
       await page.reloadedBy(() => page.send("Page.reload"));
@@ -257,6 +275,38 @@ paint();
       assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.pv-need, .next')].some((n) => n.textContent.includes('Error messages'))"), false);
       const kept = store.listQuestions().find((q) => q.review?.id === r.id);
       assert.deepEqual([kept?.answer?.text, kept?.answer?.via], ["kept: 0", "review"], "what the page copied, as its answer");
+      store.closeReview(r.id);
+    });
+
+    it("offers a round published while the review is open before anything is sent, and sends the round the page shows", async () => {
+      const r = publish("rv-cross", "Reply drafts", { state: "working", takesMessagesWhileWorking: true });
+      const page = await openReview("Reply drafts");
+      await keepInFrame(page, 0);
+      await page.waitFor("document.querySelector('.rv-count').textContent === '1 of 3'");
+      await page.click(".rv-send");
+      await page.waitFor(`${arrived("review-send")} && document.querySelector('#review-send .rv-line-text')?.textContent.includes('(round 1, 1 of 3 reviewed)')`);
+      // The session publishes its next round while the developer has round 1 and its sheet open.
+      store.publishReview({ sessionId: "rv-cross", title: "Reply drafts", html: reviewHtml(4) });
+      await page.waitFor("!document.getElementById('review-send').open && document.querySelector('.rv-sync')?.textContent.includes('A new round was published')");
+      await page.click(".rv-send");
+      await page.waitFor("document.body.textContent.includes('A new round was published meanwhile: update the page, look at it, then send')");
+      assert.equal(await page.eval<boolean>("document.getElementById('review-send').open"), false, "no sheet for the round before");
+      assert.deepEqual(store.getReview(r.id)?.sends, [], "nothing sent for a round the page no longer shows as the latest");
+      // What round 1's page handed over for that Send is round 1's: kept as its late answers, never as round 2's.
+      await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('A new round was published: your last changes to round 1 were kept as its late answers, apart from the new round')");
+      assert.deepEqual(store.reviewState(r.id), { data: {}, rev: 1 }, "round 2's saved state empty");
+      const [round1] = store.earlierRoundAnswers(r.id);
+      assert.deepEqual([round1?.round, round1?.answers.data, round1?.late?.summary], [1, { answers: '{"0":"yes"}' }, "kept: 0"], "round 1's mark kept with round 1, and what it handed over after round 2 was out as its late answers");
+      assert.equal(await page.eval<unknown>(`JSON.parse(localStorage.getItem("agent-desk:reviews") ?? "{}")[${JSON.stringify(r.id)}]?.stale?.length ?? 0`), 0, "dropped from this device once the desk kept them");
+      await page.click(".rv-sync button", "Update");
+      await page.waitFor("!document.querySelector('.rv-sync') && document.querySelector('.rv-count').textContent.endsWith('of 4')");
+      await page.click(".rv-send");
+      await page.waitFor(`${arrived("review-send")} && document.querySelector('#review-send .rv-line-text')?.textContent.includes('(round 2,')`);
+      const line = await page.eval<string>("document.querySelector('#review-send .rv-line-text').textContent");
+      await page.click("#review-send button[type=submit]");
+      await page.waitFor("!document.getElementById('review-send').open");
+      assert.deepEqual(store.takeInbox("rv-cross").map((e) => e.answer), [line], "delivered word for word");
+      assert.deepEqual(store.getReview(r.id)?.sends.map((x) => x.round), [2], "recorded against the round shown");
       store.closeReview(r.id);
     });
 
@@ -391,7 +441,7 @@ paint();
       await page.waitFor("document.querySelector('.rv-count').textContent === '1 of 3'");
       await page.click(".rv-send");
       await page.waitFor(`${arrived("review-send")} && document.querySelector('.rv-answers pre')?.textContent === 'kept: 0'`);
-      store.changeReviewState(r.id, { ops: [], summary: "kept: 0, 1 (from the phone)" }, "remote");
+      store.changeReviewState(r.id, { round: 1, ops: [], summary: "kept: 0, 1 (from the phone)" }, "remote");
       await page.click("#review-send button[type=submit]", "Send");
       await page.waitFor("document.querySelector('.rv-answers pre')?.textContent === 'kept: 0, 1 (from the phone)'");
       // Said in the sheet that sent it, above its buttons.
@@ -551,7 +601,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       })()`);
       await keepInFrame(page, 2);
       await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')");
-      assert.match(await page.eval<string>("localStorage.getItem('agent-desk:reviews')"), /"op":"set","key":"answers"/);
+      assert.match(await page.eval<string>(`JSON.stringify(JSON.parse(localStorage.getItem('agent-desk:reviews'))[${JSON.stringify(r.id)}].ops)`), /"op":"set","key":"answers"/);
       assert.deepEqual(store.reviewState(r.id).data, {}, "nothing reached the desk");
       // Opened again meanwhile: its opening is tried, and as this copy shows it opened already, its failure is no news.
       await page.click(".rv-name");
@@ -567,10 +617,233 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       assert.equal(await page.eval<string>(said), before, "the failed opening is said nowhere");
       await page.eval("window.fetch = window.realFetch");
       await fetchNow(page);
-      await page.waitFor("!(localStorage.getItem('agent-desk:reviews') ?? '').includes('\"ops\"')");
+      // This review's entry: another review's may keep changes of a round a newer one replaced.
+      await page.waitFor(`!JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]?.ops`);
       assert.deepEqual(store.reviewState(r.id).data, { answers: '{"2":"yes"}' });
       await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Saved')");
       store.closeReview(r.id);
+    });
+
+    it("never saves what round 1's page marked into round 2: kept offline and flushed after the next round is out, or marked in a frame still showing round 1, it is kept as round 1's late answers", async () => {
+      const r = publish("rv-stale", "Stale marks");
+      const page = await openReview("Stale marks");
+      await page.eval(`(() => {
+        window.realFetch = window.fetch;
+        window.fetch = (url, init) => String(url).startsWith("/api/reviews/") && init?.method === "POST" ? Promise.reject(new TypeError("Failed to fetch")) : window.realFetch(url, init);
+      })()`);
+      await keepInFrame(page, 1);
+      await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')");
+      // The session publishes round 2 while this device is offline; it comes back with round 1's mark waiting.
+      store.publishReview({ sessionId: "rv-stale", title: "Stale marks", html: reviewHtml(4) });
+      await page.eval("window.fetch = window.realFetch");
+      await fetchNow(page);
+      const entry = `JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]`;
+      const lateOf = () => store.earlierRoundAnswers(r.id)[0]?.late?.changes;
+      for (const end = Date.now() + 5000; lateOf() === undefined && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+      assert.deepEqual(lateOf(), { answers: '{"1":"yes"}' }, "round 1's mark kept as round 1's late answers");
+      await page.waitFor(`!${entry}?.ops && !${entry}?.stale?.length`);
+      await page.waitFor("document.querySelector('.rv-sync')?.textContent.includes('A new round was published')");
+      await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('A new round was published: your last changes to round 1 were kept as its late answers, apart from the new round')");
+      assert.deepEqual(store.reviewState(r.id).data, {}, "round 2 holds nothing of round 1's");
+      // The frame still shows round 1: a mark there is refused too, and goes to round 1's late answers.
+      await keepInFrame(page, 0);
+      for (const end = Date.now() + 5000; lateOf()?.answers !== '{"0":"yes","1":"yes"}' && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+      assert.deepEqual(lateOf(), { answers: '{"0":"yes","1":"yes"}' });
+      await page.waitFor(`!${entry}?.stale?.length`);
+      assert.deepEqual(store.reviewState(r.id).data, {}, "still nothing of round 1's in round 2");
+      for (let i = page.errors.findIndex((e) => /409 \(Conflict\) .*\/state$/.test(e)); i >= 0; i = page.errors.findIndex((e) => /409 \(Conflict\) .*\/state$/.test(e))) page.errors.splice(i, 1);
+      // Updated to round 2, a mark is round 2's.
+      await page.click(".rv-sync button", "Update");
+      await page.waitFor("!document.querySelector('.rv-sync') && document.querySelector('.rv-count').textContent.endsWith('of 4')");
+      await keepInFrame(page, 3);
+      for (const end = Date.now() + 5000; store.reviewState(r.id).data.answers === undefined && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+      assert.deepEqual(store.reviewState(r.id).data, { answers: '{"3":"yes"}' }, "round 2's own mark alone");
+      store.closeReview(r.id);
+    });
+
+    it("names in round 2's bar the late answers to round 1 the session has not seen, and sends them as round 1's on a confirming click; a closed review refuses them, kept on the device with why", async () => {
+      const r = publish("rv-late", "Late marks", { state: "working", takesMessagesWhileWorking: true });
+      const page = await openReview("Late marks");
+      store.publishReview({ sessionId: "rv-late", title: "Late marks", html: reviewHtml(4) });
+      await page.waitFor("document.querySelector('.rv-sync')?.textContent.includes('A new round was published')");
+      // Marked in the frame still showing round 1: round 1's late answers, never round 2's.
+      await keepInFrame(page, 2);
+      await page.waitFor("document.querySelector('.rv-late')?.textContent.startsWith('Round 1 has late answers, changed after the next round was published: the session has not seen them')");
+      assert.deepEqual(store.earlierRoundAnswers(r.id)[0]?.late?.changes, { answers: '{"2":"yes"}' });
+      assert.deepEqual([store.reviewState(r.id).data, store.getReview(r.id)?.sends, store.getReview(r.id)?.openedAt !== undefined], [{}, [], true], "round 2 untouched, and the review where it was");
+      assert.match(await page.eval<string>(`${cardLine("Late marks")}.textContent`), /late answers to round 1/, "said on its card too, quietly");
+      const line = await page.eval<string>("document.querySelector('.rv-late button').title");
+      assert.equal(line, `Review «Late marks»: late answers to round 1, changed in its page after round 2 was published (round 1's, not round 2's), sent from agent-desk. Read them with: agent-desk review ${r.id}`);
+      await page.click(".rv-late button");
+      await page.waitFor("document.querySelector('.rv-late button.armed')");
+      assert.deepEqual(store.takeInbox("rv-late"), [], "one click sends nothing");
+      await page.eval("document.querySelector('.rv-late button').click()");
+      await page.waitFor("!document.querySelector('.rv-late')");
+      assert.deepEqual(store.takeInbox("rv-late").map((e) => e.answer), [line], "delivered word for word");
+      assert.deepEqual(store.getReview(r.id)?.late?.map((m) => m.seenBy), ["sent"]);
+      assert.deepEqual(store.getReview(r.id)?.sends, [], "not a send of round 2");
+      assert.doesNotMatch(await page.eval<string>(`${cardLine("Late marks")}.textContent`), /late answers/);
+      // Closed meanwhile: what this device still keeps of round 1 is refused, and stays here with why.
+      await page.press("Escape");
+      await page.waitFor("!document.getElementById('review').open");
+      store.closeReview(r.id);
+      await page.eval(`(() => { window.lateTries = 0; const real = window.fetch; window.fetch = (url, init) => (String(url).endsWith("/late") && window.lateTries++, real(url, init)); })()`);
+      await page.eval(`(() => { const all = JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}'); all[${JSON.stringify(r.id)}] = { stale: [{ round: 1, ops: [{ op: "set", key: "answers", value: '{"3":"yes"}' }] }] }; localStorage.setItem('agent-desk:reviews', JSON.stringify(all)); })()`);
+      await fetchNow(page);
+      const entry = `JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]`;
+      await page.waitFor(`${entry}?.stale?.[0]?.refused`);
+      assert.equal(await page.eval<string>(`${entry}.stale[0].refused`), "round 1's late answers were refused (review «Late marks» was closed, so round 1's late answers were not kept); kept on this device");
+      await page.waitFor("document.getElementById('status').textContent.includes(\"Not saved: round 1's late answers were refused\")");
+      await fetchNow(page);
+      await new Promise((done) => setTimeout(done, 600));
+      assert.equal(await page.eval<number>("window.lateTries"), 1, "not offered again until more changes of round 1 come");
+      assert.deepEqual(store.earlierRoundAnswers(r.id)[0]?.late?.changes, { answers: '{"2":"yes"}' }, "nothing kept for a closed review");
+      // The frame's round 1 change refused into round 2, and the closed review's refusal: both 409s, said above.
+      for (let i = page.errors.findIndex((e) => /409 \(Conflict\) .*\/(state|late)$/.test(e)); i >= 0; i = page.errors.findIndex((e) => /409 \(Conflict\) .*\/(state|late)$/.test(e))) page.errors.splice(i, 1);
+    });
+
+    it("hands round 1's late answers over again after the desk failed or was away, never refused for it, and what was marked while one was on its way goes after it, alone", async () => {
+      const r = publish("rv-retry", "Retry marks");
+      const page = await openReview("Retry marks");
+      store.publishReview({ sessionId: "rv-retry", title: "Retry marks", html: reviewHtml(4) });
+      await page.waitFor("document.querySelector('.rv-sync')?.textContent.includes('A new round was published')");
+      // Each /late the page posts is recorded; lateMode says how the desk answers it until the test changes it.
+      await page.eval(`(() => {
+        window.realFetch = window.fetch;
+        window.lateBodies = [];
+        window.lateMode = "503";
+        window.fetch = (url, init) => {
+          if (!String(url).endsWith("/late")) return window.realFetch(url, init);
+          window.lateBodies.push(JSON.parse(init.body));
+          if (window.lateMode === "503") return Promise.resolve(new Response(JSON.stringify({ error: "the desk is busy" }), { status: 503, headers: { "Content-Type": "application/json" } }));
+          if (window.lateMode === "offline") return Promise.reject(new TypeError("Failed to fetch"));
+          if (window.lateMode === "hold") return new Promise((done) => (window.lateMode = "pass", window.release = () => done(window.realFetch(url, init))));
+          return window.realFetch(url, init);
+        };
+      })()`);
+      const entry = `JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]`;
+      const lateOf = () => store.earlierRoundAnswers(r.id)[0]?.late?.changes;
+      const until = async (done: () => boolean) => {
+        for (const end = Date.now() + 5000; !done() && Date.now() < end; ) await new Promise((t) => setTimeout(t, 50));
+      };
+      // The desk fails (a busy lock, Tailscale Serve's 502 while it restarts): kept as it was, not refused, sent once it answers.
+      await keepInFrame(page, 0);
+      await page.waitFor("window.lateBodies.length >= 1");
+      await fetchNow(page);
+      await page.waitFor("window.lateBodies.length >= 2");
+      assert.deepEqual(await page.eval<unknown>(`${entry}?.stale?.map((x) => [x.round, x.refused ?? null])`), [[1, null]], "kept, not refused");
+      assert.equal(lateOf(), undefined);
+      await page.eval("window.lateMode = 'pass'");
+      await fetchNow(page);
+      await until(() => lateOf() !== undefined);
+      assert.deepEqual(lateOf(), { answers: '{"0":"yes"}' });
+      await page.waitFor(`!${entry}?.stale?.length`);
+      // The desk out of reach: kept, and sent once it answers.
+      await page.eval("window.lateMode = 'offline'");
+      const tries = await page.eval<number>("window.lateBodies.length");
+      await keepInFrame(page, 1);
+      await page.waitFor(`window.lateBodies.length > ${tries}`);
+      assert.deepEqual(await page.eval<unknown>(`${entry}?.stale?.map((x) => [x.round, x.refused ?? null])`), [[1, null]], "kept offline, not refused");
+      assert.deepEqual(lateOf(), { answers: '{"0":"yes"}' });
+      await page.eval("window.lateMode = 'pass'");
+      await fetchNow(page);
+      await until(() => lateOf()?.answers === '{"0":"yes","1":"yes"}');
+      assert.deepEqual(lateOf(), { answers: '{"0":"yes","1":"yes"}' });
+      await page.waitFor(`!${entry}?.stale?.length`);
+      // One on its way: what is changed meanwhile goes after it, alone, so nothing the desk kept arrives twice.
+      await page.eval("window.lateMode = 'hold'");
+      const before = await page.eval<number>("window.lateBodies.length");
+      await keepInFrame(page, 2);
+      await page.waitFor("typeof window.release === 'function'");
+      await page.inFrame("/review/", "localStorage.setItem('note', 'later'), true");
+      await page.waitFor(`${entry}?.stale?.length === 2`);
+      await page.eval("window.release()");
+      await page.waitFor(`window.lateBodies.length === ${before + 2} && !${entry}?.stale?.length`);
+      const [held, next] = await page.eval<{ ops: unknown[] }[]>(`window.lateBodies.slice(${before})`);
+      assert.deepEqual(held?.ops, [{ op: "set", key: "answers", value: '{"0":"yes","1":"yes","2":"yes"}' }]);
+      assert.deepEqual(next?.ops, [{ op: "set", key: "note", value: "later" }], "only what was not on its way");
+      await until(() => lateOf()?.note !== undefined);
+      assert.deepEqual(lateOf(), { answers: '{"0":"yes","1":"yes","2":"yes"}', note: "later" });
+      assert.deepEqual(store.reviewState(r.id).data, {}, "nothing of round 1's in round 2");
+      await page.eval("window.fetch = window.realFetch");
+      // The frame's round 1 counter refused into round 2: a 409, settled by the page.
+      for (let i = page.errors.findIndex((e) => /409 \(Conflict\) .*\/state$/.test(e)); i >= 0; i = page.errors.findIndex((e) => /409 \(Conflict\) .*\/state$/.test(e))) page.errors.splice(i, 1);
+      store.closeReview(r.id);
+    });
+
+    it("takes the round the frame shows as the round shown: a page older than the desk's latest gets the new round offered, Send refused, its changes kept on the device", async () => {
+      const plain = "<!doctype html><html><head><title>plain</title></head><body><p>No answers to copy</p></body></html>";
+      const r = publish("rv-older", "Older copy", {}, plain);
+      store.publishReview({ sessionId: "rv-older", title: "Older copy", html: plain.replace("No", "Still no") });
+      const page = await openReview("Older copy");
+      // The frame shows round 1, as a device's offline copy of round 1 does while the desk knows round 2: every message it sends says so.
+      await page.inFrame(
+        "/review/",
+        `(window.realParent = parent, window.roundSaid = 1, window.parent = { postMessage: (m, o) => realParent.postMessage(roundSaid === null ? (({ round, ...rest }) => rest)(m) : { ...m, round: roundSaid }, o) }, parent.postMessage({ agentDesk: 1, type: "shown" }, "*"), true)`,
+      );
+      await page.waitFor("document.querySelector('.rv-sync')?.textContent.includes('A new round was published')");
+      await page.click(".rv-send");
+      await page.waitFor("document.body.textContent.includes('A new round was published meanwhile: update the page, look at it, then send')");
+      assert.equal(await page.eval<boolean>("document.getElementById('review-send').open"), false, "no sheet: round 2 was never shown");
+      assert.deepEqual(store.getReview(r.id)?.sends, [], "nothing sent nor recorded as round 2");
+      const entry = `JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]`;
+      await page.inFrame("/review/", `localStorage.setItem("answers", '{"0":"yes"}'), true`);
+      for (const end = Date.now() + 5000; store.getReview(r.id)?.late === undefined && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+      assert.deepEqual(store.earlierRoundAnswers(r.id)[0]?.late?.changes, { answers: '{"0":"yes"}' }, "kept as round 1's late answers");
+      await page.waitFor(`!${entry}?.stale?.length`);
+      assert.deepEqual(store.reviewState(r.id), { data: {}, rev: 0 }, "nothing of round 1 saved into round 2, nothing even sent to it");
+      store.closeReview(r.id);
+    });
+
+    it("takes a copy of the page that says no round as the round this device kept it as, and one with none kept as unknown: never the desk's latest", async () => {
+      const plain = "<!doctype html><html><head><title>plain</title></head><body><p>No answers to copy</p></body></html>";
+      // The frame's page says no round at all, as a copy cached before pages said theirs.
+      const noRound = `(window.realParent = parent, window.parent = { postMessage: (m, o) => realParent.postMessage((({ round, ...rest }) => rest)(m), o) }, parent.postMessage({ agentDesk: 1, type: "shown" }, "*"), true)`;
+      const entry = (id: string) => `JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(id)}]`;
+      const setRaw = (id: string) => `(() => { const all = JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}'); all[${JSON.stringify(id)}] = { ...all[${JSON.stringify(id)}], raw: 1 }; localStorage.setItem('agent-desk:reviews', JSON.stringify(all)); })()`;
+      for (const [sid, kept] of [["rv-raw", true], ["rv-unknown", false]] as const) {
+        const r = publish(sid, `Copy ${sid}`, {}, plain);
+        store.publishReview({ sessionId: sid, title: `Copy ${sid}`, html: plain.replace("No", "Still no") });
+        const page = await openReview(`Copy ${sid}`);
+        // This device keeps the latest round's copy for offline first; then it is made round 1's, or none.
+        await page.waitFor(`${entry(r.id)}?.raw === 2 || !navigator.serviceWorker?.controller`);
+        await page.eval(kept ? setRaw(r.id) : `(() => { const all = JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}'); delete all[${JSON.stringify(r.id)}]; localStorage.setItem('agent-desk:reviews', JSON.stringify(all)); })()`);
+        await page.inFrame("/review/", noRound);
+        await page.waitFor("document.querySelector('.rv-sync')");
+        await page.inFrame("/review/", `localStorage.setItem("answers", '{"0":"yes"}'), true`);
+        if (kept) {
+          for (const end = Date.now() + 5000; store.getReview(r.id)?.late === undefined && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+          assert.deepEqual(store.earlierRoundAnswers(r.id)[0]?.late?.changes, { answers: '{"0":"yes"}' }, "round 1's late answers, the round of this device's copy");
+          await page.waitFor(`!${entry(r.id)}?.stale?.length`);
+        } else {
+          await page.waitFor(`${entry(r.id)}?.stale?.length === 1`);
+          assert.deepEqual(await page.eval<unknown>(`${entry(r.id)}.stale`), [{ round: 0, ops: [{ op: "set", key: "answers", value: '{"0":"yes"}' }] }], "of no known round: kept on this device, never sent");
+        }
+        await page.click(".rv-send");
+        await page.waitFor(`document.body.textContent.includes(${JSON.stringify(kept ? "A new round was published meanwhile: update the page, look at it, then send" : "This copy of the page does not say which round it is: update the page, look at it, then send")})`);
+        assert.equal(await page.eval<boolean>("document.getElementById('review-send').open"), false, "no sheet for a round the frame does not show");
+        await new Promise((done) => setTimeout(done, 600));
+        assert.deepEqual([store.reviewState(r.id), store.getReview(r.id)?.sends], [{ data: {}, rev: 0 }, []], "nothing saved into round 2, nothing sent");
+        store.closeReview(r.id);
+      }
+    });
+
+    it("sends the changes an older desk page kept without their round only while the review has one round, keeping the others on the device", async () => {
+      const one = publish("rv-old-1", "Old one");
+      const two = publish("rv-old-2", "Old two");
+      store.publishReview({ sessionId: "rv-old-2", title: "Old two", html: reviewHtml(4) });
+      const page = await open();
+      const ops = [{ op: "set", key: "answers", value: '{"0":"yes"}' }];
+      await page.eval(`localStorage.setItem("agent-desk:reviews", JSON.stringify({ ${JSON.stringify(one.id)}: { ops: ${JSON.stringify(ops)} }, ${JSON.stringify(two.id)}: { ops: ${JSON.stringify(ops)} } }))`);
+      await page.reloadedBy(() => page.send("Page.reload"));
+      const entry = (id: string) => `JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(id)}]`;
+      await page.waitFor(`!${entry(one.id)}?.ops && !${entry(two.id)}?.ops && ${entry(two.id)}?.stale?.length === 1`);
+      for (const end = Date.now() + 5000; store.reviewState(one.id).rev === 0 && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
+      assert.deepEqual(store.reviewState(one.id).data, { answers: '{"0":"yes"}' }, "one round: they are its");
+      assert.deepEqual(await page.eval<unknown>(`${entry(two.id)}.stale`), [{ round: 0, ops }], "two rounds: which one they answer is not known, so they stay here");
+      assert.deepEqual(store.reviewState(two.id), { data: {}, rev: 0 }, "never sent as round 2's");
+      store.closeReview(one.id);
+      store.closeReview(two.id);
     });
 
     it("keeps a review never opened on its session's card whatever is typed to its session, and takes the prompt after opening it as its answer unless the page counts its marks", async () => {
@@ -580,7 +853,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
         handleHook(readHookInput(JSON.stringify({ session_id: "rv-terminal", cwd: dir, hook_event_name, permission_mode: "auto", ...extra })), live);
       hook("UserPromptSubmit", { prompt: "make an autocorrect test page" });
       const r = store.publishReview({ sessionId: "rv-terminal", title: "Autocorrect test", html: "<!doctype html><html><head><title>autocorrect</title></head><body><p>Type here</p></body></html>" });
-      const counted = store.publishReview({ sessionId: "rv-terminal", title: "Cards to mark", html: reviewHtml(3) });
+      const counted = store.publishReview({ sessionId: "rv-terminal", title: "Cards to mark", html: reviewHtml(3), separate: true });
       hook("Stop", { last_assistant_message: "It is on the desk." });
       hook("UserPromptSubmit", { prompt: "now look at the build warnings" });
       // A round an older desk marked answered in the terminal without its being opened shows again.

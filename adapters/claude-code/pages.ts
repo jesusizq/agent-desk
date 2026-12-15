@@ -4,12 +4,13 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { inlinePage, localAssets, pageTitle } from "../../src/cli/review-page.ts";
+import { inlinePage, localAssets, pageRoundOf, pageTitle } from "../../src/cli/review-page.ts";
 import type { Review, Session } from "../../src/core/model.ts";
 import { locateProject } from "../../src/project/locate.ts";
 import { reasonOf } from "../../src/store/error-log.ts";
+import { compact } from "../../src/core/check.ts";
 import { isCode } from "../../src/store/fsx.ts";
-import type { Store } from "../../src/store/store.ts";
+import { RoundConflict, type Store } from "../../src/store/store.ts";
 
 /** Programs that hand a file to the desktop's browser, or are one. */
 const OPENERS = new Set(["xdg-open", "open", "sensible-browser", "x-www-browser", "www-browser", "wslview", "start"]);
@@ -217,15 +218,17 @@ function realOr(dir: string): string {
 
 /**
  * Publishes the local pages a session's shell command opened in a browser, each as `agent-desk review
- * "<its title>" --page <file>` would (the same inlining, limits and next round by title), unless the
- * session published that file already this turn, or the page is the same as its review's latest
- * round. A page that is not published says why in `problems` when the reason is the page's own (too
- * large, unreadable, made of several files); one not meant for a review is left quietly.
+ * "<its title>" --page <file>` would (the same inlining, limits, next round by title or by the page's
+ * agent-desk-round-of tag), unless the session published that file already this turn, or the page is
+ * the same as its review's latest round. What --page would refuse for want of a signal is a new review
+ * (Store.publishOpenedPage), told to the session in what this returns with how to mark a next round; a
+ * page whose tag and title name different reviews is not published, and the session told why. A page that is not published says why in `problems` when the reason is
+ * the page's own (too large, unreadable, made of several files); one not meant for a review is left quietly.
  */
-export function publishOpenedPages(store: Store, sessionId: string, line: string, cwd: string, home: string | undefined, problems: string[]): Review[] {
+export function publishOpenedPages(store: Store, sessionId: string, line: string, cwd: string, home: string | undefined, problems: string[]): string[] {
   const session = store.getSession(sessionId);
   if (!session) return [];
-  const published: Review[] = [];
+  const told: string[] = [];
   for (const candidates of openedPages(line, cwd, home)) {
     const file = candidates.map(existing).find((f) => f !== undefined);
     // A page that does not exist, a folder, or a page not made for the developer to review (see
@@ -240,14 +243,41 @@ export function publishOpenedPages(store: Store, sessionId: string, line: string
         continue;
       }
       const title = pageTitle(page.html, file);
-      if (sameAsLatest(store, session, title, page.html, problems)) continue;
-      published.push(store.publishReview({ sessionId, title, html: page.html, page: file }));
+      const tag = pageRoundOf(page.html);
+      const marked = tag !== undefined && "id" in tag ? tag.id : undefined;
+      if (sameAsLatest(store, session, title, marked, page.html, problems)) continue;
+      const { review, continued, unfollowed } = store.publishOpenedPage(compact({ sessionId, title, html: page.html, page: file, marked }));
+      const said = publishedText(store, file, review, continued, unfollowed ?? (tag !== undefined && "bad" in tag ? tag.bad : undefined), problems);
+      if (said !== undefined) told.push(said);
       for (const s of page.skipped) problems.push(`review page ${file}: left as is, ${s.reason}: ${s.ref}`);
     } catch (error) {
       problems.push(`the page ${file} opened in the browser was not published as a review: ${reasonOf(error)}`);
+      // Only the session can say which review the page continues.
+      if (error instanceof RoundConflict) told.push(`agent-desk: the page ${file} you opened in the browser was not published as a review: ${error.message}.`);
     }
   }
-  return published;
+  return told;
+}
+
+/**
+ * What the session is told of a page it opened: the review it continues under another title
+ * (`continued`, that title), why its agent-desk-round-of tag was not followed (`unfollowed`), or the
+ * open reviews of its conversation it may continue (Review.mayContinue); undefined when there is nothing to tell.
+ */
+function publishedText(store: Store, file: string, review: Review, continued: string | undefined, unfollowed: string | undefined, problems: string[]): string | undefined {
+  const n = review.rounds.at(-1)?.n ?? 1;
+  if (continued !== undefined) {
+    return `agent-desk: the page ${file} you opened in the browser is on the desk as round ${n} of your open review ${review.id}, before titled ${JSON.stringify(continued)}, now ${JSON.stringify(review.title)}: its earlier round waits on the developer no more. For a separate review instead, publish with agent-desk review "<title>" --page <file> --new.`;
+  }
+  const reviews = store.listReviews(problems);
+  const open = (review.mayContinue ?? []).map((id) => reviews.find((r) => r.id === id)).filter((r): r is Review => r !== undefined && !r.closedAt);
+  const notTaken = unfollowed === undefined ? "" : ` The page's agent-desk-round-of tag was not followed: ${unfollowed}.`;
+  const waiting =
+    open.length === 0
+      ? ""
+      : ` Your open reviews of this project ${open.map((r) => `${r.id} ${JSON.stringify(r.title)}`).join(", ")} still wait on the developer (the desk names them on its line): if this page is the next round of one, close that one (agent-desk review <its id> --close --reason "next round: ${review.id}"). For a page you open to continue a review, put <meta name="agent-desk-round-of" content="<the review's id>"> in its <head>.`;
+  if (notTaken === "" && waiting === "") return undefined;
+  return `agent-desk: the page ${file} you opened in the browser is on the desk as a new review ${review.id} ${JSON.stringify(review.title)}.${notTaken}${waiting}`;
 }
 
 /** Whether the session published that very file in its current turn (its last turn's end on). */
@@ -256,8 +286,9 @@ function publishedThisTurn(store: Store, session: Session, file: string, problem
   return store.listReviews(problems).some((r) => r.rounds.some((round) => round.page === file && round.sessionId === session.id && round.at > since));
 }
 
-/** Whether the review this page would continue already shows it, unchanged, as its latest round. */
-function sameAsLatest(store: Store, session: Session, title: string, html: string, problems: string[]): boolean {
-  const open = store.listReviews(problems).find((r) => !r.closedAt && r.project.dir === session.project.dir && r.title.toLowerCase() === title.toLowerCase());
-  return open !== undefined && store.reviewPage(open.id)?.html === html;
+/** Whether the review this page would continue (the one its tag names, else reviewOfTitle) already shows it, unchanged, as its latest round. */
+function sameAsLatest(store: Store, session: Session, title: string, marked: string | undefined, html: string, problems: string[]): boolean {
+  const reviews = store.listReviews(problems);
+  const review = reviews.find((r) => r.id === marked && !r.closedAt) ?? store.reviewOfTitle(session.id, title);
+  return review !== undefined && store.reviewPage(review.id)?.html === html;
 }

@@ -12,15 +12,17 @@ import { bindDraft, draftKind, draftWent, textOf } from "./drafts.js";
 import { DeskError, getJson, OfflineError, post, postJson, refresh, run, statusLine, unlockEnded } from "./server.js";
 import { absent, data, ID, isLive, label, ON_THIS_MACHINE, page, S, takesMessages, ui } from "./state.js";
 import { LOCAL_URL, LOCAL_URL_MAX } from "./input-rules.js";
-import { inToReview, parseProgress, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, latestRoundAt, reviewLine, roundUnopened } from "./review-rules.js";
+import { inToReview, lateLine, lateUnseen, parseProgress, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, latestRoundAt, reviewLine, roundUnopened } from "./review-rules.js";
 
 /** @typedef {import("../core/protocol.ts").Review} Review */
+/** @typedef {import("../core/protocol.ts").ReviewLate} ReviewLate */
 /** `options`: what the options marked in the page read as, built by the desk (src/core/options.ts). @typedef {{ data: Record<string, string>, summary?: string, options?: string, rev: number }} Saved */
 /** @typedef {{ op: "set", key: string, value: string } | { op: "remove", key: string } | { op: "clear" }} Op */
 /**
  * What the page changed and the desk has not saved yet: a clear first, then the last change of each key
  * (the desk keeps the last write of a key, so earlier ones need not travel).
- * @typedef {{ clear: boolean, keys: Map<string, string | null>, progress?: string, summary?: string }} Pending
+ * `round`: the round the page that made them shows (none: kept by a page older than rounds on changes).
+ * @typedef {{ clear: boolean, keys: Map<string, string | null>, progress?: string, summary?: string, round?: number }} Pending
  */
 
 /** The longest notice the page has the desk show. */
@@ -34,6 +36,8 @@ const UNTOUCHED_MS = 2 * 24 * 3600_000;
 
 /** @param {string} id */
 const R = (id) => data.reviews.find((r) => r.id === id);
+/** Its latest round's number; 0 for none. @param {Review | undefined} r */
+const latestRound = (r) => r?.rounds.at(-1)?.n ?? 0;
 /** @param {{ done: number, total: number } | undefined} p */
 const countOf = (p) => (p ? TEXT.review.count(p.done, p.total) : TEXT.review.notStarted);
 /** @param {{ done: number, total: number } | undefined} p */
@@ -47,7 +51,15 @@ const otherDevice = () => (ON_THIS_MACHINE ? "phone" : "computer");
 
 // ---------- Kept on this device ----------
 
-/** @typedef {{ ops?: Op[], progress?: string, summary?: string, at?: number, raw?: number }} Kept */
+/**
+ * `stale`: changes made in a round a newer one replaced before the desk saved them, never sent as the newer
+ * round's: handed to the desk as their round's late answers (handOver) and dropped here once it keeps them;
+ * `refused`, why the desk refused them, kept here until more changes of that round come. Those of no known
+ * round (`round` 0) stay here.
+ * `raw`: the round of the copy of the page this device keeps for offline (sw.js).
+ * @typedef {{ round: number, ops: Op[], progress?: string, summary?: string, refused?: string }} Shelved
+ * @typedef {{ ops?: Op[], progress?: string, summary?: string, round?: number, stale?: Shelved[], at?: number, raw?: number }} Kept
+ */
 /** @returns {Record<string, Kept>} */
 function kept() {
   const raw = localStorage.getItem(REVIEWS_KEY);
@@ -86,13 +98,17 @@ function pendingOf(k) {
   }
   if (typeof k.progress === "string") p.progress = k.progress;
   if (typeof k.summary === "string") p.summary = k.summary;
+  if (typeof k.round === "number") p.round = k.round;
   return p;
 }
-/** `later` on top of `earlier`. @param {Pending} earlier @param {Pending} later @returns {Pending} */
+/** `later` on top of `earlier`, both of one round. @param {Pending} earlier @param {Pending} later @returns {Pending} */
 function combine(earlier, later) {
   const keys = later.clear ? new Map(later.keys) : new Map([...earlier.keys, ...later.keys]);
-  return { clear: earlier.clear || later.clear, keys, progress: later.progress ?? earlier.progress, summary: later.summary ?? earlier.summary };
+  return { clear: earlier.clear || later.clear, keys, progress: later.progress ?? earlier.progress, summary: later.summary ?? earlier.summary, round: later.round ?? earlier.round };
 }
+/** What waits for a review, as kept on this device. @param {Pending} p */
+const keptOf = (p) => ({ ops: opsOf(p), progress: p.progress, summary: p.summary, round: p.round });
+const nothingWaits = { ops: undefined, progress: undefined, summary: undefined, round: undefined };
 
 // ---------- Saving to the desk ----------
 
@@ -106,14 +122,35 @@ for (const [id, k] of Object.entries(kept())) {
 const flying = new Set();
 /** @type {Map<string, number>} */
 const timers = new Map();
-/** @type {Map<string, "saving" | "saved" | "kept" | { error: string }>} */
+/** `note`: what the bar says, as Saved does. @type {Map<string, "saving" | "saved" | "kept" | { error: string } | { note: string }>} */
 const status = new Map();
+/**
+ * Late answers on their way to the desk, by review and round (`<id> <round>`, handOver): the entry sent, as kept
+ * (JSON), so what is shelved meanwhile is kept apart from it and goes next, alone. @type {Map<string, string>}
+ */
+const handing = new Map();
+
+/**
+ * The round of changes an older desk page kept without one: unambiguous only while the review has one
+ * round; else unknown, and they are kept here, never sent. @param {string} id
+ */
+const roundOfOld = (id) => (R(id)?.rounds.length === 1 ? 1 : undefined);
 
 /** @param {string} id @param {Pending} change */
 function queue(id, change) {
+  // Of a round the desk knows a newer one replaced, or of none known: the desk would refuse it, or could misplace it.
+  if (change.round === undefined || change.round < latestRound(R(id))) return (shelve(id, change), paintBar());
+  const waiting = pending.get(id);
+  if (waiting) waiting.round ??= roundOfOld(id);
+  // Changes of another round still waiting: kept apart, the older one never sent.
+  if (waiting && waiting.round !== change.round) {
+    if (waiting.round !== undefined && change.round < waiting.round) return (shelve(id, change), paintBar());
+    pending.delete(id);
+    shelve(id, waiting);
+  }
   const p = combine(pending.get(id) ?? { clear: false, keys: new Map() }, change);
   pending.set(id, p);
-  keep(id, (k) => ({ ...k, ops: opsOf(p), progress: p.progress, summary: p.summary }));
+  keep(id, (k) => ({ ...k, ...keptOf(p) }));
   status.set(id, "saving");
   paintBar();
   clearTimeout(timers.get(id));
@@ -132,24 +169,38 @@ async function flush(id) {
   if (!p || flying.has(id)) return;
   pending.delete(id);
   flying.add(id);
+  const round = p.round ?? roundOfOld(id);
+  if (round === undefined) {
+    flying.delete(id);
+    shelve(id, p);
+    if (!pending.has(id)) keep(id, (k) => ({ ...k, ...nothingWaits }));
+    return paintBar();
+  }
   try {
-    const reply = await postJson(`/api/reviews/${id}/state`, { ops: opsOf(p), ...(p.progress !== undefined ? { progress: p.progress } : {}), ...(p.summary !== undefined ? { summary: p.summary } : {}) });
+    const reply = await postJson(`/api/reviews/${id}/state`, { ops: opsOf(p), ...(round !== undefined ? { round } : {}), ...(p.progress !== undefined ? { progress: p.progress } : {}), ...(p.summary !== undefined ? { summary: p.summary } : {}) });
     if (typeof (/** @type {{ rev?: unknown }} */ (reply).rev) !== "number") throw new Error(`the desk saved the review but gave no revision (${JSON.stringify(reply)})`);
     status.set(id, pending.has(id) ? "saving" : "saved");
-    if (!pending.has(id)) keep(id, (k) => ({ ...k, ops: undefined, progress: undefined, summary: undefined }));
+    if (!pending.has(id)) keep(id, (k) => ({ ...k, ...nothingWaits }));
   } catch (error) {
     if (error instanceof OfflineError) {
-      const back = combine(p, pending.get(id) ?? { clear: false, keys: new Map() });
+      const later = pending.get(id);
+      // Changed meanwhile in a newer round: these, of the round before, the desk would refuse.
+      const replaced = later?.round !== undefined && later.round !== round;
+      if (replaced) shelve(id, { ...p, round });
+      const back = replaced ? later : combine({ ...p, round }, later ?? { clear: false, keys: new Map() });
       pending.set(id, back);
-      keep(id, (k) => ({ ...k, ops: opsOf(back), progress: back.progress, summary: back.summary }));
+      keep(id, (k) => ({ ...k, ...keptOf(back) }));
       status.set(id, "kept");
+    } else if (error instanceof DeskError && error.status === 409 && /** @type {{ stale?: unknown }} */ (error.body)?.stale === true) {
+      shelve(id, { ...p, round });
+      if (!pending.has(id)) keep(id, (k) => ({ ...k, ...nothingWaits }));
     } else {
       const why = /** @type {Error} */ (error).message;
       status.set(id, { error: why });
       // Its window's bar says so while it is open; closed, the status line does.
       if (current?.id === id) logError(TEXT.review.notSaved(why), error);
       else report(TEXT.review.notSaved(why), error);
-      keep(id, (k) => ({ ...k, ops: pending.has(id) ? k.ops : undefined, progress: undefined, summary: undefined }));
+      keep(id, (k) => (pending.has(id) ? k : { ...k, ...nothingWaits }));
     }
   } finally {
     flying.delete(id);
@@ -158,19 +209,112 @@ async function flush(id) {
   if (pending.has(id) && status.get(id) !== "kept") await flush(id);
   else await refresh(); // the review's progress, as the desk now reads it, before anything relies on it (Send's line)
 }
+/**
+ * Changes made in a round a newer one replaced (or of a round not known), which the desk refuses or
+ * could record as the newer round's: kept on this device, one entry a round (and apart, the one on its way
+ * to the desk), never sent as the newer
+ * round's; those of a known round handed to the desk as its late answers (handOver), the others kept
+ * here and the developer told once; a counter's text alone is let go.
+ * @param {string} id @param {Pending} p
+ */
+function shelve(id, p) {
+  // A counter alone is no answer: the newer round's page counts its own.
+  if (!p.clear && p.keys.size === 0 && p.summary === undefined) {
+    if (status.get(id) === "saving" && !pending.has(id)) status.delete(id);
+    return;
+  }
+  const round = p.round ?? 0;
+  const sending = handing.get(`${id} ${round}`);
+  /** Of this round and not on its way: merged with `p`; the one on its way stays as sent. @param {Shelved} x */
+  const merged = (x) => x.round === round && JSON.stringify(x) !== sending;
+  const earlier = (kept()[id]?.stale ?? []).filter(merged);
+  const all = earlier.reduceRight((later, x) => combine(pendingOf(x) ?? { clear: false, keys: new Map() }, later), p);
+  // Without `refused`: more changes of the round are offered to the desk again, with what it refused before.
+  keep(id, (k) => ({ ...k, stale: [...(k.stale ?? []).filter((x) => !merged(x)), { round, ops: opsOf(all), progress: all.progress, summary: all.summary }] }));
+  if (current?.id === id) showSync();
+  if (round >= 1) {
+    status.set(id, "saving");
+    return void handOver(id);
+  }
+  status.set(id, { error: TEXT.review.staleRound(round) });
+  if (!earlier.length && current?.id !== id) inform(TEXT.review.staleRound(round));
+}
+/**
+ * A refusal the desk would repeat for these very answers (a closed review 409, a body it cannot read 400): final.
+ * Anything else may pass later: the desk out of reach, failing (a busy lock, a full disk, Tailscale Serve's 502 while
+ * it restarts), refusing this device (421) or behind the PIN. @param {unknown} error
+ */
+const refusedForGood = (error) => error instanceof DeskError && error.status >= 400 && error.status < 500 && error.status !== 421 && !error.locked;
+/**
+ * Hands the desk what this device keeps of rounds a newer one replaced, each as its round's late answers, one
+ * entry a round at a time, oldest first: dropped here once the desk keeps them (what was shelved meanwhile is an
+ * entry of its own, sent next: the desk merges by arrival, so nothing it kept is sent twice); refused, kept here
+ * with why, and offered again only with more changes of that round; anything else (refusedForGood), kept as it
+ * was and tried again at the next sendKept. @param {string} id
+ */
+async function handOver(id) {
+  // Each entry once a call: one this device could not settle (its storage locked out, another tab) is not sent again.
+  const tried = new Set();
+  for (;;) {
+    const x = (kept()[id]?.stale ?? []).find((y) => y.round >= 1 && y.refused === undefined && !handing.has(`${id} ${y.round}`) && !tried.has(JSON.stringify(y)));
+    if (!x) return;
+    const key = `${id} ${x.round}`;
+    const sent = JSON.stringify(x);
+    tried.add(sent);
+    /** The entry sent, changed as `change` says (undefined: dropped); those shelved meanwhile left as they are. @param {(y: Shelved) => Shelved | undefined} change */
+    const settle = (change) =>
+      keep(id, (k) => {
+        const at = k.stale?.findIndex((y) => JSON.stringify(y) === sent) ?? -1;
+        const was = k.stale?.[at];
+        if (!k.stale || !was) return k;
+        const next = change(was);
+        return { ...k, stale: [...k.stale.slice(0, at), ...(next ? [next] : []), ...k.stale.slice(at + 1)] };
+      });
+    handing.set(key, sent);
+    try {
+      const reply = await postJson(`/api/reviews/${id}/late`, { round: x.round, ops: x.ops, ...(x.summary !== undefined ? { summary: x.summary } : {}) });
+      // An answer of 2xx: the desk kept them, so they go from here even when its reply is malformed.
+      settle(() => undefined);
+      if (typeof (/** @type {{ rev?: unknown }} */ (reply).rev) === "number") {
+        status.set(id, { note: TEXT.review.lateKept(x.round) });
+        if (current?.id !== id) inform(TEXT.review.lateKept(x.round));
+      } else {
+        const why = `the desk kept round ${x.round}'s late answers but gave no revision (${JSON.stringify(reply)})`;
+        status.set(id, { error: why });
+        report(why, new Error(why));
+      }
+    } catch (error) {
+      if (!refusedForGood(error)) {
+        status.set(id, "kept");
+        // A failure of the desk is in its log already (server.js, worthLogging); one of this page's own is not.
+        if (!(error instanceof OfflineError || error instanceof DeskError)) report(TEXT.review.notSaved(/** @type {Error} */ (error).message), error);
+        return void paintBar();
+      }
+      const why = TEXT.review.lateRefused(x.round, /** @type {Error} */ (error).message);
+      settle((y) => ({ ...y, refused: why }));
+      status.set(id, { error: why });
+      if (current?.id === id) logError(TEXT.review.notSaved(why), error);
+      else report(TEXT.review.notSaved(why), error);
+    } finally {
+      handing.delete(key);
+    }
+    paintBar();
+  }
+}
 /** Everything one review has waiting, sent now, and the desk's state fetched after. @param {string} id */
 async function flushNow(id) {
   while (flying.has(id)) await new Promise((r) => setTimeout(r, 50));
   if (pending.has(id)) await flush(id);
 }
-/** Changes kept offline go once the desk answers again. */
+/** Changes kept offline go once the desk answers again, and those of rounds a newer one replaced as their late answers. */
 export function sendKept() {
   if (ui.offline || !ui.loaded) return;
   for (const id of [...pending.keys()]) {
     if (flying.has(id) || timers.has(id)) continue;
     if (R(id)) void flush(id);
-    else (pending.delete(id), keep(id, () => ({}))); // the review is gone from the desk: its changes have nowhere to go
+    else (pending.delete(id), keep(id, (k) => ({ stale: k.stale }))); // the review is gone from the desk: its changes have nowhere to go, those kept apart stay
   }
+  for (const [id, k] of Object.entries(kept())) if (k.stale?.some((x) => x.round >= 1 && x.refused === undefined && !handing.has(`${id} ${x.round}`))) void handOver(id);
 }
 
 // ---------- The review open ----------
@@ -178,8 +322,10 @@ export function sendKept() {
 /**
  * `data`: the page's saved state as this page's frame has it, once `known`: what the desk holds besides
  * is another device's change. `edits`: how many changes the page made to `data`. `link`: a local preview the page
- * asked to open that the browser did not let open.
- * @typedef {{ id: string, frame: HTMLIFrameElement, known: boolean, seen: string | undefined, data: Map<string, string>, edits: number,
+ * asked to open that the browser did not let open. `round`: the round its frame shows, the latest this page knew
+ * when it made the frame (the frame loads that one or a later one: a send then is refused, never misrecorded).
+ * `roundUnknown`: the frame's page said no round and this device kept none for it: Send is refused.
+ * @typedef {{ id: string, frame: HTMLIFrameElement, round: number, roundUnknown: boolean, known: boolean, seen: string | undefined, data: Map<string, string>, edits: number,
  *   summary: string, options: string, progress: { done: number, total: number } | undefined, sync: boolean, collecting: number, strayed: boolean,
  *   link: string | null }} Current
  */
@@ -247,7 +393,7 @@ export function openReview(id, { fromRoute = false, restored = false } = {}) {
   if (fromRoute) history.replaceState(null, "", location.pathname + location.search);
   if (history.state?.review !== id) history.pushState({ review: id }, "", `#rv=${id}`);
   const frame = newFrame(id);
-  current = { id, frame, known: false, seen: r.updatedAt, data: new Map(), edits: 0, summary: "", options: "", progress: r.progress, sync: false, collecting: 0, strayed: false, link: null };
+  current = { id, frame, round: latestRound(r), roundUnknown: false, known: false, seen: r.updatedAt, data: new Map(), edits: 0, summary: "", options: "", progress: r.progress, sync: false, collecting: 0, strayed: false, link: null };
   const shown = current;
   if (!restored) {
     // Even when this copy shows it opened: a newer round may be published but not fetched yet (the store keeps the first opening).
@@ -281,9 +427,9 @@ export function openReview(id, { fromRoute = false, restored = false } = {}) {
 
 /** The page, its saved state and the shim kept by this device's service worker (sw.js), to open it offline. @param {Review} r */
 function keepForOffline(r) {
-  if (!navigator.serviceWorker?.controller || kept()[r.id]?.raw === r.rounds.length) return;
+  if (!navigator.serviceWorker?.controller || kept()[r.id]?.raw === latestRound(r)) return;
   const get = (/** @type {string} */ url) => fetch(url).then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`${url}: ${res.status}`))));
-  run(Promise.all([get(`/review/${encodeURIComponent(r.id)}/raw`), get("/review-shim.js")]).then(() => keep(r.id, (k) => ({ ...k, raw: r.rounds.length }))));
+  run(Promise.all([get(`/review/${encodeURIComponent(r.id)}/raw`), get("/review-shim.js")]).then(() => keep(r.id, (k) => ({ ...k, raw: latestRound(r) }))));
 }
 
 /** Leaves the page: what it changed is sent, the frame emptied. */
@@ -304,7 +450,8 @@ function drawView() {
   const t = TEXT.review;
   const s = S(r.sessionId);
   const st = status.get(r.id);
-  const saved = st === "saving" ? t.saving : st === "kept" ? t.offlineSaved : typeof st === "object" ? t.notSaved(st.error) : t.saved;
+  const failed = typeof st === "object" && "error" in st;
+  const saved = st === "saving" ? t.saving : st === "kept" ? t.offlineSaved : typeof st === "object" ? ("error" in st ? t.notSaved(st.error) : st.note) : t.saved;
   const everywhere = st === undefined || st === "saved" ? (ON_THIS_MACHINE ? h("span", { class: "lbl-long" }, t.savedEverywhere) : null) : null;
   const name = projectMark(r.project.name)[1];
   const line = h("i", {});
@@ -332,17 +479,18 @@ function drawView() {
           h("span", { class: "rv-dot pdot" }, "·"),
           h("span", { class: "rv-count num" }, countOf(current.progress ?? r.progress)),
           h("span", { class: "rv-dot" }, "·"),
-          h("span", { class: `rv-saved${st === "saving" ? " saving" : typeof st === "object" ? " failed" : ""}`, title: saved, role: "status" }, typeof st === "object" ? icon("x") : icon("check"), h("span", {}, saved, everywhere)),
+          h("span", { class: `rv-saved${st === "saving" ? " saving" : failed ? " failed" : ""}`, title: saved, role: "status" }, failed ? icon("x") : icon("check"), h("span", {}, saved, everywhere)),
         ),
       ),
       current.sync
         ? h(
             "span",
             { class: "rv-sync", "data-key": "sync" },
-            h("span", {}, t.sync(r.updatedFrom === "remote" && ON_THIS_MACHINE ? "phone" : r.updatedFrom === "local" && !ON_THIS_MACHINE ? "computer" : null)),
+            h("span", {}, latestRound(r) > current.round ? t.newRound : t.sync(r.updatedFrom === "remote" && ON_THIS_MACHINE ? "phone" : r.updatedFrom === "local" && !ON_THIS_MACHINE ? "computer" : null)),
             h("button", { class: "primary", onclick: reloadPage }, t.update),
           )
         : null,
+      lateNotice(r),
       current.link ? h("span", { class: "rv-link", "data-key": "link", title: t.linkTitle }, localLink(current.link, [h("span", {}, t.openLink(shortUrl(current.link))), icon("go")], { cls: "secondary" })) : null,
       r.closedAt ? null : closeButton(r, "secondary danger rv-close-bar", [icon("archive"), h("span", { class: "lbl" }, t.close)], t.closeConfirm, drawView),
       h(
@@ -356,6 +504,37 @@ function drawView() {
     // The window covers the status bar: the status line shows under its own bar.
     statusLine("rv-status"),
   );
+}
+
+/**
+ * An earlier round's late answers the session has not seen, named calmly in the bar of the review open, and
+ * sent on a confirming click under their own line (lateLine): to the session while it takes messages, else
+ * copied for another conversation. Nothing for a closed review. @param {Review} r
+ */
+function lateNotice(r) {
+  const late = r.closedAt ? undefined : lateUnseen(r)[0];
+  if (!late) return null;
+  const t = TEXT.review;
+  const to = sessionRefusal(r) === null ? "session" : "other";
+  const line = lateLine(r, late.round, to);
+  return h(
+    "span",
+    { class: "rv-late", "data-key": "late", title: line },
+    h("span", {}, t.late(late.round)),
+    armedButton({ key: `${r.id} late ${late.round}`, id: "rv-late-send", text: to === "session" ? t.lateSend(late.round) : t.lateCopy(late.round), ask: to === "session" ? t.lateSendAsk : t.lateCopyAsk, title: line, redraw: drawView, act: () => sendLate(r, late, to, line) }),
+  );
+}
+/**
+ * Sends the late answers named, or copies their line (at the click itself, while the browser counts it as the
+ * developer's): exactly the line shown. @param {Review} r @param {ReviewLate} late @param {"session" | "other"} to @param {string} line
+ */
+async function sendLate(r, late, to, line) {
+  const copied = to === "other" ? navigator.clipboard.writeText(line) : null;
+  if (copied) await copied.catch(() => Promise.reject(new Error(TEXT.review.sheet.copyFailed)));
+  const reply = /** @type {{ line?: unknown }} */ (await postJson(`/api/reviews/${encodeURIComponent(r.id)}/send-late`, { round: late.round, to, rev: late.rev }));
+  if (reply.line !== line) throw new Error(`the desk sent "${String(reply.line)}", not the line shown`);
+  if (copied) inform(TEXT.review.sheet.copiedOther);
+  await refresh();
 }
 
 /** Another device changed the review: the page is updated on a tap, never under the developer's finger. */
@@ -376,6 +555,8 @@ function reloadPage() {
         took(saved);
         shown.sync = false;
         shown.strayed = false;
+        shown.round = latestRound(R(shown.id)) || shown.round;
+        shown.roundUnknown = false;
         shown.frame = newFrame(shown.id);
         drawView();
         dialog("review").append(shown.frame);
@@ -391,8 +572,13 @@ export function renderReview() {
   sendKept();
   const d = dialog("review");
   if (!current) return;
-  if (sheet?.open) drawSheet();
   const r = R(current.id);
+  // A new round: shown on a tap, as another device's change; the sheet of the round before goes, as it sends no more.
+  if (r && latestRound(r) > current.round) {
+    showSync();
+    if (sheet?.open) dialog("review-send").close();
+  }
+  if (sheet?.open) drawSheet();
   if (!r) return d.close(); // gone from the desk (closed elsewhere)
   if (r.updatedAt !== current.seen && !flying.has(r.id) && !pending.has(r.id) && !current.sync) {
     current.seen = r.updatedAt;
@@ -440,22 +626,35 @@ addEventListener("message", (e) => {
   const m = /** @type {Record<string, unknown>} */ (e.data);
   if (typeof m !== "object" || m === null || m.agentDesk !== 1) return;
   const id = current.id;
+  // The round the frame's page is: as the desk served it, else as this device kept its copy (keepForOffline);
+  // it is the round shown, which Send names, and none known keeps the page's changes here.
+  const said = typeof m.round === "number" && Number.isSafeInteger(m.round) && m.round >= 1 ? m.round : undefined;
+  const raw = said === undefined ? Number(kept()[id]?.raw) : NaN;
+  const round = said ?? (Number.isSafeInteger(raw) && raw >= 1 ? raw : undefined);
+  if (round === undefined && !current.roundUnknown) {
+    current.roundUnknown = true;
+    showSync();
+  } else if (round !== undefined && (round !== current.round || current.roundUnknown)) {
+    current.round = round;
+    current.roundUnknown = false;
+    renderReview();
+  }
   const bad = (/** @type {string} */ what) => report(TEXT.review.badMessage(what));
   switch (m.type) {
     case "set":
       if (!text(m.key, REVIEW_KEY_MAX) || !text(m.value, REVIEW_STATE_MAX)) return bad(`a value for "${String(m.key).slice(0, 40)}" too large or not text`);
       current.data.set(/** @type {string} */ (m.key), /** @type {string} */ (m.value));
       current.edits++;
-      return queue(id, { clear: false, keys: new Map([[/** @type {string} */ (m.key), /** @type {string} */ (m.value)]]) });
+      return queue(id, { clear: false, keys: new Map([[/** @type {string} */ (m.key), /** @type {string} */ (m.value)]]), round });
     case "remove":
       if (!text(m.key, REVIEW_KEY_MAX)) return bad("a key too long or not text");
       current.data.delete(/** @type {string} */ (m.key));
       current.edits++;
-      return queue(id, { clear: false, keys: new Map([[/** @type {string} */ (m.key), null]]) });
+      return queue(id, { clear: false, keys: new Map([[/** @type {string} */ (m.key), null]]), round });
     case "clear":
       current.data.clear();
       current.edits++;
-      return queue(id, { clear: true, keys: new Map() });
+      return queue(id, { clear: true, keys: new Map(), round });
     case "progress": {
       if (!text(m.text, REVIEW_PROGRESS_MAX)) return bad("a progress text too long");
       const p = parseProgress(/** @type {string} */ (m.text));
@@ -463,7 +662,7 @@ addEventListener("message", (e) => {
       if (p) current.progress = p;
       // The counter as the page loads says what the desk already knows: nothing to save.
       if (p && known && p.done === known.done && p.total === known.total && !pending.get(id)?.progress) return paintBar();
-      return queue(id, { clear: false, keys: new Map(), progress: /** @type {string} */ (m.text) });
+      return queue(id, { clear: false, keys: new Map(), progress: /** @type {string} */ (m.text), round });
     }
     case "scroll": {
       const at = Number(m.at);
@@ -475,13 +674,15 @@ addEventListener("message", (e) => {
       const answers = /** @type {string} */ (m.text);
       if (answers) {
         current.summary = answers;
-        queue(id, { clear: false, keys: new Map(), summary: answers });
+        queue(id, { clear: false, keys: new Map(), summary: answers, round });
       }
       // The page's own "copy answers" opens Send too: it is what the developer was going to do with them.
       clearTimeout(current.collecting);
       current.collecting = 0;
       return openSend();
     }
+    case "shown":
+      return; // the page loaded: its round, read above
     case "notice":
       if (!text(m.text, NOTICE_MAX)) return bad("a notice too long");
       return inform(/** @type {string} */ (m.text));
@@ -526,10 +727,10 @@ function collect() {
 // ---------- Send ----------
 
 /**
- * The message the desk sends or copies for its latest round, as the desk writes it: its line, then the
- * developer's note verbatim. @param {Review} r @param {"session" | "other"} to @param {string} note trimmed; "" for none
+ * The message the desk sends or copies for the round the page shows, as the desk writes it: its line, then the
+ * developer's note verbatim. @param {Review} r @param {"session" | "other"} to @param {string} note trimmed; "" for none @param {number} round
  */
-const sendLine = (r, to, note) => reviewLine(r, r.rounds.at(-1)?.n ?? 0, r.progress, to, note || undefined);
+const sendLine = (r, to, note, round) => reviewLine(r, round, r.progress, to, note || undefined);
 
 /** Why the session that asked cannot get it now, or null when it can. @param {Review} r */
 function sessionRefusal(r) {
@@ -539,8 +740,8 @@ function sessionRefusal(r) {
 }
 
 /**
- * The sheet's choices while it is open, and the revision of the answers it shows.
- * @type {{ id: string, to: "session" | "other", keep: boolean, refused: string | null, open: boolean, rev: number, error: string | null } | null}
+ * The sheet's choices while it is open, and the revision of the answers and the round it shows.
+ * @type {{ id: string, to: "session" | "other", keep: boolean, refused: string | null, open: boolean, rev: number, round: number, error: string | null } | null}
  */
 let sheet = null;
 /** A review's note as written, kept until it is sent. */
@@ -570,12 +771,14 @@ function openSend() {
       const saved = await fetchSaved(shown.id);
       const r = R(shown.id);
       if (current !== shown || !r) return;
+      if (latestRound(r) > shown.round) throw new Error(TEXT.review.sheet.newRound); // its bar offers the new round
+      if (shown.roundUnknown) throw new Error(TEXT.review.sheet.roundUnknown);
       shown.summary = saved.summary ?? "";
       shown.options = saved.options ?? "";
       const refused = sessionRefusal(r);
       const p = r.progress;
-      if (!sheet?.open) sheet = { id: r.id, to: refused ? "other" : "session", keep: !(p && p.done >= p.total), refused, open: true, rev: saved.rev, error: null };
-      else sheet.rev = saved.rev;
+      if (!sheet?.open) sheet = { id: r.id, to: refused ? "other" : "session", keep: !(p && p.done >= p.total), refused, open: true, rev: saved.rev, round: shown.round, error: null };
+      else (sheet.rev = saved.rev), (sheet.round = shown.round);
       drawSheet();
       const d = dialog("review-send");
       if (!d.open) d.showModal();
@@ -601,7 +804,7 @@ function drawSheet() {
       h("input", { type: "radio", name: "rv-dest", value: to, checked: choice.to === to, disabled: off, onchange: () => ((choice.to = to), drawSheet()) }),
       h("span", {}, h("b", {}, title), h("small", {}, hint)),
     );
-  const line = sendLine(r, choice.to, noteOf(r.id).trim());
+  const line = sendLine(r, choice.to, noteOf(r.id).trim(), choice.round);
   // What the decision records, the page's words: the options marked, then what it copied.
   const answers = [current.options, current.summary].filter(Boolean).join("\n\n");
   const provider = s?.provider ?? data.sessions.find((x) => x.project.name === r.project.name)?.provider ?? "";
@@ -662,16 +865,22 @@ function submit(r, line) {
       // What the page changed last goes first: the line the desk then builds must be the one shown.
       await flushNow(r.id);
       const now = R(r.id);
-      if (!now || sendLine(now, choice.to, noteOf(r.id).trim()) !== line) {
+      if (!now || sendLine(now, choice.to, noteOf(r.id).trim(), choice.round) !== line) {
         drawSheet();
         throw new Error(t.changed);
       }
       try {
-        const reply = /** @type {{ line?: unknown }} */ (await postJson(`/api/reviews/${r.id}/send`, { to: choice.to, rev: choice.rev, options: current?.options ?? "", ...(note ? { note } : {}) }));
+        const reply = /** @type {{ line?: unknown }} */ (await postJson(`/api/reviews/${r.id}/send`, { to: choice.to, rev: choice.rev, round: choice.round, options: current?.options ?? "", ...(note ? { note } : {}) }));
         if (reply.line !== line) throw new Error(`the desk sent "${String(reply.line)}", not the line shown`);
       } catch (error) {
         if (error instanceof DeskError && error.status === 409) {
-          const body = /** @type {{ stale?: unknown }} */ (error.body);
+          const body = /** @type {{ stale?: unknown, round?: unknown }} */ (error.body);
+          // A round published since the page showed its own: the developer sees it before anything is sent.
+          if (body.stale === true && typeof body.round === "number" && body.round !== choice.round) {
+            d.close();
+            showSync();
+            throw new Error(t.newRound, { cause: error }); // a 409, which the error log does not take (server.js)
+          }
           // The answers changed since the sheet showed them (another device): shown again, not sent.
           if (body.stale === true) {
             openSend();
@@ -763,6 +972,10 @@ export function reviewCardLine(r) {
   const round = r.rounds.length > 1 ? t.round(r.rounds.length) : "";
   // «New» with its own separator: a card that sets the rounds not opened apart (in bold) leaves it out whole.
   const isNew = fresh ? h("span", { class: "rv-sl-new" }, round ? ` · ${t.new}` : `${t.new} · `) : null;
+  // Published from a page opened in the browser while several reviews of its session were open: those still open are named.
+  const earlier = (r.mayContinue ?? []).map(R).filter((x) => x !== undefined && !x.closedAt).map((x) => x?.title ?? "");
+  const late = r.closedAt ? [] : lateUnseen(r).map((x) => x.round);
+  const after = [countOf(r.progress), earlier.length > 0 ? t.mayContinue(earlier) : "", late.length > 0 ? t.lateOn(late) : ""].filter(Boolean).join(" · ");
   const line = h(
     "div",
     {
@@ -775,7 +988,7 @@ export function reviewCardLine(r) {
     },
     badge("review"),
     // One line cut at its end; the parts apart, for a card that lines them up in columns (style.css .pv-rvs).
-    h("span", { class: "rv-sl-t" }, h("span", { class: "rv-sl-n" }, r.title), h("span", { class: "rv-sl-sep" }, " · "), h("span", { class: "rv-sl-f" }, isNew ? [round, isNew, `${round ? " · " : ""}${countOf(r.progress)}`] : [round, countOf(r.progress)].filter(Boolean).join(" · "))),
+    h("span", { class: "rv-sl-t" }, h("span", { class: "rv-sl-n" }, r.title), h("span", { class: "rv-sl-sep" }, " · "), h("span", { class: "rv-sl-f" }, isNew ? [round, isNew, `${round ? " · " : ""}${after}`] : [round, after].filter(Boolean).join(" · "))),
     h("span", { class: "linkish rv-sl-go" }, fresh ? t.open : t.continue),
   );
   return line;

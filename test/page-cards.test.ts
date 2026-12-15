@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { tempHome } from "./helpers.ts";
+import { shownOf, tempHome, toShow } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 import { arrived, DRAWN, open, openCard, ownDesk, ownPhone, setFolded, setupPage, SKIP, STILL, toCard, withBoards, until } from "./page-harness.ts";
 import { Store } from "../src/store/store.ts";
@@ -679,9 +679,9 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
       await openCard(page, "Order summary beside the cart");
       const facts = `document.querySelector('#session [data-key="rvf-${review.id}"]')?.textContent`;
       await page.waitFor(`${facts}?.startsWith('Last change on this computer')`);
-      own.sendReview(review.id, "other", own.reviewState(review.id).rev);
+      own.sendReview(review.id, "other", shownOf(own, review.id));
       await page.waitFor(`${facts}?.startsWith('Copied for another conversation') && ${facts}.endsWith('not read yet')`);
-      own.collectReview(review.id, "demo-checkout");
+      own.recordReviewRead(toShow(own, review.id), "demo-checkout", new Map());
       await page.waitFor(`/ · read /.test(${facts} ?? '')`);
     }),
   );

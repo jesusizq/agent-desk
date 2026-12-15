@@ -29,7 +29,9 @@ import {
   type QuestionGroup,
   type QuestionKind,
   type Result,
+  type LateAnswers,
   type Review,
+  type ReviewLate,
   type ReviewState,
   type Seen,
   type Service,
@@ -49,6 +51,8 @@ import {
   readResult,
   readReview,
   readReviewState,
+  readLateAnswers,
+  withoutRemoved,
   readClosedProjects,
   readSeen,
   readService,
@@ -63,7 +67,7 @@ import {
   stateBytes,
 } from "../core/model.ts";
 import { optionsText, readOptionMarks } from "../core/options.ts";
-import { latestRoundAt, OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine, roundSent, roundUnopened } from "../web/review-rules.js";
+import { latestRoundAt, OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, lateLine, reviewLine, roundSent, roundUnopened } from "../web/review-rules.js";
 import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, LockBusy, moveInto, readJson, sleep, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import { StorePaths } from "./paths.ts";
 import { type DeskMove, joinNotices, nextNotice, noticeKey, readBoardNotice } from "../board/notice.ts";
@@ -106,7 +110,10 @@ export type TurnCheck =
 
 /** A change to a review's saved state from its page: localStorage operations, in order, as the page made them. */
 export type ReviewOp = { op: "set"; key: string; value: string } | { op: "remove"; key: string } | { op: "clear" };
-export type ReviewChange = { ops: ReviewOp[]; progress?: string; summary?: string };
+/** `round`: the round the page that made the change shows; a change to a round a newer one replaced is refused (StaleReview). */
+export type ReviewChange = { ops: ReviewOp[]; progress?: string; summary?: string; round: number };
+/** A review as read to show a session, and when it was read (Store.reviewToShow, recordReviewRead). */
+export type ShownReview = { review: Review; at: string };
 
 /** The store holds nothing under the id asked for: gone since it was shown, or never there. */
 /** The most questions one listener waits for: a dialog asks at most 10. */
@@ -176,14 +183,32 @@ export class NoticesUntold extends Error {
   }
 }
 
-/** A review was sent from a view of it older than its saved state: what the developer saw is not what would be recorded. */
+/**
+ * A review was sent from a view of it older than its saved state or its latest round: what the developer
+ * saw is not what would be recorded. `round`: its latest round, when the view showed an earlier one.
+ */
 export class StaleReview extends InputError {
   override name = "StaleReview";
   readonly rev: number;
-  constructor(message: string, rev: number) {
+  readonly round: number | undefined;
+  constructor(message: string, rev: number, round?: number) {
     super(message);
     this.rev = rev;
+    this.round = round;
   }
+}
+
+/** The developer closed the review: nothing is kept for it from a page any more (late answers). */
+export class ReviewClosed extends InputError {
+  override name = "ReviewClosed";
+}
+
+/**
+ * The signals naming the review a page continues disagree (its agent-desk-round-of tag, its title,
+ * --round-of, --new): nothing is published, as either reading would put answers on the wrong review.
+ */
+export class RoundConflict extends InputError {
+  override name = "RoundConflict";
 }
 
 /** Fields to merge into an agent; one given as undefined is removed from it. */
@@ -2303,8 +2328,9 @@ export class Store {
   }
 
   // ── Reviews ─────────────────────────────────────────────────────────────
-  // reviews/<id>/review.json, round-<n>.html (the last few rounds) and state.json, all changed
-  // under the lock of review.json.
+  // reviews/<id>/review.json, round-<n>.html (the last few rounds), round-<n>-answers.json (the saved
+  // state of every round before the latest that saved any) and state.json (the saved state of the round
+  // it names), all changed under the lock of review.json.
 
   getReview(reviewId: string): Review | undefined {
     const file = this.paths.review(reviewId);
@@ -2363,45 +2389,166 @@ export class Store {
   }
 
   /**
-   * Publishes a page for the developer to review, or the next round of the review of the same
-   * title in the same project that is not closed (its saved state carries over). The page of the
-   * last REVIEW_ROUNDS_KEPT rounds is kept.
+   * Publishes a page for the developer to review, or the next round of the review it continues, named
+   * only by a signal, never guessed: the open review of the project with that very title (case aside);
+   * `roundOf` (--round-of), the round taking `title` as the review's, refused when no such review is in
+   * the store, when it is closed or of another project, or when another open review of the project has
+   * that title; `marked`, the review the page itself names (its `agent-desk-round-of` tag), taken the
+   * same way when this conversation published a round of it, else refused saying why; or, within this
+   * conversation only, its one open review whose title is this one without a round marker such as
+   * ", ronda 5" (`reviewOfTitle`). Signals naming different reviews publish nothing (RoundConflict).
+   * Under a title that continues no review, while this conversation has open reviews in the project
+   * whose latest round it published (`conversationReviews`), it is refused naming them unless
+   * `separate` asks for a new review. A next round starts with an empty saved state: the round before
+   * keeps its own in round-<n>-answers.json. The page of the last REVIEW_ROUNDS_KEPT rounds is kept.
    */
-  publishReview(input: { sessionId: string; title: string; html: string; page?: string }): Review {
+  publishReview(input: ReviewPublish & { roundOf?: string; separate?: boolean; marked?: string }): Review {
+    if (input.roundOf !== undefined && input.separate) throw new InputError("a page is the next round of a review (--round-of) or a separate review (--new), not both");
+    return this.publish(input, { named: input.roundOf, separate: input.separate, marked: input.marked, unsure: "refuse" }).review;
+  }
+
+  /**
+   * Publishes a page the session opened in the browser, as publishReview would, but what publishReview
+   * refuses for want of a signal is published as a new review: one the page's tag names but cannot
+   * continue says why (`unfollowed`), and one under a title of its own while the conversation has open
+   * reviews in the project names them (`Review.mayContinue`). Signals that disagree still publish
+   * nothing (RoundConflict). `continued`: the review's title before, when the page continues it under another.
+   */
+  publishOpenedPage(input: ReviewPublish & { marked?: string }): { review: Review; continued?: string; unfollowed?: string } {
+    return this.publish(input, { marked: input.marked, unsure: "new" });
+  }
+
+  /** The open review a page of `sessionId` titled `title` continues by its title (reviewOfTitle), as publishing it would read it. */
+  reviewOfTitle(sessionId: string, title: string): Review | undefined {
+    const session = this.getSession(sessionId);
+    return session && reviewOfTitle(this.listReviews(), session.project.dir, title, this.ofConversation(session.id));
+  }
+
+  /** `named`: the review this is the next round of (--round-of); `unsure`: what a page that does not say which review it continues gets (see publishReview, publishOpenedPage). */
+  private publish(input: ReviewPublish, how: { named?: string | undefined; marked?: string | undefined; separate?: boolean | undefined; unsure: "refuse" | "new" }): { review: Review; continued?: string; unfollowed?: string } {
     const session = this.getSession(input.sessionId);
     if (!session) throw new InputError(`no session ${input.sessionId} in the store; it registers when its first hook runs`);
     const title = reviewTitle(input.title.trim(), "title");
     const bytes = Buffer.byteLength(input.html);
     if (bytes > REVIEW_PAGE_MAX) throw new InputError(`the page is ${bytes} bytes with its images, more than the ${REVIEW_PAGE_MAX} a review takes`);
     const project = { name: session.project.name, dir: session.project.dir };
-    const same = (r: Review) => !r.closedAt && r.project.dir === project.dir && r.title.toLowerCase() === title.toLowerCase();
+    const { named, marked } = how;
     return withLock(this.paths.reviewsLock, () => {
-      const existing = this.listReviews().find(same);
+      const reviews = this.listReviews();
+      const ofConversation = this.ofConversation(session.id);
+      const titled = reviewOfTitle(reviews, project.dir, title, ofConversation);
+      let existing: Review | undefined;
+      let unfollowed: string | undefined;
+      let mayContinue: string[] | undefined;
+      if (named !== undefined) {
+        const problem = roundOfProblem(reviews, named, project.dir, title, "--round-of");
+        if (problem !== undefined) throw new InputError(problem);
+        if (marked !== undefined && marked !== named) throw new RoundConflict(`--round-of names review ${named} and the page's agent-desk-round-of tag names review ${marked}; write in the tag the review it continues, or take it out; nothing was published`);
+        existing = reviews.find((r) => r.id === named);
+      } else if (how.separate) {
+        if (marked !== undefined) throw new RoundConflict(`the page's agent-desk-round-of tag names review ${marked}, and --new asks for a separate review; take the tag out of the page, or publish without --new; nothing was published`);
+        const other = reviews.find((r) => !r.closedAt && r.project.dir === project.dir && r.title.toLowerCase() === title.toLowerCase());
+        if (other) throw new InputError(`review ${other.id} of this project, open, has that title already: publish without --new for its next round, or give the new review another title; nothing was published`);
+      } else {
+        if (marked !== undefined) {
+          if (titled && titled.id !== marked) throw new RoundConflict(`the page's agent-desk-round-of tag names review ${marked}, and its title ${JSON.stringify(title)} continues review ${titled.id} ${JSON.stringify(titled.title)}; write in the tag the review it continues, or give the page another title; nothing was published`);
+          // The tag names the review the title continues: that signal alone suffices, whoever published it.
+          const problem = titled?.id === marked ? undefined : roundOfProblem(reviews, marked, project.dir, title, "the page's agent-desk-round-of tag", ofConversation);
+          if (problem === undefined) existing = reviews.find((r) => r.id === marked);
+          else if (how.unsure === "refuse") throw new InputError(`${problem}; nothing was published`);
+          else unfollowed = problem;
+        }
+        existing ??= titled;
+        const candidates = existing ? [] : conversationReviews(reviews, project.dir, ofConversation);
+        if (candidates.length > 0 && how.unsure === "refuse") throw new InputError(`${unnamedRound(candidates)}; nothing was published`);
+        if (candidates.length > 0) mayContinue = candidates.map((r) => r.id);
+      }
+      const continued = how.unsure === "new" && existing && existing.title.toLowerCase() !== title.toLowerCase() ? existing.title : undefined;
       const reviewId = existing?.id ?? newId("rv");
       return withLock(this.paths.review(reviewId), () => {
         const current = existing && this.getReview(reviewId);
-        const n = (current?.rounds.at(-1)?.n ?? 0) + 1;
+        // closeReview takes only the review's lock: it may have closed it since it was listed.
+        if (existing && (!current || current.closedAt)) throw new InputError(`review ${reviewId} was closed while this page was published; nothing was published: publish it again${named === undefined ? "" : " without --round-of"} to start a new review`);
+        const before = current?.rounds.at(-1)?.n ?? 0;
+        const n = before + 1;
         // Taken before the round's stamp: a store without the cut-off gets it now, and this round counts.
         this.startReviewAlerts();
         const round = compact({ n, at: this.stamp(), sessionId: session.id, bytes, page: input.page });
-        const next = readReview(
+        // The round before keeps its answers, its progress among them: the new round starts with none (reviewState).
+        const review = readReview(
           current
-            ? { ...current, title, sessionId: session.id, rounds: [...current.rounds, round] }
-            : { id: reviewId, title, project, sessionId: session.id, rounds: [round], hasSummary: false, sends: [] },
+            ? compact({ ...current, title, sessionId: session.id, rounds: [...current.rounds, round], hasSummary: false, progress: undefined })
+            : compact({ id: reviewId, title, project, sessionId: session.id, rounds: [round], hasSummary: false, sends: [], mayContinue }),
           this.paths.review(reviewId),
         );
-        const page = this.paths.reviewRound(reviewId, n);
-        writeAtomic(page, input.html);
+        const answers = current ? this.roundState(reviewId, before) : undefined;
+        const written: string[] = [];
         try {
-          writeJson(this.paths.review(reviewId), next);
+          const page = this.paths.reviewRound(reviewId, n);
+          writeAtomic(page, input.html);
+          written.push(page);
+          if (answers !== undefined) {
+            // Written only while round `before` is the latest, under the review's lock: never over a finished round's.
+            const kept = this.paths.reviewRoundAnswers(reviewId, before);
+            writeJson(kept, answers);
+            written.push(kept);
+          }
+          writeJson(this.paths.review(reviewId), review);
         } catch (error) {
-          fs.rmSync(page, { force: true });
-          if (!current) fs.rmSync(this.paths.reviewDir(reviewId), { recursive: true, force: true });
-          throw error;
+          this.undoPublish(reviewId, n, current === undefined, written, error);
         }
-        for (const old of next.rounds.slice(0, -REVIEW_ROUNDS_KEPT)) fs.rmSync(this.paths.reviewRound(reviewId, old.n), { force: true });
-        return next;
+        for (const old of review.rounds.slice(0, -REVIEW_ROUNDS_KEPT)) fs.rmSync(this.paths.reviewRound(reviewId, old.n), { force: true });
+        return compact({ review, continued, unfollowed });
       });
+    });
+  }
+
+  /**
+   * A publish of round `n` failed: what it wrote goes, but only once review.json is known not to list
+   * that round (it may have been written before the error); otherwise everything stays, and the error says so.
+   */
+  private undoPublish(reviewId: string, n: number, created: boolean, written: readonly string[], error: unknown): never {
+    let listed: boolean;
+    try {
+      listed = this.getReview(reviewId)?.rounds.some((r) => r.n === n) ?? false;
+    } catch (unread) {
+      throw new Error(`publishing round ${n} of review ${reviewId} failed, and its review.json cannot be read to tell whether it lists that round (${reasonOf(unread)}); its files are left as they are`, { cause: error });
+    }
+    if (listed) throw new Error(`publishing round ${n} of review ${reviewId} failed after its review.json listed it: the round is published`, { cause: error });
+    for (const file of written) fs.rmSync(file, { force: true });
+    if (created) fs.rmSync(this.paths.reviewDir(reviewId), { recursive: true, force: true });
+    throw error;
+  }
+
+  /** Whether a round published by `publisher` is of `sessionId`'s conversation: that session, or one whose conversation went on as it (Session.continuedAs). */
+  private ofConversation(sessionId: string): (publisher: string) => boolean {
+    const known = new Map<string, boolean>();
+    return (publisher) => {
+      let is = known.get(publisher);
+      if (is === undefined) {
+        is = [...continuedFrom(publisher, (i) => this.getSession(i))].some((s) => s.id === sessionId);
+        known.set(publisher, is);
+      }
+      return is;
+    };
+  }
+
+  /**
+   * The saved state each earlier round of the review had when the round after it was published, as kept
+   * then (empty for a round that saved nothing), and its late answers apart (`late`); oldest first, rounds
+   * with neither left out.
+   */
+  earlierRoundAnswers(reviewId: string): { round: number; answers: ReviewState; late?: LateAnswers }[] {
+    const review = this.getReview(reviewId);
+    if (!review) throw new InputError(`no review ${reviewId} in the store`);
+    return review.rounds.slice(0, -1).flatMap(({ n }) => {
+      const file = this.paths.reviewRoundAnswers(reviewId, n);
+      const raw = readJson(file);
+      const lateFile = this.paths.reviewRoundLate(reviewId, n);
+      const lateRaw = readJson(lateFile);
+      if (raw === undefined && lateRaw === undefined) return [];
+      const { data, summary, rev } = raw === undefined ? { data: {}, summary: undefined, rev: 0 } : readReviewState(raw, file);
+      return [compact({ round: n, answers: compact({ data, summary, rev }), late: lateRaw === undefined ? undefined : readLateAnswers(lateRaw, lateFile) })];
     });
   }
 
@@ -2413,37 +2560,56 @@ export class Store {
     return { review, html: fs.readFileSync(this.paths.reviewRound(reviewId, latest.n), "utf8") };
   }
 
-  /** The review's saved state: empty, at rev 0, until its page first writes to it. */
+  /** The saved state of the review's latest round: empty, at the revision reached so far, until its page first writes to it. */
   reviewState(reviewId: string): ReviewState {
-    const file = this.paths.reviewState(reviewId);
-    const raw = readJson(file);
-    return raw === undefined ? { data: {}, rev: 0 } : readReviewState(raw, file);
+    const latest = this.getReview(reviewId)?.rounds.at(-1)?.n;
+    return latest === undefined ? { data: {}, rev: 0 } : this.latestState(reviewId, latest).state;
   }
 
   /**
-   * Applies what the page changed, under the review's lock: two devices writing at once merge per
-   * key, the later write winning on a key both set. Every accepted change counts one `rev`.
-   * An empty `summary` clears it; a counter text that names no "done of total" leaves the progress.
+   * The stored saved state, of the round it was saved in (`round`; an older store's file says none and is
+   * of the latest round), and the latest round's view of it: empty when it is an earlier round's.
+   */
+  private latestState(reviewId: string, latest: number): { stored: (ReviewState & { round: number }) | undefined; tagged: boolean; state: ReviewState } {
+    const file = this.paths.reviewState(reviewId);
+    const raw = readJson(file);
+    if (raw === undefined) return { stored: undefined, tagged: false, state: { data: {}, rev: 0 } };
+    const read = readReviewState(raw, file);
+    const { round = latest, ...state } = read;
+    return { stored: { ...state, round }, tagged: read.round !== undefined, state: round === latest ? state : { data: {}, rev: state.rev } };
+  }
+
+  /** Round `n`'s saved state, to keep with it when the next round is published; undefined when it saved nothing. */
+  private roundState(reviewId: string, n: number): (ReviewState & { round: number }) | undefined {
+    const { stored, tagged } = this.latestState(reviewId, n);
+    if (!stored || stored.round !== n) return undefined;
+    // An older store's file says no round: it is tagged first, so it never reads as the next round's.
+    if (!tagged) writeJson(this.paths.reviewState(reviewId), stored);
+    return Object.keys(stored.data).length === 0 && stored.summary === undefined ? undefined : stored;
+  }
+
+  /**
+   * Applies what the page changed in round `change.round`, under the review's lock: refused as stale
+   * when a newer round was published since (its answers would be recorded as that round's). Two
+   * devices writing at once merge per key, the later write winning on a key both set. Every accepted
+   * change counts one `rev`. An empty `summary` clears it; a counter text that names no "done of
+   * total" leaves the progress.
    */
   changeReviewState(reviewId: string, change: ReviewChange, from: "local" | "remote"): { rev: number } {
     const file = this.paths.review(reviewId);
     return withLock(file, () => {
       const review = this.getReview(reviewId);
-      if (!review) throw new InputError(`no review ${reviewId} in the store`);
+      const latest = review?.rounds.at(-1)?.n;
+      if (!review || latest === undefined) throw new InputError(`no review ${reviewId} in the store`);
       const before = readJson(this.paths.reviewState(reviewId));
-      const state = before === undefined ? { data: {}, rev: 0 } : readReviewState(before, this.paths.reviewState(reviewId));
-      const data = new Map(Object.entries(state.data));
-      for (const op of change.ops) {
-        if (op.op === "clear") data.clear();
-        else if (op.op === "remove") data.delete(op.key);
-        else data.set(op.key, op.value);
-      }
-      const nextData: Record<string, string> = Object.fromEntries(data);
-      if (stateBytes(nextData) > REVIEW_STATE_MAX) throw new InputError(`the review's saved state would be larger than ${REVIEW_STATE_MAX} bytes; nothing was saved`);
-      const marks = nextData[OPTIONS_KEY];
-      if (marks !== undefined && marks !== state.data[OPTIONS_KEY]) readOptionMarks(marks, `the page's option marks (${OPTIONS_KEY}); nothing was saved`);
+      const { state } = this.latestState(reviewId, latest);
+      if (change.round !== latest) throw new StaleReview(`the review has a new round, ${latest}, since round ${change.round} was shown; what was changed in round ${change.round} was not saved into it`, state.rev, latest);
+      const data = new Map<string, string | null>(Object.entries(state.data));
+      applyReviewOps(data, change.ops, "delete");
+      const nextData = withoutRemoved(Object.fromEntries(data));
+      checkReviewData(nextData, state.data[OPTIONS_KEY], "the review's saved state");
       const summary = change.summary === undefined ? state.summary : change.summary === "" ? undefined : change.summary;
-      const next: ReviewState = compact({ data: nextData, summary, rev: state.rev + 1 });
+      const next = compact({ data: nextData, summary, rev: state.rev + 1, round: latest });
       const changed = change.ops.length > 0 || change.summary !== undefined;
       const progress = change.progress === undefined ? undefined : parseProgress(change.progress);
       const at = this.stamp();
@@ -2456,15 +2622,47 @@ export class Store {
         }),
         file,
       );
-      writeJson(this.paths.reviewState(reviewId), next);
-      try {
-        writeJson(file, nextReview);
-      } catch (error) {
-        if (before === undefined) fs.rmSync(this.paths.reviewState(reviewId), { force: true });
-        else writeJson(this.paths.reviewState(reviewId), before);
-        throw error;
-      }
+      writeBoth(this.paths.reviewState(reviewId), before, next, file, nextReview);
       return { rev: next.rev };
+    });
+  }
+
+  /**
+   * Keeps what round `change.round`'s page changed after a newer round replaced it (a device offline, a
+   * frame still showing it) as that round's late answers, under the review's lock: apart from what the
+   * round held when the next was published (round-<n>-answers.json) and from every later round's state.
+   * The round stays closed: the review's rounds, opening, sends and progress are left as they are, so
+   * nothing calls the developer; `Review.late` says the session has not seen them. Refused, keeping
+   * nothing: a closed review (ReviewClosed), a round that is the latest or was never published, nothing
+   * but a counter's text (no answer).
+   * Two devices' late answers to one round merge by arrival under the lock, as a round's own saved state
+   * does: per key, the later arrival wins a key both changed, and a clear drops what arrived before it.
+   */
+  keepLateAnswers(reviewId: string, change: ReviewChange): ReviewLate {
+    const file = this.paths.review(reviewId);
+    return withLock(file, () => {
+      const review = this.getReview(reviewId);
+      if (!review) throw new InputError(`no review ${reviewId} in the store`);
+      const { round } = change;
+      if (review.closedAt) throw new ReviewClosed(`review «${review.title}» was closed, so round ${round}'s late answers were not kept`);
+      const latest = review.rounds.at(-1)?.n ?? 0;
+      if (round === latest) throw new InputError(`round ${round} is the latest of review ${reviewId}: its changes go to its saved state; nothing was kept as late`);
+      if (!review.rounds.some((r) => r.n === round)) throw new InputError(`review ${reviewId} has no round ${round}; nothing was kept`);
+      if (change.ops.length === 0 && change.summary === undefined) throw new InputError(`no answers to keep for round ${round} of review ${reviewId}: a counter's text alone is none`);
+      const lateFile = this.paths.reviewRoundLate(reviewId, round);
+      const before = readJson(lateFile);
+      const was = before === undefined ? undefined : readLateAnswers(before, lateFile);
+      const changes = new Map(Object.entries(was?.changes ?? {}));
+      const cleared = applyReviewOps(changes, change.ops, "keep") || (was?.cleared ?? false);
+      const nextChanges = Object.fromEntries(changes);
+      // Removed keys count too: else removes of new keys would grow the file without bound.
+      checkReviewData(nextChanges, was?.changes[OPTIONS_KEY] ?? undefined, `round ${round}'s late answers, removed keys included,`);
+      const late: LateAnswers = compact({ round, changes: nextChanges, cleared, summary: change.summary ?? was?.summary, rev: (was?.rev ?? 0) + 1 });
+      const marks = review.late ?? [];
+      const mark: ReviewLate = { ...marks.find((m) => m.round === round), round, rev: late.rev, at: this.stamp() };
+      const nextReview = readReview({ ...review, late: [...marks.filter((m) => m.round !== round), mark].sort((a, b) => a.round - b.round) }, file);
+      writeBoth(lateFile, before, late, file, nextReview);
+      return mark;
     });
   }
 
@@ -2494,23 +2692,21 @@ export class Store {
    * developer's answers (the text the page copied, else how far they got) are recorded, the answers
    * as a closed question of that session, so the project's decisions and History hold them. `note`,
    * the developer's own words, follows the line verbatim in the same message, and is recorded as a
-   * second closed question answered on the desk. `optionsShown`: the options text the sheet showed;
-   * when given, a send whose marks read otherwise is refused as stale.
+   * second closed question answered on the desk. `seen`: the saved state's revision and the round the
+   * page showed; a send from an older one is refused as stale, as a round published meanwhile is not
+   * the one answered. `optionsShown`: the options text the sheet showed; when given, a send whose
+   * marks read otherwise is refused as stale.
    */
-  sendReview(reviewId: string, to: "session" | "other", seenRev: number, note?: string, optionsShown?: string): { line: string; review: Review } {
+  sendReview(reviewId: string, to: "session" | "other", seen: { rev: number; round: number }, note?: string, optionsShown?: string): { line: string; review: Review } {
     const file = this.paths.review(reviewId);
     return withLock(file, () => {
       const review = this.getReview(reviewId);
       const round = review?.rounds.at(-1)?.n;
       if (!review || round === undefined) throw new InputError(`no review ${reviewId} in the store`);
-      const session = this.getSession(review.sessionId);
-      if (to === "session") {
-        if (!session) throw new Undeliverable("the session that published it is no longer on the desk; send it to another conversation");
-        if (sessionFinished(session)) throw new Undeliverable("the session that published it has ended; send it to another conversation");
-        if (!this.acceptsMessages(session.id)) throw new Undeliverable("the session that published it is not taking messages from the desk right now; send it to another conversation, or write in its terminal");
-      }
+      if (seen.round !== round) throw new StaleReview(`the review has a new round, ${round}, since round ${seen.round} was shown; look at it, then send it`, this.reviewState(reviewId).rev, round);
+      const session = this.sendingTo(review, to);
       const state = this.reviewState(reviewId);
-      if (state.rev !== seenRev) throw new StaleReview(`the review changed since it was shown (saved state ${state.rev}, shown ${seenRev}); look at it again, then send it`, state.rev);
+      if (state.rev !== seen.rev) throw new StaleReview(`the review changed since it was shown (saved state ${state.rev}, shown ${seen.rev}); look at it again, then send it`, state.rev);
       if (optionsShown !== undefined && optionsShown !== (optionsText(state.data) ?? "")) throw new StaleReview("the options marked in the page are not the ones shown; look at them again, then send it", state.rev);
       const said = note === undefined ? undefined : reviewNote(note, "note");
       const line = reviewLine(review, round, review.progress, to, said);
@@ -2518,44 +2714,102 @@ export class Store {
       const decision = this.reviewDecision(review, round, state, at);
       const noted = said === undefined ? undefined : this.reviewNoteDecision(review, round, said, at);
       const next = readReview({ ...review, sends: [...review.sends, compact({ at, to: to === "session" ? review.sessionId : null, round, progress: review.progress, note: said })] }, file);
-      const recorded = [decision, ...(noted ? [noted] : [])];
-      try {
-        for (const q of recorded) writeJson(this.paths.question(q.id, "closed"), q);
-        writeJson(file, next);
-        if (to === "session") {
-          try {
-            this.deliver(decision, line, undefined, true); // the line names its review: no question of the session to quote
-          } catch (error) {
-            writeJson(file, review);
-            throw error;
-          }
-        }
-      } catch (error) {
-        for (const q of recorded) fs.rmSync(this.paths.question(q.id, "closed"), { force: true });
-        throw new Error(`could not send review ${reviewId}; nothing was recorded`, { cause: error });
-      }
+      this.recordSend(review, next, [decision, ...(noted ? [noted] : [])], to === "session" ? line : undefined);
       if (to === "session" && session?.state === "working") this.noteSentWhileWorking(session.id, line);
       return { line, review: next };
     });
   }
 
-  /** The developer's answers to a review as a decision of the session that published it: closed at once, never in Needs you. */
-  private reviewDecision(review: Review, round: number, state: ReviewState, at: string): Question {
-    const reviewed = review.progress ? `${review.progress.done} of ${review.progress.total} reviewed. ` : "";
+  /**
+   * Sends round `round`'s late answers (keepLateAnswers) as sendReview sends a round, under their own line
+   * (lateLine) and decision (`review: { id, round, late: true }`): never as the latest round's, never one of
+   * the review's sends, so nothing of its rounds' state changes. `seenRev`: the revision of them the desk
+   * showed; refused as stale when more arrived since. Once sent, the session has seen them (Review.late).
+   */
+  sendLateAnswers(reviewId: string, round: number, to: "session" | "other", seenRev: number): { line: string; review: Review } {
+    const file = this.paths.review(reviewId);
+    return withLock(file, () => {
+      const review = this.getReview(reviewId);
+      if (!review) throw new InputError(`no review ${reviewId} in the store`);
+      const mark = review.late?.find((m) => m.round === round);
+      if (!mark) throw new InputError(`review ${reviewId} has no late answers to round ${round}`);
+      if (mark.rev !== seenRev) throw new StaleReview(`more late answers to round ${round} arrived since they were shown; look at them again, then send them`, mark.rev);
+      // Two devices showing the notice: the second click would deliver the same line again.
+      if (mark.seenBy === "sent" && mark.seenRev === mark.rev) throw new StaleReview(`round ${round}'s late answers were already sent; nothing was sent again`, mark.rev);
+      const session = this.sendingTo(review, to);
+      const lateFile = this.paths.reviewRoundLate(reviewId, round);
+      const raw = readJson(lateFile);
+      if (raw === undefined) throw new Error(`${lateFile}: missing, though review.json lists late answers to round ${round}; nothing was sent`);
+      const late = readLateAnswers(raw, lateFile);
+      const line = lateLine(review, round, to);
+      const at = this.stamp();
+      const decision = this.reviewDecision(review, round, compact({ data: withoutRemoved(late.changes), summary: late.summary, rev: late.rev }), at, true);
+      const seen = { ...mark, seenRev: mark.rev, seenAt: at, seenBy: "sent" as const };
+      const next = readReview({ ...review, late: (review.late ?? []).map((m) => (m.round === round ? seen : m)) }, file);
+      this.recordSend(review, next, [decision], to === "session" ? line : undefined);
+      if (to === "session" && session?.state === "working") this.noteSentWhileWorking(session.id, line);
+      return { line, review: next };
+    });
+  }
+
+  /** The session that published the review's latest round; refused (Undeliverable) when it is where `to` sends and takes no message now. */
+  private sendingTo(review: Review, to: "session" | "other"): Session | undefined {
+    const session = this.getSession(review.sessionId);
+    if (to === "session") {
+      if (!session) throw new Undeliverable("the session that published it is no longer on the desk; send it to another conversation");
+      if (sessionFinished(session)) throw new Undeliverable("the session that published it has ended; send it to another conversation");
+      if (!this.acceptsMessages(session.id)) throw new Undeliverable("the session that published it is not taking messages from the desk right now; send it to another conversation, or write in its terminal");
+    }
+    return session;
+  }
+
+  /**
+   * Records a send of the review: its decisions (`recorded`, the first the one delivered), then `next`
+   * as review.json; then `delivered`, when given, goes to the session as a message. A failure at any step
+   * leaves nothing recorded.
+   */
+  private recordSend(review: Review, next: Review, recorded: readonly Question[], delivered: string | undefined): void {
+    const file = this.paths.review(review.id);
+    try {
+      for (const q of recorded) writeJson(this.paths.question(q.id, "closed"), q);
+      writeJson(file, next);
+      const [decision] = recorded;
+      if (delivered !== undefined && decision) {
+        try {
+          this.deliver(decision, delivered, undefined, true); // the line names its review: no question of the session to quote
+        } catch (error) {
+          writeJson(file, review);
+          throw error;
+        }
+      }
+    } catch (error) {
+      for (const q of recorded) fs.rmSync(this.paths.question(q.id, "closed"), { force: true });
+      throw new Error(`could not send review ${review.id}; nothing was recorded`, { cause: error });
+    }
+  }
+
+  /**
+   * The developer's answers to a review as a decision of the session that published it: closed at once,
+   * never in Needs you. `late`: round `round`'s late answers, named so (the progress is the latest round's).
+   */
+  private reviewDecision(review: Review, round: number, state: ReviewState, at: string, late = false): Question {
+    const reviewed = review.progress && !late ? `${review.progress.done} of ${review.progress.total} reviewed. ` : "";
     // The options marked and what the page copied are the page's text, told apart from the developer's own words by their source.
-    const pages = [optionsText(state.data), state.summary].filter((x) => x !== undefined);
-    const answer = pages.length === 0 ? { text: `${reviewed}The page copied no answers; agent-desk review ${review.id} shows its saved state.`, via: "desk" as const } : { text: bounded(pages.join("\n\n")), via: "review" as const };
+    const pages = [optionsText(state.data), state.summary].filter((x) => x !== undefined && x !== "");
+    // Late answers that set no key (removes, a clear, the copied text emptied) took answers back: "copied no answers" would hide it.
+    const none = late && Object.keys(state.data).length === 0 ? "The page's late answers only cleared or removed answers" : "The page copied no answers";
+    const answer = pages.length === 0 ? { text: `${reviewed}${none}; agent-desk review ${review.id} shows its saved state.`, via: "desk" as const } : { text: bounded(pages.join("\n\n")), via: "review" as const };
     return readQuestion({
       id: newId("q"),
       sessionId: review.sessionId,
       kind: "question",
-      text: `Review «${review.title}», round ${round}`,
+      text: `Review «${review.title}», round ${round}${late ? ", late answers" : ""}`,
       options: [],
       askedAt: at,
       status: "answered",
       closedAt: at,
       answer: { ...answer, at },
-      review: { id: review.id, round },
+      review: compact({ id: review.id, round, late: late || undefined }),
     });
   }
 
@@ -2575,15 +2829,34 @@ export class Store {
     });
   }
 
-  /** What a session reads of a review: the record and its saved state. Recorded as read by `sessionId`, when given. */
-  collectReview(reviewId: string, sessionId: string | undefined): { review: Review; state: ReviewState } {
+  /** A review read to be shown to a session, dated before it is read, for recordReviewRead; undefined when there is none. */
+  reviewToShow(reviewId: string): ShownReview | undefined {
+    const at = this.stamp();
+    const review = this.getReview(reviewId);
+    return review && { review, at };
+  }
+
+  /**
+   * Records that `sessionId` read the review, once what it reads was shown to it (so a read that failed
+   * leaves the review unread): the round shown, dated when it was read, so a round published or a send made
+   * while it was being shown stays unread; and as seen each round's late answers up to `lateRead`, the
+   * revision shown per round (a later arrival stays unseen). Outside a session nothing is recorded.
+   */
+  recordReviewRead(shown: ShownReview, sessionId: string | undefined, lateRead: ReadonlyMap<number, number>): Review {
+    const { review, at } = shown;
     if (sessionId === undefined) {
-      const review = this.getReview(reviewId);
-      if (!review) throw new InputError(`no review ${reviewId} in the store`);
-      return { review, state: this.reviewState(reviewId) };
+      const now = this.getReview(review.id);
+      if (!now) throw new InputError(`no review ${review.id} in the store`);
+      return now;
     }
-    const review = this.updateReview(reviewId, (r) => ({ ...r, collected: { at: this.stamp(), sessionId, round: r.rounds.at(-1)?.n ?? 1 } }));
-    return { review, state: this.reviewState(reviewId) };
+    const late = (r: Review) =>
+      r.late?.map((m) => {
+        const seenRev = Math.min(m.rev, lateRead.get(m.round) ?? 0);
+        return seenRev > (m.seenRev ?? 0) ? { ...m, seenRev, seenAt: at, seenBy: "read" as const } : m;
+      });
+    const read = { at, sessionId, round: review.rounds.at(-1)?.n ?? 1 };
+    // A read shown later but recorded first stays: this one is older.
+    return this.updateReview(review.id, (r) => compact({ ...r, collected: r.collected && r.collected.at > at ? r.collected : read, late: late(r) }));
   }
 
   /**
@@ -3923,6 +4196,105 @@ function fold(value: string): string {
   return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
+/** A page to publish as a review: who publishes it, its title, its HTML (images inlined) and the file it came from. */
+export type ReviewPublish = { sessionId: string; title: string; html: string; page?: string };
+
+// A round marker ending a title, once folded: ", ronda 5", " round 5", " iteración 3", " (ronda 2)", " · 2.ª ronda" ("ª" folds to "a").
+// Only the words for a round: a version ("v22", "r2", "versión 2") names what is reviewed, never which round it is.
+const ROUND_WORD = "(?:ronda|round|iteracion|iteration)";
+const ROUND_COUNT = `(?:${ROUND_WORD}\\s*\\.?\\s*\\d+|\\d+\\s*(?:\\.?\\s*[ao]|st|nd|rd|th)?\\s+${ROUND_WORD})`;
+const ROUND_MARK = new RegExp(`(?:[\\s,;:·—–-]+${ROUND_COUNT}|\\s*\\(${ROUND_COUNT}\\)|\\s*\\[${ROUND_COUNT}\\])$`);
+
+/** A title without case, accents or a round marker ending it (`marked`: it had one): "Respuesta a Karen, ronda 5" → "respuesta a karen". */
+export function roundStem(title: string): { stem: string; marked: boolean } {
+  const folded = fold(title).replace(/\s+/g, " ").trim();
+  const stem = folded.replace(ROUND_MARK, "").replace(/[\s,;:·—–-]+$/, "");
+  return stem !== folded && stem !== "" ? { stem, marked: true } : { stem: folded, marked: false };
+}
+
+/**
+ * The open review a page titled `title` continues by its title: the project's of that title (case
+ * aside); else, when a round marker ends the title, the one open review of this conversation
+ * (`conversationReviews`) whose title is the same without its own (`roundStem`). Two such, or one of
+ * another conversation, leave it to whoever publishes to say which.
+ */
+export function reviewOfTitle(reviews: readonly Review[], projectDir: string, title: string, ofConversation: (sessionId: string) => boolean): Review | undefined {
+  const titled = reviews.find((r) => !r.closedAt && r.project.dir === projectDir && r.title.toLowerCase() === title.toLowerCase());
+  if (titled) return titled;
+  const { stem, marked } = roundStem(title);
+  const same = marked ? conversationReviews(reviews, projectDir, ofConversation).filter((r) => roundStem(r.title).stem === stem) : [];
+  return same.length === 1 ? same[0] : undefined;
+}
+
+/** The project's open reviews whose latest round this conversation published (`ofConversation` of its publisher), the latest first. */
+export function conversationReviews(reviews: readonly Review[], projectDir: string, ofConversation: (sessionId: string) => boolean): Review[] {
+  return reviews.filter((r) => !r.closedAt && r.project.dir === projectDir && ofConversation(r.sessionId)).sort((a, b) => latestRoundAt(b).localeCompare(latestRoundAt(a)));
+}
+
+/**
+ * Why the page cannot be the next round of review `reviewId` that `by` names (--round-of, or the
+ * page's tag): none in the store, of another project, closed, another open review of the project
+ * with that title, or, given `ofConversation`, no round of it published by this conversation.
+ */
+function roundOfProblem(reviews: readonly Review[], reviewId: string, projectDir: string, title: string, by: string, ofConversation?: (sessionId: string) => boolean): string | undefined {
+  const review = reviews.find((r) => r.id === reviewId);
+  const flag = by === "--round-of";
+  const without = flag ? "publish without --round-of" : `take ${by} out of the page`;
+  const it = flag ? `review ${reviewId}` : `review ${reviewId}, named by ${by},`;
+  if (!review) return `no review ${reviewId} in the store${flag ? "" : `, named by ${by}`}; agent-desk reviews lists this project's`;
+  if (review.project.dir !== projectDir) return `${it} is of the project ${review.project.dir}, not of this session's ${projectDir}; ${without}`;
+  if (review.closedAt) return `${it} is closed; ${without} to start a new review`;
+  if (ofConversation && !review.rounds.some((r) => ofConversation(r.sessionId))) return `${it} was not published by this conversation; publish this page as its next round with agent-desk review "<title>" --page <file> --round-of ${reviewId}, or ${without}`;
+  const other = reviews.find((r) => r.id !== reviewId && !r.closedAt && r.project.dir === projectDir && r.title.toLowerCase() === title.toLowerCase());
+  if (other) return `review ${other.id} of this project, open, has that title already; give this round another title, or publish it as a round of ${other.id}`;
+  return undefined;
+}
+
+/** Why a page that does not say which review it continues is not published while its conversation has those open reviews, and how to say it. */
+function unnamedRound(candidates: readonly Review[]): string {
+  const named = candidates.map((r) => `${r.id} ${JSON.stringify(r.title)}`).join(", ");
+  return `this conversation has open reviews in this project (${named}) and the page does not say whether it is the next round of one: if it is, add --round-of <its id> (or put <meta name="agent-desk-round-of" content="<its id>"> in the page), else --new for a separate review`;
+}
+
+/**
+ * Applies a page's operations in order: a removed key is deleted, or kept as `null` (`removed: "keep"`,
+ * late answers saying what was removed). Whether one of them cleared everything first.
+ */
+function applyReviewOps(data: Map<string, string | null>, ops: readonly ReviewOp[], removed: "delete" | "keep"): boolean {
+  let cleared = false;
+  for (const op of ops) {
+    if (op.op === "clear") (data.clear(), (cleared = true));
+    else if (op.op === "remove") removed === "delete" ? data.delete(op.key) : data.set(op.key, null);
+    else data.set(op.key, op.value);
+  }
+  return cleared;
+}
+
+/**
+ * Refuses a review page's data past its limit, or option marks it changed (from `marksBefore`) that do not
+ * read; `what`: the data, as the refusal names it. A removed key (`null`) counts as written.
+ */
+function checkReviewData(data: Record<string, string | null>, marksBefore: string | undefined, what: string): void {
+  if (stateBytes(data) > REVIEW_STATE_MAX) throw new InputError(`${what} would be larger than ${REVIEW_STATE_MAX} bytes; nothing was saved`);
+  const marks = data[OPTIONS_KEY];
+  if (typeof marks === "string" && marks !== marksBefore) readOptionMarks(marks, `the page's option marks (${OPTIONS_KEY}); nothing was saved`);
+}
+
+/**
+ * Writes `value` to `file`, then `review` to review.json (`reviewFile`); when the second write fails,
+ * `file` is put back as it was (`before`: its content read under the same lock, undefined when absent).
+ */
+function writeBoth(file: string, before: unknown, value: unknown, reviewFile: string, review: Review): void {
+  writeJson(file, value);
+  try {
+    writeJson(reviewFile, review);
+  } catch (error) {
+    if (before === undefined) fs.rmSync(file, { force: true });
+    else writeJson(file, before);
+    throw error;
+  }
+}
+
 /** A change to a review's saved state as the page sends it, checked against the review limits. */
 export function readReviewChange(value: unknown): ReviewChange {
   const f = fields(value, "body");
@@ -3933,8 +4305,11 @@ export function readReviewChange(value: unknown): ReviewChange {
     const key = reviewKey(o.key, `${where}.key`);
     return op === "remove" ? { op, key } : { op, key, value: text(o.value, `${where}.value`, REVIEW_STATE_MAX) };
   }, 10_000);
+  // A page loaded before changes carried their round cannot say which one it shows.
+  if (f.round === undefined) throw new InputError("round: missing, as this page is older than the desk: reload it, then change the review again");
   return compact({
     ops,
+    round: int(f.round, "round", 1),
     progress: optional(f.progress, "progress", (v, w) => text(v, w, REVIEW_PROGRESS_MAX)),
     summary: optional(f.summary, "summary", (v, w) => text(v, w, REVIEW_SUMMARY_MAX)),
   });

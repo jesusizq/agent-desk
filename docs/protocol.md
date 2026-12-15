@@ -26,9 +26,11 @@ first, and a file that fails is reported on the page ("N unreadable files"), nev
 | `projects/<project>.json` | `ProjectScan`: the project's checkouts (main and git worktrees) with branch, head, size on disk (absent until first measured), whether merged into the main branch (`cherryPicked` when only by patch-equivalent commits), commits ahead and behind, its branch's `upstream` and the commits not pushed to it (`unpushed`), or `noUpstream`, uncommitted files (`dirty`), last commit subject and time, the live processes working in it (`busy`) and what failed reading it (`error`); the branches its agents were said to work on that no checkout has (`branches`: whether each exists, and where it stands); when git was read (`measuredAt`); total and the day's starting total (see Branches) | `agent-desk scan` (started by adapters at the end of a turn and when a sub-agent stops), `agent-desk status`, the `PreCompact` hook |
 | `handoffs/<session>.json` | `Handoff`: where the session's work stood before its context was compacted (`trigger`: `manual`, `auto`), as `agent-desk status` words it, at most 3000 characters, and `at` | the adapter's `PreCompact` hook |
 | `resumes/<project>.json` | `ProjectResumes`: the project's work left for a new conversation (`id` as its `ProjectScan`'s, `name`, `dir`: the Claude Code adapter's is the folder its handoffs are named after, one record whichever subfolder or worktree a session works in; `source`, the id the adapter that wrote it names its source with, the Claude Code adapter's `claude-code-handoffs`), newest first, as its adapter read it at `at`: each note's `title` (one line, at most 200 characters, absent when it says nothing), `writtenAt`, `expiresAt` and the `command` that loads it (one line, at most 200 characters); at most 20. A project left with none has no file, and the archive moves one whose notes all ended over 60 days ago to `archive/resumes/<project>.<its at, letters and digits only>.json` (never overwriting one archived before), checked again under its lock; one that cannot be read is reported and left. A record belongs to the adapter that wrote it: only that adapter replaces or removes it, recognising its own by `source`, which every write names (`WrittenResumes`); a record without `source` was written before the field, when the Claude Code adapter was the only one writing any, and that adapter takes it as its own. An adapter replaces it through `Store.refreshResumes`, which reads its source and writes under the record's lock, and replaces a record it cannot read, or removes it when no notes are read now; notes left empty remove it. A record under the same id whose `source` names another writer is left as it is, its notes neither removed nor overwritten, with one line in the hook's problems saying the writer's notes were not recorded. `Store.removeResumesIf` removes a record its adapter finds stale as read under its lock, and reports and leaves one it cannot read. The page hides a note past its `expiresAt`, so a list read the evening before stays true the next morning with no hook running | adapters (the Claude Code adapter: pending handoffs, see `adapters/claude-code/README.md`) |
-| `reviews/<review>/review.json` | `Review`: title, project, the session that published the latest round, every round (`n`, `at`, `sessionId`, `bytes`), progress parsed from the page's counter, when its saved state last changed and from where (`local`, `remote`), whether the page has handed over the text it copies (`hasSummary`), each send (with the developer's `note`, when one went with it), the last read through the CLI (`collected`), `openedAt`, the round answered in the terminal (`answered`: `at`, `round`), `closedAt`, `closedReason`, `closedBy` | `agent-desk review`, the page |
+| `reviews/<review>/review.json` | `Review`: title, project, the session that published the latest round, every round (`n`, `at`, `sessionId`, `bytes`), progress parsed from the page's counter, when its saved state last changed and from where (`local`, `remote`), whether the page has handed over the text it copies (`hasSummary`), each send (with the developer's `note`, when one went with it), the last read through the CLI (`collected`), `openedAt`, the round answered in the terminal (`answered`: `at`, `round`), `closedAt`, `closedReason`, `closedBy`, the open reviews a page opened in the browser may continue (`mayContinue`), the earlier rounds with late answers (`late`: `round`, `rev`, `at`, and `seenRev`, `seenAt`, `seenBy` once the session got them) | `agent-desk review`, the page |
+| `reviews/<review>/round-<n>-answers.json` | `ReviewState` of round `n`'s whole saved state (the page's keys, its option marks, its copied text), kept when round `n + 1` was published | `agent-desk review` |
+| `reviews/<review>/round-<n>-late.json` | `LateAnswers`: what round `n`'s page changed after round `n + 1` was published (`changes`, each key's last value, `null` when removed; `cleared`; `summary`; `rev`), apart from `round-<n>-answers.json` | the page |
 | `reviews/<review>/round-<n>.html` | the page of that round, its images inlined; the last 5 rounds are kept | `agent-desk review` |
-| `reviews/<review>/state.json` | `ReviewState`: the page's `localStorage` (`data`, string to string), the text it copied (`summary`) and `rev`, one more at each accepted write; never in `DeskState` | the page |
+| `reviews/<review>/state.json` | `ReviewState`: the page's `localStorage` (`data`, string to string), the text it copied (`summary`), `rev`, one more at each accepted write, and `round`, the round it is of (an earlier round's reads as empty); never in `DeskState` | the page |
 | `seen.json` | when the developer last marked everything as seen, which earlier versions of the page did: results recorded before it are still not new; nothing writes it now, each result keeps its own `seenAt` | earlier versions of the page |
 | `review-alerts.json` | `{ "since": "<ISO time>" }`: only a review round published at or after it calls the developer while not opened (see Reviews). Written once, when a desk starts or a review is published on a store without it, before that round's time, so the rounds left unopened before reviews called stay quiet; publishing only creates it, never reads it. The server reads it again whenever the file changes; a malformed one is named in the state's `problems` (delete it: it is written afresh at the next look) and, until then, the cut-off is when the server found it so (its start, if it was so then), kept in memory only | the server, or the first publish (`Store.publishReview`) |
 | `plan.json` | per plan window label (`5 h`, `7 d`, as the provider names it), its windows oldest first, the last the current one: `resetsAt` and a sample (`at`, `percent`) each time the percentage rose a point or more. A new reset time starts a window; the last four finished windows are kept, none that reset more than 35 days earlier. A label holding one window object instead of a list (the format of earlier installs) is read as its current window | the server, from the freshest metrics |
@@ -750,10 +752,70 @@ the phone's push; each new round calls again. Opened, it waits in its card at th
 calls (`reviewNeedsYou`, `src/web/review-rules.js`, applied by the server for the phone's push and by the page):
 a round left unopened from before shows as New on its line alone.
 
-- **Rounds.** Publishing again with the same title (compared trimmed, ignoring case) in the same
-  project (`project.dir`), while that review is not closed, is its next round: the saved state
-  carries over, so the page shows the earlier answers under the same keys. A closed review's title
-  starts a new review. Publishing holds `reviews/.publish.lock`, so two at once make one review.
+- **Rounds.** A page is the next round of an open review of the same project (`project.dir`) only
+  on a signal that names it, never by guess (`Store.publishReview`, `reviewOfTitle`,
+  `src/store/store.ts`):
+  - the same title (compared trimmed, ignoring case), whoever publishes it;
+  - within the conversation that published its latest round (`conversationReviews`: the session, or
+    one whose conversation went on as it, `Session.continuedAs`), the same title once a round marker
+    ending it is removed (`roundStem`: compared without case or accents; a marker is `ronda`,
+    `round`, `iteration`/`iteración` with a number, or a number with `ª`/`º`/`st`/`nd`/`rd`/`th`
+    before such a word, after a space, `,`, `;`, `:`, `·` or a dash, or in parentheses or brackets:
+    «Respuesta a Karen, ronda 5», «Informe (ronda 3)», «Lo que falta · 2.ª ronda»), when the title
+    has one and exactly one such review has that stem. A version is no marker («Node v20» and
+    «Node v22», «API v1», «Costes R2» are reviews of their own), nor are «(2/3)» or «1 de 2», parts
+    of a set;
+  - `--round-of <id>`, whatever the title, which becomes the review's; refused, publishing nothing,
+    when the review is unknown, closed (also when the developer closes it while the round is
+    published), of another project, or when another open review of the project has that title;
+  - the page's `<meta name="agent-desk-round-of" content="<id>">` (`pageRoundOf`,
+    `src/cli/review-page.ts`, read only where it is markup: not in a comment, nor in the text of a
+    `script`, `style`, `textarea`, `title`, `xmp` or `noscript`), taken as `--round-of` is, and also
+    refused when no round of that review was published by this conversation (a page file can outlive
+    it). A tag naming no review id is refused (exit 2) unless `--round-of` or `--new` is given.
+
+  Signals that name different reviews publish nothing (`RoundConflict`, exit 2): the tag and the
+  title, the tag and `--round-of`, the tag and `--new`. A closed review's title starts a new review.
+  Publishing holds `reviews/.publish.lock`, so two at once make one review. A page that continues no
+  review, published while its conversation has open reviews in the project whose latest round it
+  published (sent or not, answered in the terminal or not), is refused, publishing nothing, exit 2,
+  naming them: `--round-of <id>` (or the tag) makes it the next round of one, `--new` a separate
+  review (refused when an open review of the project has its title, or with `--round-of`). A next
+  round published as a new review would leave the earlier one waiting on the developer.
+
+  Each round starts with an empty saved state, its progress and copied text unset: what a round
+  saved answers that round alone. `state.json` names the round it is of (`round`; an older store's
+  file names none and is of the latest round, and is tagged with it before a next round is
+  published); a state of an earlier round reads as empty, at the revision reached. Publishing round
+  `n + 1` copies round `n`'s whole saved state (the page's own keys, the option marks, the copied
+  text) to `reviews/<review>/round-<n>-answers.json` (0600, never deleted, written only while round
+  `n` is the latest, under the review's lock), then lists the round in `review.json`: a failure
+  before that removes what it wrote, one after leaves everything. `agent-desk review <id>` prints
+  each earlier round's answers and saved state by round, and `--out` writes them as `earlier`. A
+  change to the saved state says the round its page shows (`round`, below) and is refused, saving
+  nothing, once a newer round is out, as a send is.
+- **Late answers.** What a round's page changed that reached the desk only after the next round was
+  published (a device offline, a frame still showing it) is that round's: `POST
+  /api/reviews/<id>/late` (the body of a state write, its `round` an earlier round; `progress` is not
+  kept) keeps it in `round-<n>-late.json` under the review's lock (0600), never in
+  `round-<n>-answers.json` nor in a later round's state, and lists the round in `review.json`'s `late`
+  with the revision reached; the round stays closed (no `openedAt`, send or progress changes, nothing
+  calls). Two devices' late answers to one round merge by arrival, per key, as a round's state does: the
+  later arrival wins a key both changed, and a clear drops what arrived before it. Refused, keeping
+  nothing: a closed review (409 `{ error, closed: true }`), the latest round or one never published, a
+  body that does not read, or late answers to the round past 2 MB as UTF-8 JSON, removed keys included
+  (400; a `round-<n>-late.json` past it does not read either). While `rev` is past `seenRev` (`lateUnseen`), the review's line on its
+  card names them and its bar offers them: `POST /api/reviews/<id>/send-late` `{ round, to, rev }`
+  delivers, or copies, the line `Review «<title>»: late answers to round <n>, changed in its page after
+  round <n + 1> was published (round <n>'s, not round <n + 1>'s), sent from agent-desk. Read them with:
+  agent-desk review <id>` (`other`: `Pick up the late answers to round <n>, …, of the review «<title>»
+  from agent-desk: agent-desk review <id>`), records a closed question (`review: { id, round, late: true
+  }`, text `Review «<title>», round <n>, late answers`) and no send of the review, and is refused (409
+  stale) when more arrived since `rev` or that revision was sent already (a second device showing them).
+  They count as seen once sent, or once a session reads the review with `agent-desk review <id>`
+  (`seenBy`: `sent`, `read`): up to the revision it printed, recorded only after printing it, so a read
+  that fails (an unreadable round, an `--out` file that exists) leaves them unseen. The CLI prints them under their round,
+  marked LATE, after what the round held; `--out` adds them to that round's `earlier` entry as `late`.
 - **Pending after its session.** A review open and its latest round not sent (`awaitsDeveloper`) is
   still the developer's to answer when its session runs no more: a card that would show it in Done
   (its dotted card, or the board card in Done that carries the session) rises to Waiting on you,
@@ -769,7 +831,16 @@ a round left unopened from before shows as New on its line alone.
   `--headless`, `--screenshot`, `--print-to-pdf` or `--dump-dom`, read from the command line as the
   shell splits it (quotes, `;`, `&&`, `|`, `cd`, `nohup`/`env` and the like; a word the shell would
   expand is left out). Its title is the page's `<title>` as it reads (entities decoded, spacing
-  collapsed, cut to 120 characters), else the file's name; the same title is its next round. It is
+  collapsed, cut to 120 characters), else the file's name; it is the next round of a review as
+  Rounds says (its title, or its `agent-desk-round-of` tag). What `--page` would refuse for want of
+  a signal is published as a new review instead (`Store.publishOpenedPage`), never as a guessed
+  round; signals naming different reviews publish nothing, the session told why. A tag that cannot
+  be followed says why, and with open reviews of the conversation in the project the
+  new review's `mayContinue` holds their ids and the desk's line of it names those still open, for
+  the developer to close the one it replaces. The hook's output tells the session (a round taken
+  under a new title; a tag not followed; the open reviews, how to close the one it replaces and
+  how to tag a page that continues a review), as `additionalContext` Claude reads at its next turn
+  (the hook runs async). It is
   left when: the file does not exist; it is outside the session's project (`project.dir`), the
   project's linked worktrees (`locateProject` maps them to the main checkout) and the temporary
   folder (`/tmp`, `os.tmpdir()`), symlinks resolved; a folder on its way down from there is one where
@@ -780,7 +851,7 @@ a round left unopened from before shows as New on its line alone.
   test report, an app's build, which preview a tool or the app rather than ask the developer
   anything; the session published that file in this turn already (each round keeps the real path it
   came from, `rounds[].page`, also from `agent-desk review --page`; the turn is since the session's
-  `turnEndedAt`); or the review it would continue shows that very page as its latest round, so a
+  `turnEndedAt`); or the review it would continue (`reviewToContinue`) shows that very page as its latest round, so a
   page opened again unchanged never looks new. A page that loads scripts or stylesheets from beside
   it (`<script src>`, `<link rel=stylesheet href>`, relative) is a page made of several files a
   review cannot carry, and like one too large or unreadable it is left with the reason on the hook's
@@ -798,16 +869,19 @@ a round left unopened from before shows as New on its line alone.
   where `<origin>` is the desk origin the request reached: `http://` and its `Host` here
   (`127.0.0.1:<port>` or `localhost:<port>`), `https://<AGENT_DESK_REMOTE_HOST>` from the tailnet
   (the service worker uses its own `location.origin`), named rather than `'self'`; plus `nosniff`
-  and `no-referrer`. The page runs with no origin, reaches no network and nothing of the desk, and
-  only the desk page that asked for it may frame it. It is never put inside the desk's own page.
+  and `no-referrer`, and `X-Agent-Desk-Round: <n>`, the round the page is (`REVIEW_ROUND_HEADER`),
+  which a device's offline copy keeps. The page runs with no origin, reaches no network and nothing
+  of the desk, and only the desk page that asked for it may frame it. It is never put inside the
+  desk's own page.
 - **The shim.** `/review/<id>` is the page with, right after its `<head…>` tag (or at its very start
-  without one), `<script>window.__agentDeskReview=<state JSON, "<" as \u003c>;window.__agentDeskRules=<the
+  without one), `<script>window.__agentDeskReview=<state JSON, "<" as \u003c>;window.__agentDeskRound=<the
+  round of the page served, null offline from a copy that does not say it>;window.__agentDeskRules=<the
   option rules the shim needs, JSON>;</script><script>`
   + `src/web/review-shim.js` + `</script>` (`reviewDocument`, `src/web/review-rules.js`; the service
   worker, a module, builds it with the same function offline from `/raw` and the last state). The
   shim replaces `localStorage` with the saved state and `sessionStorage` with memory, posts
-  `{ agentDesk: 1, type }` messages to
-  its parent: `set`/`remove`/`clear` on each change, `copy` with what the page copies (clipboard,
+  `{ agentDesk: 1, round, type }` messages (`round` when it knows it) to
+  its parent: `shown` once at load, `set`/`remove`/`clear` on each change, `copy` with what the page copies (clipboard,
   `execCommand("copy")`, `prompt(msg, text)`), `progress` with the text of
   `[data-agent-desk-progress]`, `scroll` (0..1), `notice` for an `alert` (one within 1.5 s of a copy
   is dropped) or a `confirm` (which returns false), and `open` with the address of a link out of the
@@ -837,8 +911,7 @@ a round left unopened from before shows as New on its line alone.
   colours (light or dark as the device prefers), one column on a phone, and an image tapped fills the
   screen until tapped again. Each question is a `data-agent-desk-group` and each option a
   `data-agent-desk-option` with its label, so the option controls below are its only controls, and
-  its progress is the questions decided. The same title again is its next round, its marks kept on
-  the options of the same label.
+  its progress is the questions decided. Its next round (Rounds) starts with nothing marked.
 - **Options.** A page marks each option the developer chooses between with
   `data-agent-desk-option="<short label>"`, and, when it asks more than one thing, the element holding
   each question's options with `data-agent-desk-group="<question>"` (options outside any group make
@@ -852,8 +925,8 @@ a round left unopened from before shows as New on its line alone.
   page's routed `localStorage` under the reserved key `agent-desk:options` (`OPTIONS_KEY`,
   `src/web/review-rules.js`, read by `src/core/options.ts`): `{ "groups": [{ "name", "none"?,
   "options": [{ "label", "pick": "choose" | "iterate" | "discard", "note"? }] }] }`, in the page's
-  order, so it syncs between devices and
-  carries over rounds where the labels match like the page's own answers; the desk refuses a write
+  order, so it syncs between devices and stays with its round: the next round starts with nothing
+  marked (Rounds); the desk refuses a write
   of that key that does not read (100 groups and 100 options a group at most, a note 2000
   characters, 32 KB once read) and saves nothing of it. Without a `data-agent-desk-progress` counter,
   progress is the groups decided (an option chosen or to iterate, None of these, or every option
@@ -865,10 +938,27 @@ a round left unopened from before shows as New on its line alone.
   `agent-desk review <id>` prints it fenced as written in the page.
 - **Saved state.** `POST /api/reviews/<id>/state` applies the page's operations in order under the
   review's lock, so two devices merge per key, the later write winning on a key both set; every
-  accepted write adds 1 to `rev`. `data` ≤ 2 MB as UTF-8 JSON, a key ≤ 200 characters, `summary`
+  accepted write adds 1 to `rev`. `round` (required; a body without it is 400, from a page older
+  than the desk) is the round the page that made the change shows (the shim's `round`, else the
+  round the desk page knew): when a later round is out, nothing is saved and the answer is 409 `{
+  error, stale: true, rev, round }` with the latest round. The round the frame says (the shim's
+  `shown` at load and every message; a copy without it is the round this device kept it as, `raw`)
+  is the round shown, which Send names: a frame older than the desk's latest round gets the new
+  round offered and Send refused, and so does a frame of no known round (no `round`, no `raw`). A
+  change of a round older than the latest the desk page knows, of no known round (a frame as above,
+  or an older desk page's kept changes once the review has more than one round), or refused as
+  stale, is kept on the device (`stale` in its `agent-desk:reviews` entry, one entry a round, never
+  sent as the newer round's; a counter's text alone is let go), and the review's bar says a new round
+  was published and offers it (Update). Those of a known round are handed to the desk as that round's
+  late answers (Late answers), one entry a round at a time, and dropped from the device once it keeps
+  them (what changes while one is on its way is an entry of its own, sent after it, so nothing the desk
+  kept arrives twice); refused for good (a 4xx but 421 or the PIN's), they stay with why (`refused`,
+  said on the status line) until more changes of that round come; any other failure (no answer, a 5xx,
+  a proxy's 502) keeps them as they were, tried again when the desk page next redraws; those of no
+  known round stay on the device. `data` ≤ 2 MB as UTF-8 JSON, a key ≤ 200 characters, `summary`
   ≤ 200 KB (an empty one clears it), the counter's text ≤ 200 characters, read as `12/97`, `12 of
   97` or `12 de 97` (any other text leaves the progress as it was).
-- **Send.** `POST /api/reviews/<id>/send` `{ to, rev }` builds its line itself, from the review's
+- **Send.** `POST /api/reviews/<id>/send` `{ to, rev, round }` builds its line itself, from the review's
   validated title, id, latest round and progress, never from the page's text:
   `Review «<title>» sent from agent-desk (round <n>, <d> of <t> reviewed). Read the answers with:
   agent-desk review <id>` for `session`, `Pick up the review «<title>» from agent-desk (round <n>,
@@ -878,7 +968,10 @@ a round left unopened from before shows as New on its line alone.
   the same message or copied line, exactly as the sheet shows it before sending; a note alone is
   enough to send. `rev` is the saved state's the desk showed: when the state has changed since, nothing
   is sent and the answer is 409 `{ error, stale: true, rev }`, so only what the developer saw is
-  recorded. `session` delivers the line to the session that published the latest round as a
+  recorded. `round` is the round the page's frame shows (the latest the page knew when it made the
+  frame): when a later round was published since, nothing is sent and the answer is 409 `{ error,
+  stale: true, rev, round }` with the latest round, as the answers are of a round the line would not
+  name; the page then closes the sheet and offers the new round (Update) before any send. `session` delivers the line to the session that published the latest round as a
   message from the desk (its inbox and conversation), only while it takes messages; otherwise 409
   `{ error }` with the reason (it ended, it is gone, or nothing takes messages now). Both record the
   send and a closed question of that session (`review: { id, round }`, text `Review «<title>»,
@@ -912,7 +1005,7 @@ a round left unopened from before shows as New on its line alone.
   desk until it is sent or closed. So does a page that counts its marks (`progress`): its answer is
   those marks, sent, and what is typed meanwhile is usually about something else. An `answered` an
   older desk wrote on the latest round of such a page is read as none, as below. The round is recorded (`answered`); it leaves the desk and
-  `agent-desk status`, and `agent-desk reviews` shows it as `answered in the terminal`. It is not closed: its next round continues it, with its saved state, and is on
+  `agent-desk status`, and `agent-desk reviews` shows it as `answered in the terminal`. It is not closed: its next round continues it (starting empty, as every round), and is on
   the desk again. Sent from the desk afterwards, it is on the desk again unless that send closed
   it. An `answered` on a round not opened before it is read as none (`readReview`, through
   `answerAfterOpening`), so it counts for none of this, leaves the file at the review's next write, and
@@ -1115,8 +1208,8 @@ command's usage and exits 0. What a session posts:
 | `interpret "<text>"` | how the session understood the answer of the turn now running (see below) |
 | `unanswered [--question <id>]` | the developer's reply did not answer the question: it opens again (see below) |
 | `scan <project dir> [--if-older-than S]` | measures the project's checkouts with read-only git and a file walk; sizes are re-measured at most hourly |
-| `review "<title>" --options <file.json>` | a review the desk draws from options data, or its next round (see Reviews) |
-| `review "<title>" --page <file.html>` | a review, or its next round (see Reviews); its images inlined |
+| `review "<title>" --options <file.json> [--round-of <id> \| --new]` | a review the desk draws from options data, or its next round (see Reviews) |
+| `review "<title>" --page <file.html> [--round-of <id> \| --new]` | a review, or its next round (see Reviews); its images inlined |
 | `review <id> --close [--reason "<text>"]` | closes the review (see Reviews), with the calling session and the reason |
 | `status [--json]` | reads the project's git again (see Branches) and stores it; prints the session's branches, unfinished agents, open questions, local servers and open reviews (`--json`: the same as records) |
 
@@ -1200,8 +1293,8 @@ Tailscale host and login (`SECURITY.md`).
 | `POST /api/projects/<name>/close`, `POST /api/projects/<name>/reopen` (`<name>` percent-encoded; an empty JSON object as body) | the developer closes a project on the desk, or reopens it: see A closed project |
 | `GET /review/<id>`, `GET /review/<id>/raw` | a review's latest page, with the shim or without, only with `reviewHeaders` (see Reviews) |
 | `GET /api/reviews/<id>/state` | `{ data, summary?, options?, rev }` (`options`: what the options marked in the page read as) |
-| `POST /api/reviews/<id>/state` `{ "ops": [{ "op": "set", "key", "value" } \| { "op": "remove", "key" } \| { "op": "clear" }], "progress"?: "12/97", "summary"?: "…" }` | applies the page's changes; returns `{ rev }`; 5 MB body at most |
-| `POST /api/reviews/<id>/send` `{ "to": "session" \| "other", "rev": n, "note"?: "…", "options"?: "…" }` | returns `{ line }` (the line, then the note); 409 `{ error, stale: true, rev }` when the state changed since the desk showed it at `rev`, 409 `{ error }` when the session takes no message now |
+| `POST /api/reviews/<id>/state` `{ "round": n, "ops": [{ "op": "set", "key", "value" } \| { "op": "remove", "key" } \| { "op": "clear" }], "progress"?: "12/97", "summary"?: "…" }` | applies the page's changes to round `n`, 409 stale when a later round is out; returns `{ rev }`; 5 MB body at most |
+| `POST /api/reviews/<id>/send` `{ "to": "session" \| "other", "rev": n, "round": n, "note"?: "…", "options"?: "…" }` | returns `{ line }` (the line, then the note); 409 `{ error, stale: true, rev }` when the state changed since the desk showed it at `rev`, 409 `{ error, stale: true, rev, round }` when a round after the one shown was published, 409 `{ error }` when the session takes no message now |
 | `POST /api/reviews/<id>/opened`, `POST /api/reviews/<id>/close` | opened on the desk (`openedAt`, set again when a newer round came since; the page sends it at every opening by the developer, never at a reload or a back and forward, since its copy may not have the newest round yet, and a repeat changes nothing); leaves the desk (the store keeps it) |
 
 Every `POST` and `PUT` needs `Origin: http://127.0.0.1:<port>` (or `localhost`) exactly and the header

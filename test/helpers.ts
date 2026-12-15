@@ -10,7 +10,7 @@ import { mock } from "node:test";
 import type { MachineSources } from "../src/core/machine.ts";
 import type { SpeechEngine } from "../src/server/dictation.ts";
 import { createDeskServer } from "../src/server/server.ts";
-import { Store } from "../src/store/store.ts";
+import { type ShownReview, Store } from "../src/store/store.ts";
 
 // The desk's state reads its sessions' project boards: no test reads the developer's own (~/boards). Never created.
 process.env.AGENT_DESK_BOARDS = path.join(os.tmpdir(), `agent-desk-test-no-boards-${process.pid}`);
@@ -47,6 +47,14 @@ export function testStore(home = tempHome()): Store {
 }
 
 /** The board's lock rules with `live` running and no conversation continued under another id: each lock names its own session. */
+/** What the desk's page showed of a review when it sends it: its saved state's revision and its latest round. */
+export const shownOf = (store: Store, reviewId: string) => ({ rev: store.reviewState(reviewId).rev, round: store.getReview(reviewId)?.rounds.at(-1)?.n ?? 0 });
+/** A review as a session is shown it now (`agent-desk review <id>`), for Store.recordReviewRead. */
+export function toShow(store: Store, reviewId: string): ShownReview {
+  const shown = store.reviewToShow(reviewId);
+  if (!shown) throw new Error(`no review ${reviewId} in the test's store`);
+  return shown;
+}
 export const running = (...live: string[]) => ({ live: new Set(live), holder: (lock: string) => lock });
 
 export function addSession(store: Store, id = "s1"): void {

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, describe, it } from "node:test";
 import { Store } from "../src/store/store.ts";
 import type { Review } from "../src/core/protocol.ts";
-import { tempHome } from "./helpers.ts";
+import { shownOf, tempHome } from "./helpers.ts";
 import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 import { arrived, base, browser, DRAWN, open, openCard, openPhone, ownDesk, pages, setFolded, setupPage, sickMachine, SKIP, store } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
@@ -353,7 +353,7 @@ describe("page: the board", SKIP, () => {
       assert.equal(await page.eval<boolean>(`!document.querySelector('.pv-waiting .pv-g.folded[data-key="n-data-pipeline"] .pv-wait-n')`), true, "folded, its project counts none waiting on you");
       await page.eval(`document.querySelector('.pv-waiting .pv-g.folded[data-key="n-data-pipeline"] .pv-fold').click()`);
       // Sent, nothing of it waits on the developer: its session's card is Done.
-      store.sendReview(review.id, "other", store.reviewState(review.id).rev);
+      store.sendReview(review.id, "other", shownOf(store, review.id));
       await page.waitFor(`${column} === 'Done'`);
     } finally {
       store.closeReview(review.id);

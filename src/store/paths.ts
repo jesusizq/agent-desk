@@ -69,6 +69,14 @@ export class StorePaths {
     if (!Number.isSafeInteger(n) || n < 1) throw new Error(`a review round is a number from 1, got ${n}`);
     return this.inside(this.reviewDir(reviewId), `round-${n}.html`);
   }
+  /** Round `n`'s whole saved state (the page's keys, its marks and copied text), kept when the round after it was published. */
+  reviewRoundAnswers(reviewId: string, n: number) {
+    return this.reviewRound(reviewId, n).replace(/\.html$/, "-answers.json");
+  }
+  /** Round `n`'s late answers: what its page changed after the round after it was published. */
+  reviewRoundLate(reviewId: string, n: number) {
+    return this.reviewRound(reviewId, n).replace(/\.html$/, "-late.json");
+  }
   get archiveDir() { return path.join(this.home, "archive"); }
   /** Where what is deleted from the archive goes first, so a crash leaves it whole there, removed at the next run. */
   get archiveTrash() { return path.join(this.archiveDir, ".deleting"); }

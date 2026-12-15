@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
-import { fields, InputError, int, list, oneOf, optional, text } from "../core/check.ts";
+import { compact, fields, InputError, int, list, oneOf, optional, text } from "../core/check.ts";
 import { FRESH_COMMAND, sendTmuxAction, TMUX_ACTIONS, type TmuxAction } from "../core/tmux.ts";
 import { ID_PATTERN, id, sendId } from "../core/ids.ts";
 import { closedNow } from "../core/closed.ts";
@@ -30,8 +30,8 @@ import { type BoardEditKind, BoardMoves, BoardWritten, isBoardEdit } from "./boa
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX, SHELL_LINE_MAX } from "../web/input-rules.js";
 import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
-import { pushedKeys, reviewDocument, reviewHeaders } from "../web/review-rules.js";
-import { AlreadyDelivered, AlreadySent, type ArchiveLimits, type DeskSend, HeldElsewhere, heldOf, MissingError, readReviewChange, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
+import { pushedKeys, REVIEW_ROUND_HEADER, reviewDocument, reviewHeaders } from "../web/review-rules.js";
+import { AlreadyDelivered, AlreadySent, type ArchiveLimits, type DeskSend, HeldElsewhere, heldOf, MissingError, readReviewChange, ReviewClosed, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
 import { type FeedOptions, StateFeed } from "./feed.ts";
 import { PAGE_ERRORS_BODY_LIMIT, PageErrors, readPageErrors } from "./page-errors.ts";
 import { PinRefused, RemoteUnlock } from "./remote-unlock.ts";
@@ -489,7 +489,7 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
   if (b?.[1] && b[2] && (b[2] === "undo" || isBoardEdit(b[2]))) return boardAction(store, moves, b[1], b[2], req, res);
   const p = /^\/api\/projects\/([^/]+)\/(close|reopen)$/.exec(route);
   if (p?.[1] && p[2]) return projectAction(store, p[1], p[2] === "close", req, res);
-  const r = /^\/api\/reviews\/([^/]+)\/(state|send|opened|close)$/.exec(route);
+  const r = /^\/api\/reviews\/([^/]+)\/(state|send|late|send-late|opened|close)$/.exec(route);
   if (r?.[1] && r[2]) return reviewAction(store, r[1], r[2], reach.from, req, res);
   const m = /^\/api\/(questions|results|sessions)\/([^/]+)\/(answer|dismiss|edit|delete|seen|message|keys|read|unread|end|forget)$/.exec(route);
   const action = m ? ACTIONS[`${m[1]}/${m[3]}`] : undefined;
@@ -679,26 +679,36 @@ function reviewPage(store: Store, reviewId: string, withShim: boolean, origin: s
   const found = store.reviewPage(reviewId);
   if (!found) return sendJson(res, 404, { error: "not found" });
   const shim = withShim ? fs.readFileSync(path.join(WEB_DIR, "review-shim.js"), "utf8") : undefined;
-  res.writeHead(200, reviewHeaders(origin));
-  res.end(shim === undefined ? found.html : reviewDocument(found.html, store.reviewState(reviewId), shim));
+  // The round of the page read, not the latest when the state is read: a round published in between is refused when this one saves.
+  const round = found.review.rounds.at(-1)?.n ?? 1;
+  res.writeHead(200, { ...reviewHeaders(origin), [REVIEW_ROUND_HEADER]: String(round) });
+  res.end(shim === undefined ? found.html : reviewDocument(found.html, store.reviewState(reviewId), shim, round));
 }
 
-/** What the desk page does with a review: save its state, send it, open it, close it. */
+/** What the desk page does with a review: save its state, keep an earlier round's late answers, send either, open it, close it. */
 async function reviewAction(store: Store, reviewId: string, action: string, from: "local" | "remote", req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!ID_PATTERN.test(reviewId)) return sendJson(res, 400, { error: "invalid id" });
   try {
-    const body = await readBody(req, action === "state" ? REVIEW_BODY_LIMIT : BODY_LIMIT);
+    const body = await readBody(req, action === "state" || action === "late" ? REVIEW_BODY_LIMIT : BODY_LIMIT);
     if (action === "state") return sendJson(res, 200, store.changeReviewState(reviewId, readReviewChange(body), from));
+    if (action === "late") return sendJson(res, 200, store.keepLateAnswers(reviewId, readReviewChange(body)));
+    if (action === "send-late") {
+      const f = fields(body, "body");
+      return sendJson(res, 200, { line: store.sendLateAnswers(reviewId, int(f.round, "round", 1), oneOf(["session", "other"] as const)(f.to, "to"), int(f.rev, "rev", 1)).line });
+    }
     if (action === "send") {
       const f = fields(body, "body");
       const note = f.note === undefined || (typeof f.note === "string" && f.note.trim() === "") ? undefined : reviewNote(f.note, "note");
       const options = f.options === undefined ? undefined : text(f.options, "options", OPTIONS_TEXT_MAX);
-      return sendJson(res, 200, { line: store.sendReview(reviewId, oneOf(["session", "other"] as const)(f.to, "to"), int(f.rev, "rev"), note, options).line });
+      // A tab loaded before sends carried their round cannot say which one it shows.
+      if (f.round === undefined) return sendJson(res, 400, { error: "this page is older than the desk: reload it, then send the review again" });
+      return sendJson(res, 200, { line: store.sendReview(reviewId, oneOf(["session", "other"] as const)(f.to, "to"), { rev: int(f.rev, "rev"), round: int(f.round, "round", 1) }, note, options).line });
     }
     if (action === "opened") return sendJson(res, 200, store.markReviewOpened(reviewId));
     return sendJson(res, 200, store.closeReview(reviewId).review);
   } catch (error) {
-    if (error instanceof StaleReview) return sendJson(res, 409, { error: error.message, stale: true, rev: error.rev });
+    if (error instanceof StaleReview) return sendJson(res, 409, compact({ error: error.message, stale: true, rev: error.rev, round: error.round }));
+    if (error instanceof ReviewClosed) return sendJson(res, 409, { error: error.message, closed: true });
     if (error instanceof Undeliverable) return sendJson(res, 409, { error: error.message });
     if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
     throw error;

@@ -223,7 +223,7 @@ export type Question = {
    * The answers of a review, recorded when the developer sent it from the desk: closed when written,
    * never opened again, so a review never shows in Needs you.
    */
-  review?: { id: string; round: number; note?: boolean };
+  review?: { id: string; round: number; note?: boolean; late?: boolean };
 };
 
 export const AGENT_STATES = ["working", "waiting", "blocked", "idle", "done", "failed"] as const;
@@ -616,10 +616,36 @@ export type Review = {
   closedReason?: string;
   /** The session that closed it with `agent-desk review <id> --close`; absent when closed on the desk or outside a session. */
   closedBy?: string;
+  /**
+   * Published from a page opened in the browser, under a title of its own, while its session had several
+   * open reviews in the project whose latest round it published: their ids, as one of them may be what it
+   * continues (the desk cannot tell which). The desk names those still open on its line.
+   */
+  mayContinue?: string[];
+  /** The earlier rounds that have late answers (LateAnswers), oldest first. */
+  late?: ReviewLate[];
 };
 
-/** A review's saved state, kept apart from the review (it can be large): the page's localStorage and the text it copied. */
-export type ReviewState = { data: Record<string, string>; summary?: string; rev: number };
+/**
+ * Round `round` has late answers, at revision `rev`, the last arrived `at`. `seenRev`: the revision the
+ * session last got, sent from the desk or read with `agent-desk review` (`seenBy`, `seenAt`); the session
+ * has not seen them while `rev` is past it.
+ */
+export type ReviewLate = { round: number; rev: number; at: string; seenRev?: number; seenAt?: string; seenBy?: "sent" | "read" };
+
+/**
+ * What a round's page changed after the round after it was published (a device offline, a frame still
+ * showing it), kept apart from what the round held then: each key's last value (`null`: removed),
+ * `cleared` when the page cleared its saved state first, and the text it copied (`""`: cleared).
+ */
+export type LateAnswers = { round: number; changes: Record<string, string | null>; cleared: boolean; summary?: string; rev: number };
+
+/**
+ * A review's saved state, kept apart from the review (it can be large): the page's localStorage and the
+ * text it copied. `round`: the round it answers, as stored (an older store's file has none); a next
+ * round starts empty.
+ */
+export type ReviewState = { data: Record<string, string>; summary?: string; rev: number; round?: number };
 
 /** A project board's columns, in order (docs/board.md); `src/board/board.ts` reads and changes boards. */
 export const BOARD_COLUMNS = ["Doing", "Waiting", "Todo", "Done"] as const;

@@ -6,15 +6,20 @@
 (() => {
   /** @typedef {{ data: Record<string, string>, summary?: string, rev: number }} Saved */
   /** @typedef {import("./review-rules.js").ShimRules} ShimRules */
-  const w = /** @type {Window & { __agentDeskReview?: Saved, __agentDeskRules?: ShimRules }} */ (window);
+  const w = /** @type {Window & { __agentDeskReview?: Saved, __agentDeskRound?: number | null, __agentDeskRules?: ShimRules }} */ (window);
   const saved = w.__agentDeskReview ?? { data: {}, rev: 0 };
+  // The round this page is: every change says it, so one made here never lands in a round published since.
+  const round = w.__agentDeskRound ?? undefined;
   const rules = w.__agentDeskRules;
   delete w.__agentDeskReview;
+  delete w.__agentDeskRound;
   delete w.__agentDeskRules;
   if (!rules) throw new Error("agent-desk: the review's page came without the desk's rules (reviewDocument injects them)");
 
   /** @param {Record<string, unknown>} message */
-  const send = (message) => parent.postMessage({ agentDesk: 1, ...message }, "*");
+  const send = (message) => parent.postMessage({ agentDesk: 1, ...(round === undefined ? {} : { round }), ...message }, "*");
+  // Said at once, so the desk knows the round shown before the page changes anything.
+  send({ type: "shown" });
 
   /** @param {Map<string, string>} data @param {boolean} kept */
   const storage = (data, kept) => {

@@ -280,9 +280,10 @@ describe("page: the faces of Waiting's and In progress' cards", SKIP, () => {
           own.upsertSession({ id: "demo-mail", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "first emails", state: "waiting" });
           const page = (t: string) => `<!doctype html><title>${t}</title><p>${t}</p>`;
           const opened = own.publishReview({ sessionId: "demo-mail", title: "SEPTG and Mila: partners", html: page("a") });
-          own.changeReviewState(opened.id, { ops: [], progress: "1/2" }, "local");
+          own.changeReviewState(opened.id, { round: 1, ops: [], progress: "1/2" }, "local");
           own.markReviewOpened(opened.id);
-          for (const html of ["b", "c"]) own.publishReview({ sessionId: "demo-mail", title: "Pending first emails", html: page(html) });
+          // A second review of the same conversation (--new), then its next round.
+          for (const html of ["b", "c"]) own.publishReview({ sessionId: "demo-mail", title: "Pending first emails", html: page(html), separate: html === "b" });
         },
       ),
     ));
