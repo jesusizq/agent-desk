@@ -190,11 +190,15 @@ describe("simple commands of a shell command line", () => {
   });
 
   it("refuses a line too long, too deep or too costly to read with its own error, at once, rather than reading half of it, and reads a long hostile one fast", () => {
-    const refused = (line: string, reason: RegExp) => {
-      const started = performance.now();
-      assert.throws(() => simpleCommands(line), (error) => error instanceof UnreadableCommandLine && reason.test(error.message), line.slice(0, 40));
-      assert.ok(performance.now() - started < 2000, `refused fast: ${line.slice(0, 40)}`);
+    // This thread's CPU time, not the wall clock: a loaded machine queues the thread but does not make it work more.
+    const fast = (what: string, line: string, run: () => void) => {
+      const started = process.threadCpuUsage();
+      run();
+      const spent = process.threadCpuUsage(started);
+      assert.ok((spent.user + spent.system) / 1000 < 2000, `${what} fast: ${line.slice(0, 40)}`);
     };
+    const refused = (line: string, reason: RegExp) =>
+      fast("refused", line, () => assert.throws(() => simpleCommands(line), (error) => error instanceof UnreadableCommandLine && reason.test(error.message), line.slice(0, 40)));
     const deep = /^shell command line nested more than 32 levels deep/;
     refused(`${"$(".repeat(40)}a${")".repeat(40)}`, deep);
     refused(`${"$(".repeat(33)}a${")".repeat(33)}; agent-desk board move pay Done`, deep);
@@ -210,11 +214,7 @@ describe("simple commands of a shell command line", () => {
     assert.deepEqual(argvs(`${"$(".repeat(5)}a${")".repeat(5)}`)[0], ["a"]);
     assert.deepEqual(argvs(`${"env ".repeat(30)}a`).at(-1), ["a"], "wrappers within the depth are read");
     assert.equal(simpleCommands(`$(${"a;".repeat(300000)})`).length, 300001, "a long flat line is read whole");
-    const read = (line: string, commands: number) => {
-      const started = performance.now();
-      assert.equal(simpleCommands(line).length, commands, line.slice(0, 40));
-      assert.ok(performance.now() - started < 2000, `read fast: ${line.slice(0, 40)}`);
-    };
+    const read = (line: string, commands: number) => fast("read", line, () => assert.equal(simpleCommands(line).length, commands, line.slice(0, 40)));
     read(`"$(${"case a in a) b;; esac;".repeat(45000)})"`, 90001);
     read(`$(cat <<'EOF'\n${"it's ) # `\n".repeat(80000)}EOF\n)`, 2);
     read(`$(cat <<EOF\n${"it's ) # `\n".repeat(80000)}EOF\n)`, 40002); // each pair of backticks a substitution bash runs
