@@ -122,6 +122,16 @@ export const inToReview = (review) => !review.closedAt && !answeredInTerminal(re
 /** When its latest round was published. @param {Pick<Review, "rounds">} review @returns {string} */
 export const latestRoundAt = (review) => review.rounds.at(-1)?.at ?? "";
 
+/** Sent from the desk since its latest round was published. @param {Pick<Review, "rounds" | "sends">} review @returns {boolean} */
+export const roundSent = (review) => review.sends.some((x) => x.at >= latestRoundAt(review));
+
+/**
+ * Its answer is the developer's to give: open (inToReview) and its latest round not sent yet, opened or
+ * not; it stays so when its session ends, as any later session may take it (AGENTS.md, Reviews).
+ * @param {Pick<Review, "closedAt" | "answered" | "rounds" | "sends">} review @returns {boolean}
+ */
+export const awaitsDeveloper = (review) => inToReview(review) && !roundSent(review);
+
 /**
  * Not opened on the desk since its latest round was published: "New" on its line until then.
  * @param {Pick<Review, "openedAt" | "rounds">} review @returns {boolean}

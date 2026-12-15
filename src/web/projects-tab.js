@@ -23,7 +23,7 @@ import { reviewCardLine } from "./review.js";
 import { moving } from "./moves.js";
 import { openMoves } from "./move-menu.js";
 import { count, deskSessions, HEAD_MARK, leftLine, lockTag, mark, pushState, runView } from "./status.js";
-import { data, forgetGone, heldFor, holdsAny, inSelected, isLive, nameOf, needRank, onDesk, openItems, page, projectNames, readBoard, S, selectedItem, sessionName, ui, waitingOnYou, waitsSince } from "./state.js";
+import { data, forgetGone, heldFor, holdsAny, inSelected, isLive, nameOf, needRank, onDesk, openItems, page, projectNames, readBoard, S, selectedItem, sessionName, ui, waitingOnYou, waitsAtTheirPace, waitsSince } from "./state.js";
 import { openCard, openSession } from "./window.js";
 
 /** @typedef {import("../core/protocol.ts").DeskBoard} DeskBoard */
@@ -53,7 +53,7 @@ function projectOf(name, whole) {
     ...sessions.filter(holdsAny).map((s) => s.id),
     ...(readable ? data.noCard.filter((id) => S(id)?.project.name === name) : []),
   ]);
-  const groups = projectStatusOf({ board, ...deskSessions, needs: needRank, shown: [...shown], whole });
+  const groups = projectStatusOf({ board, ...deskSessions, needs: needRank, quiet: waitsAtTheirPace, shown: [...shown], whole });
   return { name, board, sessions: sessions.filter(onDesk), groups };
 }
 
@@ -269,11 +269,15 @@ function group(p, name, whole, lead, part) {
   if (!rows.length && !drag) return null;
   const key = `${part === "now" ? "n" : "g"}-${p.name}`;
   if (folded(p.name, part) && !drag) {
+    const calling = rows.filter((r) => {
+      const sid = holderOf(r);
+      return sid === undefined || !waitsAtTheirPace(sid);
+    });
     const titles = rows.map((r) => (r.kind === "task" ? r.card.title : nameOf(r.sessionId) + looseWords(r.sessionId)));
     return h(
       "div",
       { class: `pv-g folded${dim}`, "data-key": key },
-      h("button", { class: "pv-fold", title: TEXT.projects.unfold(p.name), "aria-expanded": "false", onclick: () => setFold(p.name, false, part) }, projectMark(p.name), h("span", { class: "pv-fold-t" }, titles.join(" · ")), part === "now" ? waitingCount(rows.length) : null),
+      h("button", { class: "pv-fold", title: TEXT.projects.unfold(p.name), "aria-expanded": "false", onclick: () => setFold(p.name, false, part) }, projectMark(p.name), h("span", { class: "pv-fold-t" }, titles.join(" · ")), part === "now" ? waitingCount(calling.length) : null),
     );
   }
   const tasks = /** @type {TaskRow[]} */ (rows.filter((r) => r.kind === "task"));

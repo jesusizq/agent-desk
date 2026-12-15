@@ -307,6 +307,60 @@ describe("page: the board", SKIP, () => {
     }
   });
 
+  it("keeps out of Done, quietly, the card of a session that ended leaving a round never opened from before the rounds called", async () => {
+    // Table row 2: a round published before review-alerts.json's time never calls; unopened and unsent, it is still the developer's.
+    const sid = "rv-before";
+    const column = `document.querySelector('.pv-card[data-key="nc-${sid}"]')?.closest('.pv-col')?.dataset.column`;
+    const alerts = fs.readFileSync(store.paths.reviewAlerts, "utf8");
+    let review: Review | undefined;
+    try {
+      fs.writeFileSync(store.paths.reviewAlerts, JSON.stringify({ since: new Date(Date.now() - 60 * 60_000).toISOString() }));
+      const page = await open();
+      await page.waitFor("document.querySelector('.next')");
+      const before = await page.eval<number>(counted);
+      store.upsertSession({ id: sid, provider: "Test", project: { name: "data-pipeline", dir: "/home/demo/Projects/data-pipeline" }, title: "old retries review", state: "waiting" });
+      const earlier = new Store(store.paths.home, () => new Date(Date.now() - 24 * 60 * 60_000));
+      review = earlier.publishReview({ sessionId: sid, title: "Old retry windows", html: "<!doctype html><html><head><title>r</title></head><body><p>a</p></body></html>" });
+      await page.waitFor(`${column} === 'Doing' && ${counted} === ${before}`);
+      store.updateSession(sid, (s) => ({ ...s, state: "ended" }));
+      await page.waitFor(`${column} === 'Waiting' && ${counted} === ${before}`);
+      assert.match(await page.eval<string>(`document.querySelector('.pv-card[data-key="nc-${sid}"] .rv-sline').textContent`), /^ReviewOld retry windows · New/, "its line on its card, New, not counted");
+    } finally {
+      if (review) store.closeReview(review.id);
+      store.forgetSession(sid);
+      fs.writeFileSync(store.paths.reviewAlerts, alerts);
+    }
+  });
+
+  it("keeps out of Done the card of a session that ended leaving a review unsent, quietly, until the review is sent", async () => {
+    const sid = "rv-left";
+    const column = `document.querySelector('.pv-card[data-key="nc-${sid}"]')?.closest('.pv-col')?.dataset.column`;
+    const page = await open();
+    await page.waitFor("document.querySelector('.next')");
+    const before = await page.eval<number>(counted);
+    store.upsertSession({ id: sid, provider: "Test", project: { name: "data-pipeline", dir: "/home/demo/Projects/data-pipeline" }, title: "import retries review", state: "waiting" });
+    const review = store.publishReview({ sessionId: sid, title: "Retry windows", html: "<!doctype html><html><head><title>r</title></head><body><p>a</p></body></html>" });
+    try {
+      store.markReviewOpened(review.id);
+      // Opened, while its session runs it waits at the developer's pace on its card In progress.
+      await page.waitFor(`${column} === 'Doing' && ${counted} === ${before}`);
+      store.updateSession(sid, (s) => ({ ...s, state: "ended" }));
+      // Its session ended, it is still the developer's to answer: Waiting on you rather than Done, not counted.
+      await page.waitFor(`${column} === 'Waiting' && ${counted} === ${before}`);
+      assert.match(await page.eval<string>(`document.querySelector('.pv-card[data-key="nc-${sid}"] .rv-sline').textContent`), /Retry windows/, "its line on its card");
+      await page.eval(`document.querySelector('.pv-waiting .pv-g[data-key="n-data-pipeline"] .pv-gl').click()`);
+      await page.waitFor(`document.querySelector('.pv-waiting .pv-g.folded[data-key="n-data-pipeline"]')`);
+      assert.equal(await page.eval<boolean>(`!document.querySelector('.pv-waiting .pv-g.folded[data-key="n-data-pipeline"] .pv-wait-n')`), true, "folded, its project counts none waiting on you");
+      await page.eval(`document.querySelector('.pv-waiting .pv-g.folded[data-key="n-data-pipeline"] .pv-fold').click()`);
+      // Sent, nothing of it waits on the developer: its session's card is Done.
+      store.sendReview(review.id, "other", store.reviewState(review.id).rev);
+      await page.waitFor(`${column} === 'Done'`);
+    } finally {
+      store.closeReview(review.id);
+      store.forgetSession(sid);
+    }
+  });
+
   it("adds the project of a question that arrives to the projects chosen, keeping them", async () => {
     const page = await open();
     await toggle(page, "docs-site");

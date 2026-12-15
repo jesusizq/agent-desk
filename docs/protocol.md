@@ -754,6 +754,12 @@ a round left unopened from before shows as New on its line alone.
   project (`project.dir`), while that review is not closed, is its next round: the saved state
   carries over, so the page shows the earlier answers under the same keys. A closed review's title
   starts a new review. Publishing holds `reviews/.publish.lock`, so two at once make one review.
+- **Pending after its session.** A review open and its latest round not sent (`awaitsDeveloper`) is
+  still the developer's to answer when its session runs no more: a card that would show it in Done
+  (its dotted card, or the board card in Done that carries the session) rises to Waiting on you,
+  after questions, rounds not opened and failures, without being counted or pushed; a board card in
+  another column stays there with the review's line (`waitsBy`, `src/web/state.js`; `quiet` in
+  `projectStatusOf`, `src/web/board-status.js`). Sent, it no longer waits.
 - **Opened in the browser.** Claude Code's adapter publishes, the same way (`inlinePage`, then
   `Store.publishReview`), a local page a call of the session or of its sub-agents opens for the
   developer to see (`publishOpenedPages`, `adapters/claude-code/pages.ts`, after a `Bash` call that

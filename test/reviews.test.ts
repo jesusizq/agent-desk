@@ -10,7 +10,7 @@ import { renderOptionsPage } from "../src/cli/review-options.ts";
 import { inlinePage, pageTitle } from "../src/cli/review-page.ts";
 import { InputError } from "../src/core/check.ts";
 import { readReview, REVIEW_ROUNDS_KEPT, reviewStatus } from "../src/core/model.ts";
-import { inToReview, OPTIONS_KEY, parseProgress, reviewCsp, reviewDocument, REVIEW_STATE_MAX, reviewLine, reviewNeedsYou, roundKey } from "../src/web/review-rules.js";
+import { awaitsDeveloper, inToReview, OPTIONS_KEY, parseProgress, reviewCsp, reviewDocument, REVIEW_STATE_MAX, reviewLine, reviewNeedsYou, roundKey } from "../src/web/review-rules.js";
 import { optionsText, readOptionMarks } from "../src/core/options.ts";
 import { readReviewChange, StaleReview, Store, Undeliverable } from "../src/store/store.ts";
 import { Browser, findChrome } from "./browser.ts";
@@ -79,6 +79,20 @@ describe("reviews in the store", () => {
     store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
     store.closeReview(id);
     assert.equal(needsYou(), false, "closed unopened, it no longer needs anyone");
+  });
+
+  it("awaits the developer while open and its latest round is not sent, opened or not; again at its next round", () => {
+    const { store, id } = withReview();
+    const review = () => store.getReview(id) ?? assert.fail();
+    assert.equal(awaitsDeveloper(review()), true, "published");
+    store.markReviewOpened(id);
+    assert.equal(awaitsDeveloper(review()), true, "opened, still the developer's to answer");
+    store.sendReview(id, "other", store.reviewState(id).rev);
+    assert.equal(awaitsDeveloper(review()), false, "sent");
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    assert.equal(awaitsDeveloper(review()), true, "its next round, not sent yet");
+    store.closeReview(id);
+    assert.equal(awaitsDeveloper(review()), false, "closed");
   });
 
   it("calls only for the rounds published from when the desk first counted them, the earlier ones left New on their session's card", () => {

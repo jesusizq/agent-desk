@@ -6,7 +6,7 @@ import { TEXT } from "./text.js";
 import { agentsAtWork, agentsLeft, agentsLine, agentsTrouble, sessionQuiet, spoken, standDot, standWord } from "./agents.js";
 import { ago, firstLine } from "./format.js";
 import { dot } from "./pieces.js";
-import { asksOf, checksAgain, compactingNow, inTurn, isLive, leftSince, page, S, sessionName, turnAtWork, ui } from "./state.js";
+import { asksOf, checksAgain, compactingNow, inTurn, leftSince, page, runs, S, sessionName, turnAtWork, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Worktree} Worktree */
@@ -15,11 +15,7 @@ import { asksOf, checksAgain, compactingNow, inTurn, isLive, leftSince, page, S,
 
 /** What a board's rows ask of the desk about the session holding a card, by its id. */
 export const deskSessions = {
-  /** A session the desk knows still running: a lock any other names has ended, as the lock rules count it. @param {string} id */
-  live: (id) => {
-    const s = S(id);
-    return s !== undefined && isLive(s);
-  },
+  live: runs,
   /** @param {string} id */
   asking: (id) => asksOf(id).length > 0,
   /** Its turn or its agents at work. @param {string} id */

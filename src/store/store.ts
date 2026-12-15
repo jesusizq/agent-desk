@@ -63,7 +63,7 @@ import {
   stateBytes,
 } from "../core/model.ts";
 import { optionsText, readOptionMarks } from "../core/options.ts";
-import { latestRoundAt, OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine, roundUnopened } from "../web/review-rules.js";
+import { latestRoundAt, OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, reviewLine, roundSent, roundUnopened } from "../web/review-rules.js";
 import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, LockBusy, moveInto, readJson, sleep, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import { StorePaths } from "./paths.ts";
 import { type DeskMove, joinNotices, nextNotice, noticeKey, readBoardNotice } from "../board/notice.ts";
@@ -2596,7 +2596,7 @@ export class Store {
     const at = this.stamp();
     const waiting = (r: Review) => {
       const latest = r.rounds.at(-1);
-      return !r.closedAt && takesTypedAnswer(r) && latest?.sessionId === sessionId && latest.at <= at && latestRoundOpened(r, at) && r.answered?.round !== latest.n && !r.sends.some((x) => x.at >= latest.at) ? latest : undefined;
+      return !r.closedAt && takesTypedAnswer(r) && latest?.sessionId === sessionId && latest.at <= at && latestRoundOpened(r, at) && r.answered?.round !== latest.n && !roundSent(r) ? latest : undefined;
     };
     return this.listReviews(problems)
       .filter((r) => waiting(r))

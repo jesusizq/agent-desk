@@ -68,11 +68,13 @@ export const countOf = (card) => (card.subtasks.length ? { done: card.subtasks.f
  * else In progress while it runs, else Done (In progress would claim it works). Waiting on you holds those
  * first, the one that needs the developer most first, then the board's Waiting cards. `whole`: Done complete, latest first; else
  * only Done's DONE_LATEST latest (its list's end: `board move` appends), latest first.
- * `left`: what a session that runs no more left (Left), asked only of a lock that ended.
- * @param {{ board: DeskBoard | undefined, live: (id: string) => boolean, left: (id: string) => Left, needs: (id: string) => string | null, shown: readonly string[], whole: boolean }} of
+ * `left`: what a session that runs no more left (Left), asked only of a lock that ended. `quiet`: what it
+ * needs waits at the developer's pace (a review its ended session left unsent), which raises a card only
+ * out of Done, where it would read as finished; in any other column it stays, its line on it.
+ * @param {{ board: DeskBoard | undefined, live: (id: string) => boolean, left: (id: string) => Left, needs: (id: string) => string | null, quiet: (id: string) => boolean, shown: readonly string[], whole: boolean }} of
  * @returns {Group[]}
  */
-export function projectStatusOf({ board, live, left, needs, shown, whole }) {
+export function projectStatusOf({ board, live, left, needs, quiet, shown, whole }) {
   /** @param {ColumnName} name @param {Card} card @returns {TaskRow} */
   const task = (name, card) => {
     const carries = card.lock !== undefined && cardCarrying(board, card.lock)?.card === card;
@@ -95,7 +97,8 @@ export function projectStatusOf({ board, live, left, needs, shown, whole }) {
   const rising = [];
   /** @param {ColumnName} name @param {TaskRow} row @returns {TaskRow[]} */
   const stays = (name, row) => {
-    const rank = row.carries && row.card.lock !== undefined ? needs(row.card.lock) : null;
+    const lock = row.carries ? row.card.lock : undefined;
+    const rank = lock === undefined || (name !== "Done" && quiet(lock)) ? null : needs(lock);
     if (rank === null) return [row];
     rising.push({ row: { ...row, rose: name }, rank });
     return [];

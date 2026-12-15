@@ -4,7 +4,7 @@ import { stoppedAt } from "./board-status.js";
 import { PROJECTS_KEY } from "./dom.js";
 import { color, distinctColors } from "./format.js";
 import { TEXT } from "./text.js";
-import { inToReview, latestRoundAt, projectsOf, pushedKeys, reviewNeedsYou } from "./review-rules.js";
+import { awaitsDeveloper, inToReview, latestRoundAt, projectsOf, pushedKeys, reviewNeedsYou } from "./review-rules.js";
 
 /** @typedef {import("../core/protocol.ts").DeskState} DeskState */
 /** @typedef {import("../core/protocol.ts").Session} Session */
@@ -307,6 +307,11 @@ const COMPACTING_SHOWN_MS = 10 * 60_000;
 export const compactingNow = (s) => (s.compacting && isLive(s) && Date.now() - Date.parse(s.compacting.since) < COMPACTING_SHOWN_MS ? s.compacting : null);
 /** A turn's end a check refused before, its checks running again: the turn is not over yet. @param {Session} s */
 export const checksAgain = (s) => !!s.checkReopened && isLive(s) && data.checking.includes(s.id);
+/** A session the desk knows still running: a lock any other names has ended, as the lock rules count it. @param {string} id */
+export const runs = (id) => {
+  const s = S(id);
+  return s !== undefined && isLive(s);
+};
 /** In a turn of its own, by its record, while it still runs: one whose process is gone works on nothing, whatever its record says. @param {Session} s */
 export const inTurn = (s) => s.state === "working" && isLive(s);
 /** The session's own turn at work: in its turn, its checks running again, or compacting. @param {Session} s */
@@ -374,7 +379,9 @@ export function heldFor(sid) {
 /**
  * What a session waits on the developer for, by kind in the order that needs them most (AGENTS.md, Decisions
  * first): the oldest of its questions open (or answered from the desk a moment ago, while that shows), of its
- * review rounds not opened yet (opened, they wait at their pace) and of its failures not looked at; undefined, none.
+ * review rounds not opened yet (opened, they wait at their pace), of its failures not looked at, and, once the
+ * session runs no more, last, of its reviews still the developer's to answer (awaitsDeveloper), which its card
+ * would otherwise take to Done; undefined, none.
  * @param {string} sid @param {ReturnType<typeof heldFor>} held
  */
 function waitsBy(sid, { reviews, failures, failedAgents }) {
@@ -383,19 +390,28 @@ function waitsBy(sid, { reviews, failures, failedAgents }) {
     oldest(data.questions.filter((q) => q.sessionId === sid && (q.status === "open" || answeredNow(q))).map((q) => q.askedAt)),
     oldest(reviews.filter(needsYou).map(latestRoundAt)),
     oldest([...failures.map((r) => r.at), ...failedAgents.map(failedAt)]),
+    runs(sid) ? undefined : oldest(reviews.filter(awaitsDeveloper).map(latestRoundAt)),
   ];
 }
+/** The kind of what a session waits for that needs the developer most (waitsBy's first given); -1, none. @param {ReturnType<typeof waitsBy>} by */
+const firstKind = (by) => by.findIndex((t) => t !== undefined);
+/** It waits on the developer only for reviews its ended session left (waitsBy's last kind): in Waiting on you, never counted. @param {string} sid */
+export const waitsAtTheirPace = (sid) => {
+  const by = waitsBy(sid, heldFor(sid));
+  return firstKind(by) === by.length - 1;
+};
 /** Since when a session waits on the developer: the oldest of what it waits for (waitsBy); null while it waits on nothing. @param {string} sid @param {ReturnType<typeof heldFor>} [held] */
 export const waitsSince = (sid, held = heldFor(sid)) => waitsBy(sid, held).flatMap((t) => t ?? []).sort()[0] ?? null;
 /**
  * Where a session stands among those that wait on the developer, as text that sorts first the one that needs
- * them most: a question before a review round, a round before a failure, each the oldest first (waitsBy). The
+ * them most: a question before a review round, a round before a failure, a failure before a review an ended
+ * session left unanswered, each the oldest first (waitsBy). The
  * board orders its projects and their cards in Waiting on you by it; null while it waits on nothing.
  * @param {string} sid @param {ReturnType<typeof heldFor>} [held]
  */
 export function needRank(sid, held = heldFor(sid)) {
   const by = waitsBy(sid, held);
-  const kind = by.findIndex((t) => t !== undefined);
+  const kind = firstKind(by);
   return kind === -1 ? null : `${kind} ${by[kind]}`;
 }
 

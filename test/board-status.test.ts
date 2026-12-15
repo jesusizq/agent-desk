@@ -72,7 +72,7 @@ describe("since when a session runs no more", () => {
 describe("a project's columns in the Projects view", () => {
   const SHOP_DONE = SHOP.replace("- Old drawer removed", "- Older fix [lock] s3\n- Old drawer removed");
   type POf = Parameters<typeof projectStatusOf>[0];
-  const pof = (more: Partial<POf> = {}): POf => ({ board: board(SHOP_DONE), live: (id) => id === "s1" || id === "s2", left: () => ({ since: null, unfinished: 0 }), needs: () => null, shown: [], whole: false, ...more });
+  const pof = (more: Partial<POf> = {}): POf => ({ board: board(SHOP_DONE), live: (id) => id === "s1" || id === "s2", left: () => ({ since: null, unfinished: 0 }), needs: () => null, quiet: () => false, shown: [], whole: false, ...more });
   /** Since when each session waits on the developer, by id: the rest wait on nothing. */
   const waits = (since: Record<string, string>) => (id: string) => since[id] ?? null;
 
@@ -170,6 +170,19 @@ describe("a project's columns in the Projects view", () => {
     assert.deepEqual(rows(st, "Waiting").filter(needsNow).map((r) => r.kind === "task" && [r.card.title, r.rose]), [["Logo", "Waiting"], ["Older fix", "Done"], ["Pay button", "Doing"]]);
     assert.deepEqual(titles(st)[1], ["Doing", ["Webhooks", "Rebase"]], "its other card stays, as a card it holds");
     assert.deepEqual(titles(st)[3], ["Done", ["Old drawer removed"]]);
+  });
+
+  it("raises out of Done only a card whose session waits at the developer's pace, a review it left unsent when it ended; elsewhere such a card stays", () => {
+    const held = board(SHOP_DONE.replace("- Logo", "- Logo [lock] s4"));
+    const st = projectStatusOf(pof({ board: held, needs: waits({ s4: "3 a", gone: "3 b", s3: "3 c", s9: "3 d" }), quiet: () => true, shown: ["s9"] }));
+    assert.deepEqual(titles(st), [
+      ["Waiting", ["Older fix", "loose s9", "Ship it this week", "Logo"]],
+      ["Doing", ["Pay button", "Webhooks", "Rebase"]],
+      ["Todo", ["Coupons", "Saved cards"]],
+      ["Done", ["Old drawer removed"]],
+    ]);
+    assert.equal(row(st, "Waiting", "Older fix").rose, "Done");
+    assert.equal(row(st, "Waiting", "Logo").rose, null, "its line on it where the board has it");
   });
 
   it("gives a session the board shows that holds none of its cards a dotted card: in Waiting on you while it needs the developer, else In progress while it runs, else Done", () => {
