@@ -276,7 +276,8 @@ describe("project boards in the desk's state", () => {
     const outside = path.join(root, "shop", "outside");
     fs.renameSync(outside, `${outside}.away`);
     fs.symlinkSync(`${outside}.away`, outside);
-    assert.match(stateRunningNothing(store).problems.join("\n"), /cannot list the marks of changes cut short beside it: .*symbolic link/);
+    const unlisted = stateRunningNothing(store).problems.join("\n");
+    assert.ok(unlisted.endsWith(`cannot list the marks of changes cut short beside it: outside is a symbolic link; the desk reads the marks of changes cut short (cut-*.md, each maybe a card's only copy) only from a plain folder, so none in ${outside} was looked for: move it away, put right by hand the card any cut-*.md in it holds, and the next write makes the folder again`), unlisted);
     fs.rmSync(outside);
     fs.renameSync(`${outside}.away`, outside);
     fs.rmSync(mark ?? "");

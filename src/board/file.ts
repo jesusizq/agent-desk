@@ -440,7 +440,7 @@ function pruneOutside(outside: string): void {
  */
 export function cutMarks(file: string): string[] {
   deskFolder(file);
-  const outside = outsideFolder(path.dirname(file));
+  const outside = outsideFolder(path.dirname(file), (at) => `the desk reads the marks of changes cut short (${CUT_PREFIX}*.md, each maybe a card's only copy) only from a plain folder, so none in ${at} was looked for: move it away, put right by hand the card any ${CUT_PREFIX}*.md in it holds, and the next write makes the folder again`);
   let names: string[];
   try {
     names = fs.readdirSync(outside);
@@ -451,11 +451,14 @@ export function cutMarks(file: string): string[] {
   return names.filter((name) => CUT_NAME.test(name) && fs.lstatSync(path.join(outside, name), { throwIfNoEntry: false })?.isFile() === true).sort().map((name) => path.join(outside, name));
 }
 
-/** outside/, refused when it is there and is anything but a plain folder. */
-function outsideFolder(dir: string): string {
+/**
+ * outside/, refused when it is there and is anything but a plain folder; `refused` says, after what it is,
+ * what the refusal stopped and what to do: by default a write's.
+ */
+function outsideFolder(dir: string, refused: (outside: string) => string = () => "the desk keeps in it, a plain folder, the texts outside changes replaced, so nothing was written: move it away, and the next write makes the folder again"): string {
   const outside = path.join(dir, BOARD_OUTSIDE);
   const stat = fs.lstatSync(outside, { throwIfNoEntry: false });
-  if (stat !== undefined && !stat.isDirectory()) throw new InputError(`${BOARD_OUTSIDE} is ${stat.isSymbolicLink() ? "a symbolic link" : "not a folder"}; the desk keeps in it, a plain folder, the texts outside changes replaced, so nothing was written: move it away, and the next write makes the folder again`);
+  if (stat !== undefined && !stat.isDirectory()) throw new InputError(`${BOARD_OUTSIDE} is ${stat.isSymbolicLink() ? "a symbolic link" : "not a folder"}; ${refused(outside)}`);
   return outside;
 }
 
