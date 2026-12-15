@@ -902,17 +902,17 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     await withBoards({ "web-shop": "# web-shop\n\n## Doing\n- Read the long report [lock] come-back\n" }, async () => {
       const page = await open();
       const card = "document.querySelector('.pv-board .pv-card[data-title=\"Read the long report\"]')";
-      const unread = `${card}?.querySelector('.pv-msg .chip.you')?.textContent === 'New'`;
-      const read = `${card}?.textContent.includes('Waiting for you') && !${card}.querySelector('.pv-msg')`;
+      const unread = `${card}?.querySelector('.pv-agents .chip.you')?.textContent === 'New'`;
+      const read = `${card}?.textContent.includes('Waiting for you') && !${card}.querySelector('.chip.you')`;
       await page.waitFor(unread);
-      await page.click(".pv-card .chip.other", "come back later");
+      await page.click(".pv-card[data-title='Read the long report'] .pv-t > span");
       await page.waitFor(`document.querySelector('#session .win-card')?.textContent.includes('Mark unread')`);
       await page.waitFor(read);
       assert.ok(store.getSession("come-back")?.readAt, "opened: read");
       await page.click("#session .win-card button", "Mark unread");
       await page.waitFor(`!document.getElementById('session').open && ${unread}`);
       assert.equal(store.getSession("come-back")?.readAt, undefined);
-      await page.click(".pv-card .chip.other", "come back later");
+      await page.click(".pv-card[data-title='Read the long report'] .pv-t > span");
       await page.waitFor(read);
       await page.press("Escape");
     });

@@ -306,6 +306,19 @@ export const TEXT = {
   },
   /** @param {string} type */
   agentType: (type) => `${type} agent`,
+  /** @param {number} n */
+  agentsN: (n) => plural(n, "agent", "agents"),
+  /** A session's agents that may need a look, counted, beside how it stands. */
+  agentsTrouble: {
+    /** @param {number} n */
+    failed: (n) => `${plural(n, "agent", "agents")} failed`,
+    /** @param {number} n */
+    blocked: (n) => `${plural(n, "agent", "agents")} blocked`,
+    /** @param {number} n */
+    stuck: (n) => `${plural(n, "agent", "agents")} may be stuck`,
+  },
+  agentsUnfold: "Show each agent with its time",
+  agentsFold: "Fold the agents into one line",
   /** @param {string} what */
   now_: (what) => `now: ${what}`,
   /** @param {string} state @param {string} doing */
@@ -532,8 +545,6 @@ export const TEXT = {
     unreadable: "its board can't be read:",
     /** @param {string} t how long ago its file changed */
     updated: (t) => `board updated ${past(t)}`,
-    /** @param {string} text */
-    waits: (text) => `waits: ${text}`,
     noSession: "No session open",
     stands: { needs: "Needs you", working: "Working", still: "Waiting for you", ended: "Ended" },
     /** @param {string} name */
@@ -548,6 +559,19 @@ export const TEXT = {
     noCard: " is working without a card",
     /** After the name of a session of the project that holds none of its cards and is not at work. */
     holdsNoCard: " holds no card",
+    /** What a session holding no card asks of the developer, the headline of its card in Waiting on you. */
+    asks: {
+      /** @param {number} n */
+      questions: (n) => plural(n, "question to answer", "questions to answer"),
+      /** @param {number} n */
+      rounds: (n) => plural(n, "review round to open", "review rounds to open"),
+      /** @param {number} n */
+      failures: (n) => plural(n, "failure to look at", "failures to look at"),
+      /** @param {number} n its reviews, every round opened */
+      reviews: (n) => plural(n, "review to continue", "reviews to continue"),
+      /** @param {string} name */
+      from: (name) => `Session «${name}» · no card`,
+    },
     openSession: "Open session ›",
     /** The cards of Waiting on you that wait on something else, under those that need the developer now. */
     parked: "Waiting",

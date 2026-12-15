@@ -112,6 +112,7 @@ export const ui = {
   /** @type {{ key: string, at: number } | null} the shell command whose confirmation is open, and since when it is on screen (performance.now() in the frame after the one that drew it; Infinity until then) */ confirmShell: null,
   /** @type {Set<string>} sessions whose agents the window shows all, on a time axis, not only those not finished */ agentsOpen: new Set(),
   /** @type {Set<string>} sessions whose agents not finished the window shows past the first few */ agentsUnfolded: new Set(),
+  /** @type {Set<string>} sessions whose agents their cards In progress show a row each, not in one line */ cardAgents: new Set(),
   /** @type {Set<string>} questions already brought up a second time */ reminded: new Set(),
   /** @type {Set<string>} sides of a question (`before-<id>`, `after-<id>`) whose long text is unfolded */ contextOpen: new Set(),
   /** @type {Set<string>} folds of a conversation unfolded: runs of messages between tool calls, by their first message, and agents' reports */ stepsOpen: new Set(),
@@ -290,6 +291,14 @@ export const openItems = () => itemsOf(openQuestions());
 export const askingSessions = () => [...new Set(openItems().flatMap((it) => it.questions.slice(0, 1).map((q) => q.sessionId)))];
 /** @param {Result} r */
 export const isNew = (r) => !r.seenAt && (!data.seen || r.at > data.seen.since);
+/**
+ * Forgets, of what the page keeps per session (by its id), every session the desk no longer has: one ended and
+ * forgotten starts afresh if it comes back. @param {{ keys(): Iterable<string>, delete(id: string): boolean }} kept
+ */
+export function forgetGone(kept) {
+  const ids = new Set(data.sessions.map((s) => s.id));
+  for (const id of [...kept.keys()]) if (!ids.has(id)) kept.delete(id);
+}
 /** @param {Session} s */
 export const isLive = (s) => s.state !== "ended" && !data.gone.includes(s.id);
 // A compaction cancelled in its terminal tells nothing until the session's next turn: past this, it is over.

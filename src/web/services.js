@@ -5,7 +5,7 @@ import { h } from "./dom.js";
 import { ago } from "./format.js";
 import { LOCAL_ORIGIN } from "./input-rules.js";
 import { localLink, moreButton } from "./pieces.js";
-import { data } from "./state.js";
+import { forgetGone } from "./state.js";
 import { TEXT } from "./text.js";
 
 /** @typedef {import("../core/protocol.ts").Service} Service */
@@ -19,10 +19,7 @@ const FOLDED = 2;
 const folding = new Map();
 
 /** Forgets the fold of every card whose session the desk no longer has: one ended and forgotten folds afresh if it comes back. */
-export function forgetGoneFolds() {
-  const ids = new Set(data.sessions.map((s) => s.id));
-  for (const id of folding.keys()) if (!ids.has(id)) folding.delete(id);
-}
+export const forgetGoneFolds = () => forgetGone(folding);
 
 /** One server: its name and port, the whole name, address and age as its title. @param {Service} v @param {boolean} [late] just shown by an unfold */
 function serviceChip(v, late = false) {

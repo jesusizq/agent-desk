@@ -72,7 +72,7 @@ describe("since when a session runs no more", () => {
 describe("a project's columns in the Projects view", () => {
   const SHOP_DONE = SHOP.replace("- Old drawer removed", "- Older fix [lock] s3\n- Old drawer removed");
   type POf = Parameters<typeof projectStatusOf>[0];
-  const pof = (more: Partial<POf> = {}): POf => ({ board: board(SHOP_DONE), live: (id) => id === "s1" || id === "s2", atWork: () => true, left: () => ({ since: null, unfinished: 0 }), needs: () => null, shown: [], whole: false, ...more });
+  const pof = (more: Partial<POf> = {}): POf => ({ board: board(SHOP_DONE), live: (id) => id === "s1" || id === "s2", left: () => ({ since: null, unfinished: 0 }), needs: () => null, shown: [], whole: false, ...more });
   /** Since when each session waits on the developer, by id: the rest wait on nothing. */
   const waits = (since: Record<string, string>) => (id: string) => since[id] ?? null;
 
@@ -114,14 +114,27 @@ describe("a project's columns in the Projects view", () => {
     assert.equal(row(st, "Todo", "Saved cards").count, null);
   });
 
-  it("shows each session in the first card it holds, In progress first, its agents under it with every project in view, while it works", () => {
+  it("shows each session in the first card it holds, In progress first, and joins In progress the cards one running session holds one after another, its line under the last", () => {
     const twice = board(SHOP_DONE.replace("- Rebase [lock] gone", "- Rebase [lock] s1").replace("- Logo", "- Logo [lock] s4"));
-    const st = projectStatusOf(pof({ board: twice, live: (id) => id !== "gone", atWork: (id) => id === "s1" || id === "s4" }));
-    assert.deepEqual(rows(st, "Doing").map((r) => r.kind === "task" && [r.card.title, r.carries, r.agents]), [["Pay button", true, true], ["Webhooks", true, false], ["Rebase", false, false]]);
-    assert.deepEqual([row(st, "Waiting", "Logo").carries, row(st, "Waiting", "Logo").agents], [true, true], "a session holding only a Waiting card is shown in it");
-    assert.equal(row(projectStatusOf(pof({ board: twice, whole: true })), "Doing", "Pay button").agents, true, "the same with projects chosen");
-    // A session that ended has no agents at work, whatever is still recorded of them.
-    assert.equal(row(projectStatusOf(pof({ board: twice, live: (id) => id === "s1" })), "Waiting", "Logo").agents, false);
+    const st = projectStatusOf(pof({ board: twice, live: (id) => id !== "gone" }));
+    const drawn = (s: Groups) => rows(s, "Doing").map((r) => r.kind === "task" && [r.card.title, r.carries, r.joins, r.line]);
+    // s1's two cards are apart in the file: each keeps the line of what s1 does.
+    assert.deepEqual(drawn(st), [["Pay button", true, false, "s1"], ["Webhooks", true, false, "s2"], ["Rebase", false, false, "s1"]]);
+    assert.deepEqual([row(st, "Waiting", "Logo").carries, row(st, "Waiting", "Logo").line], [true, null], "a session holding only a Waiting card is shown in it, with no line under it");
+    const together = board(SHOP_DONE.replace("- Rebase [lock] gone", "- Rebase [lock] s2\n- Docs [lock] s2\n- Loose"));
+    assert.deepEqual(drawn(projectStatusOf(pof({ board: together }))), [
+      ["Pay button", true, false, "s1"],
+      ["Webhooks", true, false, null],
+      ["Rebase", false, true, null],
+      ["Docs", false, true, "s2"],
+      ["Loose", false, false, null],
+    ], "s2's three cards as one, its line under the last; a card no session holds joins none");
+    assert.deepEqual(drawn(projectStatusOf(pof({ board: together, whole: true }))), drawn(projectStatusOf(pof({ board: together }))), "the same with projects chosen");
+    // A session that ended joins nothing and has no line: its cards are left (below).
+    assert.deepEqual(drawn(projectStatusOf(pof({ board: together, live: (id) => id === "s1" }))).slice(1, 4), [["Webhooks", true, false, null], ["Rebase", false, false, null], ["Docs", false, false, null]]);
+    // A card that rises leaves the run: the cards it was between join if one session holds both.
+    const risen = projectStatusOf(pof({ board: board(SHOP_DONE.replace("- Webhooks [lock] s2", "- Webhooks [lock] s3").replace("- Rebase [lock] gone", "- Rebase [lock] s1")), live: (id) => id !== "gone", needs: (id) => (id === "s3" ? "1" : null) }));
+    assert.deepEqual(drawn(risen), [["Pay button", true, false, null], ["Rebase", false, true, "s1"]]);
   });
 
   it("says a card In progress no running session works was left, since when and with how many agents unfinished, and marks it so", () => {
@@ -133,7 +146,7 @@ describe("a project's columns in the Projects view", () => {
       ["Rebase", { since: "2026-12-02T09:00:00.000Z", unfinished: 2 }, "left"],
       ["Unheld", { since: null, unfinished: 0 }, "left"],
     ]);
-    assert.equal(row(st, "Doing", "Rebase").agents, false, "no work under way is drawn under it");
+    assert.deepEqual([row(st, "Doing", "Rebase").joins, row(st, "Doing", "Rebase").line], [false, null], "no work under way is drawn under it");
     // Only In progress claims work: a card waiting, to do or done whose session ended is not left, it says who held it.
     assert.deepEqual([row(st, "Waiting", "Logo").left, markOf(row(st, "Waiting", "Logo"), "Waiting")], [null, "wait"]);
     assert.deepEqual([markOf(row(st, "Todo", "Coupons"), "Todo"), markOf(row(st, "Done", "Old drawer removed"), "Done")], [null, null], "slim cards carry no mark");

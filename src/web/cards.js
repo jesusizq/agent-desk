@@ -3,7 +3,7 @@
 // (card-part.js): what it asks, its reviews, its failures, its results not seen yet, its new message.
 import { h } from "./dom.js";
 import { TEXT } from "./text.js";
-import { sessionAgents, spoken, standWord } from "./agents.js";
+import { sessionAgents, spoken } from "./agents.js";
 import { decisionOf } from "./answer.js";
 import { firstLine, headline, stamp } from "./format.js";
 import { badge, dot, kindOf, newChip } from "./pieces.js";
@@ -80,11 +80,13 @@ export function newResults(results) {
   );
 }
 
-/** What the session said last and the developer has not read yet, in one line: while it waits, or ended unseen. @param {Session} s */
+/**
+ * That the session said something the developer has not read yet, while it waits or ended unseen: its New mark
+ * alone, the message's first line in its tooltip and whole in its window. @param {Session} s
+ */
 export function newMessage(s) {
   if (!s.lastMessage || !unread(s) || (s.state !== "waiting" && !endedUnseen(s))) return null;
-  const line = firstLine(s.lastMessage.text);
-  return h("div", { class: "pv-msg", title: line }, newChip(), " ", line);
+  return newChip(firstLine(s.lastMessage.text));
 }
 
 /** A session in a few words: its name (nameOf) and how many of its agents work. @param {string} sid */
@@ -92,6 +94,3 @@ export function sessionWords(sid) {
   const working = sessionAgents(sid).filter((a) => a.state === "working").length;
   return h("span", { class: "pv-who" }, h("b", {}, nameOf(sid)), working ? ` · ${TEXT.sessionLine.agents(working, 0)}` : "");
 }
-
-/** How a session stands, as a tag: Needs you, Working, or Waiting for you; Ended once it ended. @param {Session} s */
-export const standTag = (s) => h("span", { class: "chip stand" }, standWord(s));

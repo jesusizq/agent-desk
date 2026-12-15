@@ -760,11 +760,13 @@ export function reviewFacts(r) {
 export function reviewCardLine(r) {
   const t = TEXT.review;
   const fresh = roundUnopened(r);
-  const what = [r.title, r.rounds.length > 1 ? t.round(r.rounds.length) : "", fresh ? t.new : "", countOf(r.progress)].filter(Boolean).join(" · ");
+  const round = r.rounds.length > 1 ? t.round(r.rounds.length) : "";
+  // «New» with its own separator: a card that sets the rounds not opened apart (in bold) leaves it out whole.
+  const isNew = fresh ? h("span", { class: "rv-sl-new" }, round ? ` · ${t.new}` : `${t.new} · `) : null;
   const line = h(
     "div",
     {
-      class: "rv-sline",
+      class: `rv-sline${fresh ? " fresh" : ""}`,
       role: "button",
       tabindex: "0",
       title: r.title,
@@ -772,7 +774,8 @@ export function reviewCardLine(r) {
       onkeydown: (e) => /** @type {KeyboardEvent} */ (e).key === "Enter" && (e.stopPropagation(), openReview(r.id)),
     },
     badge("review"),
-    h("span", { class: "rv-sl-t" }, what),
+    // One line cut at its end; the parts apart, for a card that lines them up in columns (style.css .pv-rvs).
+    h("span", { class: "rv-sl-t" }, h("span", { class: "rv-sl-n" }, r.title), h("span", { class: "rv-sl-sep" }, " · "), h("span", { class: "rv-sl-f" }, isNew ? [round, isNew, `${round ? " · " : ""}${countOf(r.progress)}`] : [round, countOf(r.progress)].filter(Boolean).join(" · "))),
     h("span", { class: "linkish rv-sl-go" }, fresh ? t.open : t.continue),
   );
   return line;

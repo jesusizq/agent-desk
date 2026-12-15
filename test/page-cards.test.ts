@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { tempHome } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { arrived, open, openCard, ownDesk, ownPhone, setFolded, setupPage, SKIP, STILL, toCard, withBoards, until } from "./page-harness.ts";
+import { arrived, DRAWN, open, openCard, ownDesk, ownPhone, setFolded, setupPage, SKIP, STILL, toCard, withBoards, until } from "./page-harness.ts";
 import { Store } from "../src/store/store.ts";
 import type { Page } from "./browser.ts";
 
@@ -113,21 +113,23 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
     assert.match(await page.eval<string>("document.querySelector('#session .dhead .meta').textContent"), /^web-shop·Waiting·Ended$/);
     assert.ok(await page.eval<boolean>("!!document.querySelector('#session .session-body .chat')"), "its conversation, to read");
     assert.deepEqual(await page.eval<string[]>(heads), ["Waits for", "Session"], "what the board says it waits for");
-    // A lock the desk knows no session for leads nowhere: no conversation to show.
-    assert.equal(await page.eval<string>(`${card("Credit notes rounding")}.querySelector('.chip.ended').tagName`), "SPAN");
+    // On a card of the board's Waiting it is the usual case, not said (review rv-mxng2fx1-0005778654c).
+    assert.equal(await page.eval<number>(`${card("Credit notes rounding")}.querySelectorAll('.chip.ended').length`), 0);
   });
 
-  it("draws a session holding no card dotted: In progress while it works without one, in Waiting on you while it asks", () =>
+  it("draws a session holding no card dotted In progress while it works without one, and in Waiting on you, while it asks, by what it asks", () =>
     ownDesk(
       async (page, own) => {
         const dotted = "document.querySelector('.pv-card.nocard[data-key=\"nc-demo-loose\"]')";
+        const asks = "document.querySelector('.pv-card.asks[data-key=\"nc-demo-loose\"]')";
         await page.waitFor(`${dotted}?.closest('.pv-col').dataset.column === 'Doing'`);
         assert.equal(await page.eval<string>(`${dotted}.querySelector('.pv-t').textContent`), "lint fixes is working without a card");
         const asked = own.ask({ sessionId: "demo-loose", kind: "question", text: "Fix the lint errors in the vendored files too?", options: ["Yes", "No"] });
-        await page.waitFor(`${dotted}?.closest('.pv-col').dataset.column === 'Waiting'`);
-        assert.equal(await page.eval<string>(`${dotted}.querySelector('.pv-t > span').textContent`), "lint fixes is waiting on you without a card", "what it does now: it asks");
-        assert.match(await page.eval<string>(`${dotted}.querySelector('.pv-need').textContent`), /^Question Fix the lint errors in the vendored files too\? 2 options$/);
-        assert.equal(await page.eval<number>("document.querySelectorAll('.pv-card.nocard[data-key=\"nc-demo-loose\"]').length"), 1, "once");
+        await page.waitFor(`${asks}?.closest('.pv-col').dataset.column === 'Waiting'`);
+        assert.equal(await page.eval<string>(`${asks}.querySelector('.pv-t > span').textContent`), "1 question to answer", "what it asks now");
+        assert.match(await page.eval<string>(`${asks}.querySelector('.pv-need').textContent`), /^Question Fix the lint errors in the vendored files too\? 2 options$/);
+        assert.equal(await page.eval<string>(`${asks}.querySelector('.pv-from').textContent`), "Session «lint fixes» · no card", "who asks, at its foot");
+        assert.equal(await page.eval<number>("document.querySelectorAll('.pv-card[data-key=\"nc-demo-loose\"]').length"), 1, "once");
         own.dismiss(asked.id);
         await page.waitFor(`${dotted}?.closest('.pv-col').dataset.column === 'Doing'`);
         assert.equal(await page.eval<string>(`${dotted}.querySelector('.pv-t').textContent`), "lint fixes is working without a card");
@@ -230,7 +232,9 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
         assert.equal(await page.eval<string>(title), "Coupon field1/2", "the one clicked");
         await page.press("Escape");
         await page.waitFor(`!${win}`);
-        await page.click(".pv-card[data-title='Stripe webhooks'] .chip.other", "payment webhooks");
+        // Its name is in its project's header, with the project chosen in the filter.
+        await page.eval(`document.querySelector('#projects button[data-key="web-shop"]').click()`);
+        await page.click(".pv-ses", "payment webhooks");
         await page.waitFor(arrived("session"));
         assert.equal(await page.eval<string>(title), "Stripe webhooks0/1", "In progress, the one it works on");
       }),
@@ -245,7 +249,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
         const mark = (c: string, cp: string) => [c, cp, `" ${cp}"`];
         await page.waitFor(`!!${card(hidden)}`);
         assert.deepEqual(await page.eval(marks(`.pv-board .pv-card[data-title="${hidden}"] mark.cp-mark`)), [mark("\u{200B}", "U+200B")]);
-        assert.deepEqual(await page.eval(marks(`.pv-board .pv-card[data-title="Try the new checkout on staging"] .pv-s mark.cp-mark`)), [mark("\u{200E}", "U+200E")], "its waits line");
+        assert.deepEqual(await page.eval(marks(`.pv-board .pv-card[data-title="Try the new checkout on staging"] .pv-line mark.cp-mark`)), [mark("\u{200E}", "U+200E")], "its waits line");
         assert.deepEqual(await page.eval(marks(".pv-board .pv-card:not([data-title*='\u{200B}'], [data-title='Try the new checkout on staging']) mark.cp-mark")), [], "a card without one has no mark");
         await openCard(page, hidden);
         assert.deepEqual(await page.eval(marks("#session h3 mark.cp-mark")), [mark("\u{200B}", "U+200B")]);
@@ -392,13 +396,14 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
     ownDesk(async (page, own) => {
       own.upsertSession({ id: "demo-solo", provider: "Test", project: { name: "solo-app", dir: "/home/demo/Projects/solo-app" }, title: "solo run", state: "working" });
       own.upsertAgent("demo-solo", "build", { state: "failed", activity: "Build crashed" });
-      const dotted = "document.querySelector('.pv-card.nocard[data-key=\"nc-demo-solo\"]')";
+      const dotted = "document.querySelector('.pv-card.asks[data-key=\"nc-demo-solo\"]')";
       const offered = "!!document.querySelector('#projects button[data-key=\"solo-app\"]')";
       await page.waitFor(`${dotted}?.closest('.pv-col').dataset.column === 'Waiting' && ${offered}`);
       // It ends with nothing asked: off the desk, its failure not seen yet, the only way to it is its card.
-      const before = await page.eval<string>(`${dotted}.querySelector('.pv-t').textContent`);
       own.updateSession("demo-solo", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
-      await page.waitFor(`${dotted}?.querySelector('.pv-t').textContent !== ${JSON.stringify(before)}`, 3000);
+      // Its card reads the same, by what it asks: a page drawn anew knows it ended.
+      await page.reloadedBy(() => page.send("Page.reload"));
+      await page.waitFor(`${DRAWN} && ${dotted}`);
       assert.equal(await page.eval(`${dotted}.closest('.pv-col').dataset.column`), "Waiting");
       assert.equal(await page.eval<boolean>(offered), true, "its project still in the filter");
       // Its window shows the failure: the session is read, and the card and its project go from the board behind it.
@@ -596,6 +601,8 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
   it("opens a card full screen on a phone, on its conversation, its card's part in a tab, and goes back to the board from it", () =>
     ownPhone(async (page, own) => {
       await page.waitFor(card("Order summary beside the cart"));
+      // Under the question open above it, at the screen's fold: a tap lands only on what is on screen.
+      await page.eval("document.querySelector(\".pv-card[data-title='Order summary beside the cart']\").scrollIntoView({ block: 'center' })");
       await page.tap(".pv-card[data-title='Order summary beside the cart'] .pv-t > span");
       await page.waitFor(`${arrived("session")} && ${STILL}`);
       assert.deepEqual(await page.eval<number[]>("(() => { const r = document.querySelector('#session').getBoundingClientRect(); return [r.left, r.top, r.width, Math.round(r.height)]; })()"), [0, 0, 390, 844], "the whole screen");

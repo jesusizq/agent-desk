@@ -35,7 +35,8 @@ function pressed(e) {
   const target = e.target instanceof Element ? e.target : null;
   // A card open to answer is read and typed in, not dragged: its ⋯ moves it.
   const card = target?.closest(".pv-board .pv-card[data-title]:not(.next)");
-  if (!(card instanceof HTMLElement) || target?.closest("button, a, input, textarea")) return;
+  // The line of what its session does folds with a click and is the card's to drag (the click after a drag is eaten).
+  if (!(card instanceof HTMLElement) || target?.closest("button:not(.st-fold), a, input, textarea")) return;
   press = { id: e.pointerId, x: e.clientX, y: e.clientY, card };
 }
 

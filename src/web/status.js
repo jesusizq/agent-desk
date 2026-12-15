@@ -3,10 +3,10 @@
 // holds it, what is not pushed, and what its session does now.
 import { h } from "./dom.js";
 import { TEXT } from "./text.js";
-import { agentRows, agentsAtWork, agentsLeft, sessionQuiet } from "./agents.js";
+import { agentsAtWork, agentsLeft, agentsLine, agentsTrouble, sessionQuiet, spoken, standDot, standWord } from "./agents.js";
 import { ago, firstLine } from "./format.js";
 import { dot } from "./pieces.js";
-import { asksOf, checksAgain, compactingNow, inTurn, isLive, leftSince, S, sessionName, turnAtWork } from "./state.js";
+import { asksOf, checksAgain, compactingNow, inTurn, isLive, leftSince, page, S, sessionName, turnAtWork, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Worktree} Worktree */
@@ -43,14 +43,27 @@ export const HEAD_MARK = { Waiting: "you", Doing: "doing", Todo: "todo", Done: "
 export const count = (n) => (n ? h("span", { class: "st-prog num", title: TEXT.work.subtasks(n.done, n.total) }, `${n.done}/${n.total}`) : null);
 
 /**
- * Who holds a card, as a tag: a session running, by its title, or that it ended, which frees the card: the way to
- * what that session did while the desk still has it.
+ * Who holds a card: a session running, by how it stands and what goes wrong in it (its own turn stuck, its agents
+ * failed, blocked or stuck: troubleOf), its title and that trouble's detail in the tooltip, a click away; or, as a
+ * tag, that it ended, which frees the card: the way to what that session did while the desk still has it.
  * @param {Lock} lock @param {() => void} open opens the window on it
  */
 export function lockTag(lock, open) {
   const s = S(lock.sessionId);
   if (lock.kind === "ended" || !s) return s ? h("button", { class: "chip ended", title: TEXT.work.seeWhatItDid(sessionName(s)), onclick: open }, TEXT.work.sessionEnded) : h("span", { class: "chip ended" }, TEXT.work.sessionEnded);
-  return h("button", { class: "chip other", title: TEXT.work.openSession(sessionName(s)), onclick: open }, sessionName(s));
+  const trouble = troubleOf(s);
+  const title = [TEXT.work.openSession(sessionName(s)), ...trouble.map((n) => n.tip ?? n.text)].join("\n");
+  return h("button", { class: "linkish faint st-stand", title, onclick: open }, standDot(s), standWord(s), trouble.length ? h("span", { class: "astuck st-trouble" }, trouble.map((n) => ` · ${n.short ?? n.text}`).join("")) : null);
+}
+
+/**
+ * What goes wrong in a session, for a card whose agents' line is not drawn: its own turn stuck (turnNotes), the
+ * agents its line would show (agentsShown) failed, blocked or stuck (agentsTrouble); `short`, the words beside how it stands. @param {Session} s
+ * @returns {{ text: string, short?: string, tip?: string }[]}
+ */
+function troubleOf(s) {
+  const agents = agentsTrouble(agentsShown(s.id));
+  return [...turnNotes(s).filter((n) => n.kind !== "compacting"), ...(agents ? [agents] : [])];
 }
 
 /**
@@ -75,12 +88,64 @@ export function pushState(w) {
 }
 
 /**
- * What the session does now, on its card: its own turn, as the conversation's foot says it, then its agents not
- * finished, one row each, with what they do and for how long. @param {Session} s
+ * What a session does, in one line under its cards In progress: at work, its agents not finished by their
+ * descriptions (agentsLine), else its own turn, in words when it has some; else how it stands. Never a tool
+ * call. What says its own turn goes wrong (turnNotes) comes first after how it stands, or at the agents'
+ * line's end; `tail` ends the line (its New mark); `id`, its agents' rows unfolded (agentsLine).
+ * @param {Session} s @param {Node | null} tail @param {string} id
  */
-export function runView(s) {
-  const agents = agentsLeft(s.id);
-  return h("div", { class: "st-run" }, turnNow(s, []), agents.length ? agentRows(agents) : null);
+export function runView(s, tail, id) {
+  const agents = agentsShown(s.id);
+  const toggle = () => {
+    if (!ui.cardAgents.delete(s.id)) ui.cardAgents.add(s.id);
+    page.render({ instant: true });
+  };
+  const notes = turnNotes(s);
+  const said = notes.length ? h("span", { class: "astuck st-note", title: notes.map((n) => n.tip ?? n.text).join("\n") }, notes.map((n) => n.text).join(" · ")) : null;
+  // Compacting, it does that alone: what it did before is not what it does now.
+  const words = turnAtWork(s) && !noteOf(notes, "compacting") ? spoken(s) : undefined;
+  return h(
+    "div",
+    { class: "st-run" },
+    agentsLine(agents, ui.cardAgents.has(s.id), toggle, [said, tail], id) ?? h("div", { class: "st-line" }, standDot(s), h("span", {}, standWord(s)), said, words ? h("span", { class: "st-goals", title: words }, words) : null, tail),
+  );
+}
+
+/**
+ * The agents a card says of its running session: those not finished, while it is at work; none once it is not, so a
+ * failure the developer already saw is not said for the rest of the session's life. @param {string} id
+ */
+const agentsShown = (id) => (deskSessions.atWork(id) ? agentsLeft(id) : []);
+
+/** @typedef {{ kind: "compacting" | "quiet" | "reopened", text: string, short?: string, tip?: string }} TurnNote */
+/**
+ * What says a session's own turn at work does not go as it should, in words, each with its tooltip, by its kind:
+ * compacting its context, quiet a while, its checks sending it back to work (why in the tooltip); the last two
+ * say it may be stuck. None while its turn is not at work; `short`, fewer words where there is little room. The
+ * one source of those words: the board's line, the mark beside a title and the conversation's foot read them.
+ * @param {Session} s @returns {TurnNote[]}
+ */
+export function turnNotes(s) {
+  if (!turnAtWork(s)) return [];
+  const compacting = compactingNow(s);
+  const quiet = sessionQuiet(s);
+  const reopened = reopenedNote(s);
+  /** @type {(TurnNote | null)[]} */
+  const notes = [compacting ? { kind: "compacting", text: TEXT.compactingFor(ago(compacting.since)) } : null, quiet ? { kind: "quiet", text: TEXT.quietFor(quiet) } : null, reopened ? { kind: "reopened", ...reopened } : null];
+  return notes.filter((n) => n !== null);
+}
+/** @param {TurnNote[]} notes @param {TurnNote["kind"]} kind */
+const noteOf = (notes, kind) => notes.find((n) => n.kind === kind);
+
+/**
+ * Its checks sent its turn back to work: how many times and the first line of why (`short`: the count alone), all of why for a tooltip;
+ * while that turn goes on (in its turn, or its checks' waiter reading them again), else null. @param {Session} s
+ */
+function reopenedNote(s) {
+  const r = s.checkReopened;
+  // Only its checks' waiter reads how they end; once none does, the count stays until the next prompt, and says nothing now.
+  if (!r || !(inTurn(s) || checksAgain(s))) return null;
+  return { text: [TEXT.checkReopened(r.times), firstLine(r.reason)].filter(Boolean).join(" · "), short: TEXT.checkReopened(r.times), tip: r.reason };
 }
 
 /**
@@ -91,24 +156,27 @@ export function runView(s) {
 export function turnNow(s, list) {
   if (!turnAtWork(s)) return null;
   const turn = inTurn(s);
-  // Only its checks' waiter reads how they end; once none does, the count stays until the next prompt, and says nothing now.
-  const checking = !turn && checksAgain(s);
+  const notes = turnNotes(s);
   // Compacting, asked for while it waited or by its provider mid-turn, it is at work on that alone.
-  const compacting = compactingNow(s);
+  const compacting = noteOf(notes, "compacting");
   const since = list.findLast((m) => m.from === "developer")?.at;
+  const reopened = noteOf(notes, "reopened");
   return [
     h(
       "div",
       { class: "msg-meta" },
       h("span", { class: "live" }, dot("working")),
       " ",
-      compacting ? TEXT.compactingFor(ago(compacting.since)) : turn ? TEXT.conversation.workingFor(since ? ago(since) : "") : TEXT.conversation.checking,
-      quietNote(s),
+      compacting ? compacting.text : turn ? TEXT.conversation.workingFor(since ? ago(since) : "") : TEXT.conversation.checking,
+      quietNote(s, notes),
     ),
     turn && !compacting && s.activity ? h("div", { class: "adoing", title: s.activity }, s.activity) : null,
-    (turn || checking) && s.checkReopened ? h("div", { class: "adoing", title: s.checkReopened.reason }, [TEXT.checkReopened(s.checkReopened.times), firstLine(s.checkReopened.reason)].filter(Boolean).join(" · ")) : null,
+    reopened ? h("div", { class: "adoing", title: reopened.tip }, reopened.text) : null,
   ];
 }
 
-/** How long the session has been quiet at work, when that is worth a look. @param {Session} s */
-export const quietNote = (s) => (sessionQuiet(s) ? h("span", { class: "astuck" }, ` · ${TEXT.quietFor(sessionQuiet(s))}`) : null);
+/** How long the session has been quiet at work, when that is worth a look (turnNotes). @param {Session} s @param {TurnNote[]} [notes] its turnNotes, when read already */
+export const quietNote = (s, notes = turnNotes(s)) => {
+  const quiet = noteOf(notes, "quiet");
+  return quiet ? h("span", { class: "astuck" }, ` · ${quiet.text}`) : null;
+};

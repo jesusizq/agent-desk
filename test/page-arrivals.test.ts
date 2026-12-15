@@ -230,7 +230,7 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
           await setFolded(page, "web-shop", false);
           // Below invoices-api, whose question is the oldest: a tap lands only on what is on screen.
           await page.eval("document.querySelector('.pv-waiting .pv-g[data-key=\"n-web-shop\"]').scrollIntoView({ block: 'start' })");
-          await page.tap(".pv-waiting .pv-card .pv-t > span", "checkout redesign");
+          await page.tap(".pv-waiting .pv-card[data-key='nc-demo-checkout'] .pv-t > span");
           await page.waitFor(arrived("session"));
           own.ask({ sessionId: "arrive-folded", kind: "question", text: "Asked under the window?" });
           await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes("Asked under the window?")`);

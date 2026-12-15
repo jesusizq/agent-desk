@@ -53,18 +53,25 @@ function waitsLine(a) {
   const waits = waitingOn(a);
   return waits.length ? TEXT.waits(waits.map((n) => agentOf(a.sessionId, n)?.goal ?? n).join(", ")) : null;
 }
-/** What an agent does now: who it waits for, the machine it waits for, its latest tool call, or what kind of agent it is. @param {Agent} a */
-export function agentDoing(a) {
-  return waitsLine(a) ?? (onTheMachine(a) ? TEXT.waitsForMachine : null) ?? a.activity ?? (a.type ? TEXT.agentType(a.type) : "");
+/**
+ * What an agent does now: who it waits for, the machine it waits for, its latest tool call, or what kind of agent
+ * it is; `words`, in place of those last two, only words someone wrote (spoken), never a tool call.
+ * @param {Agent} a @param {boolean} [words]
+ */
+export function agentDoing(a, words = false) {
+  return waitsLine(a) ?? (onTheMachine(a) ? TEXT.waitsForMachine : null) ?? (words ? (spoken(a) ?? "") : (a.activity ?? (a.type ? TEXT.agentType(a.type) : "")));
 }
 /** Its activity as words someone wrote; of a tool call, only how far it has got ("9/14"). @param {Agent | Session} x */
 export const spoken = (x) => (x.activityIsCall ? (progressOf(x.activity) ?? undefined) : x.activity);
-/** What an agent's row says it does, a stopped or waiting one's state first, so its mark's colour is not all that says it. @param {Agent} a */
-const doingLine = (a) =>
-  TEXT.stateLine(
-    a.state === "failed" || a.state === "blocked" || a.state === "waiting" ? TEXT.state[a.state] : "",
-    a.state === "working" && a.activity && !onTheMachine(a) ? TEXT.now_(agentDoing(a)) : agentDoing(a),
-  );
+/** A stopped or waiting agent's state in a word, so its mark's colour is not all that says it; "" for any other. @param {Agent} a */
+const stateWord = (a) => (a.state === "failed" || a.state === "blocked" || a.state === "waiting" ? TEXT.state[a.state] : "");
+/**
+ * What an agent's row says it does, its state word first. `words`: only words someone wrote (spoken), never
+ * a tool call. @param {Agent} a @param {boolean} words
+ */
+const doingLine = (a, words) => TEXT.stateLine(stateWord(a), !words && a.state === "working" && a.activity && !onTheMachine(a) ? TEXT.now_(agentDoing(a)) : agentDoing(a, words));
+/** An agent in a few words: its description, its state word and why it may be stuck; never a tool call. @param {Agent} a */
+const agentWords = (a) => [TEXT.stateLine(stateWord(a), a.goal ?? a.name), stuckNote(a)?.text].filter(Boolean).join(" · ");
 /** How long it has run, or how long it took. @param {Agent} a */
 const agentAge = (a) => (a.endedAt ? TEXT.tookFor(ago(a.startedAt, a.endedAt)) : ago(a.startedAt));
 // An agent or session at work with no tool call for this long, and no job of its own to wait on, may be stuck.
@@ -107,6 +114,19 @@ export function sessionQuiet(s) {
   const last = [s.activityAt, ...working.map((a) => a.activityAt ?? "")].sort().at(-1);
   return last ? quietMinutes(last) : 0;
 }
+/**
+ * What may need a look among a session's agents (`left`, those its card shows), in a few words: how many failed,
+ * are blocked, or may be stuck (stuckNote); each of those agents in words for a tooltip. Null while none does.
+ * @param {Agent[]} left
+ */
+export function agentsTrouble(left) {
+  const failed = left.filter((a) => a.state === "failed");
+  const blocked = left.filter((a) => a.state === "blocked");
+  const stuck = left.filter((a) => stuckNote(a) !== null);
+  const t = TEXT.agentsTrouble;
+  const text = [failed.length ? t.failed(failed.length) : "", blocked.length ? t.blocked(blocked.length) : "", stuck.length ? t.stuck(stuck.length) : ""].filter(Boolean).join(" · ");
+  return text ? { text, tip: [...new Set([...failed, ...blocked, ...stuck])].map(agentWords).join("\n") } : null;
+}
 /** @param {string} sid */
 export const sessionAgents = (sid) => data.agents.filter((a) => a.sessionId === sid).sort((a, b) => ATTENTION.indexOf(a.state) - ATTENTION.indexOf(b.state));
 /** An agent at work: working, or waiting on a job of its own. @param {Agent} a */
@@ -123,7 +143,35 @@ export const agentsAtWork = (sid) => sessionAgents(sid).some(agentAtWork);
  */
 function agentList(s) {
   const rows = sessionAgents(s.id);
-  return rows.length ? agentRows(rows, timeAxis(rows)) : h("div", { class: "faint" }, TEXT.noAgents);
+  return rows.length ? agentRows(rows, { axis: timeAxis(rows) }) : h("div", { class: "faint" }, TEXT.noAgents);
+}
+
+/**
+ * A session's agents not finished, on its card: one line with how many and their descriptions, trouble first,
+ * never a tool call; unfolded (`open`), a row each with its time. One agent is one line with its time.
+ * `tail` ends the line (what its session's own turn says goes wrong, its New mark); `id`, the unfolded rows', named by the fold only while they are drawn.
+ * @param {Agent[]} agents @param {boolean} open @param {() => void} toggle @param {import("./dom.js").Child} tail @param {string} id
+ */
+export function agentsLine(agents, open, toggle, tail, id) {
+  const [first] = agents;
+  if (!first) return null;
+  const words = agents.map(agentWords).join(" · ");
+  const count = h("b", {}, TEXT.agentsN(agents.length));
+  if (agents.length === 1) return h("div", { class: "st-line" }, agentDot(first, true), count, h("span", { class: "st-goals", title: words }, words), h("span", { class: "num" }, agentAge(first)), tail);
+  const rows = open ? agentRows(agents, { words: true }) : null;
+  if (rows) rows.id = id;
+  return [
+    h(
+      "button",
+      { class: "st-line st-fold", "aria-expanded": String(open), "aria-controls": open ? id : null, title: open ? TEXT.agentsFold : TEXT.agentsUnfold, onclick: toggle },
+      agentDot(first, true),
+      count,
+      h("span", { class: "st-goals", title: open ? null : words }, open ? "" : words),
+      tail,
+      icon("chev", "i st-chev"),
+    ),
+    rows,
+  ];
 }
 
 /**
@@ -202,9 +250,10 @@ function agentBar(a, x) {
 
 /**
  * One row per agent: its goal, what it was asked, what it does now, and for how long; given an axis,
- * its bar on it too. @param {Agent[]} rows @param {Axis} [axis]
+ * its bar on it too; `words`, what it does only in words, never a tool call (doingLine).
+ * @param {Agent[]} rows @param {{ axis?: Axis, words?: boolean }} [how]
  */
-export function agentRows(rows, axis) {
+export function agentRows(rows, { axis, words = false } = {}) {
   /** @param {Agent} a */
   const stuck = (a) => {
     const note = stuckNote(a);
@@ -217,14 +266,14 @@ export function agentRows(rows, axis) {
     { class: `alist${axis ? " atimeline" : ""}` },
     axis ? axisRow(axis) : null,
     rows.map((a) => {
-      const doing = doingLine(a);
+      const doing = doingLine(a, words);
       return h(
         "div",
         { class: `arow${a.state === "failed" ? " failed" : ""}`, title: tip(a), "data-key": `agent-${a.name}` },
         h(
           "span",
           { class: "awhat" },
-          h("span", { class: "aname" }, agentDot(a), h("span", { class: "agoal" }, a.goal ?? a.name)),
+          h("span", { class: "aname" }, agentDot(a, words), h("span", { class: "agoal" }, a.goal ?? a.name)),
           a.summary ? h("span", { class: "asummary" }, a.summary) : null,
           doing ? h("span", { class: "adoing" }, doing) : null,
           stuck(a),

@@ -168,11 +168,14 @@ describe("page: the window of a card and its session", SKIP, () => {
     assert.equal(await page.eval<boolean>("document.activeElement === document.querySelector('#session h3')"), true);
     await page.click("#session .dclose");
     await page.waitFor(`${closed} && document.activeElement?.dataset.title === 'Order summary beside the cart'`);
-    // From a session's name in another card, back on that name.
-    await page.click(".pv-card[data-title='Stripe webhooks'] .chip.other");
-    await page.waitFor(arrived("session"));
-    await page.press("Escape");
-    await page.waitFor(`${closed} && document.activeElement?.matches(".pv-card[data-title='Stripe webhooks'] .chip.other")`);
+    // From how a session stands, beside the title of a Waiting card it carries, back on it.
+    await withBoards({ "web-shop": "# web-shop\n\n## Waiting\n- Stripe webhooks [lock] demo-pagos\n  waits: the bank's answer\n" }, async () => {
+      await fetchNow(page);
+      await page.click(".pv-card[data-title='Stripe webhooks'] .st-stand");
+      await page.waitFor(arrived("session"));
+      await page.press("Escape");
+      await page.waitFor(`${closed} && document.activeElement?.matches(".pv-card[data-title='Stripe webhooks'] .st-stand")`);
+    });
   });
 
   it("says in the session's part its branch and what of it is not pushed, as its last scan read it", async () => {
@@ -299,7 +302,7 @@ describe("page: the window of a card and its session", SKIP, () => {
         };
       })()`);
       own.updateSession("demo-pagos", (s) => ({ ...s, lastMessage: { text: "Retries are idempotent now.", at: new Date().toISOString() } }));
-      await page.waitFor("document.querySelector('.pv-card[data-title=\"Stripe webhooks\"]').textContent.includes('Retries are idempotent now.')");
+      await page.waitFor("document.querySelector('.pv-card[data-title=\"Stripe webhooks\"] .chip.you')?.title === 'Retries are idempotent now.'");
       await openCard(page, "Stripe webhooks");
       await page.waitFor("reads === 1");
       await page.eval("new Promise((done) => setTimeout(done, 300))");

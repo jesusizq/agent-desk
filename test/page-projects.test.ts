@@ -91,19 +91,19 @@ describe("page: the board", SKIP, () => {
     assert.equal(await page.eval<string>("document.querySelector('.pv-waiting .pv-card').dataset.title"), await page.eval<string>("document.querySelector('.next').dataset.title"), "the oldest open question leads Waiting on you");
     assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-sub")), ["Waiting · 3"]);
     assert.deepEqual(await page.eval<string[]>(cardsIn("g-")), ["Credit notes rounding", "Try the new checkout on staging", "New logo in the header"]);
-    assert.equal(await page.eval<number>("document.querySelectorAll('.pv-waiting .pv-s.cut').length"), 3, "what each waits for, cut to one line");
+    assert.equal(await page.eval<number>("document.querySelectorAll('.pv-waiting .pv-line.cut').length"), 3, "what each waits for, cut to two lines");
     assert.deepEqual(await page.eval<string[]>(texts(".pv-done .pv-card")), ["Migration 0041: each line stores its VAT rate", "Upgrade to Node 22 (b71e3d0)", "Price formatting per locale", "Remove the old cart drawer (4f2a9c1)", "Move to the new static site builder"], "of Done, each project's latest 3, latest first: its list's end first");
     assert.equal(await page.eval<number>("document.querySelectorAll('.pv-ph').length"), 0, "no headers");
-    // A session at work is shown in the card it holds, with how it stands and its agents, with every project in view.
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Stripe webhooks'] .st-t-tags .chip")), ["payment webhooks", "Working"]);
-    assert.ok((await page.eval<string[]>(texts(".pv-doing .pv-card[data-title='Stripe webhooks'] .pv-agents .agoal"))).includes("Partial refunds"));
-    // A lock whose session is not running (one the desk does not know counts as ended) says so, in Waiting too: any session may take the card.
-    // In progress it is drawn as left, not as work under way: no ring, and that its session ended in place of who holds it.
+    // A session at work is shown in the card it holds by its agents, in one line, with every project in view; its name is not on the card.
+    assert.equal(await page.eval<number>("document.querySelectorAll(\".pv-doing .pv-card[data-title='Stripe webhooks'] .st-t-tags\").length"), 0);
+    assert.match(await page.eval<string>("document.querySelector(\".pv-doing .pv-card[data-title='Stripe webhooks'] .pv-agents .st-goals\").textContent"), /Partial refunds/);
+    // A lock whose session is not running (one the desk does not know counts as ended): In progress it is drawn as left, not as
+    // work under way: no ring, and that its session ended in place of who holds it; in Waiting, the usual case, it is not said.
     const guides = ".pv-doing .pv-card[data-title='Search over the guides']";
     assert.deepEqual(await page.eval<string[]>(texts(`${guides} .pv-left`)), ["Its session ended"]);
     assert.deepEqual(await page.eval(`[".st-m.left", ".st-m.doing", ".chip", ".pv-agents"].map((q) => document.querySelectorAll(${JSON.stringify(guides)} + " " + q).length)`), [1, 0, 0, 0]);
     assert.equal(await page.eval<number>("document.querySelectorAll(\".pv-doing .pv-card[data-title='Stripe webhooks'] .st-m.doing\").length"), 1, "work under way keeps its ring");
-    assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-card[data-title='Credit notes rounding'] .chip")), ["Its session ended"]);
+    assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-card[data-title='Credit notes rounding'] .chip")), []);
     assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-card[data-title='Try the new checkout on staging'] .chip")), [], "an unlocked Waiting card names no one");
     // Each card carries what a later move needs: its project, its board column and its exact title.
     assert.deepEqual(await page.eval(`(() => { const c = document.querySelector('.pv-todo .pv-card[data-project="web-shop"]'); return [c.dataset.project, c.dataset.column, c.dataset.title]; })()`), ["web-shop", "Todo", "Coupon field"]);
@@ -190,10 +190,10 @@ describe("page: the board", SKIP, () => {
     assert.deepEqual(await page.eval<string[]>(texts(".pv-ph[data-key='ph-invoices-api'] .pv-ses")), ["VAT roundingNeeds you"]);
     assert.equal(await page.eval<boolean>("!document.querySelector('.pv-off')"), true, "the headers say what the line above said");
     // The agents of each session at work under the card it holds; none under a card of a session the desk does not know.
-    const agentsOf = (title: string) => `[...document.querySelectorAll('.pv-doing .pv-card[data-title="${title}"] .pv-agents .agoal')].map((e) => e.textContent)`;
-    assert.ok((await page.eval<string[]>(agentsOf("Stripe webhooks"))).includes("Partial refunds"));
+    const agentsOf = (title: string) => `[...document.querySelectorAll('.pv-doing .pv-card[data-title="${title}"] .pv-agents .st-goals')].map((e) => e.textContent)`;
+    assert.match((await page.eval<string[]>(agentsOf("Stripe webhooks")))[0] ?? "", /Partial refunds/);
     assert.deepEqual(await page.eval<string[]>(agentsOf("Cart rebase on the new summary")), []);
-    assert.equal(await page.eval<number>("document.querySelectorAll('.pv-waiting .pv-s.cut').length"), 0, "what each waits for, whole");
+    assert.equal(await page.eval<number>("document.querySelectorAll('.pv-waiting .pv-line.cut, .pv-board .pv-title.cut').length"), 0, "what each waits for and each title, whole");
     assert.deepEqual(await page.eval<string[]>(texts(".pv-done .pv-g[data-key='g-web-shop'] .pv-card")), ["Price formatting per locale", "Remove the old cart drawer (4f2a9c1)"], "Done complete, latest first");
     assert.deepEqual(await page.eval<string[]>(texts(".pv-ch")), ["Waiting on you · 4", "In progress · 2", "To do · 5+Add", "Done · 4"]);
   });

@@ -261,9 +261,16 @@ in the desk's state each lock names the session that holds the card today, the o
 on as when it continued under another id: `heldToday`, docs/board.md › Locks),
 and whether the work of the checkout the session works in is pushed by that worktree's `unpushed` and
 `noUpstream` in `projects` (`projectOf`, `src/web/projects.js`), said beside its branch in the window. A
-card's lock is tagged with the running session holding it (its title, opening it) or "Its session ended"
-when its session is not running (ended, gone, or one the desk does not know: the lock rules count it
-ended, so any session may take the card), which opens the card beside that session's conversation while
+session is running or not by its lock: not running means ended, gone, or one the desk does not know (the
+lock rules count it ended, so any session may take the card). A card of Waiting or In progress shows its
+title (cut to two lines, whole in its tooltip) and one line under it: in Waiting, what it waits for, and
+beside its title how the session it carries stands while that session runs (its title in the tooltip,
+opening it); a lock whose session is not running is not said there. In progress, the cards one running
+session holds one after another are drawn as one card (`joins`, `line`, `src/web/board-status.js`) with
+one line under the last: its agents not finished by their descriptions, a row each with its time once
+unfolded, else its own turn in words, else how it stands; never a tool call. A session's unread message
+is its New mark alone, the message in its tooltip. In To do and Done a lock is tagged with the running
+session holding it or "Its session ended", which opens the card beside that session's conversation while
 the desk still has the session. A card In progress no running session works is drawn as left, never as
 work under way: a pause mark in place of the ring, since when its session left it (`endedAt`, else
 `goneSince`; "Its session ended" when the desk cannot tell, "No session works it" with no lock) and how
@@ -449,9 +456,11 @@ project chosen (`showWhatWaits`, `src/web/layout.js`; `route`, `src/web/app.js`)
 notification of a question and the arrival bubble's Go show that question so
 (`showQuestion`). A session of the project
 the board shows that holds none of its cards (needing the developer, with results not seen, or in
-`noCard`) gets a dotted card: in Waiting on you while it needs the developer, else In progress; the
-column heads count board cards only. A click on a card (or Space) opens the window on it, as every way to
-a session does (its name, its chip, "Open session", "Its session ended"; `src/web/window.js`): nearly the
+`noCard`) gets a card of its own: in Waiting on you while it needs the developer, read by what it asks
+("2 review rounds to open", its rounds not opened first, the session named at its foot), else dotted In
+progress, or Done once over; the column heads count board cards only. A click on a card (or Space) opens
+the window on it, as every way to a session does (its name, how it stands, "Open session", "Its session
+ended"; `src/web/window.js`): nearly the
 whole screen on a computer, all of it on a phone. Its head has the card's title and subtasks done (the
 session's name when it holds no card), its project and column, how the session stands and its context, and
 what the desk types in its terminal while it can (`/compact`, the adapter's fresh command, Interrupt), Go

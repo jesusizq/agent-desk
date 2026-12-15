@@ -163,6 +163,23 @@ describe("page: the developer's edits of a board", SKIP, () => {
     assert.deepEqual((await page.eval<string[]>(titles("todo", "web-shop"))).slice(0, 2), ["Saved cards", "Coupon field"]);
   });
 
+  it("drags a card by the line of what its session does, which a drag does not unfold; a click there unfolds it", async () => {
+    const page = await openBoard();
+    const fold = `${card("web-shop", "Stripe webhooks")}?.querySelector('.st-fold')`;
+    await page.waitFor(fold);
+    assert.equal(await page.eval(`${fold}.getAttribute('aria-expanded')`), "false");
+    await drag(page, fold, inside(page, group("todo", "web-shop"), -3));
+    await page.waitFor(`${barText}.includes('Undo')`);
+    assert.equal(inFile("Todo").at(-1), "Stripe webhooks", "moved");
+    // Back In progress, its line is drawn as it was: the click the drop ends with did not unfold it.
+    await page.click("#move-bar .mv-act", "Undo");
+    await page.waitFor(`${barText}.includes('back in') && ${fold}`);
+    assert.equal(await page.eval(`${fold}.getAttribute('aria-expanded')`), "false");
+    await page.clickAt(...(await page.centre(fold)));
+    await page.waitFor(`${fold}.getAttribute('aria-expanded') === 'true'`);
+    assert.equal((await moves(page)).length, 2, "a click moves nothing: only the move and its undo were sent");
+  });
+
   it("undoes the latest move within its 30 s, once", async () => {
     const page = await openBoard();
     await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("done", "web-shop"), -3));
@@ -222,7 +239,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.waitFor(`${barText}.includes('Moved')`);
     assert.deepEqual((await moves(page)).map((m) => m.body), [{ card: "Stripe webhooks", from: "Doing", to: "Waiting", waits: "the client's test keys" }]);
     assert.match(await page.eval<string>(barText), /payment webhooks is told to pause it\./);
-    await page.waitFor(`[...${group("waiting", "web-shop")}.querySelectorAll('.pv-card')].some((c) => c.textContent.includes("waits: the client's test keys"))`);
+    await page.waitFor(`[...${group("waiting", "web-shop")}.querySelectorAll('.pv-card')].some((c) => c.querySelector('.pv-line')?.textContent === "the client's test keys")`);
   });
 
   it("keeps what a card waits for as a draft until its move lands: moved to Waiting again, the window asks anew", async () => {
