@@ -1394,11 +1394,16 @@ export class Store {
    * about its cards. Passed to the session its conversation went on as (passIn), else dropped: it concerns
    * nobody. What could not pass stays for the next pass, as all do when the notices' lock stays taken past a
    * hook's short wait (SessionEnd's hook has 2 s); the server's tidy pass settles them (dropEndedNotices).
+   * `onlyIfEnded`: nothing is done unless the session is still ended (or unknown) when read under the lock, for
+   * a caller that judged it ended before taking it: it may run again since, with notices written for it.
+   * True when it was settled: not when it runs again, nor when the notices' lock stayed taken.
    */
-  settleNotices(sessionId: string, problems?: string[]): void {
-    this.passing(sessionId, problems, (run) => {
+  settleNotices(sessionId: string, problems?: string[], { onlyIfEnded = false } = {}): boolean {
+    return this.passing(sessionId, problems, (run) => {
+      if (onlyIfEnded && !this.hasEnded(sessionId)) return false;
       if (!this.passIn(run, sessionId)) fs.rmSync(this.paths.sessionNotices(sessionId), { recursive: true, force: true });
-    });
+      return true;
+    }) ?? false;
   }
 
   /**
@@ -1479,14 +1484,19 @@ export class Store {
     return stays || claimsIn(dir, listNames(dir), CLAIMS).length > 0;
   }
 
-  /** The tidy pass: settles the notices of every session that has ended or that the store no longer knows (settleNotices); returns how many sessions. */
+  /**
+   * The tidy pass: settles the notices of every session that has ended or that the store no longer knows
+   * (settleNotices), each judged again under the notices' lock; returns how many sessions it settled.
+   */
   dropEndedNotices(problems: string[]): number {
-    const ended = this.noticeSessions().filter((sid) => {
-      const s = this.getSession(sid);
-      return s === undefined || sessionFinished(s);
-    });
-    for (const sid of ended) this.settleNotices(sid, problems);
-    return ended.length;
+    const ended = this.noticeSessions().filter((sid) => this.hasEnded(sid));
+    return ended.filter((sid) => this.settleNotices(sid, problems, { onlyIfEnded: true })).length;
+  }
+
+  /** Whether the session has ended, or the store no longer knows it. */
+  private hasEnded(sessionId: string): boolean {
+    const s = this.getSession(sessionId);
+    return s === undefined || sessionFinished(s);
   }
 
   /** getSession, each record read once: one view of a conversation's records for a whole decision. */
