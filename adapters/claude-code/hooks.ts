@@ -2262,7 +2262,7 @@ export function deliverWhileWorking(input: Common, store: Store): HookOutput {
 const writesBoard = (command: string): boolean => simpleCommands(command).some((c) => c.program === "agent-desk" && c.argv[1] === "board" && (BOARD_WRITES as readonly string[]).includes(c.argv[2] ?? ""));
 
 /** Why a sub-agent's board write is denied, and what it does instead. */
-const SUB_AGENT_KEEPS_OFF = "a sub-agent does not change the board; the session that launched you keeps it. Say in your result what should change on it (a card done, a subtask ticked), and that session will write it. agent-desk board show still reads it.";
+const SUB_AGENT_KEEPS_OFF = "a sub-agent does not change the board, nor read a card's brief (it counts the card's note as read by the session); the session that launched you keeps it. Say in your result what should change on it (a card done, a subtask ticked), and that session will write it. agent-desk board show still reads it.";
 
 /**
  * Runs before a Bash call that may change a board (hooks.json tests for a sub-agent's input naming

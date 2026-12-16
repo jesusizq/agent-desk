@@ -10,6 +10,11 @@ import { compact, InputError, int, localUrl, nonEmpty, oneOf } from "../core/che
 import { addCard, addSubtask, AmbiguousName, type Board, type BoardWriteCommand, type BoardWriter, boardView, type Card, CardLocked, type Change, cardsWithId, columnName, editCard, findCard, type GivenId, heldToday, lockCard, moveCard, OpenSubtasks, parseBoard, type LockRules, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../board/board.ts";
 import { type NoticeCard, noticeCardOf, noticeText } from "../board/notice.ts";
 import { BOARD_FILE, boardFile, boardProject, boardsRoot, changeBoard, loadBoard, onBoard, projectOfDir } from "../board/file.ts";
+import { loadNote } from "../board/card-folder.ts";
+import { readCard, writeCardNote, writeProjectNote } from "../board/card-files.ts";
+import { cardBrief, workFolder } from "../board/brief.ts";
+import { NOTE_FILE_MAX, noteFileText, noteTemplate, parseNoteFile } from "../board/note.ts";
+import { treeOf } from "../project/tree.ts";
 import { ID_PATTERN, id } from "../core/ids.ts";
 import { AGENT_STATES, withoutRemoved, type Review, type ReviewProgress, reviewReason, reviewStatus, reviewTitle } from "../core/model.ts";
 import type { Session } from "../core/protocol.ts";
@@ -120,6 +125,21 @@ Board (one per project, outside every repository; works without the desk):
                     Waiting waits for, instead of editing board.md by hand
   agent-desk board tick "<card>" "<subtask>" [--undo]
                     ticks the subtask (--undo opens it again)
+  agent-desk board brief "<card>"
+                    what a session needs to go on with the card: the card, its note with each section's
+                    age and the work since it, the checkout read now, what was said since the note, the
+                    sessions that held it and the developer's answers in them, the agents they left
+                    unfinished with their brief, and the project's note; printed too whenever a
+                    command gives the calling session a card's lock. Redirect it to a file to take
+                    it to another machine, and write its note there with board note --from
+  agent-desk board note "<card>" [--from <file>]
+  agent-desk board note --project-note [--from <file>]
+                    the card's note (or the project's, true of all its tasks): printed, or written from a file
+                    whose sections each go under its heading ("## Next step"); printed without one, a note
+                    not yet written shows them all. A text section (Next step, State) is replaced, a list's
+                    items are written whole (an item left out is removed; a session only adds to the
+                    project's note, whose items the developer deletes on the desk), a section left out stays. A
+                    session's write is refused once when another session changed the note since it read it
   agent-desk board lock "<card>" [--release] [--force]
                     marks the card as worked by the calling session (or --session ID); --release unmarks
                     it. A card a running other session holds is not locked, moved, ticked, edited or
@@ -482,6 +502,47 @@ const BOARD_COMMANDS: Record<"show" | BoardWriteCommand, Command> = {
     writeBoard(store, values, (p, writer) => tickSubtask(p, card, subtask, !values.undo, writer), { card });
   },
 
+  brief(args, store) {
+    const { values, positionals } = parse(args, PROJECT_OPTION, 1);
+    const ref = nonEmpty(positionals[0], "card", 4096);
+    const found = callerCandidates(store, values.session);
+    const caller = values.project === undefined ? onlyCaller(found) : found.length === 1 ? found[0] : undefined;
+    const { project, file } = boardOf(store, values.project, () => caller);
+    const problems: string[] = [];
+    print(onBoard(project, file, () => cardBrief(store, boardsRoot(), project, ref, caller, workFolder(caller === undefined ? undefined : store.getSession(caller)), problems)));
+    for (const p of problems) warn("board", p);
+  },
+
+  note(args, store) {
+    const { values, positionals } = parse(args, { ...PROJECT_OPTION, from: { type: "string" }, "project-note": { type: "boolean" } }, 1);
+    const own = values["project-note"] === true;
+    const ref = positionals[0];
+    if (own === (ref !== undefined)) throw new InputError(`board note: name a card ("agent-desk board note \"<card>\"") or pass --project-note for the project's note, not both`);
+    const found = callerCandidates(store, values.session);
+    const caller = values.project === undefined ? onlyCaller(found) : found.length === 1 ? found[0] : undefined;
+    const { project, file } = boardOf(store, values.project, () => caller);
+    const kind = own ? "project" : "card";
+    if (values.from === undefined) {
+      const read = onBoard(project, file, () => (ref === undefined ? { note: loadNote(path.dirname(file), undefined), title: `the project ${project}` } : (({ id, at, note }) => ({ note, title: `#${id} ${JSON.stringify(at.card.title)}` }))(readCard(boardsRoot(), project, ref, caller))));
+      if (read.note === undefined) return print(`No note yet for ${read.title}. Write one with agent-desk board note ${ref === undefined ? "--project-note" : JSON.stringify(ref)} --from <file>, the file holding any of these sections:\n\n${noteTemplate(kind).trimEnd()}`);
+      return print(noteFileText(read.note, kind).trimEnd());
+    }
+    const input = parseNoteFile(readNoteFile(values.from), kind, values.from);
+    // Git is read before the board's lock is taken.
+    const session = caller === undefined ? undefined : store.getSession(caller);
+    const where = session === undefined ? process.cwd() : (session.project.worktree ?? session.project.dir);
+    let tree: ReturnType<typeof treeOf>;
+    try {
+      tree = treeOf(where);
+    } catch (error) {
+      warn("board", `the note is written without how the checkout in ${where} stands, so the work since it cannot be measured: ${reasonOf(error)}`);
+    }
+    const by = compact({ at: new Date().toISOString(), session: caller, tree });
+    const written = onBoard(project, file, () => (ref === undefined ? writeProjectNote(boardsRoot(), project, input, by) : writeCardNote(boardsRoot(), project, ref, input, by, lockRules(store.listSessions()))));
+    const what = written.card === undefined ? "the project's note" : `the note of #${written.card.id} ${JSON.stringify(written.card.title)}`;
+    print(`board(${project}): ${what}: ${written.said.length === 0 ? "nothing changed" : written.said.join("; ")}`);
+  },
+
   lock(args, store) {
     const { values, positionals } = parse(args, { ...PROJECT_OPTION, release: { type: "boolean" }, force: { type: "boolean" } }, 1);
     const card = nonEmpty(positionals[0], "card", 4096);
@@ -491,6 +552,15 @@ const BOARD_COMMANDS: Record<"show" | BoardWriteCommand, Command> = {
 };
 
 type BoardFlags = { project?: string | undefined; session?: string | undefined };
+
+/** A note file a command names: a plain file, no larger than a note. */
+function readNoteFile(file: string): string {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  if (stat === undefined) throw new InputError(`--from: ${file} does not exist`);
+  if (!stat.isFile()) throw new InputError(`--from: ${file} is not a plain file`);
+  if (stat.size > NOTE_FILE_MAX) throw new InputError(`--from: ${file} has ${stat.size} bytes, more than a note's ${NOTE_FILE_MAX}`);
+  return fs.readFileSync(file, "utf8");
+}
 
 /**
  * The board's project and file: --project, else the calling session's project as the desk recorded it
@@ -534,15 +604,31 @@ function writeBoard(store: Store, flags: BoardFlags, operation: (parsed: ParsedB
   const { project, file } = boardOf(store, flags.project, () => caller);
   const rules = lockRules(sessions);
   const writer = caller === undefined ? undefined : { session: caller, ...rules };
+  let taken: string[] = [];
   const { change } = onBoard(project, file, () =>
     changeBoard(boardsRoot(), project, (parsed, _archive, { adopted }) => {
       // Under the board's lock, as the desk writes a move and its notice: none can slip in between.
       if (caller !== undefined && card !== undefined) refuseUntold(store, caller, project, parsed, card, adopted);
-      return hinted(() => operation(parsed, writer), takeOver);
+      const done = hinted(() => operation(parsed, writer), takeOver);
+      taken = caller === undefined || !done.changed ? [] : takenBy(parsed, parseBoard(done.text, BOARD_FILE), caller, rules.holder);
+      return done;
     }, { by: caller === undefined ? { cli: true } : { session: caller }, written: (done, adopted) => noteWrite(store, project, done, adopted, rules.holder), lost: (lost, back) => store.keepBoardLosses(lost, back) }),
   );
   if (!change.changed) return print(change.why);
   print(`board(${project}): ${change.what}`);
+  // Whatever takes a card's lock prints its brief, for the session to go on from it.
+  for (const cardId of taken) {
+    const problems: string[] = [];
+    print(`\n${onBoard(project, file, () => cardBrief(store, boardsRoot(), project, cardId, caller, workFolder(caller === undefined ? undefined : store.getSession(caller)), problems))}`);
+    for (const p of problems) warn("board", p);
+  }
+}
+
+/** The cards on the board before a write whose lock it gave `session` (the holder it names, `holder`), by id. */
+function takenBy(before: ParsedBoard, after: ParsedBoard, session: string, holder: LockRules["holder"]): string[] {
+  const held = (lock: string | undefined) => lock !== undefined && holder(lock) === session;
+  const was = new Map(before.cards.flatMap((c) => (c.card.id === undefined ? [] : [[c.card.id, held(c.card.lock)] as const])));
+  return after.cards.flatMap((c) => (c.card.id !== undefined && was.get(c.card.id) === false && held(c.card.lock) ? [c.card.id] : []));
 }
 
 /**

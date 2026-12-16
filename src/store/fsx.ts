@@ -133,6 +133,12 @@ function kindOf(stat: fs.Stats | fs.BigIntStats): NotPlainKind {
   return "an unknown kind of file";
 }
 
+/** What `dir` is when it exists but is no plain folder (a symbolic link to one included: O_NOFOLLOW guards only a path's last part); undefined when it is a folder or absent. */
+export function notAFolder(dir: string): NotPlainKind | undefined {
+  const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+  return stat === undefined || stat.isDirectory() ? undefined : kindOf(stat);
+}
+
 /**
  * `file` opened with `flags` (a new one 0600), never through a symbolic link and without waiting on a
  * FIFO, and its stat; NotPlainFile, naming what it is, unless it is a plain file. The caller closes `fd`.

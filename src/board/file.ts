@@ -11,7 +11,8 @@ import type { BoardIds, BoardLoss } from "../core/protocol.ts";
 import { ID_PATTERN } from "../core/ids.ts";
 import { gitDirs, locateProject } from "../project/locate.ts";
 import { reasonOf, runEvery } from "../store/error-log.ts";
-import { appendRotating, atomicTempOf, atomicTempWriter, ensureDir, isCode, isRunning, NotPlainFile, openPlainFile, type StagedWrite, stageAtomic, withLock, writeAtomic } from "../store/fsx.ts";
+import { appendRotating, atomicTempOf, atomicTempWriter, ensureDir, isCode, isRunning, notAFolder, NotPlainFile, openPlainFile, type StagedWrite, stageAtomic, withLock, writeAtomic } from "../store/fsx.ts";
+import { recordHolders } from "./card-folder.ts";
 import { type ArchiveChange, type Board, BOARD_MAX_CHARS, boardText, boardSha, CARD_ID, CardIdTwice, cardIdOf, cardLines, type Change, emptyBoard, type GivenId, giveIds, type ParsedBoard, parseBoard, twinIds, type Written } from "./board.ts";
 
 export const BOARD_FILE = "board.md";
@@ -225,8 +226,7 @@ export function changeBoard(root: string, project: string, operation: BoardOpera
   const file = boardFile(root, project);
   const dir = path.dirname(file);
   if (!boardsRootOwn(path.dirname(dir), { adopt: create })) throw new BoardMissing(`${path.dirname(dir)} is not a boards folder yet, and this write makes none, so nothing was written`);
-  // The lock lives in the root, so a write that fails before writing creates no project folder.
-  return withLock(path.join(path.dirname(dir), `${path.basename(dir)}.${BOARD_FILE}`), () => {
+  return withLock(boardLock(dir), () => {
     for (let attempt = 1; ; attempt++) {
       boardFolder(dir);
       finishInterrupted(dir, project, keep, by);
@@ -308,6 +308,8 @@ export function changeBoard(root: string, project: string, operation: BoardOpera
         // One not ended here stays kept, not shown while its card is on the board, and the next write ends it.
         ...(returned.size === 0 ? [] : [() => keep?.([], { project, ids: returned })]),
         () => written?.(change, adopted.given),
+        // Who holds each card, for its brief: the spells end and start as this write changed its lock.
+        () => recordHolders(dir, adopted.parsed, named.parsed, new Date().toISOString()),
       ]);
       const wrote = second === undefined ? `${BOARD_FILE} was written` : `${BOARD_FILE} and ${ARCHIVE_FILE} were written`;
       const follows = failed.length === 0 ? undefined : new Error(`${wrote} (${change.what}), but what follows the write failed: ${failed.map(reasonOf).join("; also, ")}`, { cause: failed.length === 1 ? failed[0] : new AggregateError(failed) });
@@ -320,6 +322,26 @@ export function changeBoard(root: string, project: string, operation: BoardOpera
       if (follows !== undefined) throw follows;
       return { change, file };
     }
+  }, { guards: file, ...(waitMs === undefined ? {} : { waitMs }) });
+}
+
+/** The board's lock: in the root, so a write that fails before writing creates no project folder. */
+const boardLock = (dir: string): string => path.join(path.dirname(dir), `${path.basename(dir)}.${BOARD_FILE}`);
+
+/**
+ * Runs `fn` under the lock changeBoard takes, for a write beside board.md that does not change it (a card's note
+ * and facts), on a board that exists: `fn` gets the board's folder and the board as read. Read git and the store
+ * before: a lock held longer than 15 s is taken as abandoned.
+ */
+export function withBoardLock<T>(root: string, project: string, fn: (dir: string, parsed: ParsedBoard) => T, { waitMs }: { waitMs?: number } = {}): T {
+  const file = boardFile(root, project);
+  const dir = path.dirname(file);
+  if (!boardsRootOwn(path.dirname(dir), { adopt: false })) throw new BoardMissing(`${path.dirname(dir)} is not a boards folder yet, so nothing was written`);
+  return withLock(boardLock(dir), () => {
+    boardFolder(dir);
+    const read = readPlain(file, BOARD_WHY);
+    if (read === undefined) throw new BoardMissing(`there is no ${BOARD_FILE} for ${project} yet, so nothing was written beside it`);
+    return fn(dir, parseBoard(read.text, BOARD_FILE));
   }, { guards: file, ...(waitMs === undefined ? {} : { waitMs }) });
 }
 
@@ -1045,10 +1067,9 @@ function listed(names: readonly string[]): string {
  * guards only the files themselves), anything but a folder, or one holding a `.git`, which a board's never does.
  */
 function boardFolder(dir: string): void {
-  const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
-  if (stat === undefined) return;
-  if (stat.isSymbolicLink()) throw new InputError(`${dir} is a symbolic link; a board's folder is a plain folder, so nothing was read or written: remove the link, and the next write makes the folder`);
-  if (!stat.isDirectory()) throw new InputError(`${dir} is not a folder, so it is not a board's folder and nothing was read or written: move it out of the boards root, or point AGENT_DESK_BOARDS at the boards root`);
+  const kind = notAFolder(dir);
+  if (kind === "a symbolic link") throw new InputError(`${dir} is a symbolic link; a board's folder is a plain folder, so nothing was read or written: remove the link, and the next write makes the folder`);
+  if (kind !== undefined) throw new InputError(`${dir} is not a folder, so it is not a board's folder and nothing was read or written: move it out of the boards root, or point AGENT_DESK_BOARDS at the boards root`);
   const git = path.join(dir, ".git");
   if (fs.lstatSync(git, { throwIfNoEntry: false }) !== undefined) throw new InputError(`${dir} has a .git, but a board keeps its history in ${BOARD_HISTORY}, never in git, so nothing was read or written: remove ${git}`);
 }

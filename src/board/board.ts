@@ -25,8 +25,11 @@ export const BOARD_MAX_CHARS = 1024 * 1024;
 export const LINE_MAX = 300;
 /** The longest line text a board admits as written by hand: bounded only by the board's own size, so whatever carries one (a notice, a request) admits as much. */
 export const WRITTEN_LINE_MAX = BOARD_MAX_CHARS;
-/** The board commands that change the board: the CLI has these and `show`; a provider's guard keeps sub-agents off them. */
-export const BOARD_WRITES = ["add", "move", "tick", "lock", "edit"] as const;
+/**
+ * The board commands only the orchestrating session runs: those that change the board or a note, and `brief`, which
+ * counts the card's note as read by that session. The CLI has these and `show`; a provider's guard keeps sub-agents off them.
+ */
+export const BOARD_WRITES = ["add", "move", "tick", "lock", "edit", "note", "brief"] as const;
 export type BoardWriteCommand = (typeof BOARD_WRITES)[number];
 
 /** A project's board as `board show --json` and the desk's state give it (`BoardView`). */
@@ -38,7 +41,7 @@ export function boardView(project: string, exists: boolean, board: Board): Board
  * A card's place in the lines: `start` its title line, `end` one past its last non-blank line (0-based);
  * `indent`, that of its least indented line under the title (its own lines' indentation).
  */
-type CardAt = { card: Card; column: ColumnName; start: number; end: number; subtaskLines: number[]; waitsLine?: number; indent?: string };
+export type CardAt = { card: Card; column: ColumnName; start: number; end: number; subtaskLines: number[]; waitsLine?: number; indent?: string };
 /** A column's place: its heading line and `end`, the next heading or the end of the file. */
 type ColumnAt = { name: ColumnName; heading: number; end: number; cards: CardAt[] };
 
@@ -899,7 +902,7 @@ function sessionId(session: string): string {
 }
 
 /** Refuses a change by `writer` to a card a running other session holds, as `lockCard` refuses taking it. */
-function refuseHeld(at: CardAt, writer: BoardWriter | undefined): void {
+export function refuseHeld(at: CardAt, writer: BoardWriter | undefined): void {
   const holder = at.card.lock;
   if (writer !== undefined && holder !== undefined && heldAs(holder, writer.session, writer) === "other") throw lockedBy(JSON.stringify(at.card.title), holder, writer);
 }

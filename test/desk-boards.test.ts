@@ -469,6 +469,11 @@ describe("who may change a board", () => {
   for (const name of ["nextNotice", "joinNotices", "noticeKey", "noticeKeysOf", "readBoardNotice", "movedCard", "noticeTitle", "changedOnly"]) READS.add(name);
   // The ids and the losses (src/board/losses.ts: pure functions of values read) touch no board file.
   for (const name of ["loadIds", "shownLosses", "readBoardLosses", "settleLoss", "withLosses", "isBack", "CardIdTwice"]) READS.add(name);
+  // The desk's turn-end rules (src/board/turn-rules.ts): pure functions of what the adapter read.
+  for (const name of ["brokenRule", "isDeskRefusal", "nextStepText"]) READS.add(name);
+  // The one write an adapter makes beside a board: at a turn's end, the next step its reply gave into the note of a
+  // card the session holds, and the work since that note (src/board/card-files.ts), under the board's lock.
+  for (const name of ["recordNextStep", "recordNoteWork"]) READS.add(name);
   // «Edit file»'s read and review (src/server/board-file.ts): pure functions of the texts, the ids board.json lists and those its archive's cards carry; its save is a kind of the desk's edits.
   for (const name of ["boardSha", "parseBoard", "BOARD_MAX_BYTES", "BoardLineError", "givenIds", "idsOf", "boardTextIn", "fileChoices", "parseEdited", "reviewFile"]) READS.add(name);
 

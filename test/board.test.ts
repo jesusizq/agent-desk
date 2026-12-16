@@ -751,7 +751,7 @@ describe("board CLI", () => {
     const board = fs.readFileSync(file(), "utf8");
     assert.equal(history(dir).at(-1)?.after, sha(board));
     assert.equal(fs.readFileSync(path.join(dir, "board.last"), "utf8"), board);
-    assert.deepEqual(fs.readdirSync(dir).sort(), ["board.json", "board.last", "board.md", "history.jsonl"]);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["board.json", "board.last", "board.md", "cards", "history.jsonl"], "cards/: the folder of the card a lock was written on, with who held it");
     for (const name of ["board.json", "board.last", "history.jsonl"]) assert.equal((fs.statSync(path.join(dir, name)).mode & 0o777).toString(8), "600");
 
     // Nothing to change: said, nothing written or committed.
@@ -911,14 +911,16 @@ describe("board CLI", () => {
     assert.equal((await run("tick", "pay", "wire", "--session", "s2")).code, 0);
     assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8")));
     assert.match(withoutIds(fs.readFileSync(file(), "utf8")), /^- Pay button \[lock\] s1\n {2}- \[x\] wire$/m, "its lock stays as taken until it locks or moves the card");
-    assert.equal((await run("lock", "pay", "--session", "s2")).stdout, 'board(shop): lock "Pay button" for session s2 (was s1)\n');
+    assert.equal((await run("lock", "pay", "--session", "s2")).stdout, 'board(shop): lock "Pay button" for session s2 (was s1)\n', "it held it already, under the id it continued from: no brief");
   });
 
   it("locks for the calling session, refusing a card another session holds unless --force", async () => {
     const { env, file } = deskEnv({ AGENT_DESK_SESSION: "s1" });
     const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
     assert.equal((await run("add", "Pay button")).code, 0);
-    assert.equal((await run("lock", "pay")).stdout, 'board(shop): lock "Pay button" for session s1\n');
+    const locked = (await run("lock", "pay")).stdout;
+    assert.equal(locked.split("\n\n")[0], 'board(shop): lock "Pay button" for session s1', "then the card's brief, as whatever takes a card's lock prints it");
+    assert.match(locked, /\n\nBrief of card #[0-9a-f]{6} "Pay button"/);
     const before = fs.readFileSync(file(), "utf8");
     const refused = await run("lock", "pay", "--session", "s2");
     assert.equal(refused.code, 2);
@@ -927,7 +929,7 @@ describe("board CLI", () => {
     assert.equal(notReleased.code, 2);
     assert.equal(fs.readFileSync(file(), "utf8"), before);
     const forced = await run("lock", "pay", "--session", "s2", "--force");
-    assert.equal(forced.stdout, 'board(shop): lock "Pay button" for session s2 (was s1)\n');
+    assert.equal(forced.stdout.split("\n\n")[0], 'board(shop): lock "Pay button" for session s2 (was s1)');
     assert.equal((await run("lock", "pay", "--release", "--session", "s2")).stdout, 'board(shop): release "Pay button"\n');
     assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8")));
     assert.match(withoutIds(fs.readFileSync(file(), "utf8")), /^- Pay button$/m);
@@ -944,12 +946,12 @@ describe("board CLI", () => {
     assert.equal(saidWithoutIds((await run("add", "Started", "--column", "Doing")).stdout), 'board(shop): add "Started" to Doing, locked for session s1\n');
     assert.equal(line("Started"), "- Started [lock] s1");
     assert.equal(saidWithoutIds((await run("add", "Later")).stdout), 'board(shop): add "Later" to Todo\n', "Todo takes no lock");
-    assert.equal(saidWithoutIds((await run("move", "later", "Doing")).stdout), 'board(shop): move "Later" to Doing, locked for session s1\n');
+    assert.equal(saidWithoutIds(`${(await run("move", "later", "Doing")).stdout.split("\n\n")[0]}\n`), 'board(shop): move "Later" to Doing, locked for session s1\n', "then its brief");
     assert.equal(line("Later"), "- Later [lock] s1");
     // Already in Doing, locked by an ended session and by one unknown to the store: moving it there takes the lock.
     fs.writeFileSync(file(), fs.readFileSync(file(), "utf8").replace("## Doing\n", "## Doing\n- Orphan [lock] s0\n- Stranger [lock] gone99\n"));
-    assert.equal(saidWithoutIds((await run("move", "orphan", "Doing")).stdout), 'board(shop): lock "Orphan" for session s1 (was s0, which has ended)\n');
-    assert.equal(saidWithoutIds((await run("lock", "stranger")).stdout), 'board(shop): lock "Stranger" for session s1 (was gone99, which has ended)\n', "lock takes it without --force");
+    assert.equal(saidWithoutIds(`${(await run("move", "orphan", "Doing")).stdout.split("\n\n")[0]}\n`), 'board(shop): lock "Orphan" for session s1 (was s0, which has ended)\n');
+    assert.equal(saidWithoutIds(`${(await run("lock", "stranger")).stdout.split("\n\n")[0]}\n`), 'board(shop): lock "Stranger" for session s1 (was gone99, which has ended)\n', "lock takes it without --force");
     // No session found running the command: written as the CLI's, and no lock taken.
     const anonymous = await cli({ ...env, AGENT_DESK_SESSION: "" }, ["add", "Nobody's", "--column", "Doing", "--project", "shop"]);
     assert.equal(saidWithoutIds(anonymous.stdout), 'board(shop): add "Nobody\'s" to Doing\n');
@@ -1454,7 +1456,7 @@ describe("board CLI", () => {
     }
     const wrong = await cli(env, ["shuffle"]);
     assert.equal(wrong.code, 2);
-    assert.match(wrong.stderr, /board: expected one of show, add, move, edit, tick, lock, got "shuffle"/);
+    assert.match(wrong.stderr, /board: expected one of show, add, move, edit, tick, brief, note, lock, got "shuffle"/);
   });
 });
 

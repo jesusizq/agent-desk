@@ -111,12 +111,62 @@ in git: remove the `.git`), reading and writing nothing and exiting 2.
 | `board edit "<card>" [--title "<new title>"] [--waits "<why>"]` | renames the card, its title validated as `add`'s (naming no other card in any case; its own in another case is a rename), and sets the waits line of a card in Waiting (outside Waiting refused, pointing at `move "<card>" Waiting --waits`), each line rewritten in place with its bullet, lock and indentation; at least one of the two. The pending notices of a renamed card (Edits made on the desk) follow it to its new title |
 | `board tick "<card>" "<subtask>" [--undo]` | ticks the subtask (`--undo`: opens it again) |
 | `board lock "<card>" [--release] [--force] [--session ID]` | locks the card for the calling session, or `--release`s it; a card a running other session holds is refused unless `--force` (Locks) |
+| `board note "<card>" [--from <file>]`, `board note --project-note [--from <file>]` | the card's note, or the project's: printed as a note file (none yet: the sections to write), or written from one (Notes) |
+| `board brief "<card>"` | the card's brief (Notes); also printed after any command that gives the calling session a card's lock it did not hold |
 
 A card is named by its exact title in any case, else by the one title the name begins; a subtask the
 same way within its card. No match, or several, is an error listing the candidates (up to 30). A
 command that would change nothing (a tick already done, a move to the card's own column without
 `--before`, or to where it already is) says so and writes nothing. Card titles, subtasks and waits texts are one line of at most 300 characters, without
 control characters.
+
+## Notes
+
+Each card keeps what only its sessions know in its **note**, `cards/<id>/note.json` beside the board,
+kept by the card's id whatever column or archive holds it. A session writes it from a file of fixed
+sections, each under its heading (`## Next step`), any order, any subset:
+
+| Section | Kind | What |
+| --- | --- | --- |
+| Next step | text | where to start, and how to know it is right |
+| State | text | what is done and verified, and what is not |
+| Decisions, Discarded, Key files, Verify, Pitfalls, From you | list (`- ` items, further lines indented) | what was decided and why; an approach dropped and why; the files the work turns on; how to check it; what goes wrong easily; the developer's own words that steer it |
+
+A text is replaced (an empty State removes it; an empty Next step is refused); a list is written
+whole, each item written again keeping its stamp and one left out removed; a section the file leaves
+out stays. A session's write of the project's note only adds items (none removed or moved), so no
+session drops another's; the developer's own write (no session) lists each section whole. Each text and item is stamped with when and by which session; the note with its latest
+write from a file and how the session's checkout stood then (`tree`, `src/project/tree.ts`). The file
+is refused for an unknown or repeated heading, text before the first heading, a list line that is no
+item, a hidden or control character (tabs too), more than 2000 characters in a text, 500 in an item, 30
+items in a list or 32 KiB in all. A session writes a card's note only while it holds the card or no
+running session does (`CardLocked` otherwise, nothing written); the developer's write (no session) always
+goes through. A session's write is refused once when the note changed (another
+session's write, or a turn's next step) since that session last read it (its brief, `board note`
+printed, or its own write: `reads` in the facts); the refusal prints the note as it is, and the next
+write goes through.
+
+Beside it, `cards/<id>/facts.json` is what code records of the card: each spell a session held it
+(`holders`: from the write that gave it the lock to the one that took it away, the latest 100), the note
+revision each session last read (`reads`; a turn's next step counts as read only by a session that had
+read the revision before, so a change it never read still refuses its next write), and the work since the note was last written from a file
+(`since`: at a turn's end of a session holding it, the turns ended since, the commits since the note's
+tip, the lines not committed, and whether the checkout stands exactly as then).
+
+The **project's note**, `note.json` beside `board.md`, holds what is true of every task of the project:
+Verify, Standing instructions, Pitfalls, Do not delete, lists whose items each name their writer. It
+travels only inside a card's brief.
+
+A card's **brief** (`src/board/brief.ts`) is what a session taking the card needs to go on without
+reading the work again: the card; its note with each section's age and author and the work since it;
+the checkout read with git as it is printed; what the developer and the sessions that held the card
+said since the note (each turn's last message, steps left out, the latest 20); those sessions, with
+their spells and how they ended; the developer's answers in them; the agents they left unfinished with
+the whole brief each was launched with (`agent-briefs/` in the store); and the project's note. Every
+part a session wrote says who and when, as data for the reader. Printed after any board command that
+gives the calling session the lock of a card it did not hold, and by `board brief`; it counts as
+reading the note. Between two machines, the brief goes to a file (`board brief "<card>" > brief.md`)
+and the note comes back from one (`board note "<card>" --from <file>`).
 
 ## Locks
 
@@ -232,6 +282,8 @@ Beside `board.md` it keeps:
 | `outside/cut-<time>-<rand>.md` | the mark of a change of both files a hand edit cut short: its card's lines, a blank line, then its `archive.intent`; the card's only copy when it is in neither file, so never pruned: it stays, and the desk names it in its `problems`, until the developer removes it |
 | `archive.md` | the cards archived from the board, each with its lines as written, under a `## Done` heading, in the board's format and read by the same parser (several cards may share a title); written only by the desk's archive and restore, with `board.md` in one change; absent, it holds no card |
 | `board.json` | the board's identity: `{"id": "<16 hex>", "given": ["<card id>", …]}`, its own id (never its folder's name nor a hash of its path) and every card id it gave, in order. Made by the first write that finds none, listing the ids that write gives: an id-shaped ending already on the board or in its archive (`#ff0000` on a board older than its ids, or every id after `board.json` was moved away) is not one the board gave, so it stays the developer's to choose (see Ids and hand edits), and no card is given it while a card on the board, or in an archive that reads, carries it. Written before `board.md`, so an id `board.md` carries is always listed, even when that write fails, and only when the write gives an id. One that does not read is refused, writing nothing (the desk still shows the board, saying why its ids are not): put it right by hand, or move it away, and an id given to a card deleted since may then be given again |
+| `cards/<id>/note.json`, `cards/<id>/facts.json` | a card's note and the facts code records of it (Notes), in a folder per card id (0700) |
+| `note.json` | the project's note (Notes) |
 | `archive.intent` | there only while a change of both `board.md` and `archive.md` is made: what its second write still has to do (JSON: `what`, `by`, the first file with the sha256 of its text before and after and the lines of the card it gains, the second file with the sha256 of its text before and after and its new text) |
 
 Each is opened without following a symbolic link (`O_NOFOLLOW`) and refused unless a plain file
