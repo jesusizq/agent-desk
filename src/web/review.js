@@ -122,7 +122,7 @@ for (const [id, k] of Object.entries(kept())) {
 const flying = new Set();
 /** @type {Map<string, number>} */
 const timers = new Map();
-/** `note`: what the bar says, as Saved does. @type {Map<string, "saving" | "saved" | "kept" | { error: string } | { note: string }>} */
+/** `error`, `note`: what the bar says, `error` as a failure. @type {Map<string, "saving" | "saved" | "kept" | { error: string } | { note: string }>} */
 const status = new Map();
 /**
  * Late answers on their way to the desk, by review and round (`<id> <round>`, handOver): the entry sent, as kept
@@ -158,8 +158,44 @@ function queue(id, change) {
 }
 
 /**
- * Sends what waits for one review. Offline it stays on this device and goes when the desk answers;
- * refused, it is dropped and the bar says why (it would be refused again).
+ * A refusal the desk would repeat for these very answers (a closed review 409, a body it cannot read 400): final.
+ * Anything else may pass later: the desk out of reach, failing (a busy lock, a full disk, Tailscale Serve's 502 while
+ * it restarts), refusing this device (421) or behind the PIN. @param {unknown} error
+ */
+const refusedForGood = (error) => error instanceof DeskError && error.status >= 400 && error.status < 500 && error.status !== 421 && !error.locked;
+
+/** After the desk failed a review's save, sendKept tries it again this long after, doubled each failure in a row up to RETRY_MAX_MS. */
+const RETRY_MS = 1000;
+const RETRY_MAX_MS = 60_000;
+/**
+ * A review's two saves, each with a backoff of its own, as the desk's answer to one says nothing of the other: its
+ * state (flush) and its earlier rounds' late answers (handOver). @typedef {"state" | "late"} Save
+ */
+/**
+ * Saves the desk failed, by review and Save (out of reach is not counted: sendKept waits for it to answer): the
+ * failures in a row and the timer of the next try, 0 once it is due. @type {Map<string, { failures: number, timer: number }>}
+ */
+const retries = new Map();
+/** The desk failed save `what` of review `id`: sendKept leaves it alone until its next try, set once a try. @param {string} id @param {Save} what */
+function retryLater(id, what) {
+  const was = retries.get(`${id} ${what}`);
+  if (was?.timer) return; // tried again before its time (flushNow, a change made) and failed again: the next try stands
+  const next = { failures: (was?.failures ?? 0) + 1, timer: 0 };
+  next.timer = window.setTimeout(() => ((next.timer = 0), sendKept()), Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (next.failures - 1)));
+  retries.set(`${id} ${what}`, next);
+}
+/** The desk answered save `what` of review `id` (kept, or refused for good): nothing waits to be tried again. @param {string} id @param {Save} what */
+function answered(id, what) {
+  clearTimeout(retries.get(`${id} ${what}`)?.timer);
+  retries.delete(`${id} ${what}`);
+}
+/** Whether sendKept may try save `what` of review `id` now: no failure of the desk waits for its next try. @param {string} id @param {Save} what */
+const due = (id, what) => !retries.get(`${id} ${what}`)?.timer;
+
+/**
+ * Sends what waits for one review. Out of reach or failing (refusedForGood), it stays on this device and goes
+ * when the desk answers again or at the next try (retryLater); refused, it is dropped and the bar says why (it would
+ * be refused again).
  * @param {string} id
  */
 async function flush(id) {
@@ -176,13 +212,24 @@ async function flush(id) {
     if (!pending.has(id)) keep(id, (k) => ({ ...k, ...nothingWaits }));
     return paintBar();
   }
+  // A 2xx: the desk saved them, so they are never sent again, even when what follows fails.
+  let saved = false;
+  /** Kept on this device to go again: not sent again by this call. */
+  let keptBack = false;
   try {
     const reply = await postJson(`/api/reviews/${id}/state`, { ops: opsOf(p), ...(round !== undefined ? { round } : {}), ...(p.progress !== undefined ? { progress: p.progress } : {}), ...(p.summary !== undefined ? { summary: p.summary } : {}) });
-    if (typeof (/** @type {{ rev?: unknown }} */ (reply).rev) !== "number") throw new Error(`the desk saved the review but gave no revision (${JSON.stringify(reply)})`);
-    status.set(id, pending.has(id) ? "saving" : "saved");
+    saved = true;
+    answered(id, "state");
+    if (typeof (/** @type {{ rev?: unknown }} */ (reply).rev) !== "number") tellFailed(id, TEXT.review.savedOddReply(JSON.stringify(reply)));
+    else status.set(id, pending.has(id) ? "saving" : "saved");
     if (!pending.has(id)) keep(id, (k) => ({ ...k, ...nothingWaits }));
   } catch (error) {
-    if (error instanceof OfflineError) {
+    if (error instanceof DeskError && error.status === 409 && /** @type {{ stale?: unknown }} */ (error.body)?.stale === true) {
+      answered(id, "state");
+      shelve(id, { ...p, round });
+      if (!pending.has(id)) keep(id, (k) => ({ ...k, ...nothingWaits }));
+    } else if (!saved && !refusedForGood(error)) {
+      keptBack = true;
       const later = pending.get(id);
       // Changed meanwhile in a newer round: these, of the round before, the desk would refuse.
       const replaced = later?.round !== undefined && later.round !== round;
@@ -190,24 +237,35 @@ async function flush(id) {
       const back = replaced ? later : combine({ ...p, round }, later ?? { clear: false, keys: new Map() });
       pending.set(id, back);
       keep(id, (k) => ({ ...k, ...keptOf(back) }));
-      status.set(id, "kept");
-    } else if (error instanceof DeskError && error.status === 409 && /** @type {{ stale?: unknown }} */ (error.body)?.stale === true) {
-      shelve(id, { ...p, round });
-      if (!pending.has(id)) keep(id, (k) => ({ ...k, ...nothingWaits }));
+      keptForLater(id, "state", error);
     } else {
-      const why = /** @type {Error} */ (error).message;
-      status.set(id, { error: why });
-      // Its window's bar says so while it is open; closed, the status line does.
-      if (current?.id === id) logError(TEXT.review.notSaved(why), error);
-      else report(TEXT.review.notSaved(why), error);
+      answered(id, "state");
+      tellNotSaved(id, /** @type {Error} */ (error).message, error);
       keep(id, (k) => (pending.has(id) ? k : { ...k, ...nothingWaits }));
     }
   } finally {
     flying.delete(id);
   }
   paintBar();
-  if (pending.has(id) && status.get(id) !== "kept") await flush(id);
+  if (pending.has(id) && !keptBack) await flush(id);
   else await refresh(); // the review's progress, as the desk now reads it, before anything relies on it (Send's line)
+}
+/** A review's save failed: its window's bar says why while it is open; closed, the status line does. @param {string} id @param {string} why @param {unknown} error */
+const tellNotSaved = (id, why, error) => tellFailed(id, TEXT.review.notSaved(why), error);
+/** What went wrong saving a review, said in its window's bar while it is open, else on the status line. @param {string} id @param {string} text @param {unknown} [error] */
+function tellFailed(id, text, error = new Error(text)) {
+  status.set(id, { error: text });
+  if (current?.id === id) logError(text, error);
+  else report(text, error);
+}
+/**
+ * A save of review `id` kept on this device to go again: out of reach, once the desk answers (the status bar says
+ * it is offline); the desk failing, at its next try (retryLater), and said. @param {string} id @param {Save} what @param {unknown} error
+ */
+function keptForLater(id, what, error) {
+  if (error instanceof OfflineError) return void status.set(id, "kept");
+  retryLater(id, what);
+  tellNotSaved(id, TEXT.review.failedKept(/** @type {Error} */ (error).message), error);
 }
 /**
  * Changes made in a round a newer one replaced (or of a round not known), which the desk refuses or
@@ -236,21 +294,15 @@ function shelve(id, p) {
     status.set(id, "saving");
     return void handOver(id);
   }
-  status.set(id, { error: TEXT.review.staleRound(round) });
+  status.set(id, { error: TEXT.review.notSaved(TEXT.review.staleRound(round)) });
   if (!earlier.length && current?.id !== id) inform(TEXT.review.staleRound(round));
 }
-/**
- * A refusal the desk would repeat for these very answers (a closed review 409, a body it cannot read 400): final.
- * Anything else may pass later: the desk out of reach, failing (a busy lock, a full disk, Tailscale Serve's 502 while
- * it restarts), refusing this device (421) or behind the PIN. @param {unknown} error
- */
-const refusedForGood = (error) => error instanceof DeskError && error.status >= 400 && error.status < 500 && error.status !== 421 && !error.locked;
 /**
  * Hands the desk what this device keeps of rounds a newer one replaced, each as its round's late answers, one
  * entry a round at a time, oldest first: dropped here once the desk keeps them (what was shelved meanwhile is an
  * entry of its own, sent next: the desk merges by arrival, so nothing it kept is sent twice); refused, kept here
  * with why, and offered again only with more changes of that round; anything else (refusedForGood), kept as it
- * was and tried again at the next sendKept. @param {string} id
+ * was and tried again at the next sendKept (retryLater). @param {string} id
  */
 async function handOver(id) {
   // Each entry once a call: one this device could not settle (its storage locked out, another tab) is not sent again.
@@ -275,26 +327,20 @@ async function handOver(id) {
       const reply = await postJson(`/api/reviews/${id}/late`, { round: x.round, ops: x.ops, ...(x.summary !== undefined ? { summary: x.summary } : {}) });
       // An answer of 2xx: the desk kept them, so they go from here even when its reply is malformed.
       settle(() => undefined);
+      answered(id, "late");
       if (typeof (/** @type {{ rev?: unknown }} */ (reply).rev) === "number") {
         status.set(id, { note: TEXT.review.lateKept(x.round) });
         if (current?.id !== id) inform(TEXT.review.lateKept(x.round));
-      } else {
-        const why = `the desk kept round ${x.round}'s late answers but gave no revision (${JSON.stringify(reply)})`;
-        status.set(id, { error: why });
-        report(why, new Error(why));
-      }
+      } else tellFailed(id, TEXT.review.lateOddReply(x.round, JSON.stringify(reply)));
     } catch (error) {
       if (!refusedForGood(error)) {
-        status.set(id, "kept");
-        // A failure of the desk is in its log already (server.js, worthLogging); one of this page's own is not.
-        if (!(error instanceof OfflineError || error instanceof DeskError)) report(TEXT.review.notSaved(/** @type {Error} */ (error).message), error);
+        keptForLater(id, "late", error);
         return void paintBar();
       }
       const why = TEXT.review.lateRefused(x.round, /** @type {Error} */ (error).message);
       settle((y) => ({ ...y, refused: why }));
-      status.set(id, { error: why });
-      if (current?.id === id) logError(TEXT.review.notSaved(why), error);
-      else report(TEXT.review.notSaved(why), error);
+      answered(id, "late");
+      tellNotSaved(id, why, error);
     } finally {
       handing.delete(key);
     }
@@ -306,15 +352,24 @@ async function flushNow(id) {
   while (flying.has(id)) await new Promise((r) => setTimeout(r, 50));
   if (pending.has(id)) await flush(id);
 }
-/** Changes kept offline go once the desk answers again, and those of rounds a newer one replaced as their late answers. */
+/**
+ * Everything one review has waiting, saved before an action that takes the desk's state as the developer's (Send,
+ * Close): refused while any of it is still kept on this device, which the desk would otherwise go on without.
+ * @param {string} id
+ */
+async function savedFirst(id) {
+  await flushNow(id);
+  if (pending.has(id)) throw new Error(TEXT.review.unsaved);
+}
+/** Changes kept offline go once the desk answers again (those the desk failed, at their next try), and those of rounds a newer one replaced as their late answers. */
 export function sendKept() {
   if (ui.offline || !ui.loaded) return;
   for (const id of [...pending.keys()]) {
-    if (flying.has(id) || timers.has(id)) continue;
+    if (flying.has(id) || timers.has(id) || !due(id, "state")) continue;
     if (R(id)) void flush(id);
     else (pending.delete(id), keep(id, (k) => ({ stale: k.stale }))); // the review is gone from the desk: its changes have nowhere to go, those kept apart stay
   }
-  for (const [id, k] of Object.entries(kept())) if (k.stale?.some((x) => x.round >= 1 && x.refused === undefined && !handing.has(`${id} ${x.round}`))) void handOver(id);
+  for (const [id, k] of Object.entries(kept())) if (due(id, "late") && k.stale?.some((x) => x.round >= 1 && x.refused === undefined && !handing.has(`${id} ${x.round}`))) void handOver(id);
 }
 
 // ---------- The review open ----------
@@ -451,7 +506,7 @@ function drawView() {
   const s = S(r.sessionId);
   const st = status.get(r.id);
   const failed = typeof st === "object" && "error" in st;
-  const saved = st === "saving" ? t.saving : st === "kept" ? t.offlineSaved : typeof st === "object" ? ("error" in st ? t.notSaved(st.error) : st.note) : t.saved;
+  const saved = st === "saving" ? t.saving : st === "kept" ? t.offlineSaved : typeof st === "object" ? ("error" in st ? st.error : st.note) : t.saved;
   const everywhere = st === undefined || st === "saved" ? (ON_THIS_MACHINE ? h("span", { class: "lbl-long" }, t.savedEverywhere) : null) : null;
   const name = projectMark(r.project.name)[1];
   const line = h("i", {});
@@ -863,7 +918,7 @@ function submit(r, line) {
   (async () => {
       if (copied) await copied.catch(() => Promise.reject(new Error(t.copyFailed)));
       // What the page changed last goes first: the line the desk then builds must be the one shown.
-      await flushNow(r.id);
+      await savedFirst(r.id);
       const now = R(r.id);
       if (!now || sendLine(now, choice.to, noteOf(r.id).trim(), choice.round) !== line) {
         drawSheet();
@@ -928,7 +983,7 @@ function submit(r, line) {
 function closeButton(r, cls, idle, ask, redraw) {
   const t = TEXT.review;
   const act = () =>
-    flushNow(r.id)
+    savedFirst(r.id)
       .then(() => post(`/api/reviews/${encodeURIComponent(r.id)}/close`))
       .then(() => {
         // Closed, it leaves its session's card, and its window closes.

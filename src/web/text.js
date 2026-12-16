@@ -948,6 +948,14 @@ export const TEXT = {
     /** @param {string} why */
     notSaved: (why) => `Not saved: ${why}`,
     offlineSaved: "Kept on this device: saved to the desk once it answers",
+    /** @param {string} why */
+    failedKept: (why) => `${why}; kept on this device and tried again shortly`,
+    /** Send or Close refused: the desk does not hold the last changes yet. */
+    unsaved: "Not saved to the desk yet: your last changes are kept on this device; try again shortly",
+    /** @param {string} reply */
+    savedOddReply: (reply) => `Saved, but the desk's reply was malformed (no revision): ${reply}`,
+    /** @param {number} n @param {string} reply */
+    lateOddReply: (n, reply) => `Round ${n}'s late answers were kept, but the desk's reply was malformed (no revision): ${reply}`,
     /** @param {"phone" | "computer" | null} from */
     sync: (from) => (from ? `New changes from your ${from}` : "New changes made elsewhere"),
     newRound: "A new round was published",

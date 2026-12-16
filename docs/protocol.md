@@ -953,11 +953,18 @@ a round left unopened from before shows as New on its line alone.
   late answers (Late answers), one entry a round at a time, and dropped from the device once it keeps
   them (what changes while one is on its way is an entry of its own, sent after it, so nothing the desk
   kept arrives twice); refused for good (a 4xx but 421 or the PIN's), they stay with why (`refused`,
-  said on the status line) until more changes of that round come; any other failure (no answer, a 5xx,
-  a proxy's 502) keeps them as they were, tried again when the desk page next redraws; those of no
-  known round stay on the device. `data` ≤ 2 MB as UTF-8 JSON, a key ≤ 200 characters, `summary`
-  ≤ 200 KB (an empty one clears it), the counter's text ≤ 200 characters, read as `12/97`, `12 of
-  97` or `12 de 97` (any other text leaves the progress as it was).
+  said on the status line) until more changes of that round come; any other failure keeps them as they
+  were and is retried as a failed save of the state is (below); those of no known round stay on the
+  device. A save of the state that fails stays on the device (`ops` in its `agent-desk:reviews` entry,
+  with what is changed meanwhile): out of reach, it goes once the desk answers again; failed by the
+  desk (a 5xx, a proxy's 502, a 421, the PIN's locked 401), the review's bar says why (the status line
+  when its window is closed) and it is tried again 1 s later, the wait doubled at each failure in a row
+  up to 60 s, the state's and the late answers' waits apart; only a final 4xx drops it, the bar saying
+  why. Send and Close save what waits first, and refuse while any of it is still on the device only
+  (Not saved to the desk yet), so neither goes on without the last changes. `data` ≤ 2 MB as UTF-8
+  JSON, a key ≤ 200 characters, `summary` ≤ 200 KB (an empty one clears it), the counter's text ≤ 200
+  characters, read as `12/97`, `12 of 97` or `12 de 97` (any other text leaves the progress as it
+  was).
 - **Send.** `POST /api/reviews/<id>/send` `{ to, rev, round }` builds its line itself, from the review's
   validated title, id, latest round and progress, never from the page's text:
   `Review «<title>» sent from agent-desk (round <n>, <d> of <t> reviewed). Read the answers with:

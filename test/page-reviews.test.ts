@@ -624,6 +624,101 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       store.closeReview(r.id);
     });
 
+    it("keeps what is marked when the desk fails to save it, saying why, and saves it at its next try, not at every drawing; a refusal drops it, saying why", async () => {
+      const r = publish("rv-failed", "Failed marks");
+      const page = await openReview("Failed marks");
+      // Each save the page posts is counted; stateMode says how the desk answers it until the test changes it.
+      await page.eval(`(() => {
+        window.realFetch = window.fetch;
+        window.stateTries = 0;
+        window.stateMode = "503";
+        const answer = (status, error) => Promise.resolve(new Response(JSON.stringify({ error }), { status, headers: { "Content-Type": "application/json" } }));
+        window.fetch = (url, init) => {
+          if (!(String(url).endsWith("/state") && init?.method === "POST")) return window.realFetch(url, init);
+          window.stateTries++;
+          if (window.stateMode === "503") return answer(503, "the desk is busy");
+          if (window.stateMode === "400") return answer(400, "a body the desk cannot read");
+          if (window.stateMode === "odd") return Promise.resolve(new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }));
+          return window.realFetch(url, init);
+        };
+      })()`);
+      const entry = `JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]`;
+      const bar = "document.querySelector('.rv-saved').textContent";
+      // The desk fails (a busy lock, a full disk, Tailscale Serve's 502 while it restarts): kept on the device, and said.
+      await keepInFrame(page, 1);
+      await page.waitFor(`${bar}.startsWith('Not saved: the desk is busy; kept on this device')`);
+      assert.match(await page.eval<string>(`JSON.stringify(${entry}?.ops)`), /"op":"set","key":"answers","value":"\{\\"1\\":\\"yes\\"\}"/);
+      assert.deepEqual(store.reviewState(r.id).data, {}, "nothing reached the desk");
+      // Drawn again at once (the desk's changes, the developer's taps), it is not sent again before its next try.
+      for (let i = 0; i < 3; i++) await fetchNow(page);
+      await new Promise((t) => setTimeout(t, 300));
+      assert.equal(await page.eval<number>("window.stateTries"), 1, "not sent again at every drawing");
+      // The desk answers again: its next try saves it, with nothing more done here.
+      await page.eval("window.stateMode = 'pass'");
+      await page.waitFor(`window.stateTries === 2 && !${entry}?.ops`);
+      assert.deepEqual(store.reviewState(r.id).data, { answers: '{"1":"yes"}' });
+      await page.waitFor(`${bar}.startsWith('Saved')`);
+      // A refusal the desk would repeat: dropped, the bar saying why.
+      await page.eval("window.stateMode = '400'");
+      await keepInFrame(page, 2);
+      await page.waitFor(`${bar} === 'Not saved: a body the desk cannot read'`);
+      assert.equal(await page.eval<unknown>(`${entry}?.ops ?? null`), null, "dropped from the device");
+      await new Promise((t) => setTimeout(t, 1500));
+      assert.equal(await page.eval<number>("window.stateTries"), 3, "never tried again");
+      assert.deepEqual(store.reviewState(r.id).data, { answers: '{"1":"yes"}' });
+      // A 2xx whose reply is malformed: saved, so dropped from the device, and said as what happened.
+      await page.eval("window.stateMode = 'odd'");
+      await keepInFrame(page, 0);
+      await page.waitFor(`${bar} === "Saved, but the desk's reply was malformed (no revision): {}"`);
+      assert.equal(await page.eval<unknown>(`${entry}?.ops ?? null`), null, "never sent again");
+      await page.eval("window.fetch = window.realFetch");
+      store.closeReview(r.id);
+    });
+
+    it("refuses Send and Close while the desk has not saved the last changes, which stay on the device; once saved, Send sends them", async () => {
+      const r = publish("rv-unsaved", "Unsaved marks", { state: "working", takesMessagesWhileWorking: true });
+      const page = await openReview("Unsaved marks");
+      await keepInFrame(page, 0);
+      await page.waitFor("document.querySelector('.rv-count').textContent === '1 of 3' && document.querySelector('.rv-saved').textContent.startsWith('Saved')");
+      await page.click(".rv-send");
+      await page.waitFor(`${arrived("review-send")} && document.querySelector('.rv-answers pre')?.textContent === 'kept: 0'`);
+      // The desk fails the next save: the mark made now is only on this device.
+      await page.eval(`(() => {
+        window.realFetch = window.fetch;
+        window.stateMode = "503";
+        window.fetch = (url, init) => String(url).endsWith("/state") && init?.method === "POST" && window.stateMode === "503" ? Promise.resolve(new Response(JSON.stringify({ error: "the desk is busy" }), { status: 503, headers: { "Content-Type": "application/json" } })) : window.realFetch(url, init);
+      })()`);
+      await keepInFrame(page, 1);
+      await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Not saved: the desk is busy; kept on this device')");
+      const unsaved = "Not saved to the desk yet: your last changes are kept on this device; try again shortly";
+      await page.click("#review-send button[type=submit]", "Send");
+      await page.waitFor(`document.querySelector('#review-send .sheet-error[role=alert]')?.textContent.includes(${JSON.stringify(unsaved)})`);
+      assert.deepEqual(store.takeInbox("rv-unsaved"), [], "nothing sent without the last mark");
+      assert.equal(store.getReview(r.id)?.sends.length, 0);
+      await page.click("#review-send button", "Cancel");
+      await page.waitFor("!document.getElementById('review-send').open");
+      await page.click(".rv-close-bar");
+      await page.waitFor("document.querySelector('.rv-close-bar').classList.contains('armed')");
+      await page.eval("document.querySelector('.rv-close-bar').click()");
+      // Said in a note under the bar it was confirmed from.
+      await page.waitFor(`[...document.querySelectorAll('#review .said-note.bad')].some((n) => n.textContent === ${JSON.stringify(unsaved)})`);
+      assert.equal(store.getReview(r.id)?.closedAt, undefined, "not closed without the last mark");
+      assert.equal(await page.eval<boolean>("document.getElementById('review').open"), true);
+      assert.match(await page.eval<string>(`JSON.stringify(JSON.parse(localStorage.getItem('agent-desk:reviews'))[${JSON.stringify(r.id)}].ops)`), /"op":"set","key":"answers","value":"\{\\"0\\":\\"yes\\",\\"1\\":\\"yes\\"\}"/, "still kept on this device");
+      // The desk saves again: Send saves the mark first, then sends the answers with it.
+      await page.eval("window.stateMode = 'pass'");
+      await page.click(".rv-send");
+      await page.waitFor(`${arrived("review-send")} && document.querySelector('.rv-answers pre')?.textContent === 'kept: 0, 1'`);
+      const line = await page.eval<string>("document.querySelector('#review-send .rv-line-text').textContent");
+      assert.match(line, /\(round 1, 2 of 3 reviewed\)/);
+      await page.click("#review-send button[type=submit]", "Send");
+      await page.waitFor("!document.getElementById('review-send').open");
+      assert.deepEqual(store.takeInbox("rv-unsaved").map((e) => e.answer), [line]);
+      assert.deepEqual(store.reviewState(r.id).data, { answers: '{"0":"yes","1":"yes"}' });
+      await page.eval("window.fetch = window.realFetch");
+      store.closeReview(r.id);
+    });
+
     it("never saves what round 1's page marked into round 2: kept offline and flushed after the next round is out, or marked in a frame still showing round 1, it is kept as round 1's late answers", async () => {
       const r = publish("rv-stale", "Stale marks");
       const page = await openReview("Stale marks");
@@ -733,6 +828,8 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await page.waitFor("window.lateBodies.length >= 2");
       assert.deepEqual(await page.eval<unknown>(`${entry}?.stale?.map((x) => [x.round, x.refused ?? null])`), [[1, null]], "kept, not refused");
       assert.equal(lateOf(), undefined);
+      // Said as the desk's failure, as a failed save of the round shown is.
+      await page.waitFor("document.querySelector('.rv-saved').textContent === 'Not saved: the desk is busy; kept on this device and tried again shortly'");
       await page.eval("window.lateMode = 'pass'");
       await fetchNow(page);
       await until(() => lateOf() !== undefined);
@@ -744,6 +841,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await keepInFrame(page, 1);
       await page.waitFor(`window.lateBodies.length > ${tries}`);
       assert.deepEqual(await page.eval<unknown>(`${entry}?.stale?.map((x) => [x.round, x.refused ?? null])`), [[1, null]], "kept offline, not refused");
+      await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Kept on this device: saved to the desk once it answers')");
       assert.deepEqual(lateOf(), { answers: '{"0":"yes"}' });
       await page.eval("window.lateMode = 'pass'");
       await fetchNow(page);
