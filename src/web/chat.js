@@ -102,7 +102,8 @@ function question(s, shown, redraw) {
       ),
     ),
     // Kept while folded, so its height can ease to nothing; inert, its buttons take no focus.
-    h("div", { class: "pq-body", inert: folded }, h("div", {}, askBody(asking, { panel: true, shown }))),
+    // Its one child lets the scroll start from the end (column-reverse) without reversing what it holds.
+    h("div", { class: "pq-body", inert: folded }, h("div", { "data-fade": "up" }, h("div", { class: "pq-ask" }, askBody(asking, { panel: true, shown })))),
   );
 }
 

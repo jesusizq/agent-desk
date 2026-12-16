@@ -1088,16 +1088,20 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
 .session-body > * { flex-shrink: 0; }
 /* As in a chat app, a short conversation rests on the answer box, the free room above it. */
 .conversation.chat { max-height: none; overflow: visible; padding: 0; gap: 18px; width: 100%; max-width: 960px; margin: auto auto 0; }
-.panel-question { --pq-gap: 8px; padding: 12px 16px 14px; display: grid; gap: var(--pq-gap); transition: gap var(--dur-3) var(--ease-out); }
+/* Within the foot's cap: its head stays, its body takes the rest (min-height: 0 down to the body's scroll, below). */
+.panel-question { --pq-gap: 8px; padding: 12px 16px 14px; display: flex; flex-direction: column; gap: var(--pq-gap); min-height: 0; transition: gap var(--dur-3) var(--ease-out); }
+.chat-footer:has(> .panel-question) { display: flex; flex-direction: column; }
 .panel-question.folded { gap: 0; cursor: pointer; }
 .panel-question > .meta > .age { margin-left: 0; }
 .panel-question > .meta > .spacer { flex: 1; }
 /* Folding eases the body's one row from its height to nothing. */
-.pq-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-3) var(--ease-out); }
+.pq-body { display: grid; grid-template-rows: 1fr; min-height: 0; transition: grid-template-rows var(--dur-3) var(--ease-out); }
 .panel-question.folded .pq-body { grid-template-rows: 0fr; }
 /* Its clip reaches 4 px past the row on three sides (the margins take them back), so the composer's focus ring shows
-   whole; folded, not below, where the row eases to nothing. */
-.pq-body > div { display: grid; gap: var(--pq-gap); min-height: 0; overflow: hidden; padding: 0 4px 4px; margin: 0 -4px -4px; }
+   whole; folded, not below, where the row eases to nothing. Past the foot's cap it scrolls from its end, as the context
+   does (column-reverse): what it cuts is the question's start, read by scrolling up, never the box to answer in. */
+.pq-body > div { display: flex; flex-direction: column-reverse; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; padding: 0 4px 4px; margin: 0 -4px -4px; }
+.pq-ask { flex: none; display: grid; gap: var(--pq-gap); }
 .panel-question.folded .pq-body > div { padding-bottom: 0; margin-bottom: 0; }
 .pq-peek { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--mono); font-size: var(--fs-1); }
 /* Its right margin no wider than the foot's 4 px padding: past it, the foot would scroll sideways under a finger. */

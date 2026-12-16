@@ -1,7 +1,7 @@
 // The page in a real headless Chrome, over the demo store: the answer box and what sessions wrote.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { arrived, base, browser, coveringKeyboard, DRAWN, fetchNow, open, openDialogs, openResultOf, pages, pickQuestion, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
+import { arrived, base, browser, coveringKeyboard, DRAWN, fetchNow, open, openDialogs, openResultOf, pages, pickQuestion, setupPage, SKIP, STILL, store, toConversation, underFinger } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 import { PNG } from "./helpers.ts";
 
@@ -337,6 +337,34 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
       })()`);
       assert.deepEqual(shape, { rows: 1, oneLine: true, resize: "none", send: [true, 44], name: "Send to the session", footPad: "12px", resting: true });
       await page.press("Escape");
+    });
+
+    it("under a long question with its context and four options, keeps the box and Send on screen, the question's head over them and its start a scroll up", async () => {
+      store.upsertSession({ id: "long-ask", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "a long question on a phone", state: "waiting" });
+      const stop = store.listen("long-ask");
+      const said = "Keeping the id in the line makes every move exact even when two cards share a title, but the line gets longer. ";
+      const q = store.ask({ sessionId: "long-ask", kind: "question", text: `Which way for the card id? ${"Keep it in the line, move it to a comment, or match by title as before. ".repeat(3)}`, context: said.repeat(5), options: ["Keep the id in the board line, as proposed", "Move the id to a comment after the line", "Drop the id and match by title as before", "Ask me again after the next review round"] });
+      try {
+        for (const [width, height] of [[390, 844], [375, 667]] as const) {
+          const page = await phone(width, height);
+          await openPanel(page, "a long question on a phone");
+          const body = "document.querySelector('#session .pq-body > div')";
+          const fit = await page.eval<Record<string, unknown>>(`(() => {
+            const at = (s) => document.querySelector('#session .chat-footer ' + s).getBoundingClientRect();
+            return { cut: ${body}.scrollHeight > ${body}.clientHeight, box: at('textarea').bottom <= innerHeight, send: ${underFinger("document.querySelector('#session .chat-footer .send')")},
+              head: ${underFinger("document.querySelector('#session .pq-fold')")}, startHidden: at('.qctx').top < ${body}.getBoundingClientRect().top };
+          })()`);
+          assert.deepEqual(fit, { cut: true, box: true, send: true, head: true, startHidden: true }, `${width} × ${height}: the question's start, not the box, gives way`);
+          await page.eval(`${body}.scrollTop = -${body}.scrollHeight`);
+          // Scrolled in whole pixels: its top within one of the box's.
+          assert.ok(await page.eval<boolean>(`document.querySelector('#session .qctx').getBoundingClientRect().top > ${body}.getBoundingClientRect().top - 1`), "scrolled up, its start shows");
+          await page.press("Escape");
+        }
+      } finally {
+        store.dismiss(q.id);
+        stop();
+        store.updateSession("long-ask", (s) => ({ ...s, state: "ended" }));
+      }
     });
 
     it("one rounded box holds the images, the text the whole width and the buttons under it, focused whole, within a 320 px screen", async () => {
