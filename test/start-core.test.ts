@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { InputError } from "../src/core/check.ts";
+import { isAlive, procInfo } from "../src/core/proc.ts";
 import { readStartOffer, startArgv, startMessage } from "../src/core/start.ts";
 import { DESK_TMUX_SESSION, formatLiteral, openTmuxWindow, TMUX_COMMAND_MAX, tmuxArgument, tmuxSessionOf, TmuxTooLong } from "../src/core/tmux.ts";
 import { placesIn, startFolder } from "../src/project/places.ts";
@@ -74,14 +75,90 @@ describe("tmux: opening a session's window", () => {
     assert.ok(f.tmux("list-panes", "-a", "-F", "#{pane_id}").includes(first.pane), "the one still running keeps its window");
   });
 
+  /** The session of every window on the test's tmux server, sorted. */
+  const windowsBySession = () => f.tmux("list-windows", "-a", "-F", "#{session_name}").trim().split("\n").sort();
+
+  it("opens one window in the desk's tmux session on a server that runs sessions of its own but not that one", async () => {
+    f.tmux("new-session", "-d", "-s", "mine", "--", f.tool, "--", "[stay]");
+    assert.throws(() => f.tmux("has-session", "-t", `=${DESK_TMUX_SESSION}`), /can't find session/, "the first start on the developer's own server");
+    const opened = openTmuxWindow(f.setup.tmux, undefined, folder, [f.tool, "--", "[stay] mine is not the desk's"]);
+    assert.match(opened.window, new RegExp(`^${DESK_TMUX_SESSION}:\\d+$`));
+    assert.deepEqual(windowsBySession(), [DESK_TMUX_SESSION, "mine"]);
+    await until(() => f.runs().length === 2);
+  });
+
+  it("opens one window in the desk's tmux session on a socket whose server died without removing it", async () => {
+    f.tmux("new-session", "-d", "-s", "doomed", "--", "cat", "-");
+    const [server, pane] = [f.tmux("display-message", "-p", "#{pid}"), f.tmux("display-message", "-p", "#{pane_pid}")].map((pid) => procInfo(Number(pid)));
+    assert.ok(server && pane);
+    process.kill(server.pid, "SIGKILL");
+    await until(() => !isAlive(server.pid, server.start) && !isAlive(pane.pid, pane.start));
+    assert.ok(fs.statSync(f.socket).isSocket());
+    assert.throws(() => f.tmux("list-sessions"), /no server running on/, "a socket bound but listened to by no one");
+    const opened = openTmuxWindow(f.setup.tmux, undefined, folder, [f.tool, "--", "[stay] after a crash"]);
+    assert.match(opened.window, new RegExp(`^${DESK_TMUX_SESSION}:\\d+$`));
+    assert.deepEqual(windowsBySession(), [DESK_TMUX_SESSION]);
+    await until(() => f.runs().length === 1);
+  });
+
+  /** Runs `open` with a fake tmux first on PATH, answering its calls in turn with `answers` (ok, else that on stderr); the tmux commands it was given. */
+  function withFakeTmux(answers: readonly string[], open: () => void): string[] {
+    const bin = fs.mkdtempSync(path.join(f.dir, "fake-tmux-"));
+    fs.writeFileSync(path.join(bin, "answers"), `${answers.join("\n")}\n`);
+    fs.writeFileSync(
+      path.join(bin, "tmux"),
+      `#!/bin/sh
+dir=$(dirname "$0")
+echo "$3" >> "$dir/calls"
+answer=$(sed -n "$(wc -l < "$dir/calls")p" "$dir/answers")
+[ "$answer" = ok ] && { printf '%%7\\tagent-desk:1\\n'; exit 0; }
+printf '%s\\n' "$answer" >&2
+exit 1
+`,
+      { mode: 0o700 },
+    );
+    const pathBefore = process.env.PATH;
+    process.env.PATH = `${bin}:${pathBefore}`;
+    try {
+      open();
+    } finally {
+      process.env.PATH = pathBefore;
+    }
+    return fs.readFileSync(path.join(bin, "calls"), "utf8").trim().split("\n");
+  }
+
+  it("makes the desk's tmux session again when it went once more after another start made it, at most three rounds", () => {
+    const desk = () => openTmuxWindow(f.setup.tmux, undefined, folder, [f.tool, "--", "x"]);
+    const goneTwice = ["can't find session agent-desk", "duplicate session: agent-desk", `no server running on ${f.socket}`, "ok"];
+    assert.deepEqual(withFakeTmux(goneTwice, () => assert.deepEqual(desk(), { pane: "%7", window: "agent-desk:1" })), ["new-window", "new-session", "new-window", "new-session"], "an older tmux's answer, with no colon, read as gone too");
+    const forever = Array.from({ length: 4 }, () => ["can't find session: agent-desk", "duplicate session: agent-desk"]).flat();
+    assert.equal(withFakeTmux(forever, () => assert.throws(desk, /came and went 3 times.*nothing was started/)).length, 6);
+    assert.deepEqual(withFakeTmux(["server exited unexpectedly"], () => assert.throws(desk, /server exited unexpectedly/)), ["new-window"], "any other answer fails at once, saying it");
+    assert.equal(f.runs().length, 0);
+  });
+
   it("opens in a given tmux session, found from one of its panes", async () => {
     f.tmux("new-session", "-d", "-s", "web-shop", "--", f.tool, "--", "[stay]");
     const pane = f.tmux("list-panes", "-t", "=web-shop", "-F", "#{pane_id}").trim();
     const session = tmuxSessionOf(f.socket, pane);
     assert.match(session ?? "", /^\$\d+$/);
-    const opened = openTmuxWindow({ socket: f.socket }, session, folder, [f.tool, "--", "beside it"]);
+    const opened = openTmuxWindow(f.setup.tmux, { server: { socket: f.socket }, session: session ?? "" }, folder, [f.tool, "--", "beside it"]);
     assert.match(opened.window, /^web-shop:\d+$/);
     assert.equal(tmuxSessionOf(f.socket, "%999"), undefined, "a pane that is gone names no session");
+  });
+
+  it("opens in the desk's tmux session when the given one, or its whole server, ended before the window opened", async () => {
+    f.tmux("new-session", "-d", "-s", "mine", "--", f.tool, "--", "[stay]");
+    f.tmux("new-session", "-d", "-s", "web-shop", "--", f.tool, "--", "[stay]");
+    const session = tmuxSessionOf(f.socket, f.tmux("list-panes", "-t", "=web-shop", "-F", "#{pane_id}").trim()) ?? "";
+    await until(() => f.runs().length === 2);
+    f.tmux("kill-session", "-t", "=web-shop");
+    const ended = openTmuxWindow(f.setup.tmux, { server: { socket: f.socket }, session }, folder, [f.tool, "--", "[stay] its session ended"]);
+    assert.match(ended.window, new RegExp(`^${DESK_TMUX_SESSION}:\\d+$`));
+    const serverGone = openTmuxWindow(f.setup.tmux, { server: { socket: path.join(f.dir, "ended.sock") }, session }, folder, [f.tool, "--", "[stay] its server ended"]);
+    assert.match(serverGone.window, new RegExp(`^${DESK_TMUX_SESSION}:\\d+$`));
+    assert.deepEqual(windowsBySession(), [DESK_TMUX_SESSION, DESK_TMUX_SESSION, "mine"], "one window for each start, on the desk's server");
+    await until(() => f.runs().length === 4);
   });
 
   it("refuses a lone argument (tmux would run it through a shell) and a command past tmux's size, starting nothing", () => {

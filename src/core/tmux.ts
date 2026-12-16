@@ -376,39 +376,56 @@ export function tmuxSessionOf(socket: string, pane: string): string | undefined 
 export type OpenedWindow = { pane: string; window: string };
 const OPENED = "#{pane_id}\t#{session_name}:#{window_index}";
 
+/** A tmux session (an id, `$3`) on its server. */
+export type TmuxSession = { server: TmuxServer; session: string };
+
 /**
  * Runs `argv` in a new tmux window whose folder is `folder`, without making it the current one: in tmux
- * session `session` (an id, `$3`) on `server`, or else in the DESK_TMUX_SESSION, made detached when it does
- * not exist (also when no tmux server runs). `argv` is at least two arguments: tmux runs a lone one through
- * `sh -c`, several straight away, so no shell ever reads them. The window closes when the command ends.
+ * session `beside`, or, when none is given or it ended before the window opened, in the DESK_TMUX_SESSION on
+ * `desk`, made detached when it does not exist (also when no tmux server runs). `argv` is at least two
+ * arguments: tmux runs a lone one through `sh -c`, several straight away, so no shell ever reads them. The
+ * window closes when the command ends.
  */
-export function openTmuxWindow(server: TmuxServer, session: string | undefined, folder: string, argv: readonly string[]): OpenedWindow {
+export function openTmuxWindow(desk: TmuxServer, beside: TmuxSession | undefined, folder: string, argv: readonly string[]): OpenedWindow {
   if (argv.length < 2) throw new Error(`a command of ${argv.length} argument would run through a shell; nothing was started`);
-  if (session !== undefined && !/^\$\d+$/.test(session)) throw new Error(`not a tmux session id: ${JSON.stringify(session)}`);
+  if (beside !== undefined && !/^\$\d+$/.test(beside.session)) throw new Error(`not a tmux session id: ${JSON.stringify(beside.session)}`);
   const at = ["-c", formatLiteral(folder), "-P", "-F", OPENED, "--", ...argv];
-  const inSession = (target: string) => tmuxOn(server, ["new-window", "-d", "-t", `${target}:`, ...at]);
-  let printed: string;
-  if (session !== undefined) printed = inSession(session);
-  else if (hasDeskSession(server)) printed = inSession(`=${DESK_TMUX_SESSION}`);
-  else {
-    try {
-      printed = tmuxOn(server, ["new-session", "-d", "-s", DESK_TMUX_SESSION, ...at]);
-    } catch (error) {
-      // Made by another start between the look and this one: the window goes in it all the same.
-      if (!/duplicate session/.test(stderrOf(error))) throw error;
-      printed = inSession(`=${DESK_TMUX_SESSION}`);
-    }
-  }
+  const printed = (beside && newWindow(beside.server, beside.session, at)) ?? inDeskSession(desk, at);
   const [pane = "", window = ""] = printed.trim().split("\t");
   if (!TMUX_PANE.test(pane)) throw new Error(`tmux started the window but named no pane (${JSON.stringify(printed.slice(0, 200))})`);
   return { pane, window };
 }
 
-function hasDeskSession(server: TmuxServer): boolean {
-  try {
-    tmuxOn(server, ["has-session", "-t", `=${DESK_TMUX_SESSION}`]);
-    return true;
-  } catch {
-    return false; // no such session, or no server at all: new-session makes both
+/**
+ * Opens the window in the DESK_TMUX_SESSION, made when it is not there. The session ends with its last window
+ * (and the server with its last session), so it can go or come at any moment: no look beforehand holds, each
+ * try is the look, for at most DESK_SESSION_ROUNDS rounds.
+ */
+function inDeskSession(server: TmuxServer, at: readonly string[]): string {
+  for (let round = 1; ; round++) {
+    const opened = newWindow(server, `=${DESK_TMUX_SESSION}`, at);
+    if (opened !== undefined) return opened;
+    try {
+      return tmuxOn(server, ["new-session", "-d", "-s", DESK_TMUX_SESSION, ...at]);
+    } catch (error) {
+      // Made by another start between the two tries: the next round's window goes in it.
+      if (!/duplicate session/.test(stderrOf(error))) throw error;
+      if (round === DESK_SESSION_ROUNDS) throw new Error(`tmux's ${DESK_TMUX_SESSION} session came and went ${round} times while the window was opening; nothing was started; try again`);
+    }
   }
 }
+
+const DESK_SESSION_ROUNDS = 3;
+
+/** What new-window printed in `session` on `server`; undefined when tmux answered that the session, or its whole server, is gone. */
+function newWindow(server: TmuxServer, session: string, at: readonly string[]): string | undefined {
+  try {
+    return tmuxOn(server, ["new-window", "-d", "-t", `${session}:`, ...at]);
+  } catch (error) {
+    if (SESSION_GONE.test(stderrOf(error))) return undefined; // nothing started: the caller opens the window elsewhere
+    throw error;
+  }
+}
+
+/** What tmux answers, before it starts anything, when the session named, or any server at all, is not there. */
+const SESSION_GONE = /^(can't find session:? |no server running on |error connecting to .* \(No such file or directory\)$)/m;

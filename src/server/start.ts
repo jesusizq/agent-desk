@@ -11,7 +11,7 @@ import { locateProject } from "../project/locate.ts";
 import { type Place, placesIn, projectsRoot, SCRATCH, startFolder } from "../project/places.ts";
 import { sessionFinished } from "../core/proc.ts";
 import { chosen, readStartOffer, type StartCommandRequest, startArgv, startMessage, type StartOffer } from "../core/start.ts";
-import { openTmuxWindow, type OpenedWindow, stderrOf, type TmuxServer, tmuxSessionOf, TmuxTooLong } from "../core/tmux.ts";
+import { openTmuxWindow, type OpenedWindow, stderrOf, type TmuxServer, type TmuxSession, tmuxSessionOf, TmuxTooLong } from "../core/tmux.ts";
 import type { Session } from "../core/protocol.ts";
 import { reasonOf } from "../store/error-log.ts";
 import type { Store } from "../store/store.ts";
@@ -150,7 +150,7 @@ async function startOne(setup: StartSetup, store: Store, f: Readonly<Record<stri
   // Checked again after the adapter's two runs (it throws why): a folder gone meanwhile would start the session in tmux's home.
   place();
   try {
-    const opened = openTmuxWindow(...tmuxPlace(setup.tmux, sessions, folder), folder, argv);
+    const opened = openTmuxWindow(setup.tmux, tmuxPlace(sessions, folder), folder, argv);
     return { sessionId: asked.sessionId, folder, tool: offer.tool, resumed: resume !== undefined, ...opened };
   } catch (error) {
     if (error instanceof TmuxTooLong) throw new InputError(`the first message is too long for tmux to start the session with: ${error.message}; shorten it and send the rest once the session runs`);
@@ -179,10 +179,10 @@ function resumedFolder(s: Session | undefined, resume: string, asked: unknown): 
 }
 
 /**
- * The tmux session the window opens in: where the folder's project already works (the newest live session
+ * The tmux session the window opens beside: where the folder's project already works (the newest live session
  * of it inside tmux), on that session's server; else none, so it opens in the desk's own tmux session.
  */
-function tmuxPlace(server: TmuxServer, sessions: readonly Session[], folder: string): [TmuxServer, string | undefined] {
+function tmuxPlace(sessions: readonly Session[], folder: string): TmuxSession | undefined {
   const project = locateProject(folder).dir;
   const beside = sessions
     .filter((s) => s.tmux && s.project.dir === project && !sessionFinished(s))
@@ -191,9 +191,9 @@ function tmuxPlace(server: TmuxServer, sessions: readonly Session[], folder: str
     const tmux = s.tmux;
     if (!tmux) continue;
     const session = tmuxSessionOf(tmux.socket, tmux.pane);
-    if (session) return [{ socket: tmux.socket }, session];
+    if (session) return { server: { socket: tmux.socket }, session };
   }
-  return [server, undefined];
+  return undefined;
 }
 
 const ADAPTER_ENTRY = /^agent-desk-([a-z][a-z0-9-]{0,30})$/;
