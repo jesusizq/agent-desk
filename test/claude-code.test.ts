@@ -1280,6 +1280,33 @@ describe("Claude Code hooks", () => {
     for (const id of ["resumed", "plain", "no-transcript", "elsewhere"]) assert.notEqual(store.getSession(id)?.state, "ended", id);
   });
 
+  it("passes the notices of the sessions it retires within one hook's wait in all while the notices' lock stays taken", () => {
+    const store = testStore();
+    const dir = tempHome();
+    handleHook(event("SessionStart", {}), ctx(store));
+    const project = store.getSession("cc-1")?.project.dir ?? "";
+    const retired = ["old-1", "old-2", "old-3", "old-4"];
+    for (const id of retired) {
+      fs.writeFileSync(path.join(dir, `${id}.jsonl`), `${JSON.stringify({ type: "continued-in", continuedInSessionId: "cc-1" })}\n`);
+      store.upsertSession({ id, provider: "Claude Code", project: { name: "shop", dir: project } });
+      store.noteBoardMove({ project: "shop", card: `Card of ${id}`, from: "Doing", to: "Todo", lock: undefined }, id);
+    }
+    const lock = path.join(store.paths.home, ".notices.lock");
+    fs.writeFileSync(lock, `${process.ppid}.busy`); // another process's, live
+    const started = Date.now();
+    try {
+      handleHook(event("Stop", { last_assistant_message: "Done.", transcript_path: path.join(dir, "cc-1.jsonl") }), ctx(store));
+    } finally {
+      fs.rmSync(lock);
+    }
+    const took = Date.now() - started;
+    assert.ok(took < 1_800, `Stop waited ${took} ms for the notices' lock`);
+    for (const id of retired) assert.deepEqual([store.getSession(id)?.continuedAs, store.pendingNotices(id).length], ["cc-1", 1], `${id} retired, its notice kept for the next pass`);
+    const problems: string[] = [];
+    assert.equal(store.dropEndedNotices(problems), retired.length);
+    assert.deepEqual([problems, store.pendingNotices("cc-1").map((n) => n.card)], [[], retired.map((id) => `Card of ${id}`)]);
+  });
+
   it("rejects hook input without a valid session id", () => {
     assert.throws(() => readHookInput("{}"), /session_id/);
     assert.throws(() => readHookInput('{"session_id":"../x","hook_event_name":"Stop","cwd":"/"}'), /session_id/);

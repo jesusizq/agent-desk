@@ -1409,17 +1409,17 @@ export class Store {
   /**
    * The conversation of `from` went on as another session that runs today (passIn): what `from` was still to
    * be told about its cards, that one is told. True when any stays with `from` for the next pass (a desk move,
-   * the tidy pass), as all do when the notices' lock stays taken past a hook's short wait. Said in `problems`
-   * (raised without them).
+   * the tidy pass), as all do when the notices' lock stays taken past `waitMs` (a hook's short wait by
+   * default). Said in `problems` (raised without them).
    */
-  passNotices(from: string, problems?: string[]): boolean {
-    return this.passing(from, problems, (run) => this.passIn(run, from)) ?? true;
+  passNotices(from: string, problems?: string[], waitMs = NOTICES_HOOK_WAIT_MS): boolean {
+    return this.passing(from, problems, (run) => this.passIn(run, from), waitMs) ?? true;
   }
 
-  /** `fn` under the notices' lock, with a hook's short wait: undefined, said, when it stays taken. */
-  private passing<T>(from: string, problems: string[] | undefined, fn: (run: NoticeRun) => T): T | undefined {
+  /** `fn` under the notices' lock, waiting `waitMs` for it: undefined, said, when it stays taken. */
+  private passing<T>(from: string, problems: string[] | undefined, fn: (run: NoticeRun) => T, waitMs = NOTICES_HOOK_WAIT_MS): T | undefined {
     try {
-      return this.underNotices(NOTICES_HOOK_WAIT_MS, problems, fn);
+      return this.underNotices(waitMs, problems, fn);
     } catch (error) {
       if (!(error instanceof LockBusy)) throw error;
       const problem = `the board notices of session ${from} stay with it until the next pass (a desk move, or the tidy pass): ${reasonOf(error)}`;
@@ -3749,7 +3749,7 @@ const CLAIMS = [TAKEN, HELD];
 const JOINED = ".joined";
 /** How long the desk and the CLI wait for the notices' lock, and a hook (SessionEnd's has 2 s in all): every holder runs in milliseconds. */
 export const NOTICES_WAIT_MS = 5_000;
-const NOTICES_HOOK_WAIT_MS = 1_000;
+export const NOTICES_HOOK_WAIT_MS = 1_000;
 /** A claim older than this is abandoned even while its pid runs (reused, or a hold whose rollback failed): far above any take or hold. */
 const CLAIM_STALE_MS = 2 * 60_000;
 /** How often an edit or a delete tries to claim an entry that changes hands meanwhile, and how long it waits for a take under way. */

@@ -17,7 +17,7 @@ import type { ColumnName, InboxEntry, Question } from "../../src/core/protocol.t
 import { leftCardsText, NO_CARD_OPENING, noCardText, noticeLine, noticeText } from "../../src/board/notice.ts";
 import { type Board, BOARD_WRITES, freeCards, heldBy } from "../../src/board/board.ts";
 import { boardsRoot, isBoardProject, projectBoard } from "../../src/board/file.ts";
-import { type AgentFields, plainWaiting, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
+import { type AgentFields, NOTICES_HOOK_WAIT_MS, plainWaiting, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
 import { publishOpenedPages } from "./pages.ts";
 import { inHandoffs, refreshResumes, resumesIdOf, sweepStaleResumes } from "./resumes.ts";
 import { boldSpans, unbold } from "../../src/web/mark-rules.js";
@@ -244,13 +244,16 @@ function runningAgain<S extends { endedAt?: string; endedAsking?: boolean; conti
 /**
  * A conversation sent to the background goes on under a new session id, and the old one never gets
  * a SessionEnd: its terminal stays open. Its transcript says so; the session is ended here, recording
- * the id it continued as: the conversation still reads what the old one was sent.
+ * the id it continued as: the conversation still reads what the old one was sent. Their notices pass within
+ * one hook's wait for the notices' lock in all, however many ids retire (SessionStart and Stop, which run it,
+ * have 10 s each); the rest wait for the next pass.
  */
 function retireContinued(input: Common, ctx: HookContext, problems: string[]): void {
   const { store } = ctx;
   const transcript = optional(input.raw.transcript_path, "hook input.transcript_path", (v, w) => text(v, w, 4096));
   if (!transcript) return;
   const dir = workDir(input, ctx);
+  const passBy = Date.now() + NOTICES_HOOK_WAIT_MS;
   for (const s of store.listSessions(problems)) {
     if (s.id === input.sessionId || s.state === "ended" || (s.project.worktree ?? s.project.dir) !== dir) continue;
     const continuedAs = continuedElsewhere(path.join(path.dirname(transcript), `${s.id}.jsonl`), input.sessionId);
@@ -262,7 +265,7 @@ function retireContinued(input: Common, ctx: HookContext, problems: string[]): v
     }
     store.updateSession(s.id, (old) => ({ ...old, state: "ended", endedAt: new Date().toISOString(), continuedAs }));
     // Once it names the id it went on as: a desk move from here on tells that session, and what this one was still to be told passes to it.
-    store.passNotices(s.id, problems);
+    store.passNotices(s.id, problems, Math.max(0, passBy - Date.now()));
   }
 }
 
