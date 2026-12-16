@@ -5,10 +5,12 @@ import { compact, InputError } from "../core/check.ts";
 import { ID_PATTERN } from "../core/ids.ts";
 import type { LockRules } from "../core/continued.ts";
 import { BOARD_COLUMNS, type Board, type BoardView, type Card, type ColumnName } from "../core/protocol.ts";
+import { HOLDS_LOCK } from "../web/board-rules.js";
 import { codePointOf, hiddenIn, lineTrim } from "../web/input-rules.js";
 
 export type { Board, BoardView, Card, Column, ColumnName, Subtask } from "../core/protocol.ts";
 export type { LockRules } from "../core/continued.ts";
+export { HOLDS_LOCK } from "../web/board-rules.js";
 
 /** A board larger than this is refused: it is read whole into an agent's context and on every write. */
 export const BOARD_MAX_CHARS = 1024 * 1024;
@@ -490,7 +492,7 @@ export function moveCard(parsed: ParsedBoard, ref: CardRef, column: ColumnName, 
   const inPlace = at.column === column && (next === undefined && !toEnd ? true : followingIn(parsed, at) === next);
   if (inPlace && (why === undefined || why === at.card.waits) && lock === undefined) return { changed: false, why: `${title} is already in ${column}${place}${why === undefined ? "" : " with that waits line"}; nothing changed` };
   const rows = rowsOf(parsed);
-  const release = (column === "Done" || column === "Todo") && at.column !== column && at.card.lock !== undefined;
+  const release = !HOLDS_LOCK[column] && at.column !== column && at.card.lock !== undefined;
   if (release || lock !== undefined) rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", at.card.title, lock) };
   // Any lock left is another id: of a session that ended, or the one the writer took it under (refuseHeld let the change through).
   const taken = at.card.lock === undefined || writer === undefined ? "" : ` (was ${at.card.lock}${heldAs(at.card.lock, writer.session, writer) === "own" ? "" : ", which has ended"})`;
@@ -543,7 +545,7 @@ export function moveSeen(parsed: ParsedBoard, seen: SeenMove, keeper?: string): 
   // The cards found by their exact titles, not named again: a lookup would trim "Pay " to another card's "Pay".
   const moved = moveCard(parsed, at, seen.to, compact({ waits: seen.waits, before: next, toEnd: true }));
   // A move to where the card already is changes nothing, the lock included.
-  if (!moved.changed || keeper === undefined || at.card.lock !== undefined || (seen.to !== "Doing" && seen.to !== "Waiting")) return moved;
+  if (!moved.changed || keeper === undefined || at.card.lock !== undefined || !HOLDS_LOCK[seen.to]) return moved;
   const after = reread(moved.text, moved.what);
   const again = exactCard(after, at.card.title);
   if (again === undefined) throw operationBug(moved.what, `lost the card ${JSON.stringify(at.card.title)} from the board it produced`);

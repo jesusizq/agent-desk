@@ -6,6 +6,7 @@ import { cardTitled } from "./board-status.js";
 import { draftKind, draftWent } from "./drafts.js";
 import { sendEdit, twins } from "./edits.js";
 import { asksOf as asking, data, readBoard, S, sessionName } from "./state.js";
+import { holdsLock } from "./board-rules.js";
 import { lineTrim } from "./input-rules.js";
 
 /** @typedef {import("../core/protocol.ts").ColumnName} ColumnName */
@@ -102,7 +103,7 @@ function moveEdit({ project, body, focus }) {
       const lock = lockOf(project, title);
       return (board, unsaid) => {
         const after = board.columns.find((c) => c.name === to)?.cards.find((c) => c.title === title)?.lock;
-        const back = lock === undefined && after !== undefined && (to === "Doing" || to === "Waiting") ? { to, lock: after } : undefined;
+        const back = lock === undefined && after !== undefined && holdsLock(to) ? { to, lock: after } : undefined;
         // The session told of the move, which hears of the undo.
         const told = from === to ? undefined : (lock ?? back?.lock);
         // With no session told, what failed after the write is its record (history.jsonl).

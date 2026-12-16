@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { bool, compact, fields, isoTime, oneOf, optional, text } from "../core/check.ts";
 import { id } from "../core/ids.ts";
 import { BOARD_COLUMNS, type BoardNotice, CARD_GONE, type CardGone, type ColumnName } from "../core/protocol.ts";
-import { type FreeCard, LINE_MAX } from "./board.ts";
+import { type FreeCard, HOLDS_LOCK, LINE_MAX } from "./board.ts";
 import { boardProject } from "./file.ts";
 
 /**
@@ -17,9 +17,6 @@ export type DeskMove = { project: string; card: string; from: ColumnName; to: Co
 export function noticeKey(project: string, card: string): string {
   return createHash("sha256").update(`${project}\n${card}`).digest("hex");
 }
-
-/** The columns where a card keeps its lock; reaching the others releases it (moveCard). */
-const HOLDS_LOCK = { Doing: true, Waiting: true, Todo: false, Done: false } as const satisfies Record<ColumnName, boolean>;
 
 /**
  * A session's notice after `move` (`holder`: the session that held the card before it): the first `from`

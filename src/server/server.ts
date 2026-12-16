@@ -93,6 +93,7 @@ const STATIC: Record<string, string> = {
   "/archive.js": "text/javascript; charset=utf-8",
   "/moves.js": "text/javascript; charset=utf-8",
   "/move-waits.js": "text/javascript; charset=utf-8",
+  "/board-rules.js": "text/javascript; charset=utf-8",
   "/move-menu.js": "text/javascript; charset=utf-8",
   "/drag.js": "text/javascript; charset=utf-8",
   "/services.js": "text/javascript; charset=utf-8",
