@@ -14,6 +14,8 @@ import {
   CHECK_REASON_MAX,
   COMPACTION_TRIGGERS,
   DESK_COMMANDS,
+  TURN_RULES,
+  type CheckoutState,
   GROUP_SIZE_MAX,
   MESSAGE_AUTHORS,
   QUESTION_KINDS,
@@ -95,6 +97,8 @@ export function readSession(value: unknown, where = "session"): Session {
     failedWhat: optional(f.failedWhat, `${where}.failedWhat`, line),
     waitsForJob: optional(f.waitsForJob, `${where}.waitsForJob`, bool),
     turnEndedAt: optional(f.turnEndedAt, `${where}.turnEndedAt`, isoTime),
+    turnStart: optional(f.turnStart, `${where}.turnStart`, readTurnStart),
+    turnRefusals: optional(f.turnRefusals, `${where}.turnRefusals`, (v, w) => list(v, w, readTurnRefusal, TURN_RULES.length * 2)),
     workedWithoutCardAt: optional(f.workedWithoutCardAt, `${where}.workedWithoutCardAt`, isoTime),
     lastMessage: optional(f.lastMessage, `${where}.lastMessage`, readMessage),
     messageCount: optional(f.messageCount, `${where}.messageCount`, int),
@@ -111,6 +115,28 @@ export function readSession(value: unknown, where = "session"): Session {
       return { trigger: oneOf(COMPACTION_TRIGGERS)(c.trigger, `${w}.trigger`), since: isoTime(c.since, `${w}.since`) };
     }),
   });
+}
+
+function readTurnStart(value: unknown, where: string): NonNullable<Session["turnStart"]> {
+  const f = fields(value, where);
+  return compact({ at: isoTime(f.at, `${where}.at`), tree: optional(f.tree, `${where}.tree`, readCheckoutState) });
+}
+
+const GIT_OBJECT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+/** A checkout's state as a store or board file keeps it (CheckoutState). */
+export function readCheckoutState(value: unknown, where: string): CheckoutState {
+  const f = fields(value, where);
+  const digest = text(f.digest, `${where}.digest`, 64);
+  if (!/^[0-9a-f]{64}$/.test(digest)) throw new InputError(`${where}.digest: expected 64 hex characters, got ${JSON.stringify(digest.slice(0, 80))}`);
+  const tip = optional(f.tip, `${where}.tip`, (v, w) => text(v, w, 64));
+  if (tip !== undefined && !GIT_OBJECT.test(tip)) throw new InputError(`${where}.tip: expected a commit id, got ${JSON.stringify(tip)}`);
+  return compact({ branch: optional(f.branch, `${where}.branch`, (v, w) => nonEmpty(v, w, 250)), tip, lines: int(f.lines, `${where}.lines`), digest });
+}
+
+function readTurnRefusal(value: unknown, where: string): NonNullable<Session["turnRefusals"]>[number] {
+  const f = fields(value, where);
+  return { rule: oneOf(TURN_RULES)(f.rule, `${where}.rule`), at: isoTime(f.at, `${where}.at`) };
 }
 
 function readDeskSent(value: unknown, where: string): Session["deskSent"] {

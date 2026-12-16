@@ -15,7 +15,7 @@ import { inToReview } from "../src/web/review-rules.js";
 import { shownUnder } from "../src/web/agent-rules.js";
 import type { Store } from "../src/store/store.ts";
 import { boldSpans } from "../src/web/mark-rules.js";
-import { LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, running, tempHome, testStore, toShow } from "./helpers.ts";
+import { gitIn, landedRepo, LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, running, tempHome, testStore, toShow } from "./helpers.ts";
 import { addCard, lockCard } from "../src/board/board.ts";
 import { changeBoard } from "../src/board/file.ts";
 import { leftCardsText, noCardText, noticeKey } from "../src/board/notice.ts";
@@ -3603,6 +3603,27 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     assert.match(stop.stderr ?? "", /^agent-desk: .*zz-broken\.json/m);
   });
 
+  it("tells from its checkout whether a turn changed files: a write outside it is no change, a commit with no call of its own is one", () => {
+    const store = testStore();
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    const { main } = landedRepo();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Todo" }));
+    const c = ctx(store, { AGENT_DESK_BOARDS: root, CLAUDE_PROJECT_DIR: main });
+    const inRepo = (name: string, extra: object = {}) => event(name, { cwd: main, ...extra });
+    const edit = (file: string) => ({ ...base, type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t2", name: "Write", input: { file_path: file } }] }, timestamp: at(2) });
+    handleHook(inRepo("SessionStart", { source: "startup" }), c);
+    handleHook(inRepo("UserPromptSubmit", { prompt: "draft it in /tmp" }), c);
+    assert.ok(store.getSession("cc-1")?.turnStart?.tree, "the turn's start records how the checkout stood");
+    const file = transcript([rows.prompt("draft it in /tmp", at(1)), edit("/tmp/draft.md"), rows.said("Done.", at(3))]);
+    assert.equal(handleHook(inRepo("Stop", { transcript_path: file, last_assistant_message: "Done." }), c).stdout, undefined, "its Write landed outside the checkout");
+    handleHook(inRepo("UserPromptSubmit", { prompt: "commit it" }), c);
+    gitIn(main, "commit", "-q", "--allow-empty", "-m", "by a sub-agent");
+    write(file, [rows.turnEnd(at(4)), rows.prompt("commit it", at(5)), rows.said("Done.", at(6))]);
+    const told = JSON.parse(handleHook(inRepo("Stop", { transcript_path: file, last_assistant_message: "Done." }), c).stdout ?? "{}") as { decision?: string };
+    assert.equal(told.decision, "block", "the checkout moved though no call of the session's own changed it");
+    assert.deepEqual(store.getSession("cc-1")?.turnRefusals?.map((r) => r.rule), ["no-card"]);
+  });
+
   it("tells a session that changed files or committed without a card, once a turn, and the desk's state says so until it holds one", () => {
     const store = testStore();
     const root = path.join(fs.realpathSync(tempHome()), "boards");
@@ -3629,20 +3650,27 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     // The end it refused is in the turn's rounds: the next end of the same turn is let through.
     write(file, [...rows.refusal(noCardText("shop", [{ column: "Todo", title: "Pay button" }]), at(4)), rows.summary([], at(4)), rows.said("Done.", at(5))]);
     assert.equal(stop(file, { stop_hook_active: true }).stdout, undefined, "once a turn");
+    assert.equal(store.getSession("cc-1")?.checkReopened, undefined, "the desk's own refusal is no check's");
     assert.deepEqual(noCard(), ["cc-1"], "still without a card");
-    // A new turn that only talks is not told; one that commits is.
+    // A new turn that only talks is not told; one that commits is. Each turn starts with its prompt: the refusals of the last are gone.
+    const prompt = (text: string) => handleHook(event("UserPromptSubmit", { prompt: text }), c);
+    prompt("what is left?");
+    assert.equal(store.getSession("cc-1")?.turnRefusals, undefined);
     write(file, [rows.turnEnd(at(6)), rows.prompt("what is left?", at(7)), rows.said("Nothing.", at(8))]);
     assert.equal(stop(file).stdout, undefined);
     // A Bash call it cannot read ends the turn as one that changed nothing, and the failure is reported.
+    prompt("try this");
     write(file, [rows.turnEnd(at(8)), rows.prompt("try this", at(8)), call("Bash", { command: `${"$(".repeat(40)}x; git commit -m y` }, 8), rows.said("Done.", at(8))]);
     const unread = stop(file);
     assert.equal(unread.stdout, undefined);
     assert.match(unread.stderr ?? "", /agent-desk: could not read this turn's Bash call t8 to tell whether it committed.*nested more than 32 levels deep/);
+    prompt("commit it");
     write(file, [rows.turnEnd(at(9)), rows.prompt("commit it", at(10)), call("Bash", { command: 'git add pay.ts && git commit -m "Fix pay"' }, 11), rows.said("Done.", at(12))]);
     assert.equal((JSON.parse(stop(file).stdout ?? "{}") as { decision?: string }).decision, "block");
     // Holding a card: not told, and the record cleared.
     changeBoard(root, "shop", (p) => lockCard(p, "Pay button", "cc-1"));
     assert.deepEqual(noCard(), [], "the state reads the board now");
+    prompt("and the tests");
     write(file, [rows.turnEnd(at(13)), rows.prompt("and the tests", at(14)), call("Write", { file_path: "/work/shop/pay.test.ts" }, 15), rows.said("Done.", at(16))]);
     assert.equal(stop(file).stdout, undefined);
     assert.equal(store.getSession("cc-1")?.workedWithoutCardAt, undefined);
