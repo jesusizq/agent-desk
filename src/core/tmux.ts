@@ -135,28 +135,54 @@ function typedChunks(text: string): string[] {
 /** The session's process (its pid and start time), which a pane must host: its own process is it or one of `ancestors`. */
 export type PaneOwner = { pid: number; start: string; ancestors: readonly number[] };
 
+/** The actions that type a line and Enter: typed after text already in the input line, both would go as one prompt. */
+const TYPES_A_LINE: ReadonlySet<TmuxAction> = new Set(["compact", "fresh", "shell"]);
+
+/** Why no key is sent while keys would not reach the session (keysGo). */
+const NOT_REACHED: Record<Exclude<KeysGo, "session">, string> = {
+  away: "the session's process is not in its terminal's foreground (suspended with Ctrl+Z, or another program runs over it): keys sent there would reach that program; nothing was sent, bring the session back in its terminal",
+  tmux: "its tmux pane is in a mode of tmux (scrolled back in copy mode): keys sent there would go to tmux, not the session; nothing was sent, leave that mode in its terminal (q), then send again",
+};
+
+/** Why a line is not typed into an input line not read as empty. */
+const LINE_REFUSED: Record<Exclude<InputLine, "empty">, string> = {
+  text: "its terminal's input line holds text (typed there, or a prompt recalled from its history): the line would be typed after it and sent with it as one prompt; nothing was sent, clear that line in its terminal, then send again",
+  unknown: "the desk cannot see its terminal's input line empty (a dialog or a menu is open there, or its adapter describes no input line its screen shows); nothing was sent, look at its terminal",
+};
+
 /**
- * Sends one allowed action to a pane, after checking that the pane still hosts the session and that its keys
- * reach the session (hostingPane). `typing` runs once those checks passed, before the first key: what must
- * not be typed twice is dropped there, so a failure part way leaves nothing to type again.
+ * Sends one allowed action to a pane, only while the pane still hosts the session and its keys reach it
+ * (keysGo: not while the session is out of its terminal's foreground, nor while the pane is in copy mode). An
+ * action that types a line (TYPES_A_LINE) is typed only while `judge` reads the pane's input line as empty in a
+ * capture of it (whose text serves nothing else), and an option's digit never while it reads text there. `typing` runs once those checks passed, before the first key:
+ * what must not be typed twice is dropped there, so a failure part way leaves nothing to type again.
  */
-export function sendTmuxAction(where: { socket: string; pane: string }, owner: PaneOwner, action: TmuxAction, text = "", typing = (): void => {}): void {
+export function sendTmuxAction(where: { socket: string; pane: string }, owner: PaneOwner, action: TmuxAction, text: string, judge: (screen: Screen) => InputLine, typing = (): void => {}): void {
   const keys = tmuxKeys(action, text);
-  if (!hostingPane(where, owner).inFront) {
-    throw new InputError(`the session's process is not in its terminal's foreground (suspended with Ctrl+Z, or another program runs over it): keys sent there would reach that program; nothing was sent, bring the session back in its terminal`);
+  const go = keysGo(where, owner);
+  if (go !== "session") throw new InputError(NOT_REACHED[go]);
+  const picksAnOption = action.startsWith("option-");
+  if (TYPES_A_LINE.has(action) || picksAnOption) {
+    const line = judge(capture(where));
+    // An option's digit goes to a dialog drawn over the input line (read "unknown"), never after text it holds.
+    if (line === "text" || (line === "unknown" && !picksAnOption)) throw new InputError(LINE_REFUSED[line]);
+    // Read again after the capture, as the paste does: suspended or in copy mode since, its first piece would go astray.
+    const again = keysGo(where, owner);
+    if (again !== "session") throw new InputError(NOT_REACHED[again]);
   }
   typing();
   for (const [i, k] of keys.entries()) {
-    let front = true;
+    let went: KeysGo = "session";
     try {
-      // Read again before each further piece: suspended or covered since, the rest and its Enter would reach another program.
-      if (i > 0) front = hostingPane(where, owner).inFront;
-      if (front) tmux(where.socket, "send-keys", "-t", where.pane, ...k);
+      // Read again before each further piece: suspended, covered or in copy mode since, the rest and its Enter would not reach the session.
+      if (i > 0) went = keysGo(where, owner);
+      if (went === "session") tmux(where.socket, "send-keys", "-t", where.pane, ...k);
     } catch (error) {
       throw new Error(`tmux failed at key ${i + 1} of ${keys.length} of ${action}: it may be typed in its terminal without being sent; look there before sending it again (${(error as Error).message.trim()})`);
     }
-    if (!front) {
-      throw new TypedPartly(`${action}: ${i} of its ${keys.length} keys were typed, the rest not sent: the session left its terminal's foreground; no Enter was sent, look at its terminal before sending it again`);
+    if (went !== "session") {
+      const why = went === "away" ? "the session left its terminal's foreground" : "its pane went into a mode of tmux";
+      throw new TypedPartly(`${action}: ${i} of its ${keys.length} keys were typed, the rest not sent: ${why}; no Enter was sent, look at its terminal before sending it again`);
     }
   }
 }
@@ -176,8 +202,15 @@ export function hostingPane(where: { socket: string; pane: string }, owner: Pane
   return { inFront: holdsForeground(host, owner), inMode: mode !== "0" };
 }
 
-/** Whether typing into the pane reaches the session's own input line: it is in front, and tmux is in no mode. */
-const reachesSession = (pane: { inFront: boolean; inMode: boolean }) => pane.inFront && !pane.inMode;
+/**
+ * Where keys typed into the pane now go (hostingPane, which tmux must answer by `by`): to the session; to tmux,
+ * the pane in one of its modes (copy mode); or `away`, to the program in front of the session in its terminal.
+ */
+type KeysGo = "session" | "tmux" | "away";
+function keysGo(where: { socket: string; pane: string }, owner: PaneOwner, by?: number): KeysGo {
+  const pane = hostingPane(where, owner, by);
+  return pane.inMode ? "tmux" : pane.inFront ? "session" : "away";
+}
 
 /**
  * What the pane shows, with its styles (`-e`: a dim suggestion is told from typed text), and its width, read by
@@ -202,7 +235,7 @@ const SENT_WAIT_MS = 1500;
 
 /**
  * Types `text` into a session's pane as the developer's own prompt (security-keys.md): one bracketed paste
- * and Enter, only while the pane hosts the session and its keys reach it (hostingPane, checked first and again
+ * and Enter, only while the pane hosts the session and its keys reach it (keysGo, checked first and again
  * just before the paste), and only while `judge` reads the pane's input line as empty in a capture of it (whose
  * text serves nothing else), taken after `typing` ran. The text reaches tmux on its stdin, never in a file or an
  * argument; its line feeds stay line feeds (`-r`), which a prompt reads as new lines, not as Enter, also if it
@@ -214,7 +247,7 @@ const SENT_WAIT_MS = 1500;
  * line read empty; it blocks the server for the paste's settling and the read after Enter (SENT_WAIT_MS at most).
  */
 export function pasteIntoPane(where: { socket: string; pane: string }, owner: PaneOwner, text: string, judge: (screen: Screen) => InputLine, typing: () => void): Typed {
-  if (!reachesSession(hostingPane(where, owner))) return "not-typed";
+  if (keysGo(where, owner) !== "session") return "not-typed";
   const buffer = `agent-desk-${randomUUID()}`;
   tmuxReading(where.socket, text, "load-buffer", "-b", buffer, "-");
   let line: InputLine;
@@ -222,7 +255,7 @@ export function pasteIntoPane(where: { socket: string; pane: string }, owner: Pa
     typing();
     line = judge(capture(where));
     // Read again just before the paste: suspended or covered since, the paste would reach another program.
-    if (line === "empty" && !reachesSession(hostingPane(where, owner))) line = "unknown";
+    if (line === "empty" && keysGo(where, owner) !== "session") line = "unknown";
   } catch (error) {
     dropBuffer(where.socket, buffer, error);
     throw error;
@@ -240,7 +273,7 @@ export function pasteIntoPane(where: { socket: string; pane: string }, owner: Pa
   sleep(PASTE_SETTLE_MS);
   let front: boolean;
   try {
-    front = reachesSession(hostingPane(where, owner, deadline));
+    front = keysGo(where, owner, deadline) === "session";
   } catch (error) {
     throw new TypedPartly(`tmux pasted into pane ${where.pane} but could not check it before Enter: the text may stand in its input line unsent, no Enter was sent, and the desk does not deliver it again; look at its terminal (${(error as Error).message.trim()})`, { cause: error });
   }

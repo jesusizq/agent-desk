@@ -7,14 +7,14 @@ import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import { compact, fields, InputError, int, list, oneOf, optional, text } from "../core/check.ts";
 import { FRESH_COMMAND, type PaneOwner, pasteIntoPane, sendTmuxAction, TMUX_ACTIONS, type TmuxAction } from "../core/tmux.ts";
-import { inputLine, type TypeIn, untypable } from "../core/typing.ts";
+import { type InputLine, inputLine, type Screen, type TypeIn, untypable } from "../core/typing.ts";
 import { ID_PATTERN, id, sendId } from "../core/ids.ts";
 import { closedNow } from "../core/closed.ts";
 import { planForecasts } from "../core/limits.ts";
 import { sessionBranches } from "../core/branches.ts";
 import { archivedCards, deskBoards } from "./boards.ts";
 import { closedProjectsNow, closeProject, ProjectRunning, recordReopened, reopenProject } from "./closed-projects.ts";
-import { type Agent, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskBoard, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, projectName, type Question, readSavedReplies, reviewNote, type Session, type SessionBranches } from "../core/model.ts";
+import { type Agent, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskBoard, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, projectName, type Question, readSavedReplies, reviewNote, type Session, type SessionBranches, type TypedInput } from "../core/model.ts";
 import { MACHINE, type MachineSources, machineWarnings } from "../core/machine.ts";
 import { agentsAtLoadGate } from "../project/busy.ts";
 import { OPTIONS_TEXT_MAX, optionsText } from "../core/options.ts";
@@ -292,6 +292,9 @@ function livePane(s: Session | undefined): { tmux: NonNullable<Session["tmux"]>;
   return { tmux: s.tmux, owner: { pid: s.process.pid, start, ancestors: s.process.ancestors } };
 }
 
+/** How a session's terminal shows its input line in a capture, as its adapter describes it; never empty when it describes none. */
+const judgeOf = (input: TypedInput | undefined) => (screen: Screen): InputLine => (input ? inputLine(screen, input) : "unknown");
+
 /**
  * Types the developer's answer or message into the session's tmux pane as their own prompt (security-keys.md),
  * where its adapter describes the terminal's input line; any other session, or a text that would type other
@@ -301,7 +304,7 @@ const typeIntoPane: TypeIn = (s, said, typing) => {
   const pane = livePane(s);
   const input = s.typedInput;
   if (!pane || !input || untypable(said, input) !== undefined) return "not-typed";
-  return pasteIntoPane(pane.tmux, pane.owner, said, (screen) => inputLine(screen, input), typing);
+  return pasteIntoPane(pane.tmux, pane.owner, said, judgeOf(input), typing);
 };
 
 /** The new text of an answer from the desk not delivered yet: its images stay as they were sent. */
@@ -341,6 +344,7 @@ const ACTIONS: Record<string, Action> = {
     const s = store.getSession(target);
     const pane = livePane(s);
     if (!s || !pane) throw new InputError("this session does not run in a live tmux pane; use its terminal");
+    // A line goes only into an input line its adapter describes, read empty: never after text already there.
     const instructions = action === "compact" ? (s.compactInstructions?.text ?? "") : "";
     if (shown !== instructions) {
       throw new InputError("the session's suggested compact instructions changed since the page showed them; nothing was sent, look at the button again");
@@ -355,7 +359,7 @@ const ACTIONS: Record<string, Action> = {
       // Waiting from its own Stop hook on, while the other turn-end checks still run and may send it back to work.
       if (store.listeners(target).some((l) => l.checks)) throw new InputError("the checks that run at the session's turn end are still running and may send it back to work; nothing was sent, try again once they end");
       // Dropped before its first key: if tmux fails part way, a retry cannot type the line a second time.
-      sendTmuxAction(pane.tmux, pane.owner, "shell", asked, () => store.updateSession(target, ({ shellSuggestion: _typing, ...rest }) => rest));
+      sendTmuxAction(pane.tmux, pane.owner, "shell", asked, judgeOf(s.typedInput), () => store.updateSession(target, ({ shellSuggestion: _typing, ...rest }) => rest));
       store.updateSession(target, (rest) => sentFromDesk(rest, "shell", asked));
       return { sent: action };
     }
@@ -366,7 +370,7 @@ const ACTIONS: Record<string, Action> = {
     if (shownCommand !== command) {
       throw new InputError("the command that starts this session afresh changed since the page showed it; nothing was sent, look at the button again");
     }
-    sendTmuxAction(pane.tmux, pane.owner, action, action === "fresh" ? command : instructions);
+    sendTmuxAction(pane.tmux, pane.owner, action, action === "fresh" ? command : instructions, judgeOf(s.typedInput));
     if (action === "compact" || action === "fresh") store.updateSession(target, (rest) => sentFromDesk(rest, action, action === "fresh" ? command : instructions));
     return { sent: action };
   },

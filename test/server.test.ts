@@ -11,8 +11,11 @@ import { Push } from "../src/server/push.ts";
 import { createDeskServer, deskState, diskWarnings, recordPlanUsage, SEEN_BODY_LIMIT, tidyStore } from "../src/server/server.ts";
 import { SEEN_IDS_MAX } from "../src/web/input-rules.js";
 import { compactInstructionsLine, type Session } from "../src/core/model.ts";
+import { TMUX_ACTIONS } from "../src/core/tmux.ts";
+import { inputLine } from "../src/core/typing.ts";
 import { Store } from "../src/store/store.ts";
 import { projectId } from "../src/project/scan.ts";
+import { hasTmux, INPUT, privateTmux } from "./fake-tui.ts";
 import { addSession, PNG, QUIET_MACHINE, runScript, serve, shellListener, tempHome, testStore, waitingScript } from "./helpers.ts";
 
 let store: Store;
@@ -30,15 +33,6 @@ before(async () => {
 after(() => close());
 /** A write that changes nothing, to test who may write. */
 const NO_IDS = JSON.stringify({ ids: [] });
-
-function hasTmux(): boolean {
-  try {
-    execFileSync("tmux", ["-V"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false; // not installed: the test that types into a real pane is skipped, saying why
-  }
-}
 
 const post = (route: string, body: unknown, headers: Record<string, string> = {}) =>
   fetch(base + route, {
@@ -311,23 +305,20 @@ describe("server", () => {
   });
 
   it("types /compact with the session's suggested instructions as one line, and the command that starts it afresh, only those the page showed", { skip: !hasTmux() && "tmux is not installed" }, async () => {
-    const socket = path.join(tempHome(), "tmux.sock");
-    const tmux = (...args: string[]) => execFileSync("tmux", ["-S", socket, ...args], { encoding: "utf8" });
-    // A pane whose process echoes each line it reads: what is typed shows once, and once more per Enter.
-    tmux("new-session", "-d", "-x", "300", "-y", "20", "cat");
+    const t = await privateTmux("keys-test");
+    const { store, post } = t;
+    const out = path.join(t.dir, "first");
+    /** Waits until the session's program received `expected` in all and draws its input line empty again. */
+    const received = async (expected: string) => {
+      const done = () => t.received(out) === expected && inputLine({ text: t.tmux("capture-pane", "-p", "-e", "-t", t.first), width: 120 }, INPUT) === "empty";
+      for (let i = 0; i < 100 && !done(); i++) await new Promise((r) => setTimeout(r, 50));
+      assert.equal(t.received(out), expected);
+    };
     try {
-      const [pane = "", panePid = ""] = tmux("list-panes", "-F", "#{pane_id} #{pane_pid}").trim().split(" ");
-      const pid = Number(panePid);
-      store.upsertSession({ id: "tm1", provider: "Test", project: { name: "shop", dir: "/work/shop" }, process: { pid, start: procInfo(pid)?.start ?? "", ancestors: [] }, tmux: { socket, pane, clients: [] } });
-      const screen = () => tmux("capture-pane", "-p", "-t", pane).split("\n").filter(Boolean);
-      const shows = async (lines: string[]) => {
-        for (let i = 0; i < 50 && screen().length < lines.length; i++) await new Promise((r) => setTimeout(r, 50));
-        assert.deepEqual(screen(), lines);
-      };
-
+      await t.session("tm1", t.first, out);
       assert.equal((await post("/api/sessions/tm1/keys", { action: "compact" })).status, 200, "no suggestion: /compact alone");
-      const bare = ["/compact", "/compact"];
-      await shows(bare);
+      const bare = "/compact\r";
+      await received(bare);
       const deskSent = (command: "compact" | "fresh" | "shell") => store.getSession("tm1")?.deskSent?.[command];
       assert.equal(deskSent("compact")?.text, "", "marked as sent, so the page does not send it twice");
 
@@ -341,13 +332,14 @@ describe("server", () => {
       }
       assert.equal((await post("/api/sessions/tm1/keys", { action: "enter", instructions: suggested })).status, 400, "only compact takes instructions");
       await new Promise((r) => setTimeout(r, 200));
-      assert.deepEqual(screen(), bare, "nothing was typed by the refused requests");
+      assert.equal(t.received(out), bare, "nothing was typed by the refused requests");
 
       assert.equal((await post("/api/sessions/tm1/keys", { action: "compact", instructions: suggested })).status, 200);
-      await shows([...bare, `/compact ${suggested}`, `/compact ${suggested}`]); // capture-pane leaves out the space typed last
+      const compacted = `${bare}/compact ${suggested} \r`;
+      await received(compacted);
       assert.equal(deskSent("compact")?.text, suggested, "the instructions typed with it");
       assert.equal(suggested, "keep the plan then run [2J this; kill-server", "one line: no Enter, Ctrl-C, Escape or trailing ';' for tmux to drop");
-      assert.ok(tmux("list-panes", "-F", "#{pane_dead}").trim() === "0", "the pane's process and the tmux server live on");
+      assert.equal(t.tmux("list-panes", "-t", t.first, "-F", "#{pane_dead}").trim(), "0", "the pane's process and the tmux server live on");
 
       // The command its adapter says starts the session afresh, typed only while it is the one the page showed.
       assert.equal((await post("/api/sessions/tm1/keys", { action: "fresh" })).status, 400, "no adapter named one");
@@ -362,7 +354,8 @@ describe("server", () => {
       assert.equal((await post("/api/sessions/tm1/keys", { action: "fresh", command: "/x; kill-server" })).status, 400, "an adapter's command with more than itself is never typed");
       store.mergeMetrics({ sessionId: "tm1", coldResume: { command: "/ahorro:handoff" } });
       assert.equal((await post("/api/sessions/tm1/keys", { action: "fresh", command: "/ahorro:handoff" })).status, 200);
-      await shows([...bare, `/compact ${suggested}`, `/compact ${suggested}`, "/ahorro:handoff", "/ahorro:handoff"]);
+      const fresh = `${compacted}/ahorro:handoff \r`;
+      await received(fresh);
       assert.equal(deskSent("fresh")?.text, "/ahorro:handoff");
       assert.equal(deskSent("shell"), undefined, "a refused request marks nothing");
 
@@ -384,27 +377,85 @@ describe("server", () => {
         assert.equal(stale.status, 400, `shown ${JSON.stringify(shown)}`);
         assert.match(((await stale.json()) as { error: string }).error, /changed or is gone since the page showed it; nothing was sent/);
       }
-      const typedBefore = screen();
       assert.equal((await post("/api/sessions/tm1/keys", { action: "shell", command: run })).status, 200);
-      await shows([...typedBefore, run, run]);
+      const shelled = `${fresh}${run} \r`;
+      await received(shelled);
       assert.equal(store.getSession("tm1")?.shellSuggestion, undefined, "sent once: a second tap types nothing");
       assert.equal(deskSent("shell")?.text, run);
       assert.equal((await post("/api/sessions/tm1/keys", { action: "shell", command: run })).status, 400);
 
-      // The widest instructions kept, typed whole: tmux refuses a command of more than about 16 KiB. A
-      // pane that keeps what it reads, past the 4 KiB a canonical-mode line holds, as a full-screen prompt does.
+      // The widest instructions kept, typed whole: tmux refuses a command of more than about 16 KiB, and the
+      // program keeps what it reads past the 4 KiB a canonical-mode line holds, as a full-screen prompt does.
       const wide = compactInstructionsLine(`${"漢字を残す ".repeat(4000)}\\;`);
       assert.ok(Buffer.byteLength(wide) > 11_000 && !wide.endsWith("\\"), `${Buffer.byteLength(wide)} bytes`);
-      const kept = path.join(path.dirname(socket), "typed.txt");
-      const [widePane = "", widePid = ""] = tmux("new-window", "-P", "-F", "#{pane_id} #{pane_pid}", `stty -icanon -echo; exec cat > ${kept}`).trim().split(" ");
-      store.updateSession("tm1", (s) => ({ ...s, process: { pid: Number(widePid), start: procInfo(Number(widePid))?.start ?? "", ancestors: [] }, tmux: { socket, pane: widePane, clients: [] }, compactInstructions: { text: wide, at: new Date().toISOString() } }));
+      store.updateSession("tm1", (s) => ({ ...s, compactInstructions: { text: wide, at: new Date().toISOString() } }));
       const sent = await post("/api/sessions/tm1/keys", { action: "compact", instructions: wide });
       assert.equal(sent.status, 200, await sent.text());
-      const typed = () => (fs.existsSync(kept) ? fs.readFileSync(kept, "utf8") : "");
-      for (let i = 0; i < 100 && !typed().endsWith("\n"); i++) await new Promise((r) => setTimeout(r, 50));
-      assert.equal(typed(), `/compact ${wide} \n`, "typed whole as one line, then sent once");
+      await received(`${shelled}/compact ${wide} \r`); // typed whole as one line, then sent once
     } finally {
-      tmux("kill-server");
+      await t.close();
+    }
+  });
+
+  it("types a line only into an empty input line, never after text it holds (a prompt recalled from its history)", { skip: !hasTmux() && "tmux is not installed" }, async () => {
+    const t = await privateTmux("keys-held");
+    // The incident's shape: the review's pick-up line recalled into the input line, which a /compact typed after it would send with it.
+    const held = "Pick up the review «Plan» from agent-desk (round 1, 4 of 4 reviewed): agent-desk review rv-abc";
+    const heldOut = path.join(t.dir, "held");
+    const pane = t.tmux("new-window", "-P", "-F", "#{pane_id}", `exec ${t.fake(heldOut, ">", held)}`).trim();
+    const run = "! echo ran";
+    const at = new Date().toISOString();
+    try {
+      await t.session("held", pane, heldOut, { state: "waiting", compactInstructions: { text: "keep the plan", at }, shellSuggestion: { text: run, at } });
+      t.store.mergeMetrics({ sessionId: "held", coldResume: { command: "/ahorro:handoff" } });
+      for (const body of [{ action: "compact", instructions: "keep the plan" }, { action: "fresh", command: "/ahorro:handoff" }, { action: "shell", command: run }, { action: "option-1" }]) {
+        const refused = await t.post("/api/sessions/held/keys", body);
+        assert.equal(refused.status, 400, JSON.stringify(body));
+        assert.match(((await refused.json()) as { error: string }).error, /input line holds text .*nothing was sent, clear that line/);
+      }
+      assert.equal(t.store.getSession("held")?.shellSuggestion?.text, run, "kept: refused before its first key");
+      assert.equal(t.store.getSession("held")?.deskSent, undefined, "nothing marked as sent");
+      t.store.updateSession("held", ({ typedInput: _input, ...s }) => s);
+      const undescribed = await t.post("/api/sessions/held/keys", { action: "fresh", command: "/ahorro:handoff" });
+      assert.equal(undescribed.status, 400, "no input line described: no line typed");
+      assert.match(((await undescribed.json()) as { error: string }).error, /cannot see its terminal's input line empty/);
+      await new Promise((r) => setTimeout(r, 200));
+      assert.equal(t.received(heldOut), "", "nothing was typed after the held line");
+      assert.equal((await t.post("/api/sessions/held/keys", { action: "interrupt" })).status, 200, "a key that types no line still goes");
+      for (let i = 0; i < 100 && t.received(heldOut) === ""; i++) await new Promise((r) => setTimeout(r, 50));
+      assert.equal(t.received(heldOut), "\x1b");
+
+      const emptyOut = path.join(t.dir, "first");
+      await t.session("empty", t.first, emptyOut);
+      assert.equal((await t.post("/api/sessions/empty/keys", { action: "compact" })).status, 200, "an empty input line, its suggestion drawn dim: typed");
+      for (let i = 0; i < 100 && !t.received(emptyOut).endsWith("\r"); i++) await new Promise((r) => setTimeout(r, 50));
+      assert.equal(t.received(emptyOut), "/compact\r");
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("sends no key at all, Enter and Escape included, while the pane is in tmux copy mode", { skip: !hasTmux() && "tmux is not installed" }, async () => {
+    const t = await privateTmux("keys-copy-mode");
+    const out = path.join(t.dir, "first");
+    const run = "! echo ran";
+    try {
+      await t.session("copy", t.first, out, { state: "waiting", shellSuggestion: { text: run, at: new Date().toISOString() } });
+      t.store.mergeMetrics({ sessionId: "copy", coldResume: { command: "/ahorro:handoff" } });
+      t.tmux("copy-mode", "-t", t.first);
+      for (const action of Object.keys(TMUX_ACTIONS)) {
+        const body = action === "fresh" ? { action, command: "/ahorro:handoff" } : action === "shell" ? { action, command: run } : { action };
+        const refused = await t.post("/api/sessions/copy/keys", body);
+        assert.equal(refused.status, 400, action);
+        assert.match(((await refused.json()) as { error: string }).error, /in a mode of tmux .*nothing was sent/, action);
+      }
+      assert.equal(t.tmux("display-message", "-p", "-t", t.first, "#{pane_in_mode}").trim(), "1", "no key reached tmux's copy mode either");
+      assert.equal(t.store.getSession("copy")?.shellSuggestion?.text, run, "kept: refused before its first key");
+      t.tmux("send-keys", "-t", t.first, "-X", "cancel");
+      await new Promise((r) => setTimeout(r, 200));
+      assert.equal(t.received(out), "", "nothing reached the session");
+    } finally {
+      await t.close();
     }
   });
 
@@ -414,11 +465,12 @@ describe("server", () => {
     const host = (...args: string[]) => execFileSync("tmux", ["-S", path.join(dir, "host.sock"), ...args], { encoding: "utf8" });
     host("new-session", "-d", "cat");
     const pid = Number(host("list-panes", "-F", "#{pane_pid}").trim());
-    // A tmux that hosts it in pane %1, keeps what is typed, and refuses Enter.
+    // A tmux that hosts it in pane %1, shows its input line empty, keeps what is typed, and refuses Enter.
+    const rule = "─".repeat(12);
     const typed = path.join(dir, "typed");
-    fs.writeFileSync(path.join(dir, "tmux"), `#!/bin/sh\nshift 2\ncase "$1" in\n  display-message) echo ${pid} 0 ;;\n  send-keys) if [ "$4" = Enter ]; then echo "lost the server" >&2; exit 1; fi; [ "$5" = -- ] || exit 1; printf '%s' "$6" >> '${typed}' ;;\n  *) exit 1 ;;\nesac\n`, { mode: 0o700 });
+    fs.writeFileSync(path.join(dir, "tmux"), `#!/bin/sh\nshift 2\ncase "$1" in\n  display-message) echo ${pid} 0 ;;\n  capture-pane) printf '%s\\n' ${rule} '> ' ${rule} ${rule.length} ;;\n  send-keys) if [ "$4" = Enter ]; then echo "lost the server" >&2; exit 1; fi; [ "$5" = -- ] || exit 1; printf '%s' "$6" >> '${typed}' ;;\n  *) exit 1 ;;\nesac\n`, { mode: 0o700 });
     const run = "! echo once";
-    store.upsertSession({ id: "tm-half", provider: "Test", project: { name: "shop", dir: "/work/shop" }, state: "waiting", process: { pid, start: procInfo(pid)?.start ?? "", ancestors: [] }, tmux: { socket: path.join(dir, "sock"), pane: "%1", clients: [] }, shellSuggestion: { text: run, at: new Date().toISOString() } });
+    store.upsertSession({ id: "tm-half", provider: "Test", project: { name: "shop", dir: "/work/shop" }, state: "waiting", typedInput: INPUT, process: { pid, start: procInfo(pid)?.start ?? "", ancestors: [] }, tmux: { socket: path.join(dir, "sock"), pane: "%1", clients: [] }, shellSuggestion: { text: run, at: new Date().toISOString() } });
     const pathBefore = process.env.PATH;
     process.env.PATH = `${dir}:${pathBefore}`;
     try {
