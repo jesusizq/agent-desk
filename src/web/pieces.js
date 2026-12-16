@@ -287,6 +287,27 @@ export function copyClicked(el) {
   copy(ownText(el), el);
   return true;
 }
+/** Whether `url` is `text` serialised as a URL (scheme lowercased, the rest percent-encoded), not a link of its own. @param {string} url @param {string} text */
+function encodedAsUrl(url, text) {
+  if (url === text) return false;
+  let decoded;
+  try {
+    decoded = decodeURIComponent(url);
+  } catch {
+    return false; // malformed escapes: a URL of its own, not text that iOS encoded
+  }
+  return decoded.toLowerCase() === text.toLowerCase();
+}
+// iOS stores copied text that parses as a URL ("Fallo: a b") also as that URL, and pastes the URL, percent-encoded;
+// the text as copied is still its plain-text side, so a box of the desk takes that one.
+document.addEventListener("paste", (e) => {
+  const box = e.target;
+  const data = e.clipboardData;
+  if (!(box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement) || !data?.types.includes("text/uri-list") || data.files.length > 0) return;
+  const text = data.getData("text/plain");
+  if (text === "" || !encodedAsUrl(data.getData("text/uri-list").trim(), text)) return;
+  if (document.execCommand("insertText", false, text)) e.preventDefault();
+}, true);
 // A command or path in session text is copied with a click, before the card around it opens.
 document.addEventListener("click", (e) => {
   const code = e.target instanceof Element ? e.target.closest("[data-copy]") : null;

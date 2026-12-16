@@ -637,6 +637,30 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     await page.press("Escape");
   });
 
+  it("pastes the text as copied when iOS hands it over also as a URL it encoded, and a link as the link", async () => {
+    store.upsertSession({ id: "pasting", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "pasting from an iPhone", takesMessagesWhileWorking: true });
+    const page = await open();
+    await page.click(".pv-ses", "pasting from an iPhone");
+    await page.waitFor(arrived("session"));
+    const box = "document.querySelector('#session .chat-footer textarea')";
+    const paste = (plain: string, uri: string) =>
+      page.eval<string>(`(() => {
+        const box = ${box};
+        box.focus();
+        box.value = "";
+        const data = new DataTransfer();
+        data.setData("text/plain", ${JSON.stringify(plain)});
+        data.setData("text/uri-list", ${JSON.stringify(uri)});
+        box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+        return box.value;
+      })()`);
+    // What an iPhone holds after the desk copied «Fallo: a b ñ»: the text, and the URL it parses as.
+    assert.equal(await paste("Fallo: a b ñ\nsegunda", "fallo:%20a%20b%20%C3%B1%0Asegunda"), "Fallo: a b ñ\nsegunda", "the text as copied, not the URL");
+    // A link copied as a link is the browser's to paste: nothing typed by the page (a synthetic paste inserts nothing).
+    assert.equal(await paste("https://example.com/a%20b", "https://example.com/a%20b"), "");
+    assert.equal(await paste("Example page", "https://example.com/"), "", "a link with its title is not text the desk rewrites");
+  });
+
   it("keeps the large card's shape when its session starts or stops listening", async () => {
     store.upsertSession({ id: "flipping", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "listening on and off", state: "waiting" });
     const asked = store.ask({ sessionId: "flipping", kind: "question", text: "Does the card hold still?", options: ["Yes", "No"] });
