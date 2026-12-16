@@ -942,6 +942,12 @@ describe("PIN in front of remote access", () => {
       for (const asset of ["/unlock.js", "/dom.js", "/input-rules.js", "/mark-rules.js", "/text.js", "/theme.js", "/style.css", "/manifest.webmanifest", "/apple-touch-icon.png"]) assert.equal((await call("GET", asset)).status, 200, `the PIN page loads ${asset}`);
       assert.equal(page.locked, "1", "a locked answer is marked, so the device never keeps it as the desk");
       assert.equal((await call("GET", "/app.js")).status, 401, "but not the desk itself");
+      assert.equal((await call("GET", "/saved.js", { "Service-Worker": "script", "Sec-Fetch-Dest": "serviceworker", Cookie: "agent_desk_unlock=1.forged" })).status, 401);
+      assert.deepEqual(
+        store.errors.last(2).map((l) => l.replace(/^\S+ /, "")),
+        ["server GET /app.js refused to a locked device (no unlock cookie; Service-Worker: none; Sec-Fetch-Dest: none)", "server GET /saved.js refused to a locked device (an unlock cookie the desk does not accept; Service-Worker: script; Sec-Fetch-Dest: serviceworker)"],
+        "a device asking for the desk's code believes it is unlocked: logged with what tells why",
+      );
       assert.equal((await call("GET", "/api/state")).status, 401);
       assert.match((await unlock("123456")).body, /no PIN is set/);
 

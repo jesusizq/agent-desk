@@ -423,7 +423,7 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
   const url = new URL(req.url ?? "/", `http://127.0.0.1:${access.port}`);
   const route = url.pathname;
   const unlockEnds = remote ? unlock.unlockedUntil(req) : undefined;
-  if (remote && unlockEnds === undefined) return locked(route, access, unlock, req, res);
+  if (remote && unlockEnds === undefined) return locked(route, access, unlock, req, res, (problem) => store.errors.report("server", problem));
   if (unlockEnds !== undefined) res.setHeader(UNLOCK_ENDS_HEADER, String(unlockEnds)); // the device drops its saved desk then (sw.js)
 
   if (req.method === "GET" || req.method === "HEAD") {
@@ -625,11 +625,13 @@ function percentDecoded(segment: string, where: string): string {
 }
 
 /** A remote device that has not unlocked yet gets the PIN page and its assets, and nothing else. */
-async function locked(route: string, access: Access, unlock: RemoteUnlock, req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function locked(route: string, access: Access, unlock: RemoteUnlock, req: IncomingMessage, res: ServerResponse, report: (problem: string) => void): Promise<void> {
   if (req.method === "GET" || req.method === "HEAD") {
     if (route === "/") return send(res, 200, fs.readFileSync(path.join(WEB_DIR, "unlock.html")), "text/html; charset=utf-8", LOCKED);
     const type = UNLOCK_ASSETS.has(route) ? STATIC[route] : undefined;
     if (type) return send(res, 200, fs.readFileSync(path.join(WEB_DIR, route.slice(1))), type, LOCKED);
+    // The PIN page loads none of the desk's own code: a device asking for it believes it is unlocked (its page or worker).
+    if (STATIC[route]) report(`GET ${route} refused to a locked device (${unlock.hasCookie(req) ? "an unlock cookie the desk does not accept" : "no unlock cookie"}; Service-Worker: ${String(req.headers["service-worker"] ?? "none").slice(0, 40)}; Sec-Fetch-Dest: ${String(req.headers["sec-fetch-dest"] ?? "none").slice(0, 40)})`);
     return sendJson(res, 401, { error: "locked: enter the PIN" }, LOCKED);
   }
   if (req.method !== "POST" || route !== "/api/unlock") return sendJson(res, 401, { error: "locked: enter the PIN" }, LOCKED);
