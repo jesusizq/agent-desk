@@ -31,10 +31,11 @@ const posted = "window.moves";
  * it holds some: what the desk answers when a board changed, is busy or a session was not told. A stub
  * `{ hold: true }` lets the desk answer, delivered when the test calls the release it puts in `window.held`.
  * While `window.holdState`, each read of the state is answered in full (no ETag sent) at once, as the desk
- * was then, and delivered when the test calls its release in `window.heldStates`. `window.skew` moves the page's clock.
+ * was then, and delivered when the test calls its release in `window.heldStates`. `window.skew` moves the page's clock;
+ * `window.pinned` stops it at that time of the real clock (`window.realNow`).
  */
-const RECORD = `window.moves = []; window.stubs = []; window.held = []; window.holdState = false; window.heldStates = []; window.stateAsked = 0; window.stateAnswered = 0; window.skew = 0;
-  { const now = Date.now; Date.now = () => now() + window.skew; }
+const RECORD = `window.moves = []; window.stubs = []; window.held = []; window.holdState = false; window.heldStates = []; window.stateAsked = 0; window.stateAnswered = 0; window.skew = 0; window.pinned = undefined;
+  { const now = Date.now; window.realNow = now; Date.now = () => (window.pinned ?? now()) + window.skew; }
   { const real = window.fetch;
     const later = (answer, releases) => new Promise((resolve) => releases.push(() => resolve(answer)));
     window.fetch = (url, init) => {
@@ -100,6 +101,12 @@ describe("page: the developer's edits of a board", SKIP, () => {
   const inside = (page: Page, el: string, dy: number) => () => page.eval<[number, number]>(`(() => { const r = (${el}).getBoundingClientRect(); return [r.x + r.width / 2, ${dy} < 0 ? r.bottom + ${dy} : r.top + ${dy}]; })()`);
   const moves = (page: Page) => page.eval<{ route: string; body: Record<string, string> }[]>(posted);
   const stub = (page: Page, ...answers: ({ status: number; body: unknown } | { hold: true })[]) => page.eval(`window.stubs.push(...${JSON.stringify(answers)})`);
+  /**
+   * Stops the page's clock until `unpinClock`: an edit's Undo counts down from when the edit left, so the
+   * seconds it shows then lose only what `window.skew` moves, never how long a loaded desk took to answer.
+   */
+  const pinClock = (page: Page) => page.eval("window.pinned = window.realNow()");
+  const unpinClock = (page: Page) => page.eval("window.pinned = undefined");
   /** Lets every read of the state held go on, and no more are held. */
   const letStatesGo = (page: Page) => page.eval("window.holdState = false; for (const go of window.heldStates.splice(0)) go()");
   /** Enter as a keyboard types it, with its character: a button's click and a form's submit follow only that one. */
@@ -120,10 +127,12 @@ describe("page: the developer's edits of a board", SKIP, () => {
     assert.ok(await page.eval(`${group("todo", "web-shop")}.classList.contains('mv-over')`), "the column it would land in");
     assert.deepEqual(await page.eval(`[...document.querySelectorAll('.pv-g.mv-slot')].map((g) => g.closest('.pv-col').dataset.column)`), ["Waiting", "Doing", "Todo", "Done"], "its project outlined in every column");
     assert.ok(await page.eval(`${group("todo", "invoices-api")}.classList.contains('mv-dim')`), "another project dimmed");
+    await pinClock(page);
     await page.release(await inside(page, group("todo", "web-shop"), -3)());
     await page.waitFor(`${barText}.includes('Moved')`);
     assert.deepEqual(await moves(page), [{ route: "/api/boards/web-shop/move", body: { card: "Stripe webhooks", from: "Doing", to: "Todo" } }]);
     assert.equal(await page.eval(barText), 'Moved "Stripe webhooks" to To do. payment webhooks is told to stop and release it.Undo30 s');
+    await unpinClock(page);
     assert.equal(await page.eval(`${titles("todo", "web-shop")}.at(-1)`), "Stripe webhooks");
     assert.equal(await page.eval("document.querySelector('.mv-ghost, .mv-lifted, .mv-slot')"), null, "the drag is over");
     assert.deepEqual(inFile("Todo").at(-1), "Stripe webhooks");
@@ -442,16 +451,20 @@ describe("page: the developer's edits of a board", SKIP, () => {
     const board = { project: "web-shop", exists: true, title: "web-shop", columns: [{ name: "Doing", cards: [{ title: "Coupon field", subtasks: [], links: [], notes: [] }] }, { name: "Waiting", cards: [] }, { name: "Todo", cards: [] }, { name: "Done", cards: [] }] };
     const todo = (...titles: string[]) => board.columns.map((c) => (c.name === "Todo" ? { ...c, cards: titles.map((title) => ({ title, subtasks: [], links: [], notes: [] })) } : c));
     await stub(page, { status: 500, body: { error: "the session holding it was not told of the move", token: "a".repeat(32), board: { ...board, columns: todo("Stripe webhooks", "Saved cards") } } });
+    await pinClock(page);
     await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("todo", "web-shop"), -3));
     await page.waitFor(`${barText}.includes('Moved')`);
     assert.equal(await page.eval(barText), 'Moved "Stripe webhooks" to To do. It stands, but payment webhooks was not told: tell it in its terminal.Undo30 s');
+    await unpinClock(page);
     assert.ok(await page.eval("document.querySelector('#move-bar .mv-dot')"));
     await page.click("#move-bar .mv-close");
     // A card no session holds: nobody to tell, so what failed after the write is its record.
     await stub(page, { status: 500, body: { error: "board.md was written, but its line in history.jsonl could not be", token: "b".repeat(32), board } });
+    await pinClock(page);
     await drag(page, card("web-shop", "Saved cards"), inside(page, group("doing", "web-shop"), -3));
     await page.waitFor(`${barText}.includes('Moved')`);
     assert.equal(await page.eval(barText), 'Moved "Saved cards" to In progress. It stands, but the desk could not finish recording it: see its errors.Undo30 s');
+    await unpinClock(page);
   });
 
   it("shows a session at work without a card as a dotted row in its project's In progress, the way to it", async () => {
@@ -547,12 +560,14 @@ describe("page: the developer's edits of a board", SKIP, () => {
   it("counts the Undo's 30 s from when the move left, and takes it away when they are over", async () => {
     const page = await openBoard();
     await stub(page, { hold: true });
+    await pinClock(page);
     await drag(page, card("web-shop", "Saved cards"), inside(page, group("doing", "web-shop"), -3));
     await page.waitFor("window.held.length === 1");
     // The answer arrives 5 s after the move left.
     await page.eval("window.skew = 5000; window.held.shift()()");
     await page.waitFor(`${barText}.includes('Undo')`);
     assert.equal(await page.eval("document.querySelector('#move-bar .mv-left').textContent"), "25 s");
+    await unpinClock(page);
     await page.eval("window.skew = 35000");
     await page.waitFor("!document.querySelector('#move-bar .mv-bar')");
   });
@@ -658,10 +673,12 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.click(".pv-add .pv-add-list button", "web-shop");
     await page.waitFor(`${add.chip}.textContent === 'web-shop' && !document.querySelector('.pv-add-list') && ${add.focused}`);
     await page.type("  Gift cards ");
+    await pinClock(page);
     await page.press("Enter");
     await page.waitFor(`${barText}.includes('Added')`);
     assert.deepEqual(await moves(page), [{ route: "/api/boards/web-shop/add", body: { title: "Gift cards" } }]);
     assert.equal(await page.eval(barText), 'Added "Gift cards" to To do. Undo30 s');
+    await unpinClock(page);
     assert.equal(await page.eval(`${titles("todo", "web-shop")}.at(-1)`), "Gift cards", "last in its project");
     assert.equal(inFile("Todo").at(-1), "Gift cards");
     assert.deepEqual(await page.eval(glowing), [["web-shop", "Todo", "Gift cards"]]);
@@ -823,6 +840,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await openAdd(page);
     await stub(page, { hold: true });
     await page.type("Gift cards");
+    await pinClock(page);
     await page.press("Enter");
     await page.waitFor("window.held.length === 1 && document.querySelector('.pv-add[aria-busy]')");
     await page.press("Enter");
@@ -832,6 +850,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.eval("window.held.shift()()");
     await page.waitFor(`${barText}.includes('Added')`);
     assert.equal(await page.eval(barText), 'Added "Gift cards" to To do. Undo30 s');
+    await unpinClock(page);
     assert.deepEqual(await page.eval(`[${add.box}.value, ${add.focused}]`), ["Gift cards for the docs", true], "typed on meanwhile: kept");
     await page.press("Enter");
     await page.waitFor(`${barText}.includes('for the docs')`);
@@ -890,9 +909,11 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await stub(page, { status: 500, body: { error: "board.md was written, but its line in history.jsonl could not be", token: "a".repeat(32), board } });
     // The same title goes again once the desk's refusal of it has settled: Enter never sends one twice.
     await page.waitFor("!document.querySelector('.pv-add[aria-busy]')");
+    await pinClock(page);
     await page.press("Enter");
     await page.waitFor(`${barText}.includes('Added')`);
     assert.equal(await page.eval(barText), 'Added "Gift cards" to To do. It stands, but the desk could not finish recording it: see its errors.Undo30 s');
+    await unpinClock(page);
     assert.equal(await page.eval(`${add.box}.value`), "", "written: the line is empty again");
   });
 
@@ -907,6 +928,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     assert.deepEqual(await page.eval(`[${del}.textContent, ${del}.disabled, document.querySelector('#session .win-held')]`), ["Delete", false, null]);
     await stub(page, { hold: true });
     await page.eval("window.holdState = true"); // the desk's answer lands first: the board it wrote is read after it
+    await pinClock(page);
     await page.click("#session .win-acts .win-del");
     await page.waitFor("window.held.length === 1");
     assert.equal(await page.eval("document.getElementById('session').open"), false, "one click: no question, the window closed before the desk answers");
@@ -914,6 +936,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.waitFor(`${barText}.includes('Deleted')`);
     assert.deepEqual(await moves(page), [{ route: "/api/boards/web-shop/delete", body: { card: "Saved cards", from: "Todo" } }]);
     assert.equal(await page.eval(barText), 'Deleted "Saved cards". No session held it: nobody is told.Undo30 s');
+    await unpinClock(page);
     assert.equal(await page.eval(card("web-shop", "Saved cards")), null);
     assert.deepEqual(inFile("Todo"), ["Coupon field", '<img src=x onerror="window.pwned=1"> & <b>bold</b>']);
     assert.deepEqual(await focused(page), ["Todo", '<img src=x onerror="window.pwned=1"> & <b>bold</b>'], "the focus on the card after it, not lost with its own");
@@ -927,9 +950,11 @@ describe("page: the developer's edits of a board", SKIP, () => {
     assert.equal(await page.eval("document.querySelector('#move-bar .mv-act')"), null, "no second Undo");
     // In any column, a card whose session runs no more: In progress, held by one the desk does not know.
     await openCard(page, "Cart rebase on the new summary");
+    await pinClock(page);
     await page.click("#session .win-acts .win-del");
     await page.waitFor(`${barText}.includes('Cart rebase')`);
     assert.equal(await page.eval(barText), 'Deleted "Cart rebase on the new summary". No session held it: nobody is told.Undo30 s');
+    await unpinClock(page);
     assert.deepEqual(inFile("Doing"), ["Order summary beside the cart", "Stripe webhooks"]);
   });
 
@@ -1061,6 +1086,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await openCard(page, "Price formatting per locale");
     assert.deepEqual(await page.eval(`[${arch}.textContent, ${arch}.disabled, document.querySelector('#session .win-acts .win-del')?.textContent]`), ["Archive", false, "Delete"]);
     await stub(page, { hold: true });
+    await pinClock(page);
     await page.click("#session .win-acts .win-arch");
     await page.waitFor("window.held.length === 1");
     assert.equal(await page.eval("document.getElementById('session').open"), false, "one click: no question");
@@ -1068,6 +1094,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.waitFor(`${barText}.includes('Archived "')`);
     assert.deepEqual(await moves(page), [{ route: "/api/boards/web-shop/archive", body: { card: "Price formatting per locale", from: "Done" } }]);
     assert.equal(await page.eval(barText), 'Archived "Price formatting per locale". Find it under Archived · 1.Undo30 s');
+    await unpinClock(page);
     assert.deepEqual(await page.eval(titles("done", "web-shop")), ["Remove the old cart drawer (4f2a9c1)"]);
     assert.equal(await page.eval(doneFoot), "Archived · 1", "counted at once, from the desk's answer");
     assert.equal(archived(), "## Done\n- Price formatting per locale\n");
@@ -1135,11 +1162,13 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
     await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
     await page.waitFor("document.querySelectorAll('#board-archive .arch-line').length === 1");
+    await pinClock(page);
     await page.click("#board-archive .arch-restore", "Restore");
     await page.waitFor(`${barText}.includes('Restored')`);
     assert.equal(await page.eval("document.getElementById('board-archive').open"), false, "the window closes: the bar is in view");
     assert.deepEqual(await moves(page), [{ route: "/api/boards/web-shop/restore", body: { card: "Old B", at: 1, sha: createHash("sha256").update("- Old B").digest("hex") } }], "named by its title, its place in the archive and the sha256 of its lines");
     assert.equal(await page.eval(barText), 'Restored "Old B" to Done. Undo30 s');
+    await unpinClock(page);
     assert.deepEqual(await page.eval(titles("done", "web-shop")), ["Old B", "Price formatting per locale", "Remove the old cart drawer (4f2a9c1)"], "at the end of Done: the latest");
     assert.deepEqual(await page.eval(glowing), [["web-shop", "Done", "Old B"]]);
     assert.equal(await page.eval(doneFoot), "Archived · 3", "three in Done: none folded");
