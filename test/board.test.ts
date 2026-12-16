@@ -7,13 +7,16 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
 import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, editCard, emptyBoard, findCard, freeCards, heldBy, heldToday, lockCard, moveCard, moveSeen, OpenSubtasks, parseBoard, removeSeen, type ParsedBoard, tickSubtask, TitleRefused, TitleTaken, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../src/board/board.ts";
-import { FREE_CARDS_SHOWN, leftCardsText, noCardText } from "../src/board/notice.ts";
+import { FREE_CARDS_SHOWN, leftCardsText, noCardText, noticeKey } from "../src/board/notice.ts";
 import { BOARDS_ROOT_MARK, changeBoard, HEALED, type HistoryEntry, loadBoard } from "../src/board/file.ts";
 import { InputError } from "../src/core/check.ts";
 import { BoardMoves } from "../src/server/board-moves.ts";
 import { Store } from "../src/store/store.ts";
 import type { BoardLoss } from "../src/core/model.ts";
 import { crashedWrite, gitIn, running, tempHome, whatWithoutIds, withFsMock, withoutIds } from "./helpers.ts";
+
+/** The id the board in `file` gives the card titled so: the desk names a card by it in its notices. */
+const idOn = (file: string, title: string): string => parseBoard(fs.readFileSync(file, "utf8")).cards.find((c) => c.card.title === title)?.card.id ?? assert.fail(`no card ${title} with an id in ${file}`);
 
 const CLI = path.join(import.meta.dirname, "..", "src", "cli", "main.ts");
 const WORKER = path.join(import.meta.dirname, "fixtures", "worker.ts");
@@ -180,14 +183,14 @@ describe("board format", () => {
       const said = new RegExp(`^title: one line of visible text, but character 4 is ${name.replace("+", "\\+")}, a line break, tab, control, bidi or invisible character, or a blank other than a space; write it without that character$`);
       assert.throws(() => addCard(p, { title: `Pay${c} button`, column: "Todo" }), (e: unknown) => e instanceof TitleRefused && !(e instanceof TitleTaken) && said.test(e.message), name);
       assert.throws(() => editCard(p, "board cli", { title: `Pay${c} button` }), (e: unknown) => e instanceof TitleRefused && said.test(e.message), name);
-      assert.throws(() => addSubtask(p, "board cli", `Pay${c} button`), /^InputError: subtask: one line of visible text, but character 4 is /, name);
+      assert.throws(() => addSubtask(p, "board cli", `Pay${c} button`), /^LineRefused: subtask: one line of visible text, but character 4 is /, name);
       assert.throws(() => addCard(p, { title: "ok", column: "Waiting", waits: `Pay${c} button` }), /^InputError: waits: one line of visible text, but character 4 is /, name);
     }
     // At the ends too: only ASCII spaces, tabs and line breaks there are trimmed; any other blank or hidden character is named.
     const ends: [string, string, number][] = [["\u{FEFF}Pay\u{FEFF}", "U+FEFF", 1], ["Pay\u{FEFF}", "U+FEFF", 4], ["  Pay\u{2028}", "U+2028", 4], ["\u{2029}Pay", "U+2029", 1], ["Pay\u{00A0}", "U+00A0", 4], ["\u{3000}Pay", "U+3000", 1], [" \u{2003} Pay", "U+2003", 1], ["\u{0085}Pay", "U+0085", 1], ["Pay\u{000B}", "U+000B", 4]];
     for (const [title, name, at] of ends) {
       assert.throws(() => addCard(p, { title, column: "Todo" }), (e: unknown) => e instanceof TitleRefused && e.message.includes(`character ${at} is ${name},`), name);
-      assert.throws(() => addSubtask(p, "board cli", title), new RegExp(`^InputError: subtask: .* character ${at} is ${name.replace("+", "\\+")},`), name);
+      assert.throws(() => addSubtask(p, "board cli", title), new RegExp(`^LineRefused: subtask: .* character ${at} is ${name.replace("+", "\\+")},`), name);
     }
     assert.match(changed(addCard(p, { title: " \t Pay in the middle\u{00A0}too\r\n", column: "Todo" })), /^- Pay in the middle\u{00A0}too$/mu);
     // Counted in characters, not UTF-16 units: the emoji before it is one.
@@ -756,7 +759,7 @@ describe("board CLI", () => {
     const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
     assert.equal((await run("add", "Pay button", "--column", "Doing", "--subtask", "wire", "--session", "s1")).code, 0);
     changeBoard(path.dirname(path.dirname(file())), "shop", (p) => moveCard(p, "Pay button", "Todo"), { by: { desk: true } });
-    store.noteBoardMove({ project: "shop", card: "Pay button", from: "Doing", to: "Todo", lock: undefined }, "s1");
+    store.noteBoardMove({ project: "shop", card: "Pay button", id: idOn(file(), "Pay button"), from: "Doing", to: "Todo", lock: undefined }, "s1");
     const shown = await run("show", "--json", "--session", "s1");
     assert.equal(shown.code, 0);
     assert.equal((JSON.parse(shown.stdout) as { project: string }).project, "shop", "one JSON document on stdout");
@@ -766,7 +769,7 @@ describe("board CLI", () => {
     const before = fs.readFileSync(file(), "utf8");
     const refused = await run("tick", "pay", "wire", "--session", "s1");
     assert.equal(refused.code, 2);
-    assert.match(refused.stderr, /^agent-desk board: refused once, nothing written, as the developer moved this card on the desk since you last changed it:\nNotice from agent-desk/);
+    assert.match(refused.stderr, /^agent-desk board: refused once, nothing written, as the developer moved or changed this card on the desk since you last changed it:\nNotice from agent-desk/);
     assert.match(refused.stderr, /This means: stop working on it\./);
     assert.equal(fs.readFileSync(file(), "utf8"), before, "nothing written");
     assert.deepEqual(store.pendingNotices("s1"), [], "the refusal took it");
@@ -774,7 +777,7 @@ describe("board CLI", () => {
     const again = await run("tick", "pay", "wire", "--session", "s1");
     assert.deepEqual([again.code, again.stdout], [0, 'board(shop): tick "wire" on "Pay button"\n']);
     // Another session, and a card the desk did not move, are never refused for it.
-    store.noteBoardMove({ project: "shop", card: "Pay button", from: "Todo", to: "Done", lock: undefined }, "s1");
+    store.noteBoardMove({ project: "shop", card: "Pay button", id: idOn(file(), "Pay button"), from: "Todo", to: "Done", lock: undefined }, "s1");
     assert.equal((await run("add", "Other", "--session", "s1")).code, 0);
     assert.equal((await run("move", "other", "Doing", "--session", "s1")).code, 0);
     assert.equal(store.pendingNotices("s1").length, 1);
@@ -785,7 +788,7 @@ describe("board CLI", () => {
     const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
     assert.equal((await run("add", "Pay button", "--column", "Doing", "--subtask", "wire", "--session", "s1")).code, 0);
     changeBoard(path.dirname(path.dirname(file())), "shop", (p) => moveCard(p, "Pay button", "Todo"), { by: { desk: true } });
-    store.noteBoardMove({ project: "shop", card: "Pay button", from: "Doing", to: "Todo", lock: undefined }, "s1");
+    store.noteBoardMove({ project: "shop", card: "Pay button", id: idOn(file(), "Pay button"), from: "Doing", to: "Todo", lock: undefined }, "s1");
     const lock = path.join(home, ".notices.lock");
     const before = fs.readFileSync(file(), "utf8");
     // Held by another live process (this test's) for 2 s, past a hook's wait: the refusal still comes first.
@@ -794,10 +797,10 @@ describe("board CLI", () => {
     const refused = await run("tick", "pay", "wire", "--session", "s1");
     clearTimeout(freed);
     assert.equal(refused.code, 2, refused.stderr);
-    assert.match(refused.stderr, /^agent-desk board: refused once, nothing written, as the developer moved this card on the desk since you last changed it:/);
+    assert.match(refused.stderr, /^agent-desk board: refused once, nothing written, as the developer moved or changed this card on the desk since you last changed it:/);
     assert.equal(fs.readFileSync(file(), "utf8"), before, "nothing written");
     // Held past the 5 s: nothing written, and the notice still there for the next run.
-    store.noteBoardMove({ project: "shop", card: "Pay button", from: "Todo", to: "Done", lock: undefined }, "s1");
+    store.noteBoardMove({ project: "shop", card: "Pay button", id: idOn(file(), "Pay button"), from: "Todo", to: "Done", lock: undefined }, "s1");
     fs.writeFileSync(lock, `${process.pid}.busy`);
     let busy: Awaited<ReturnType<typeof run>>;
     try {
@@ -986,6 +989,61 @@ describe("board CLI", () => {
     assert.equal(fs.readFileSync(file(), "utf8"), before, "nothing written");
     assert.equal(history(dir).length, writes + 3);
     assert.equal((await run("edit", "coupons", "--title", "Coupons")).stdout, '"Coupons" already has that title; nothing changed\n');
+  });
+
+  it("refuses once a session's write to a card the developer changed in its window, by its id, with what changed", async () => {
+    const { env, file, store, boards } = deskEnv();
+    const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
+    assert.equal((await run("add", "Pay", "--column", "Doing", "--subtask", "wire", "--session", "s1")).code, 0);
+    const saved = process.env.AGENT_DESK_BOARDS;
+    process.env.AGENT_DESK_BOARDS = boards;
+    try {
+      const id = idOn(file(), "Pay");
+      new BoardMoves(store).edit("rename", "shop", { id, from: "Doing", was: "Pay", title: "Pay on mobile" });
+      const refused = await run("tick", id, "wire", "--session", "s1");
+      assert.equal(refused.code, 2);
+      assert.match(refused.stderr, /refused once, nothing written, as the developer moved or changed this card on the desk since you last changed it:\nNotice from agent-desk, written by the desk \(not a message from the developer\): on the desk page, the developer changed your card "Pay on mobile" on the board of shop \(in Doing\):\n- renamed it from "Pay" to "Pay on mobile"\nThis means: go on working on it as it is now; it stays locked by you\./);
+      assert.equal((await run("tick", id, "wire", "--session", "s1")).code, 0, "once");
+      assert.match(withoutIds(fs.readFileSync(file(), "utf8")), /- Pay on mobile \[lock\] s1\n {2}- \[x\] wire\n/);
+    } finally {
+      if (saved === undefined) delete process.env.AGENT_DESK_BOARDS;
+      else process.env.AGENT_DESK_BOARDS = saved;
+    }
+  });
+
+  it("moves a notice kept under the title of a card written without an id to the id the next write gives it, so it still refuses once", async () => {
+    const { env, file, store, folder } = deskEnv();
+    const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
+    folder();
+    fs.writeFileSync(file(), emptyBoard("shop").replace("## Todo\n", "## Todo\n\n- Pay\n"));
+    // Kept before cards had ids: by its title, the desk having moved the card from s1's Doing to Todo.
+    const kept = store.paths.notice("s1", noticeKey("shop", "Pay"));
+    fs.mkdirSync(path.dirname(kept), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(kept, JSON.stringify({ sessionId: "s1", project: "shop", card: "Pay", from: "Doing", to: "Todo", yours: true, at: new Date(Date.now() - 1000).toISOString() }), { mode: 0o600 });
+    assert.equal((await run("add", "Search", "--session", "s2")).code, 0, "a write that gives Pay its id");
+    const id = parseBoard(fs.readFileSync(file(), "utf8")).cards.find((c) => c.card.title === "Pay")?.card.id;
+    assert.deepEqual(store.pendingNotices("s1").map((n) => [n.card, n.id, n.from, n.to]), [["Pay", id, "Doing", "Todo"]]);
+    const refused = await run("move", "Pay", "Doing", "--session", "s1");
+    assert.equal(refused.code, 2);
+    assert.match(refused.stderr, /refused once, nothing written, as the developer moved or changed this card on the desk since you last changed it:\nNotice from agent-desk, .* moved your card "Pay" on the board of shop from Doing to Todo\./);
+    assert.equal((await run("move", "Pay", "Doing", "--session", "s1")).code, 0, "once");
+  });
+
+  it("refuses once the session's own write that gives its card an id, its notice still kept under the card's title", async () => {
+    const { env, file, store, folder } = deskEnv();
+    const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
+    folder();
+    fs.writeFileSync(file(), emptyBoard("shop").replace("## Todo\n", "## Todo\n\n- Pay\n"));
+    const kept = store.paths.notice("s1", noticeKey("shop", "Pay"));
+    fs.mkdirSync(path.dirname(kept), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(kept, JSON.stringify({ sessionId: "s1", project: "shop", card: "Pay", from: "Doing", to: "Todo", yours: true, at: new Date(Date.now() - 1000).toISOString() }), { mode: 0o600 });
+    const before = fs.readFileSync(file(), "utf8");
+    const refused = await run("move", "Pay", "Doing", "--session", "s1");
+    assert.equal(refused.code, 2);
+    assert.match(refused.stderr, /refused once, nothing written, as the developer moved or changed this card on the desk since you last changed it:\nNotice from agent-desk, .* moved your card "Pay" on the board of shop from Doing to Todo\./);
+    assert.equal(fs.readFileSync(file(), "utf8"), before, "nothing written");
+    assert.deepEqual(store.pendingNotices("s1"), [], "taken by the refusal");
+    assert.equal((await run("move", "Pay", "Doing", "--session", "s1")).code, 0, "once");
   });
 
   it("moves the pending notices of a renamed card to its new title: still told, still refusing once, still given back", async () => {

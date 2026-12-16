@@ -3498,6 +3498,31 @@ describe("board notices", () => {
     assert.deepEqual(problems.filter((p) => !/could not pass to session s2/.test(p)), []);
   });
 
+  it("names, as told of a move, the session its notice passed to once written: not the retired id it was written under", () => {
+    const store = testStore();
+    for (const id of ["s1", "s2"]) addSession(store, id);
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    store.noteBoardMove(move("Other", "Doing", "Todo"), "s2"); // its folder exists
+    store.updateSession("s1", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
+    const from = store.paths.sessionNotices("s1");
+    const to = store.paths.sessionNotices("s2");
+    const problems: string[] = [];
+    let failed = false;
+    let told: string[] = [];
+    // The pass before the move fails once: the move's notice is written under s1, then passes to s2.
+    withFsMock("renameSync", (real) => (a, b) => {
+      if (!failed && path.dirname(String(a)) === from && path.dirname(String(b)) === to) {
+        failed = true;
+        throw new Error("disk full");
+      }
+      real(a, b);
+    }, () => void (told = store.noteBoardMove(move("Pay", "Todo", "Done"), undefined, problems)));
+    assert.ok(failed);
+    assert.match(problems.join("\n"), /could not pass to session s2/);
+    assert.deepEqual(told, ["s2"]);
+    assert.deepEqual(store.pendingNotices("s2").map((n) => [n.sessionId, n.card, n.to]).sort(), [["s2", "Other", "Todo"], ["s2", "Pay", "Done"]]);
+  });
+
   it("leaves a locking session's own notice its own while it is still kept under an id it went on from", () => {
     const store = testStore();
     for (const id of ["s1", "s2", "s9"]) addSession(store, id);

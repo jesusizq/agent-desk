@@ -4,13 +4,13 @@ import { createHash } from "node:crypto";
 import { compact, InputError, text } from "../core/check.ts";
 import { ID_PATTERN } from "../core/ids.ts";
 import type { LockRules } from "../core/continued.ts";
-import { BOARD_COLUMNS, type Board, type BoardView, type Card, type ColumnName } from "../core/protocol.ts";
+import { BOARD_COLUMNS, type Board, type BoardView, type Card, type ColumnName, type Subtask } from "../core/protocol.ts";
 import { CARD_ID, HOLDS_LOCK, idAtEnd } from "../web/board-rules.js";
 import { codePointOf, hiddenIn, lineTrim } from "../web/input-rules.js";
 
 export type { Board, BoardView, Card, Column, ColumnName, Subtask } from "../core/protocol.ts";
 export type { LockRules } from "../core/continued.ts";
-export { CARD_ID, HOLDS_LOCK } from "../web/board-rules.js";
+export { CARD_ID, HOLDS_LOCK, holdsLock } from "../web/board-rules.js";
 
 /** A card's id as an input gives it (a protocol file, a request's body), checked against CARD_ID. */
 export function cardIdOf(value: unknown, where: string): string {
@@ -23,6 +23,8 @@ export function cardIdOf(value: unknown, where: string): string {
 export const BOARD_MAX_CHARS = 1024 * 1024;
 /** A card title, a subtask or a waits text written through the CLI: one line of at most this. */
 export const LINE_MAX = 300;
+/** The longest line text a board admits as written by hand: bounded only by the board's own size, so whatever carries one (a notice, a request) admits as much. */
+export const WRITTEN_LINE_MAX = BOARD_MAX_CHARS;
 /** The board commands that change the board: the CLI has these and `show`; a provider's guard keeps sub-agents off them. */
 export const BOARD_WRITES = ["add", "move", "tick", "lock", "edit"] as const;
 export type BoardWriteCommand = (typeof BOARD_WRITES)[number];
@@ -56,11 +58,12 @@ export type ParsedBoard = {
 };
 
 /**
- * The card an operation changed (its title) and, for one it put in a column, from which and to which;
- * for a move, the session that held the card before it (`held`), the one that holds it after (`lock`) and,
- * in Waiting, what it waits for then; for a rename, the title the card had before (`was`).
+ * The card an operation changed (its title, and its id when it has one: a card added gets its id after) and, for
+ * one it put in a column, from which and to which; the session that held the card before it (`held`); for a
+ * move, the one that holds it after (`lock`) and, in Waiting, what it waits for then; for a rename, the title
+ * the card had before (`was`).
  */
-export type ChangeFacts = { card?: string; from?: ColumnName; to?: ColumnName; held?: string; lock?: string; waits?: string; was?: string };
+export type ChangeFacts = { card?: string; id?: string; from?: ColumnName; to?: ColumnName; held?: string; lock?: string; waits?: string; was?: string };
 /** What an operation did: the board's new text, what it did (its history line) and its facts; or why nothing changed. */
 export type Change = ({ changed: true; text: string; what: string } & ChangeFacts) | { changed: false; why: string };
 /** A change made. */
@@ -121,8 +124,13 @@ export class CardIdTwice extends InputError {
   }
 }
 
+/** A line of a card refused, what the developer typed for it: a title, a subtask or a waits line that is not one board line, or names another. */
+export class LineRefused extends InputError {
+  override name = "LineRefused";
+}
+
 /** A title refused, of a card added or renamed: it is not one line that reads back as a card's title. */
-export class TitleRefused extends InputError {
+export class TitleRefused extends LineRefused {
   override name = "TitleRefused";
 }
 
@@ -477,13 +485,13 @@ export type CardEdit = { title?: string; waits?: string };
  * for a card in Waiting (WaitsOutsideWaiting), each line rewritten in place, its lock kept; a card a running
  * other session holds is refused (`refuseHeld`). The facts give the title before a rename (`was`).
  */
-export function editCard(parsed: ParsedBoard, ref: string, edit: CardEdit, writer?: BoardWriter): Change {
+export function editCard(parsed: ParsedBoard, ref: CardRef, edit: CardEdit, writer?: BoardWriter): Change {
   if (edit.title === undefined && edit.waits === undefined) throw new InputError("name what changes: a new title, a new waits line, or both");
-  const at = findCard(parsed, ref);
+  const at = cardFor(parsed, ref);
   refuseHeld(at, writer);
   const old = JSON.stringify(at.card.title);
   const title = edit.title === undefined ? at.card.title : cardTitle(parsed, edit.title, at);
-  const why = edit.waits === undefined ? undefined : boardLine(edit.waits, "waits");
+  const why = edit.waits === undefined ? undefined : boardLine(edit.waits, "waits", LineRefused);
   if (why !== undefined && at.column !== "Waiting") throw new WaitsOutsideWaiting(`${old} is in ${at.column}, and only a card in Waiting has a waits line`);
   const renamed = title !== at.card.title;
   const rewaited = why !== undefined && why !== at.card.waits;
@@ -492,7 +500,7 @@ export function editCard(parsed: ParsedBoard, ref: string, edit: CardEdit, write
   if (renamed) rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", { title, id: at.card.id, lock: at.card.lock }) };
   if (rewaited) setWaits(rows, parsed, at, why);
   const what = [...(renamed ? [`rename ${old} to ${JSON.stringify(title)}`] : []), ...(rewaited ? [`set what ${JSON.stringify(title)} waits for`] : [])].join(", ");
-  return changed(textOf(parsed, rows), what, compact({ card: title, was: renamed ? at.card.title : undefined }));
+  return changed(textOf(parsed, rows), what, compact({ ...cardFacts(at, title), was: renamed ? at.card.title : undefined }));
 }
 
 /** Sets the card's waits line in `rows`: rewritten in its indentation, or added under its title line. */
@@ -513,16 +521,22 @@ export function freeCards(board: Pick<Board, "columns">, writer: BoardWriter, co
   return board.columns.filter((c) => columns.includes(c.name)).flatMap((c) => c.cards.filter((card) => free(card.lock)).map((card) => compact({ column: c.name, title: card.title, waits: card.waits, ended: card.lock })));
 }
 
+/** `value` as a subtask of the card `at`: one board line naming no subtask of it but its `self`-th, in any case. */
+function subtaskText(at: CardAt, value: string, self?: number): string {
+  const text = boardLine(value, "subtask", LineRefused);
+  const twin = at.card.subtasks.find((s, i) => i !== self && lookKey(s.text) === lookKey(text));
+  if (twin) throw new LineRefused(`${JSON.stringify(at.card.title)} already has the subtask ${JSON.stringify(twin.text)}; a subtask names one item of its card`);
+  return text;
+}
+
 /**
  * Adds an open subtask to a card: after its last subtask of the least indentation and the lines nested
  * under that one, in its indentation; a card without subtasks gets it at its end, in its own indentation.
  */
-export function addSubtask(parsed: ParsedBoard, ref: string, subtask: string, writer?: BoardWriter): Change {
-  const at = findCard(parsed, ref);
+export function addSubtask(parsed: ParsedBoard, ref: CardRef, subtask: string, writer?: BoardWriter): Change {
+  const at = cardFor(parsed, ref);
   refuseHeld(at, writer);
-  const text = boardLine(subtask, "subtask");
-  const twin = at.card.subtasks.find((s) => lookKey(s.text) === lookKey(text));
-  if (twin) throw new InputError(`${JSON.stringify(at.card.title)} already has the subtask ${JSON.stringify(twin.text)}; a subtask names one item of its card`);
+  const text = subtaskText(at, subtask);
   const rows = rowsOf(parsed);
   const depth = (i: number) => width(leadOf(parsed.lines[i] ?? ""));
   const top = Math.min(...at.subtaskLines.map(depth));
@@ -539,7 +553,7 @@ export function addSubtask(parsed: ParsedBoard, ref: string, subtask: string, wr
   }
   const indent = last === undefined ? (at.indent ?? "  ") : leadOf(parsed.lines[last] ?? "");
   rows.splice(after, 0, fresh(`${indent}- [ ] ${text}`));
-  return changed(textOf(parsed, rows), `add subtask ${JSON.stringify(text)} to ${JSON.stringify(at.card.title)}`, { card: at.card.title });
+  return changed(textOf(parsed, rows), `add subtask ${JSON.stringify(text)} to ${JSON.stringify(at.card.title)}`, cardFacts(at));
 }
 
 /**
@@ -580,7 +594,7 @@ export function moveCard(parsed: ParsedBoard, ref: CardRef, column: ColumnName, 
   if (why !== undefined) setWaits(rows, parsed, at, why);
   else if (at.column === "Waiting" && column !== "Waiting" && at.waitsLine !== undefined) rows.splice(at.waitsLine, 1);
   const waitsThen = column === "Waiting" ? (why ?? at.card.waits) : undefined;
-  const facts = compact({ card: at.card.title, from: at.column, to: column, held: at.card.lock, lock: release ? undefined : (lock ?? at.card.lock), waits: waitsThen });
+  const facts = compact({ ...cardFacts(at), from: at.column, to: column, lock: release ? undefined : (lock ?? at.card.lock), waits: waitsThen });
   const rewaited = why !== undefined && why !== at.card.waits ? [`set what ${title} waits for`] : [];
   const locked = lock === undefined ? [] : [`lock ${title} for session ${lock}${taken}`];
   if (inPlace) return changed(textOf(parsed, rows), [...rewaited, ...locked].join(", "), facts);
@@ -636,7 +650,7 @@ export function moveSeen(parsed: ParsedBoard, seen: SeenMove, keeper?: string): 
   if (again === undefined) throw operationBug(moved.what, `lost the card ${JSON.stringify(at.card.title)} from the board it produced`);
   const relocked = lockCard(after, again, keeper);
   if (!relocked.changed) throw operationBug(`lock ${JSON.stringify(at.card.title)} again for session ${keeper}`, `left it unlocked (${relocked.why})`);
-  return changed(relocked.text, `${moved.what}, locked again for session ${keeper}, which held it before the desk's moves`, compact({ card: moved.card, from: moved.from, to: moved.to, held: moved.held, lock: keeper, waits: moved.waits }));
+  return changed(relocked.text, `${moved.what}, locked again for session ${keeper}, which held it before the desk's moves`, compact({ card: moved.card, id: moved.id, from: moved.from, to: moved.to, held: moved.held, lock: keeper, waits: moved.waits }));
 }
 
 /**
@@ -648,7 +662,7 @@ export function moveSeen(parsed: ParsedBoard, seen: SeenMove, keeper?: string): 
 export function removeSeen(parsed: ParsedBoard, seen: SeenCard, rules: () => LockRules): Change {
   const at = seenCard(parsed, seen);
   refuseLive(at, rules);
-  return changed(textOf(parsed, withoutCard(parsed, at).kept), `delete ${JSON.stringify(at.card.title)} from ${at.column}`, compact({ card: at.card.title, from: at.column, held: at.card.lock }));
+  return changed(textOf(parsed, withoutCard(parsed, at).kept), `delete ${JSON.stringify(at.card.title)} from ${at.column}`, compact({ ...cardFacts(at), from: at.column }));
 }
 
 /** Refuses (CardLocked) taking off the board a card a session still running holds; `rules` are read only for a card that carries a lock. */
@@ -687,7 +701,7 @@ export function archiveSeen(parsed: ParsedBoard, archive: ParsedBoard, seen: See
   const what = `archive ${JSON.stringify(at.card.title)} from ${at.column}`;
   const { kept, cut } = withoutCard(parsed, at);
   const into = archive.lines.length === 0 ? { ...archive, eol: parsed.eol } : archive;
-  return { ...changed(textOf(parsed, kept), what, compact({ card: at.card.title, from: at.column, held: at.card.lock })), archive: archiveText(insertCard(into, ARCHIVED_FROM, cut, what), what) };
+  return { ...changed(textOf(parsed, kept), what, compact({ ...cardFacts(at), from: at.column })), archive: archiveText(insertCard(into, ARCHIVED_FROM, cut, what), what) };
 }
 
 /**
@@ -767,18 +781,61 @@ export function restoreBoard(text: string, what: string, facts: ChangeFacts): Wr
   return changed(text, what, facts);
 }
 
-/** Ticks a card's subtask (`done` false: opens it again), changing only its box. */
-export function tickSubtask(parsed: ParsedBoard, ref: string, subtaskRef: string, done: boolean, writer?: BoardWriter): Change {
-  const at = findCard(parsed, ref);
-  refuseHeld(at, writer);
-  const n = at.card.subtasks.indexOf(pick(at.card.subtasks, subtaskRef, (s) => s.text, `subtask of ${JSON.stringify(at.card.title)}`, (s) => JSON.stringify(s.text)));
+/**
+ * A subtask of a card: named as a command names it (its text, or the start of it, as `findCard` reads a title),
+ * or as the desk's page saw it (SeenSubtask).
+ */
+export type SubtaskRef = string | SeenSubtask;
+/** A subtask as the desk's page saw it: its place among the card's subtasks (from 0) and its exact text. */
+export type SeenSubtask = { at: number; text: string };
+
+/** The subtask `ref` names on the card `at`, with its line: a seen one no longer at its place so is BoardChanged. */
+function subtaskOf(at: CardAt, ref: SubtaskRef): { subtask: Subtask; n: number; line: number } {
+  const n = typeof ref === "string" ? at.card.subtasks.indexOf(pick(at.card.subtasks, ref, (s) => s.text, `subtask of ${JSON.stringify(at.card.title)}`, (s) => JSON.stringify(s.text))) : ref.at;
   const subtask = at.card.subtasks[n];
+  if (typeof ref !== "string" && subtask?.text !== ref.text) throw new BoardChanged(`${JSON.stringify(at.card.title)} no longer has the subtask ${JSON.stringify(ref.text)} at place ${ref.at + 1}${subtask === undefined ? "" : ` (${JSON.stringify(subtask.text)} is there)`}: the board changed; look at it again`);
   const line = at.subtaskLines[n];
   if (subtask === undefined || line === undefined) throw new Error(`subtask ${n} of ${JSON.stringify(at.card.title)} has no line: the parser lost track of it`);
-  if (subtask.done === done) return { changed: false, why: `${JSON.stringify(subtask.text)} is already ${done ? "done" : "open"}; nothing changed` };
+  return { subtask, n, line };
+}
+
+/** Ticks a card's subtask (`done` false: opens it again), changing only its box. */
+export function tickSubtask(parsed: ParsedBoard, ref: CardRef, subtaskRef: SubtaskRef, done: boolean, writer?: BoardWriter): Change {
+  const at = cardFor(parsed, ref);
+  refuseHeld(at, writer);
+  const { subtask, line } = subtaskOf(at, subtaskRef);
+  const already = `${JSON.stringify(subtask.text)} is already ${done ? "done" : "open"}`;
+  // Seen on the page in the other state: ticked or opened since, by a session or another page.
+  if (subtask.done === done && typeof subtaskRef !== "string") throw new BoardChanged(`${already}: the board changed; look at it again`);
+  if (subtask.done === done) return { changed: false, why: `${already}; nothing changed` };
   const rows = rowsOf(parsed);
   rows[line] = { ...rows[line], text: (parsed.lines[line] ?? "").replace(/^([ \t]+[-*+] \[)[ xX]\]/, `$1${done ? "x" : " "}]`) };
-  return changed(textOf(parsed, rows), `${done ? "tick" : "untick"} ${JSON.stringify(subtask.text)} on ${JSON.stringify(at.card.title)}`, { card: at.card.title });
+  return changed(textOf(parsed, rows), `${done ? "tick" : "untick"} ${JSON.stringify(subtask.text)} on ${JSON.stringify(at.card.title)}`, cardFacts(at));
+}
+
+/**
+ * Rewrites a subtask's text (validated as `addSubtask`'s, naming no other subtask of the card), its box and
+ * indentation kept.
+ */
+export function changeSubtask(parsed: ParsedBoard, ref: CardRef, subtaskRef: SubtaskRef, value: string, writer?: BoardWriter): Change {
+  const at = cardFor(parsed, ref);
+  refuseHeld(at, writer);
+  const { subtask, n, line } = subtaskOf(at, subtaskRef);
+  const text = subtaskText(at, value, n);
+  if (text === subtask.text) return { changed: false, why: `${JSON.stringify(at.card.title)} already has the subtask ${JSON.stringify(text)}; nothing changed` };
+  const rows = rowsOf(parsed);
+  rows[line] = { ...rows[line], text: (parsed.lines[line] ?? "").replace(/^([ \t]+[-*+] \[[ xX]\] ).*$/, (_, box: string) => `${box}${text}`) };
+  return changed(textOf(parsed, rows), `change subtask ${JSON.stringify(subtask.text)} of ${JSON.stringify(at.card.title)} to ${JSON.stringify(text)}`, cardFacts(at));
+}
+
+/** Removes a subtask's line from its card; lines nested under it stay, under the line before. */
+export function removeSubtask(parsed: ParsedBoard, ref: CardRef, subtaskRef: SubtaskRef, writer?: BoardWriter): Change {
+  const at = cardFor(parsed, ref);
+  refuseHeld(at, writer);
+  const { subtask, line } = subtaskOf(at, subtaskRef);
+  const rows = rowsOf(parsed);
+  rows.splice(line, 1);
+  return changed(textOf(parsed, rows), `remove subtask ${JSON.stringify(subtask.text)} from ${JSON.stringify(at.card.title)}`, cardFacts(at));
 }
 
 /**
@@ -799,7 +856,7 @@ export function lockCard(parsed: ParsedBoard, ref: CardRef, session: string, { r
   const rows = rowsOf(parsed);
   rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", { title: at.card.title, id: at.card.id, lock: release ? undefined : session }) };
   const what = release ? `release ${title}${holder === session ? "" : ` from session ${holder}${ended}`}` : `lock ${title} for session ${session}${holder === undefined ? "" : ` (was ${holder}${ended})`}`;
-  return changed(textOf(parsed, rows), what, { card: at.card.title });
+  return changed(textOf(parsed, rows), what, cardFacts(at));
 }
 
 /** `session` as a lock names it: an id of the store's pattern. */
@@ -918,6 +975,11 @@ function width(indent: string): number {
   let n = 0;
   for (const c of indent) n = c === "\t" ? n + 4 - (n % 4) : n + 1;
   return n;
+}
+
+/** The facts naming the card an operation changed (`title`, when it renamed it), with the session that held it before. */
+function cardFacts(at: CardAt, title = at.card.title): ChangeFacts {
+  return compact({ card: title, id: at.card.id, held: at.card.lock });
 }
 
 /** A change, read back before it is written: what an operation writes must parse as a board. */

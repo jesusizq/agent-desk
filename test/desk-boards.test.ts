@@ -462,11 +462,11 @@ describe("project boards in the desk's state", () => {
 describe("who may change a board", () => {
   // Only the CLI and the desk's edits of a board (one module, at the developer's action) write boards; the rest of
   // the desk and the adapters read them, tell their refusals apart and keep notices. Names outside this list are refused by default.
-  const READS = new Set(["BOARDS_ROOT_MARK", "boardView", "boardFile", "archiveFile", "boardLabel", "boardsRoot", "projectBoard", "isBoardProject", "loadBoard", "loadArchive", "cutMarks", "cardSha", "AmbiguousName", "BoardChanged", "BoardMissing", "CardLocked", "TitleRefused", "TitleTaken", "heldBy", "heldToday", "freeCards", "BOARD_WRITES", "UnknownName", "noticeLine", "noticeText", "noCardText", "leftCardsText", "NO_CARD_OPENING"]);
+  const READS = new Set(["BOARDS_ROOT_MARK", "boardView", "boardFile", "archiveFile", "boardLabel", "boardsRoot", "projectBoard", "isBoardProject", "loadBoard", "loadArchive", "cutMarks", "cardSha", "AmbiguousName", "BoardChanged", "BoardMissing", "CardLocked", "LineRefused", "TitleRefused", "TitleTaken", "heldBy", "heldToday", "freeCards", "BOARD_WRITES", "UnknownName", "noticeLine", "noticeText", "noCardText", "leftCardsText", "NO_CARD_OPENING"]);
   const WRITERS = ["src/cli/", "src/board/", "src/server/board-moves.ts"];
 
   // The store keeps the desk's notices of moved cards (src/board/notice.ts) with these, which touch no board.
-  for (const name of ["nextNotice", "joinNotices", "noticeKey", "readBoardNotice"]) READS.add(name);
+  for (const name of ["nextNotice", "joinNotices", "noticeKey", "noticeKeysOf", "readBoardNotice", "movedCard", "noticeTitle", "changedOnly"]) READS.add(name);
   // The ids and the losses (src/board/losses.ts: pure functions of values read) touch no board file.
   for (const name of ["loadIds", "shownLosses", "readBoardLosses", "settleLoss", "withLosses", "isBack", "CardIdTwice"]) READS.add(name);
 

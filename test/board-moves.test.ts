@@ -46,6 +46,11 @@ describe("the developer's edits of a board on the desk", () => {
     assert.ok(parseBoard(rawBoard()).cards.every((c) => c.card.id !== undefined), "every card carries an id");
     return withoutIds(rawBoard());
   };
+  /** The card titled so on the board as notices name it: by its id. */
+  const noticed = (title: string) => {
+    const id = parseBoard(rawBoard()).cards.find((c) => c.card.title === title)?.card.id ?? assert.fail(`no card ${title} with an id`);
+    return { id, title };
+  };
   /** The board's text as a hand left it, before any write gave its cards an id. */
   const handBoard = () => withoutIds(rawBoard());
   /** The history's lines, each `what` without what it says of the ids given. */
@@ -125,6 +130,12 @@ describe("the developer's edits of a board on the desk", () => {
       delete: [{ card: "Pay button", from: "Doing" }, 423, /^"Pay button" is locked by session s1, which is still running$/],
       archive: [{ card: "Pay button", from: "Doing" }, 400, /^from: expected one of Done, got "Doing"$/],
       restore: [{ card: "Pay button", from: "Done" }, 400, /^at: expected an integer/],
+      rename: [{ card: "Search", from: "Todo", waits: "x", text: "x" }, 400, /^title: expected text, got undefined$/],
+      waits: [{ card: "Search", from: "Todo", title: "x", text: "x" }, 400, /^waits: expected text, got undefined$/],
+      tick: [{ card: "Search", from: "Todo", subtask: { at: 0, text: "x" }, title: "x", waits: "x", text: "x" }, 400, /^done: expected true or false, got undefined$/],
+      "add-subtask": [{ card: "Search", from: "Todo", title: "x", waits: "x" }, 400, /^text: expected text, got undefined$/],
+      "change-subtask": [{ card: "Search", from: "Todo", subtask: { at: 0, text: "x" }, title: "x", waits: "x", done: true }, 400, /^text: expected text, got undefined$/],
+      "remove-subtask": [{ card: "Search", from: "Todo", subtask: { at: -1, text: "x" }, title: "x", waits: "x", text: "x", done: true }, 400, /^subtask\.at: expected an integer between 0 and \d+, got -1$/],
     };
     assert.deepEqual(Object.keys(BOARD_EDITS).sort(), Object.keys(own).sort());
     for (const [kind, [body, status, error]] of Object.entries(own)) {
@@ -214,14 +225,14 @@ describe("the developer's edits of a board on the desk", () => {
     assert.doesNotMatch(noticeText(deleted), /back in Todo/);
     assert.equal((await post("/api/boards/shop/undo", { token })).status, 200);
     assert.deepEqual(told(), [["Pay button", "Doing", "Todo", undefined]], "the card back, its notice is its again");
-    assert.equal(store.boardKeeper("shop", "Pay button"), "s1");
+    assert.equal(store.boardKeeper("shop", noticed("Pay button")), "s1");
     // Deleted again, then a card of that title added and moved to Doing: nobody's, and s1 is told only of the first.
     assert.equal((await post("/api/boards/shop/delete", { card: "Pay button", from: "Todo" })).status, 200);
     assert.equal((await post("/api/boards/shop/add", { title: "Pay button" })).status, 200);
     assert.equal((await post("/api/boards/shop/move", { card: "Pay button", from: "Todo", to: "Doing" })).status, 200);
     assert.match(board(), /## Doing\n- Pay button\n/, "not locked for s1");
     assert.deepEqual(told(), [["Pay button", "Doing", "Todo", "deleted"]]);
-    assert.deepEqual(store.takeNotices("s1", { project: "shop", card: "Pay button" }, []), [], "its write to the new card is not refused with it");
+    assert.deepEqual(store.takeNotices("s1", { project: "shop", card: noticed("Pay button") }, []), [], "its write to the new card is not refused with it");
     // Archived: told so.
     changeBoard(root, "shop", (p) => moveCard(p, "Refunds", "Doing", {}, { session: "s2", ...running("s2") }));
     assert.equal((await post("/api/boards/shop/move", { card: "Refunds", from: "Doing", to: "Done" })).status, 200);
@@ -302,9 +313,10 @@ describe("the developer's edits of a board on the desk", () => {
   it("says on the page which sessions a move was not told to, as their notice waits for its join, the move standing with its undo", () => {
     const moves = new BoardMoves(store);
     moves.edit("move", "shop", { card: "Pay button", from: "Doing", to: "Todo" });
-    const file = store.paths.notice("s1", noticeKey("shop", "Pay button"));
+    const card = noticed("Pay button");
+    const file = store.paths.notice("s1", noticeKey("shop", card));
     fs.renameSync(file, path.join(path.dirname(file), `.${path.basename(file)}.${2 ** 30}.${Date.now()}.c0ffee00.taken`)); // an older desk's taker died
-    fs.writeFileSync(file, JSON.stringify({ sessionId: "s1", project: "shop", card: "Pay button", from: "Todo", to: "Done", yours: false, at: new Date().toISOString() }));
+    fs.writeFileSync(file, JSON.stringify({ sessionId: "s1", project: "shop", card: "Pay button", id: card.id, from: "Todo", to: "Done", yours: false, at: new Date().toISOString() }));
     let written: EditWritten | undefined;
     // The join of the two is decided, but its rename fails at every run of this edit.
     withFsMock("renameSync", (real) => (a, b) => (String(a).endsWith(".joined") ? (() => { throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" }); })() : real(a, b)), () =>

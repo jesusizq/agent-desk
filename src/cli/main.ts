@@ -7,8 +7,8 @@ import { createInterface } from "node:readline";
 import * as path from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { compact, InputError, int, localUrl, nonEmpty, oneOf } from "../core/check.ts";
-import { addCard, addSubtask, AmbiguousName, type Board, type BoardWriteCommand, type BoardWriter, boardView, type Card, CardLocked, type Change, columnName, editCard, findCard, heldToday, lockCard, moveCard, OpenSubtasks, parseBoard, type LockRules, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../board/board.ts";
-import { noticeText } from "../board/notice.ts";
+import { addCard, addSubtask, AmbiguousName, type Board, type BoardWriteCommand, type BoardWriter, boardView, type Card, CardLocked, type Change, cardsWithId, columnName, editCard, findCard, type GivenId, heldToday, lockCard, moveCard, OpenSubtasks, parseBoard, type LockRules, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../board/board.ts";
+import { type NoticeCard, noticeCardOf, noticeText } from "../board/notice.ts";
 import { BOARD_FILE, boardFile, boardProject, boardsRoot, changeBoard, loadBoard, onBoard, projectOfDir } from "../board/file.ts";
 import { ID_PATTERN, id } from "../core/ids.ts";
 import { AGENT_STATES, withoutRemoved, type Review, type ReviewProgress, reviewReason, reviewStatus, reviewTitle } from "../core/model.ts";
@@ -535,27 +535,32 @@ function writeBoard(store: Store, flags: BoardFlags, operation: (parsed: ParsedB
   const rules = lockRules(sessions);
   const writer = caller === undefined ? undefined : { session: caller, ...rules };
   const { change } = onBoard(project, file, () =>
-    changeBoard(boardsRoot(), project, (parsed) => {
+    changeBoard(boardsRoot(), project, (parsed, _archive, given) => {
       // Under the board's lock, as the desk writes a move and its notice: none can slip in between.
-      if (caller !== undefined && card !== undefined) refuseUntold(store, caller, project, parsed, card);
+      if (caller !== undefined && card !== undefined) refuseUntold(store, caller, project, parsed, card, given);
       return hinted(() => operation(parsed, writer), takeOver);
-    }, { by: caller === undefined ? { cli: true } : { session: caller }, written: (done) => noteWrite(store, project, done, rules.holder), lost: (lost, back) => store.keepBoardLosses(lost, back) }),
+    }, { by: caller === undefined ? { cli: true } : { session: caller }, written: (done, adopted) => noteWrite(store, project, done, adopted, rules.holder), lost: (lost, back) => store.keepBoardLosses(lost, back) }),
   );
   if (!change.changed) return print(change.why);
   print(`board(${project}): ${change.what}`);
 }
 
 /**
- * What the desk's store keeps of a write, under the board's lock as the desk writes its notices: a rename
- * moves the sessions' notices of the card to its new title (Store.renameBoardNotices); a card left locked by a
- * session is given back by the desk's later moves to no other session (Store.noteBoardLock).
+ * What the desk's store keeps of a write, under the board's lock as the desk writes its notices: the notices
+ * kept under the title of a card the write gave an id (`adopted`) follow it to its id (Store.adoptBoardNotices);
+ * a rename moves the sessions' notices of the card to its new title (Store.renameBoardNotices); a card left
+ * locked by a session is given back by the desk's later moves to no other session (Store.noteBoardLock).
  */
-function noteWrite(store: Store, project: string, change: Change & { changed: true }, holder: LockRules["holder"]): void {
-  if (change.card === undefined) return;
+function noteWrite(store: Store, project: string, change: Change & { changed: true }, adopted: readonly GivenId[], holder: LockRules["holder"]): void {
   const problems: string[] = [];
-  if (change.was !== undefined) store.renameBoardNotices(project, change.was, change.card, problems);
-  const lock = parseBoard(change.text, BOARD_FILE).cards.find((c) => c.card.title === change.card)?.card.lock;
-  if (lock !== undefined) store.noteBoardLock(project, change.card, holder(lock), problems);
+  store.adoptBoardNotices(project, adopted, problems);
+  if (change.card !== undefined) {
+    const card = noticeCardOf({ id: change.id, title: change.card });
+    if (change.was !== undefined) store.renameBoardNotices(project, change.was, card, problems);
+    const parsed = parseBoard(change.text, BOARD_FILE);
+    const lock = (change.id === undefined ? parsed.cards.find((c) => c.card.title === change.card) : cardsWithId(parsed, change.id)[0])?.card.lock;
+    if (lock !== undefined) store.noteBoardLock(project, card, holder(lock), problems);
+  }
   for (const p of problems) warn("board", p);
 }
 
@@ -566,22 +571,22 @@ class NoticeRefusal extends Error {
 
 /**
  * Refuses the session's write to `ref`'s card while the desk has a notice of it for the session, taking
- * that notice (the refusal is how it learns, once). A card the name does not find is left to the
- * operation, which refuses it in its own words.
+ * that notice (the refusal is how it learns, once); one this write gives its id (`given`) under its title too. A card
+ * the name does not find is left to the operation, which refuses it in its own words.
  */
-function refuseUntold(store: Store, session: string, project: string, parsed: ParsedBoard, ref: string): void {
-  let title: string;
+function refuseUntold(store: Store, session: string, project: string, parsed: ParsedBoard, ref: string, given: readonly GivenId[]): void {
+  let card: NoticeCard;
   try {
-    title = findCard(parsed, ref).card.title;
+    card = noticeCardOf(findCard(parsed, ref).card);
   } catch (error) {
     if (error instanceof UnknownName || error instanceof AmbiguousName) return; // the operation names it again, with the candidates
     throw error;
   }
   const problems: string[] = [];
-  const [notice] = store.takeNotices(session, { project, card: title }, problems, NOTICES_WAIT_MS);
+  const [notice] = store.takeNotices(session, { project, card, given }, problems, NOTICES_WAIT_MS);
   for (const p of problems) warn("board", p);
   if (notice === undefined) return;
-  throw new NoticeRefusal(`agent-desk board: refused once, nothing written, as the developer moved this card on the desk since you last changed it:\n${noticeText(notice)}\nRun the command again if it still applies.`);
+  throw new NoticeRefusal(`agent-desk board: refused once, nothing written, as the developer moved or changed this card on the desk since you last changed it:\n${noticeText(notice)}\nRun the command again if it still applies.`);
 }
 
 /** The calling session's notices not taken yet, on stderr: read, never taken (a sub-agent's `board show` must not swallow one). */

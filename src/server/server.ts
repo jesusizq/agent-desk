@@ -26,7 +26,7 @@ import { NO_PIN, Push, subscription } from "./push.ts";
 import { whisperEngine, whisperHome } from "./whisper.ts";
 import { describeError, reasonOf, RecurringFailure } from "../store/error-log.ts";
 import { isCode, LockBusy } from "../store/fsx.ts";
-import { BoardChanged, CardIdTwice, CardLocked, heldBy, TitleRefused, TitleTaken, UnknownName } from "../board/board.ts";
+import { BoardChanged, CardIdTwice, CardLocked, heldBy, LineRefused, TitleTaken, UnknownName } from "../board/board.ts";
 import { BoardMissing, isBoardProject } from "../board/file.ts";
 import { type BoardEditKind, BoardMoves, BoardWritten, isBoardEdit } from "./board-moves.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
@@ -122,6 +122,8 @@ const STATIC: Record<string, string> = {
   "/icon-maskable-512.png": "image/png",
 };
 const BODY_LIMIT = 64 * 1024;
+/** A request body past its limit: refused like any bad input (400), save where its route says what to do instead. */
+class BodyTooLarge extends InputError {}
 /** A review's saved state (2 MB) with the text its page copies (200 KB), as JSON; the store checks the real limits. */
 const REVIEW_BODY_LIMIT = 5 * 1024 * 1024;
 /** A request marking results seen: at most SEEN_IDS_MAX ids, each up to 128 characters, as JSON. */
@@ -586,9 +588,11 @@ async function boardAction(store: Store, moves: BoardMoves, project: string, act
     return sendJson(res, 200, action === "undo" ? moves.undo(project, body) : moves.edit(action, project, body));
   } catch (error) {
     if (error instanceof UnknownName || error instanceof BoardMissing) return sendJson(res, 404, { error: error.message });
+    // Only a card's lines written by hand make it this long: the desk sends them back to say what it saw.
+    if (error instanceof BodyTooLarge) return sendJson(res, 413, { error: `${error.message}, as the card's lines written by hand are too long to send back from the desk: change this card in board.md by hand` });
     if (error instanceof BoardChanged) return sendJson(res, 409, { error: error.message, redraw: true });
     if (error instanceof LockBusy) return sendJson(res, 503, { error: `the board is being written by another command; try again: ${error.message}` });
-    if (error instanceof TitleRefused) return sendJson(res, 422, { error: error.message, ...(error instanceof TitleTaken ? { taken: true } : {}) });
+    if (error instanceof LineRefused) return sendJson(res, 422, { error: error.message, ...(error instanceof TitleTaken ? { taken: true } : {}) });
     if (error instanceof CardLocked) return sendJson(res, 423, { error: error.message });
     // Only what names that id waits for the developer's choice of the card that keeps it.
     if (error instanceof CardIdTwice) return sendJson(res, 409, { error: error.message, twin: { id: error.id, lines: error.lines } });
@@ -838,7 +842,7 @@ function readBytes(req: IncomingMessage, limit: number): Promise<Buffer> {
       if (!req.complete) reject(new InputError("the request was aborted before its body arrived"));
     });
     req.on("end", () => {
-      if (size > limit) return reject(new InputError(`request body larger than ${limit} bytes`));
+      if (size > limit) return reject(new BodyTooLarge(`request body larger than ${limit} bytes`));
       resolve(Buffer.concat(chunks));
     });
   });

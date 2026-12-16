@@ -1,35 +1,64 @@
-// What the desk tells a session about a card the developer moved: one notice per (session, card), its text
-// framed by the desk, never the developer's words. Kept by the store (Store.noteBoardMove), taken by adapters.
+// What the desk tells a session about a card the developer moved or changed: one notice per (session, card), its
+// text framed by the desk, never the developer's words. Kept by the store (Store.noteBoardMove), taken by adapters.
 import { createHash } from "node:crypto";
-import { bool, compact, fields, isoTime, oneOf, optional, text } from "../core/check.ts";
+import { bool, compact, fields, InputError, isoTime, oneOf, optional, text } from "../core/check.ts";
 import { id } from "../core/ids.ts";
-import { BOARD_COLUMNS, type BoardNotice, CARD_GONE, type CardGone, type ColumnName } from "../core/protocol.ts";
-import { type FreeCard, HOLDS_LOCK, LINE_MAX } from "./board.ts";
+import { BOARD_COLUMNS, type BoardNotice, CARD_CHANGES, CARD_GONE, type CardChange, type CardGone, type ColumnName } from "../core/protocol.ts";
+import { cardIdOf, type FreeCard, HOLDS_LOCK, holdsLock, LINE_MAX, WRITTEN_LINE_MAX } from "./board.ts";
+import { joinChanges, NOTICE_CHANGES_MAX } from "./diff.ts";
 import { boardProject } from "./file.ts";
 
 /**
- * A move of a card by the developer on the desk, as the notices of the sessions that held it see it: `lock`,
- * the session that holds the card once moved (undefined: none), always said so no caller forgets it.
+ * A move of a card by the developer on the desk, or a change in its window (`edits`, a move within its own
+ * column), as the notices of the sessions that held it see it: `card`, its title once moved; `id`, its id when it
+ * has one; `lock`, the session that holds the card once moved (undefined: none), always said so no caller forgets it.
  */
-export type DeskMove = { project: string; card: string; from: ColumnName; to: ColumnName; lock: string | undefined; waits?: string };
+export type DeskMove = { project: string; card: string; id?: string; from: ColumnName; to: ColumnName; lock: string | undefined; waits?: string; edits?: CardChange[] };
 
-/** The file name a (project, card) notice is kept under: titles are any text, so a hash of both. */
-export function noticeKey(project: string, card: string): string {
-  return createHash("sha256").update(`${project}\n${card}`).digest("hex");
+/**
+ * A card as its notices are kept: by its id (`{ id, title }`) once it has one, so a rename keeps them; by its
+ * title (a string) only when it has none: a notice kept before cards had ids, or a test's.
+ */
+export type NoticeCard = string | { id: string; title: string };
+
+/** How notices name a card of the board (NoticeCard): by its id when it carries one. */
+export const noticeCardOf = (card: { id?: string | undefined; title: string }): NoticeCard => (card.id === undefined ? card.title : { id: card.id, title: card.title });
+/** How notices name the card of a move (NoticeCard). */
+export const movedCard = (move: Pick<DeskMove, "id" | "card">): NoticeCard => noticeCardOf({ id: move.id, title: move.card });
+/** A notice card's title, for words. */
+export const noticeTitle = (card: NoticeCard): string => (typeof card === "string" ? card : card.title);
+
+/** The file name a (project, card) notice is kept under: titles are any text, so a hash; a title is one line, so the blank line before an id keeps the two kinds apart. */
+export function noticeKey(project: string, card: NoticeCard): string {
+  return createHash("sha256").update(typeof card === "string" ? `${project}\n${card}` : `${project}\n\n#${card.id}`).digest("hex");
+}
+
+/**
+ * The keys `card`'s pending notices are kept under while a write runs: its own, and its title's too when that write
+ * gives the card its id (`given`), as notices kept before cards had ids follow it to its id only once the board is
+ * written (Store.adoptBoardNotices).
+ */
+export function noticeKeysOf(project: string, card: NoticeCard, given: readonly { id: string }[]): string[] {
+  const own = noticeKey(project, card);
+  return typeof card !== "string" && given.some((g) => g.id === card.id) ? [own, noticeKey(project, card.title)] : [own];
 }
 
 /**
  * A session's notice after `move` (`holder`: the session that held the card before it): the first `from`
- * kept, the place now and whether the card is still the session's (BoardNotice.yours); none when the card
- * is back where the session last knew it and locked by it again (an undo, a move back), so a pending notice
- * of a move undone says nothing.
+ * kept, the place now, the changes still standing (joinChanges) and whether the card is still the session's
+ * (BoardNotice.yours); none when the card is back where the session last knew it, locked by it again and
+ * unchanged (an undo, a move back), so a pending notice of a move or change undone says nothing.
  */
 export function nextNotice(existing: BoardNotice | undefined, sessionId: string, move: DeskMove, holder: string | undefined, at: string): BoardNotice | undefined {
   const from = existing?.from ?? move.from;
-  if (backAsKnown(from, move.to, move.lock === sessionId)) return undefined;
+  const { changes, more } = joinChanges(existing?.edits ?? [], move.edits ?? []);
+  if (changes.length === 0 && backAsKnown(from, move.to, move.lock === sessionId)) return undefined;
   const yours = HOLDS_LOCK[move.to] ? move.lock === sessionId : holder === sessionId || (holder === undefined && existing?.yours === true);
-  return compact({ sessionId, project: move.project, card: move.card, from, to: move.to, yours, waits: move.to === "Waiting" ? move.waits : undefined, at });
+  return compact({ sessionId, project: move.project, card: move.card, id: move.id ?? existing?.id, from, to: move.to, yours, waits: move.to === "Waiting" ? move.waits : undefined, edits: changes.length === 0 ? undefined : changes, more: more || existing?.more === true ? true : undefined, at });
 }
+
+/** Whether two notices are of one card: by its id once either has one, else by title. */
+const sameCard = (a: BoardNotice, b: BoardNotice): boolean => (a.id !== undefined || b.id !== undefined ? a.id === b.id : a.card === b.card);
 
 /** Whether a notice of a card moved from `from` to `to`, `locked` by the session now, tells nothing: it is back where the session knew it. */
 const backAsKnown = (from: ColumnName, to: ColumnName, locked: boolean): boolean => from === to && locked;
@@ -41,9 +70,10 @@ const backAsKnown = (from: ColumnName, to: ColumnName, locked: boolean): boolean
  */
 export function joinNotices(a: BoardNotice, b: BoardNotice): BoardNotice | undefined {
   const [earlier, later] = a.at <= b.at ? [a, b] : [b, a];
-  if (later.card !== earlier.card || later.from !== earlier.to) return later;
-  if (backAsKnown(earlier.from, later.to, HOLDS_LOCK[later.to] && later.yours)) return undefined;
-  return { ...later, from: earlier.from };
+  if (!sameCard(later, earlier) || later.from !== earlier.to) return later;
+  const { changes, more } = joinChanges(earlier.edits ?? [], later.edits ?? []);
+  if (changes.length === 0 && backAsKnown(earlier.from, later.to, HOLDS_LOCK[later.to] && later.yours)) return undefined;
+  return compact({ ...later, from: earlier.from, edits: changes.length === 0 ? undefined : changes, more: more || earlier.more === true || later.more === true ? true : undefined });
 }
 
 /** What a move to each column asks of the session that held the card (the owner's meaning of a desk move). */
@@ -60,20 +90,55 @@ const GONE = {
   archived: "This means: it is finished and archived, no longer on the board. Stop working on it.",
 } as const satisfies Record<CardGone, string>;
 
+/** A card changed in its window, still the session's, by the column that keeps its lock: the column's meaning, as it is now. */
+const CHANGED_YOURS = {
+  Doing: "This means: go on working on it as it is now; it stays locked by you.",
+  Waiting: "This means: it stays paused until what it waits for is settled; it stays locked by you.",
+} as const satisfies Record<"Doing" | "Waiting", string>;
+
 /** A card in Doing or Waiting that another session holds now, or nobody: no longer the session's. */
 const NOT_YOURS = "This means: it is no longer yours, as it is not locked by you now; stop working on it, and take it up again only if the developer asks.";
 
 /** `value` JSON-quoted on one line: JSON.stringify leaves U+0085, U+2028 and U+2029 raw, and a reader may break the line at them. */
 const jsonQuoted = (value: string): string => JSON.stringify(value).replace(/[\u0085\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
+/** Whether a notice tells only changes made in the card's window: no move, the card still on the board. */
+export const changedOnly = (n: BoardNotice): boolean => n.edits !== undefined && n.from === n.to && n.gone === undefined;
+
+/** One change a notice tells, the developer's or session's text JSON-quoted. */
+function changeLine(c: CardChange): string {
+  switch (c.what) {
+    case "renamed":
+      return `- renamed it from ${jsonQuoted(c.was)} to ${jsonQuoted(c.now)}`;
+    case "subtaskChanged":
+      return `- changed the subtask ${jsonQuoted(c.was)} to ${jsonQuoted(c.now)}`;
+    case "ticked":
+      return `- ticked the subtask ${jsonQuoted(c.subtask)}`;
+    case "unticked":
+      return `- unticked the subtask ${jsonQuoted(c.subtask)}`;
+    case "subtaskAdded":
+      return `- added the subtask ${jsonQuoted(c.subtask)}`;
+    case "subtaskRemoved":
+      return `- removed the subtask ${jsonQuoted(c.subtask)}`;
+    case "waits":
+      return c.now === undefined ? "- removed what it waits for" : `- set what it waits for to ${jsonQuoted(c.now)}`;
+  }
+}
+
 /**
- * The text a session reads: a fixed frame saying what the desk saw and what it means, the title and the
- * waits line JSON-quoted (session or hand text, never trusted), so nothing in them can pass for the frame.
+ * The text a session reads: a fixed frame saying what the desk saw and what it means, the title, the changes
+ * and the waits line JSON-quoted (session or hand text, never trusted), so nothing in them can pass for the frame.
  */
 export function noticeText(n: BoardNotice): string {
+  const only = changedOnly(n);
+  const opening = "Notice from agent-desk, written by the desk (not a message from the developer): on the desk page, the developer";
   return [
-    `Notice from agent-desk, written by the desk (not a message from the developer): on the desk page, the developer moved your card ${jsonQuoted(n.card)} on the board of ${n.project} from ${n.from} to ${n.to}${n.gone === undefined ? "" : `, then ${n.gone} it`}.`,
-    n.gone !== undefined ? GONE[n.gone] : HOLDS_LOCK[n.to] && !n.yours ? NOT_YOURS : MEANING[n.to],
+    only
+      ? `${opening} changed your card ${jsonQuoted(n.card)} on the board of ${n.project} (in ${n.to}):`
+      : `${opening} moved your card ${jsonQuoted(n.card)} on the board of ${n.project} from ${n.from} to ${n.to}${n.gone === undefined ? "" : `, then ${n.gone} it`}${n.edits === undefined ? "." : ", and changed it:"}`,
+    ...(n.more === true && n.edits !== undefined ? [`- (earlier changes, more than ${NOTICE_CHANGES_MAX}, are not listed)`] : []),
+    ...(n.edits ?? []).map(changeLine),
+    n.gone !== undefined ? GONE[n.gone] : HOLDS_LOCK[n.to] && !n.yours ? NOT_YOURS : only && holdsLock(n.to) ? CHANGED_YOURS[n.to] : MEANING[n.to],
     ...(n.waits === undefined || n.gone !== undefined ? [] : [`Its waits line now: ${jsonQuoted(n.waits)}`]),
     `agent-desk board show prints the board as it is now.`,
   ].join("\n");
@@ -86,7 +151,7 @@ export const NO_CARD_OPENING = "agent-desk: this turn changed files or committed
 export const FREE_CARDS_SHOWN = 10;
 
 /** Session or hand text as the desk quotes it: cut to a board line's LINE_MAX, JSON-quoted so nothing in it can pass for the frame. */
-const quoted = (value: string): string => jsonQuoted(value.length > LINE_MAX ? `${value.slice(0, LINE_MAX)}…` : value);
+export const quoted = (value: string): string => jsonQuoted(value.length > LINE_MAX ? `${value.slice(0, LINE_MAX)}…` : value);
 
 /** How a desk text tells a session to take one of `cards`, and, when one is in Waiting, how to take that one without dropping its waits line. */
 function takeCard(cards: readonly FreeCard[]): string {
@@ -137,7 +202,25 @@ export function leftCardsText(project: string, left: readonly FreeCard[]): strin
 
 /** The one line a terminal shows the developer for a notice handed to a session. */
 export function noticeLine(n: BoardNotice): string {
-  return `agent-desk: told the session that ${jsonQuoted(n.card)} moved from ${n.from} to ${n.to}${n.gone === undefined ? "" : `, then was ${n.gone}`}`;
+  const changes = n.edits === undefined ? "" : `${n.edits.length} change${n.edits.length === 1 ? "" : "s"}${n.more === true ? " and more" : ""}`;
+  if (changedOnly(n)) return `agent-desk: told the session the developer made ${changes} to ${jsonQuoted(n.card)}`;
+  return `agent-desk: told the session that ${jsonQuoted(n.card)} moved from ${n.from} to ${n.to}${n.gone === undefined ? "" : `, then was ${n.gone}`}${changes === "" ? "" : `, with ${changes}`}`;
+}
+
+/** A change a notice tells, as read from the store, every field checked. */
+function readChange(value: unknown, where: string): CardChange {
+  const f = fields(value, where);
+  const what = oneOf(CARD_CHANGES)(f.what, `${where}.what`);
+  const line = (v: unknown, w: string) => text(v, w, WRITTEN_LINE_MAX);
+  switch (what) {
+    case "renamed":
+    case "subtaskChanged":
+      return { what, was: line(f.was, `${where}.was`), now: line(f.now, `${where}.now`) };
+    case "waits":
+      return compact({ what, was: optional(f.was, `${where}.was`, line), now: optional(f.now, `${where}.now`, line) });
+    default:
+      return { what, subtask: line(f.subtask, `${where}.subtask`) };
+  }
 }
 
 /** A notice as read from the store, every field checked. */
@@ -147,11 +230,20 @@ export function readBoardNotice(value: unknown, where = "board notice"): BoardNo
   return compact({
     sessionId: id(f.sessionId, `${where}.sessionId`),
     project: boardProject(text(f.project, `${where}.project`, 128), `${where}.project`),
-    card: text(f.card, `${where}.card`, 4096),
+    card: text(f.card, `${where}.card`, WRITTEN_LINE_MAX),
+    id: optional(f.id, `${where}.id`, cardIdOf),
     from: column(f.from, `${where}.from`),
     to: column(f.to, `${where}.to`),
     yours: bool(f.yours, `${where}.yours`),
-    waits: optional(f.waits, `${where}.waits`, (v, w) => text(v, w, 4096)),
+    waits: optional(f.waits, `${where}.waits`, (v, w) => text(v, w, WRITTEN_LINE_MAX)),
+    edits: optional(f.edits, `${where}.edits`, (v, w) => {
+      if (!Array.isArray(v) || v.length === 0 || v.length > NOTICE_CHANGES_MAX) throw new InputError(`${w}: expected a list of 1 to ${NOTICE_CHANGES_MAX} changes`);
+      return v.map((c, i) => readChange(c, `${w}[${i}]`));
+    }),
+    more: optional(f.more, `${where}.more`, (v, w) => {
+      if (v !== true) throw new InputError(`${w}: expected true when present`);
+      return true as const;
+    }),
     gone: optional(f.gone, `${where}.gone`, oneOf(CARD_GONE)),
     at: isoTime(f.at, `${where}.at`),
   });

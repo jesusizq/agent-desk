@@ -165,13 +165,14 @@ export type HistoryEntry = { at: string; by: BoardActor; what: string; after: st
 /**
  * `create`: false never makes a boards root, a project's folder or a board, refusing a write to one that
  * does not exist (BoardMissing); `waitMs`: how long another writer's lock is waited for (`withLock`); `by`:
- * who writes; `written`: run with the change as soon as board.md is written, before its history line and
+ * who writes; `written`: run with the change and the ids it gave to cards written by hand without one (`adopted`,
+ * not those of cards it added) as soon as board.md is written, before its history line and
  * board.last, still under the board's lock, so what it records follows the board's writes in their order;
  * its failure is raised once that bookkeeping is done, saying the board was written; `lost`: keeps the cards a hand
  * edit took away (`lostByHand`) for the desk until the developer answers, and ends those whose card is back (`KeepLosses`).
  * A write without it that finds such cards fails, writing nothing.
  */
-export type BoardWriteOptions = { create?: boolean; waitMs?: number; by?: BoardActor; written?: (change: Written | ArchiveChange) => void; lost?: KeepLosses };
+export type BoardWriteOptions = { create?: boolean; waitMs?: number; by?: BoardActor; written?: (change: Written | ArchiveChange, adopted: readonly GivenId[]) => void; lost?: KeepLosses };
 /** The ids on `project`'s board as a write read it and as it writes it: a kept loss of one of them is over, its card back. */
 export type BoardBack = { project: string; ids: ReadonlySet<string> };
 /**
@@ -184,9 +185,10 @@ export type KeepLosses = (lost: readonly BoardLoss[], back: BoardBack) => void;
 export type BoardWrite = { change: Change; file: string };
 /**
  * What a write does to the board as read; `archive` reads its archive (none: no card), under the same lock, for
- * an operation that takes a card there or back and so answers both files' texts (ArchiveChange).
+ * an operation that takes a card there or back and so answers both files' texts (ArchiveChange); `given`, the ids
+ * this write gave to cards written by hand without one, whose notices are still kept under their titles (noticeKeysOf).
  */
-export type BoardOperation = (parsed: ParsedBoard, archive: () => ParsedBoard) => Change | ArchiveChange;
+export type BoardOperation = (parsed: ParsedBoard, archive: () => ParsedBoard, given: readonly GivenId[]) => Change | ArchiveChange;
 
 /**
  * Applies `operation` to the project's board under its lock and writes the result atomically (`commitBoard`: board.last
@@ -232,7 +234,7 @@ export function changeBoard(root: string, project: string, operation: BoardOpera
       const adopted = giveIds(asRead, draw, "give an id to each card written without one");
       let operated: Change | ArchiveChange;
       try {
-        operated = operation(adopted.parsed, () => archived().parsed);
+        operated = operation(adopted.parsed, () => archived().parsed, adopted.given);
       } catch (error) {
         throw error instanceof CardIdTwice ? error.onProject(project) : error;
       }
@@ -290,7 +292,7 @@ export function changeBoard(root: string, project: string, operation: BoardOpera
       if (second !== undefined) follow(() => removeIntent(intent));
       // Only once written: a dead writer's temp file of board.md may tell its board.md was not renamed (`stagedFor`).
       follow(() => removeDeadTemps(dir, (base) => OWN_TEMPS.includes(base)));
-      follow(() => written?.(change));
+      follow(() => written?.(change, adopted.given));
       const wrote = second === undefined ? `${BOARD_FILE} was written` : `${BOARD_FILE} and ${ARCHIVE_FILE} were written`;
       const follows = failed.length === 0 ? undefined : new Error(`${wrote} (${change.what}), but what follows the write failed: ${failed.map(reasonOf).join("; also, ")}`, { cause: failed.length === 1 ? failed[0] : new AggregateError(failed) });
       const also = follows === undefined ? "" : `; also, ${follows.message}`;

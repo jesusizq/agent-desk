@@ -700,15 +700,29 @@ export type Board = { title?: string; columns: Column[] };
 export type BoardView = { project: string; exists: boolean } & Board;
 
 /**
- * What the desk tells the session that held a card the developer moved on the desk (src/board/notice.ts):
- * the column the card was in before the first move not yet told (`from`), where it is now (`to`) and, in
- * Waiting, what it waits for; `at`, the latest move. `yours`: in Doing or Waiting, the card is locked by
- * the session; in Todo or Done, the desk released it from the session and no other has held it since (the
- * desk's next move to Doing or Waiting locks it for the session again). `gone`: the desk then took the card off
- * the board, so the notice is kept apart from its title (a card added under it later is another card).
- * Never an inbox entry: it wakes no session.
+ * One change the developer made to a card in its window on the desk, as its notice tells it (src/board/diff.ts):
+ * renamed; a subtask ticked, unticked, added, removed or reworded; what it waits for set (`now` absent: its waits
+ * line gone, as an undo may leave it).
  */
-export type BoardNotice = { sessionId: string; project: string; card: string; from: ColumnName; to: ColumnName; yours: boolean; waits?: string; gone?: CardGone; at: string };
+export type CardChange =
+  | { what: "renamed"; was: string; now: string }
+  | { what: "ticked" | "unticked" | "subtaskAdded" | "subtaskRemoved"; subtask: string }
+  | { what: "subtaskChanged"; was: string; now: string }
+  | { what: "waits"; was?: string; now?: string };
+export const CARD_CHANGES = ["renamed", "ticked", "unticked", "subtaskAdded", "subtaskRemoved", "subtaskChanged", "waits"] as const satisfies readonly CardChange["what"][];
+
+/**
+ * What the desk tells the session that held a card the developer moved or changed on the desk (src/board/notice.ts):
+ * the column the card was in before the first move not yet told (`from`), where it is now (`to`) and, in
+ * Waiting, what it waits for; `at`, the latest move or change. `card`: its title as the desk last wrote it; `id`,
+ * its id, the key the notice is kept under once the card has one. `edits`: the changes made in its window not
+ * told yet, oldest first (`more`: earlier ones were dropped, past the most a notice keeps). `yours`: in Doing or
+ * Waiting, the card is locked by the session; in Todo or Done, the desk released it from the session and no other
+ * has held it since (the desk's next move to Doing or Waiting locks it for the session again). `gone`: the desk
+ * then took the card off the board, so the notice is kept apart from its card (a card added under its title later
+ * is another card). Never an inbox entry: it wakes no session.
+ */
+export type BoardNotice = { sessionId: string; project: string; card: string; id?: string; from: ColumnName; to: ColumnName; yours: boolean; waits?: string; edits?: CardChange[]; more?: true; gone?: CardGone; at: string };
 
 /** How the desk takes a card off its board: deleted, or archived (a Done card, to the board's archive). */
 export const CARD_GONE = ["deleted", "archived"] as const;
