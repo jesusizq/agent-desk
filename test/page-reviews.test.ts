@@ -10,6 +10,20 @@ import { arrived, base, browser, DRAWN, elsewhere, fetchNow, OFF_SCALE, open, pa
 import { renderOptionsPage } from "../src/cli/review-options.ts";
 import { type Page } from "./browser.ts";
 
+/**
+ * Holds the page's next save try after a failure (RETRY_MS, 1 s) until the test runs it (RUN_HELD), so a loaded
+ * machine's clock never adds a try to those counted.
+ */
+const HOLD_RETRIES = `const later = window.setTimeout, drop = window.clearTimeout, held = new Map();
+  let n = 0;
+  window.realSetTimeout = later;
+  window.realClearTimeout = drop;
+  window.setTimeout = (f, ms, ...a) => (ms === 1000 ? (held.set(--n, () => f(...a)), n) : later(f, ms, ...a));
+  window.clearTimeout = (id) => (held.delete(id) ? undefined : drop(id));
+  window.retryNow = () => { const run = [...held.values()]; held.clear(); run.forEach((f) => f()); return run.length; };`;
+/** Gives the page its own timers back and runs the tries HOLD_RETRIES held; evaluates to how many it ran. */
+const RUN_HELD = "(window.setTimeout = window.realSetTimeout, window.clearTimeout = window.realClearTimeout, window.retryNow())";
+
 describe("page: reviews", SKIP, () => {
   setupPage();
 
@@ -597,7 +611,10 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
     it("keeps what is marked while the desk does not answer, and saves it once it does, not at every drawing", async () => {
       const r = publish("rv-offline", "Offline marks");
       const page = await openReview("Offline marks");
+      // The counter the page shows as it loads is saved on its own: counted, it would be a try of no mark.
+      await until(() => store.getReview(r.id)?.progress !== undefined, "the counter as the page loads is saved");
       await page.eval(`(() => {
+        ${HOLD_RETRIES}
         window.realFetch = window.fetch;
         window.stateTries = 0;
         window.fetch = (url, init) => String(url).startsWith("/api/reviews/") && init?.method === "POST" ? (String(url).endsWith("/state") && window.stateTries++, Promise.reject(new TypeError("Failed to fetch"))) : window.realFetch(url, init);
@@ -607,7 +624,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       // Only the saves fail: the page still reaches the desk, so it is not offline, and each drawing must not try again.
       const tries = await page.eval<number>("window.stateTries");
       for (let i = 0; i < 5; i++) await fetchNow(page).then(() => new Promise((done) => setTimeout(done, 100)));
-      assert.ok((await page.eval<number>("window.stateTries")) - tries <= 1, "at most the one try its backoff allows");
+      assert.equal(await page.eval<number>("window.stateTries"), tries, "not sent again at every drawing: its next try waits");
       assert.match(await page.eval<string>(`JSON.stringify(JSON.parse(localStorage.getItem('agent-desk:reviews'))[${JSON.stringify(r.id)}].ops)`), /"op":"set","key":"answers"/);
       assert.deepEqual(store.reviewState(r.id).data, {}, "nothing reached the desk");
       // Opened again meanwhile: its opening is tried, and as this copy shows it opened already, its failure is no news.
@@ -623,7 +640,8 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await new Promise((done) => setTimeout(done, 300));
       assert.equal(await page.eval<string>(said), before, "the failed opening is said nowhere");
       await page.eval("window.fetch = window.realFetch");
-      await fetchNow(page);
+      // The desk answers again: its next try saves it.
+      assert.equal(await page.eval<number>(RUN_HELD), 1, "one next try waited");
       // This review's entry: another review's may keep changes of a round a newer one replaced.
       await page.waitFor(`!JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]?.ops`);
       assert.deepEqual(store.reviewState(r.id).data, { answers: '{"2":"yes"}' });
@@ -635,7 +653,9 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       const r = publish("rv-failed", "Failed marks");
       const page = await openReview("Failed marks");
       // Each save the page posts is counted; stateMode says how the desk answers it until the test changes it.
+      // The next try after a failure (RETRY_MS, 1 s) waits for the test's retryNow(), never for a loaded machine's clock.
       await page.eval(`(() => {
+        ${HOLD_RETRIES}
         window.realFetch = window.fetch;
         window.stateTries = 0;
         window.stateMode = "503";
@@ -660,8 +680,9 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       for (let i = 0; i < 3; i++) await fetchNow(page);
       await new Promise((t) => setTimeout(t, 300));
       assert.equal(await page.eval<number>("window.stateTries"), 1, "not sent again at every drawing");
-      // The desk answers again: its next try saves it, with nothing more done here.
+      // The desk answers again: its next try, once due, saves it, with nothing more done here.
       await page.eval("window.stateMode = 'pass'");
+      assert.equal(await page.eval<number>(RUN_HELD), 1, "one next try waited");
       await page.waitFor(`window.stateTries === 2 && !${entry}?.ops`);
       assert.deepEqual(store.reviewState(r.id).data, { answers: '{"1":"yes"}' });
       await page.waitFor(`${bar}.startsWith('Saved')`);
