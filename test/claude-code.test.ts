@@ -1265,7 +1265,8 @@ describe("Claude Code hooks", () => {
     assert.equal(store.getSession("old")?.continuedAs, "cc-1");
     assert.equal(store.getSession("went-on")?.continuedAs, "cc-2", "the id its transcript names, not the one whose hook found it");
     assert.equal(store.getSession("unnamed")?.continuedAs, "cc-1", "no valid id named: the one whose hook found it");
-    assert.equal(store.listAgents("old")[0]?.state, "done");
+    // Its agent is left as a SessionEnd leaves one, unfinished: the move stopped it, it did not finish.
+    assert.equal(store.listAgents("old")[0]?.state, "working");
     assert.equal(store.listQuestions().find((q) => q.id === open.id)?.status, "dismissed");
     // What it was still to be told about its card, the session it went on as is told.
     assert.deepEqual([store.pendingNotices("old"), store.pendingNotices("cc-1").map((n) => [n.sessionId, n.card, n.to])], [[], [["cc-1", "Pay button", "Todo"]]]);

@@ -276,9 +276,7 @@ function retireContinued(input: Common, ctx: HookContext, problems: string[]): v
     if (continuedAs === undefined) continue;
     store.withdrawInbox(s.id, undefined, problems);
     store.closeOpen(s.id, { status: "dismissed", problems });
-    for (const agent of store.listAgents(s.id)) {
-      if (agent.state === "working") store.updateAgent(s.id, agent.name, { state: "done", activity: "The session continued elsewhere" });
-    }
+    // Its agents stay as a SessionEnd leaves them, unfinished: Claude Code stops them when it moves the conversation (2.1.348, `/bg`).
     store.updateSession(s.id, (old) => ({ ...old, state: "ended", endedAt: new Date().toISOString(), continuedAs }));
     // Once it names the id it went on as: a desk move from here on tells that session, and what this one was still to be told passes to it.
     store.passNotices(s.id, problems, Math.max(0, passBy - Date.now()));
