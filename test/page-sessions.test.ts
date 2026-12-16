@@ -4,7 +4,7 @@ import * as http from "node:http";
 import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { splitQuestion } from "../adapters/claude-code/hooks.ts";
+import { splitQuestion } from "../src/core/reply.ts";
 import { PNG, serve, tempHome } from "./helpers.ts";
 import { Store } from "../src/store/store.ts";
 import { writeJson } from "../src/store/fsx.ts";

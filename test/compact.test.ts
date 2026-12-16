@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { compactSuggestionIn, latestCompactSuggestion, shellSuggestionIn } from "../adapters/claude-code/compact.ts";
+import { compactSuggestionIn, latestCompactSuggestion, shellSuggestionIn } from "../src/core/reply.ts";
 import { handleHook, type HookContext, readHookInput, recordHandoff, waitForAnswer } from "../adapters/claude-code/hooks.ts";
 import { COMPACT_INSTRUCTIONS_MAX, compactInstructionsLine, readSession, shellSuggestionLine } from "../src/core/model.ts";
 import { SHELL_LINE_MAX, type ShellLineProblem, shellLineProblem } from "../src/web/input-rules.js";
