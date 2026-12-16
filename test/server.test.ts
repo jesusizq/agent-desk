@@ -408,13 +408,17 @@ describe("server", () => {
     }
   });
 
-  it("types an asked-for shell command once even when tmux fails after typing part of it", async () => {
-    // A tmux that hosts this process in pane %1, keeps what is typed, and refuses Enter.
+  it("types an asked-for shell command once even when tmux fails after typing part of it", { skip: !hasTmux() && "tmux is not installed" }, async () => {
+    // The session: a program holding its terminal's foreground, as keys are sent only to one (a private tmux server's pane).
     const dir = tempHome();
+    const host = (...args: string[]) => execFileSync("tmux", ["-S", path.join(dir, "host.sock"), ...args], { encoding: "utf8" });
+    host("new-session", "-d", "cat");
+    const pid = Number(host("list-panes", "-F", "#{pane_pid}").trim());
+    // A tmux that hosts it in pane %1, keeps what is typed, and refuses Enter.
     const typed = path.join(dir, "typed");
-    fs.writeFileSync(path.join(dir, "tmux"), `#!/bin/sh\nshift 2\ncase "$1" in\n  display-message) echo ${process.pid} ;;\n  send-keys) if [ "$4" = Enter ]; then echo "lost the server" >&2; exit 1; fi; [ "$5" = -- ] || exit 1; printf '%s' "$6" >> '${typed}' ;;\n  *) exit 1 ;;\nesac\n`, { mode: 0o700 });
+    fs.writeFileSync(path.join(dir, "tmux"), `#!/bin/sh\nshift 2\ncase "$1" in\n  display-message) echo ${pid} 0 ;;\n  send-keys) if [ "$4" = Enter ]; then echo "lost the server" >&2; exit 1; fi; [ "$5" = -- ] || exit 1; printf '%s' "$6" >> '${typed}' ;;\n  *) exit 1 ;;\nesac\n`, { mode: 0o700 });
     const run = "! echo once";
-    store.upsertSession({ id: "tm-half", provider: "Test", project: { name: "shop", dir: "/work/shop" }, state: "waiting", process: { pid: process.pid, start: procInfo(process.pid)?.start ?? "", ancestors: [] }, tmux: { socket: path.join(dir, "sock"), pane: "%1", clients: [] }, shellSuggestion: { text: run, at: new Date().toISOString() } });
+    store.upsertSession({ id: "tm-half", provider: "Test", project: { name: "shop", dir: "/work/shop" }, state: "waiting", process: { pid, start: procInfo(pid)?.start ?? "", ancestors: [] }, tmux: { socket: path.join(dir, "sock"), pane: "%1", clients: [] }, shellSuggestion: { text: run, at: new Date().toISOString() } });
     const pathBefore = process.env.PATH;
     process.env.PATH = `${dir}:${pathBefore}`;
     try {
@@ -428,6 +432,7 @@ describe("server", () => {
       assert.equal(fs.readFileSync(typed, "utf8"), `${run} `, "typed once in all");
     } finally {
       process.env.PATH = pathBefore;
+      host("kill-server");
     }
   });
 

@@ -1,9 +1,10 @@
 // Validators that read protocol records back from untrusted files and input.
 import { bool, compact, type Fields, fields, InputError, int, isoTime, list, localUrl, nonEmpty, num, oneOf, optional, text } from "./check.ts";
 import { id, sendId } from "./ids.ts";
+import { DESK_TYPED_KEPT } from "./typing.ts";
 import type { PlanHistory, PlanWindowHistory } from "./limits.ts";
 import { ATTACHED_IMAGES_MAX } from "../web/image-rules.js";
-import { CONTROL, INVISIBLE, SAVED_REPLIES_MAX, SAVED_REPLY_MAX, SHELL_LINE_MAX, shellLineProblem } from "../web/input-rules.js";
+import { CONTROL, hiddenIn, INVISIBLE, SAVED_REPLIES_MAX, SAVED_REPLY_MAX, SHELL_LINE_MAX, shellLineProblem } from "../web/input-rules.js";
 import { answeredInTerminal, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_REASON_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, REVIEW_TITLE_MAX } from "../web/review-rules.js";
 import {
   AGENT_STATES,
@@ -49,6 +50,7 @@ import {
   type Session,
   type SessionProcess,
   type Suggestion,
+  type TypedInput,
 } from "./protocol.ts";
 
 export * from "./protocol.ts";
@@ -80,6 +82,8 @@ export function readSession(value: unknown, where = "session"): Session {
     terminal: optional(f.terminal, `${where}.terminal`, label),
     tmux: optional(f.tmux, `${where}.tmux`, readTmux),
     takesMessagesWhileWorking: optional(f.takesMessagesWhileWorking, `${where}.takesMessagesWhileWorking`, bool),
+    typedInput: optional(f.typedInput, `${where}.typedInput`, readTypedInput),
+    deskTyped: optional(f.deskTyped, `${where}.deskTyped`, (v, w) => list(v, w, readMessage, DESK_TYPED_KEPT)),
     resumesId: optional(f.resumesId, `${where}.resumesId`, id),
     activity: optional(f.activity, `${where}.activity`, line),
     activityIsCall: optional(f.activityIsCall, `${where}.activityIsCall`, bool),
@@ -198,6 +202,22 @@ function readTmux(value: unknown, where: string): { socket: string; pane: string
   return { socket, pane, clients: list(f.clients ?? [], `${where}.clients`, (v, w) => int(v, w, 1, 2 ** 31), 16) };
 }
 
+/** A few visible characters, none blank: a mark, a rule or a command of a terminal's input line (TypedInput). */
+function glyphs(value: unknown, where: string): string {
+  const g = nonEmpty(value, where, 4);
+  if (/\s/.test(g) || hiddenIn(g).length > 0) throw new InputError(`${where}: expected visible characters, no blank, control or invisible one; got ${JSON.stringify(g)}`);
+  return g;
+}
+
+function readTypedInput(value: unknown, where: string): TypedInput {
+  const f = fields(value, where);
+  const rule = glyphs(f.rule, `${where}.rule`);
+  if ([...rule].length !== 1) throw new InputError(`${where}.rule: expected the one character the rules around the input line are drawn of, got ${JSON.stringify(rule)}`);
+  const marks = list(f.marks, `${where}.marks`, glyphs, 4);
+  if (marks.length === 0) throw new InputError(`${where}.marks: expected at least one mark that starts the input line`);
+  return { marks, rule, commands: list(f.commands ?? [], `${where}.commands`, glyphs, 8), completes: list(f.completes ?? [], `${where}.completes`, glyphs, 4) };
+}
+
 function readMessage(value: unknown, where: string): { text: string; at: string } {
   const f = fields(value, where);
   return { text: text(f.text, `${where}.text`), at: isoTime(f.at, `${where}.at`) };
@@ -233,6 +253,7 @@ export function readQuestion(value: unknown, where = "question"): Question {
     closedAt: optional(f.closedAt, `${where}.closedAt`, isoTime),
     setAside: optional(f.setAside, `${where}.setAside`, (v, w) => list(v, w, readAnswer, SET_ASIDE_KEPT)),
     dialog: optional(f.dialog, `${where}.dialog`, bool),
+    overInput: optional(f.overInput, `${where}.overInput`, bool),
     several: optional(f.several, `${where}.several`, bool),
     checkFailing: optional(f.checkFailing, `${where}.checkFailing`, bool),
     replacedAt: optional(f.replacedAt, `${where}.replacedAt`, isoTime),
@@ -426,11 +447,16 @@ export function readConversationEntry(value: unknown, where = "message"): Conver
     images: optional(f.images, `${where}.images`, imageIds),
     editedAt: optional(f.editedAt, `${where}.editedAt`, isoTime),
     sendId: optional(f.sendId, `${where}.sendId`, sendId),
+    lineBusy: optional(f.lineBusy, `${where}.lineBusy`, bool),
+    typedUnsent: optional(f.typedUnsent, `${where}.typedUnsent`, bool),
     step: optional(f.step, `${where}.step`, bool),
     compaction: optional(f.compaction, `${where}.compaction`, (v, w) => compact({ trigger: optional(fields(v, w).trigger, `${w}.trigger`, oneOf(COMPACTION_TRIGGERS)) })),
   });
   if (entry.editedAt !== undefined && entry.via !== "desk") throw new InputError(`${where}.editedAt: only the developer's message from the desk is edited`);
   if (entry.sendId !== undefined && (from !== "developer" || entry.via !== "desk")) throw new InputError(`${where}.sendId: only the developer's message from the desk is sent from the page`);
+  for (const k of ["lineBusy", "typedUnsent"] as const) {
+    if (entry[k] !== undefined && (from !== "developer" || entry.via !== "desk")) throw new InputError(`${where}.${k}: only the developer's message from the desk is typed into the terminal`);
+  }
   const extra = (["sender", "via", "images", "step"] as const).filter((k) => entry[k] !== undefined);
   if (entry.compaction && (from !== "session" || entry.text !== "" || extra.length > 0)) {
     throw new InputError(`${where}.compaction: a compaction is the session's, with no text and nothing else; got from ${from}, ${entry.text.length} characters of text${extra.length ? `, ${extra.join(", ")}` : ""}`);

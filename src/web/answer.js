@@ -7,11 +7,11 @@ import { correctionOf, dropCorrection } from "./sent.js";
 import { bindDraft, draftKind, draftWent, imagesOf, writeDraft, writeImages } from "./drafts.js";
 import { ago, firstLine, headline, hm } from "./format.js";
 import { COARSE, composing, enterAction, fitBox } from "./layout.js";
-import { badge, composerOf, dot, goLink, kindOf, sayUnderBox } from "./pieces.js";
+import { badge, composerOf, dot, goLink, inform, kindOf, sayUnderBox } from "./pieces.js";
 import { imageUrl, post, routeOf, run, uploadImage } from "./server.js";
 import { editRepliesButton, repliesRow, shownReplies } from "./replies.js";
 import { micButton, recordingRow } from "./dictate.js";
-import { absent, data, midTurn, page, S, ui } from "./state.js";
+import { absent, data, label, midTurn, page, S, ui } from "./state.js";
 import { ATTACHED_IMAGES_MAX } from "./image-rules.js";
 import { KEPT_TYPES, mayBeImage, storable } from "./images.js";
 
@@ -197,10 +197,12 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
     ui.sending.add(key);
     markSending(key, true);
     run(
-      post(route, images.length ? { text, images } : { text }).then(() => {
+      post(route, images.length ? { text, images } : { text }).then((answer) => {
         if (!alone) dropCorrection(key);
         draftWent(key, own, images);
         delivered();
+        // Its card leaves: the status line says it until dismissed (the desk logged it already).
+        if (typeof answer === "object" && answer !== null && "typedUnsent" in answer && answer.typedUnsent === true) inform(TEXT.conversation.typedUnsent(label(S(sid))));
       }),
       () => {
         ui.sending.delete(key);

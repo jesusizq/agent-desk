@@ -4,7 +4,12 @@ import { isCode } from "../store/fsx.ts";
 import { type LockRules, lockHolders } from "./continued.ts";
 import type { Session } from "./protocol.ts";
 
-export type ProcInfo = { pid: number; ppid: number; name: string; start: string };
+/**
+ * One process as /proc/<pid>/stat tells it: `state` its one-letter state ("T"/"t" stopped), `pgrp` its process
+ * group, `tty` its controlling terminal's device (0 without one), `tpgid` the group holding that terminal's
+ * foreground (-1 without a terminal).
+ */
+export type ProcInfo = { pid: number; ppid: number; name: string; start: string; state: string; pgrp: number; tty: number; tpgid: number };
 
 /** undefined when the process is gone or the platform has no /proc. */
 export function procInfo(pid: number): ProcInfo | undefined {
@@ -15,14 +20,14 @@ export function procInfo(pid: number): ProcInfo | undefined {
     if (isCode(error, "ENOENT") || isCode(error, "ESRCH")) return undefined;
     throw error;
   }
-  // "pid (name) state ppid … starttime(22nd field) …"; the name may itself contain ") ".
+  // "pid (name) state ppid pgrp session tty_nr tpgid … starttime(22nd field) …"; the name may itself contain ") ".
   const open = stat.indexOf("(");
   const close = stat.lastIndexOf(")");
   const rest = stat.slice(close + 2).split(" ");
-  const ppid = Number(rest[1]);
+  const [state, ppid, pgrp, tty, tpgid] = [rest[0], Number(rest[1]), Number(rest[2]), Number(rest[4]), Number(rest[5])];
   const start = rest[19];
-  if (open < 0 || close < open || !Number.isInteger(ppid) || start === undefined) throw new Error(`/proc/${pid}/stat: unexpected format`);
-  return { pid, ppid, name: stat.slice(open + 1, close), start };
+  if (open < 0 || close < open || !state || ![ppid, pgrp, tty, tpgid].every(Number.isInteger) || start === undefined) throw new Error(`/proc/${pid}/stat: unexpected format`);
+  return { pid, ppid, name: stat.slice(open + 1, close), start, state, pgrp, tty, tpgid };
 }
 
 /** pid's parent, grandparent… nearest first, stopping before pid 1. */
@@ -74,6 +79,22 @@ export function sessionFinished(s: Pick<Session, "state" | "process">): boolean 
 export function lockRules(sessions: readonly Pick<Session, "id" | "state" | "process" | "continuedAs">[]): LockRules {
   return { live: new Set(sessions.filter((s) => !sessionFinished(s)).map((s) => s.id)), holder: lockHolders(sessions) };
 }
+
+/**
+ * Whether `own`, that very process (its pid and start time), holds the foreground of the terminal `host` runs on
+ * and reads keys (not stopped, nor exited unreaped): what is typed on that terminal reaches it, not a shell it was suspended to (Ctrl+Z), a
+ * program run over it, nor a terminal `host` draws inside its own (vim's `:terminal`, screen), whose foreground
+ * `own` may hold while another of those inner terminals shows.
+ */
+export function holdsForeground(host: number, own: { pid: number; start: string }): boolean {
+  const outer = procInfo(host);
+  const info = procInfo(own.pid);
+  if (!outer || !info || info.start !== own.start || outer.tty === 0) return false;
+  return info.tty === outer.tty && info.pgrp === outer.tpgid && !NOT_READING.has(info.state);
+}
+
+/** States of a process that reads no keys: stopped (T, t), or exited and not yet reaped (Z, X, x), whose group may still hold its terminal. */
+const NOT_READING: ReadonlySet<string> = new Set(["T", "t", "Z", "X", "x"]);
 
 /** True when pid runs and, if a start time is known, is still the same process (pids get reused). */
 export function isAlive(pid: number, start?: string): boolean {

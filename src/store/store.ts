@@ -6,6 +6,7 @@ import { bool, compact, fields, InputError, int, isoTime, list, oneOf, optional,
 import { ID_PATTERN, id, newId, sendId, slug } from "../core/ids.ts";
 import { addSamples, type PlanHistory } from "../core/limits.ts";
 import { isAlive, procInfo, sessionFinished } from "../core/proc.ts";
+import { DESK_TYPED_KEPT, DESK_TYPED_MS, type TypeIn, type Typed, typedRun, TypedPartly } from "../core/typing.ts";
 import { stoppedAt } from "../web/board-status.js";
 import { continuedFrom, lockHolder } from "../core/continued.ts";
 import {
@@ -144,8 +145,15 @@ export class AlreadySent extends Error {
   }
 }
 
-/** How an answer or message from the desk goes: `sendId`, the page's id for it (see AlreadySent); `problems`, as `takeInbox`'s for what fails once delivered. */
-export type DeskSend = { sendId?: string | undefined; problems?: string[] | undefined };
+/**
+ * How an answer or message from the desk goes: `sendId`, the page's id for it (see AlreadySent); `problems`, as
+ * `takeInbox`'s for what fails once delivered; `typeIn`, what types it into the session's terminal as the
+ * developer's prompt instead of its inbox, when it may (`typeIn` of Store).
+ */
+export type DeskSend = { sendId?: string | undefined; problems?: string[] | undefined; typeIn?: TypeIn | undefined };
+
+/** An answer or message sent from the desk, as its item; `typedUnsent` when it was typed into the session's terminal but may stand there unsent. */
+export type DeskAnswer = Question & { typedUnsent?: true };
 
 /** An answer or message from the desk being edited or deleted from another device, or changing hands: worth trying again. */
 export class HeldElsewhere extends InputError {
@@ -478,7 +486,7 @@ export class Store {
     return undefined;
   }
 
-  ask(input: { sessionId: string; kind: QuestionKind; text: string; context?: string; after?: string; options?: string[]; optionDescriptions?: string[]; dialog?: boolean; several?: boolean; group?: QuestionGroup; writing?: boolean; checkFailing?: boolean }): Question {
+  ask(input: { sessionId: string; kind: QuestionKind; text: string; context?: string; after?: string; options?: string[]; optionDescriptions?: string[]; dialog?: boolean; overInput?: boolean; several?: boolean; group?: QuestionGroup; writing?: boolean; checkFailing?: boolean }): Question {
     this.requireSession(input.sessionId);
     const question = readQuestion({
       id: newId("q"),
@@ -492,6 +500,7 @@ export class Store {
       askedAt: this.stamp(),
       status: "open",
       dialog: input.dialog || undefined,
+      overInput: input.overInput || undefined,
       several: input.several || undefined,
       group: input.group,
       writing: input.writing || undefined,
@@ -768,7 +777,7 @@ export class Store {
    * Delivered, what only labels it fails into `problems` (raised without them). Sent with an id the
    * session's conversation holds already, it is refused with `AlreadySent`, before any other check.
    */
-  answerFromDesk(questionId: string, text: string, images: string[] = [], how: DeskSend = {}): Question {
+  answerFromDesk(questionId: string, text: string, images: string[] = [], how: DeskSend = {}): DeskAnswer {
     const q = this.getQuestion(questionId);
     if (!q) throw new InputError(`no question ${questionId} in the store`);
     return this.once(q.sessionId, how, () => this.settle(questionId, text, images, how));
@@ -795,7 +804,7 @@ export class Store {
   }
 
   /** `answerFromDesk`; `message` when the item only carries a message to a session that asked nothing. */
-  private settle(questionId: string, text: string, images: string[], how: DeskSend & { message?: boolean }): Question {
+  private settle(questionId: string, text: string, images: string[], how: DeskSend & { message?: boolean }): DeskAnswer {
     if (text.trim() === "" && images.length === 0) throw new InputError("the answer is empty");
     for (const image of images) if (!this.imageFile(image)) throw new InputError(`no image ${image} in the store; attach it again`);
     const attached = images.length > 0 ? images : undefined;
@@ -811,8 +820,9 @@ export class Store {
       const at = this.stamp();
       return { ...q, status: "answered", closedAt: at, answer: compact({ text, at, via: "desk" as const, images: attached, sendId: how.sendId }) };
     });
+    let unsent: boolean;
     try {
-      this.deliver(answered, text, attached, how.message === true, how.sendId);
+      unsent = this.deliver(answered, text, attached, how.message === true, how);
     } catch (error) {
       const original = before;
       try {
@@ -833,25 +843,32 @@ export class Store {
         how.problems.push(problem);
       }
     }
-    return answered;
+    return unsent ? { ...answered, typedUnsent: true } : answered;
   }
 
   /**
-   * Puts `text` in the session's inbox as the answer to `question` (`asMessage`: as a message, when
-   * `question` only carries it), and in its conversation as the developer's message from the desk,
-   * with the page's `sendId` for it. On failure neither is left behind.
+   * Puts `text` in the session's conversation as the developer's message from the desk, with the page's
+   * `sendId` for it, then types it into the session's terminal as theirs when `how.typeIn` may (`typeIn`), or
+   * else puts it in the session's inbox as the answer to `question` (`asMessage`: as a message, when
+   * `question` only carries it): one or the other, never both. On failure nothing is left behind. True when it
+   * was typed but may stand in the terminal unsent.
    */
-  private deliver(question: Question, text: string, images?: string[], asMessage = false, sendId?: string): void {
+  private deliver(question: Question, text: string, images: string[] | undefined, asMessage: boolean, how: DeskSend): boolean {
     let message: ConversationEntry | undefined;
     let written = false;
     try {
-      message = this.addEntry(compact({ sessionId: question.sessionId, from: "developer" as const, text, via: "desk" as const, images, sendId }));
+      message = this.addEntry(compact({ sessionId: question.sessionId, from: "developer" as const, text, via: "desk" as const, images, sendId: how.sendId }));
+      const typed = this.typeIn(question, text, images, how);
+      if (typed === "unconfirmed") this.markTyping(message, "typedUnsent", how);
+      if (typed === "typed" || typed === "unconfirmed") return typed === "unconfirmed";
+      if (typed === "line-busy") message = this.markTyping(message, "lineBusy", how);
       const entry: InboxEntry = compact({ questionId: question.id, question: question.text, answer: text, at: question.closedAt ?? this.stamp(), images, message: asMessage || undefined, messageId: message.id });
       // What an earlier answer to it left set aside unreadable is not this one's: an edit must not say this one never arrived.
       fs.rmSync(rejectedPath(this.paths.inboxEntry(question.sessionId, question.id)), { force: true });
       writeJson(this.paths.inboxEntry(question.sessionId, question.id), entry);
       written = true;
       this.syncInboxMarker();
+      return false;
     } catch (error) {
       // Its conversation must not show as sent what never reached the session.
       try {
@@ -864,6 +881,99 @@ export class Store {
     }
   }
 
+  /**
+   * Types the answer into the session's terminal as the developer's own prompt (security-keys.md) when
+   * `how.typeIn` may, and says how it went (`unconfirmed`: a key may have gone, so it is not delivered again, but
+   * it may stand there unsent); never raises, so what may have reached the terminal is never put in the inbox
+   * too. Only text (images go as its adapter attaches them), never to a permission prompt, a choice dialog or a
+   * form shown over the terminal's input line, nor while the session has one of those open (what is typed would
+   * go to it), and only while nothing waits in the session's inbox, which would reach it after this one. The
+   * session marks it typed before the first key (`deskTyped`), so its adapter tells the prompt it arrives as
+   * from one the developer typed (`takeDeskTyped`).
+   */
+  private typeIn(question: Question, text: string, images: string[] | undefined, how: DeskSend): Typed | "unconfirmed" {
+    const sid = question.sessionId;
+    const overInput = (q: Question) => q.kind === "permission" || q.dialog === true || q.overInput === true;
+    if (!how.typeIn || images !== undefined || overInput(question)) return "not-typed";
+    if (this.listQuestions(how.problems).some((q) => q.sessionId === sid && q.status === "open" && overInput(q))) return "not-typed";
+    const session = this.getSession(sid);
+    const dir = this.paths.sessionInbox(sid);
+    const names = listNames(dir);
+    if (!session || jsonNames(names).length > 0 || claimsIn(dir, names, CLAIMS).length > 0) return "not-typed";
+    let mark: string | undefined;
+    const unmark = () => {
+      if (mark === undefined) return;
+      try {
+        this.updateSession(sid, (s) => withoutTyped(s, (t) => t.at === mark && t.text === text));
+      } catch (error) {
+        this.told(how, `the mark of a text the desk did not type into session ${sid}'s terminal could not be removed, so a prompt typed there as ${JSON.stringify(text.slice(0, 80))} before its turn's end and ${DESK_TYPED_MS / 60_000} minutes more is taken as the desk's: ${reasonOf(error)}`);
+      }
+    };
+    try {
+      const typed = how.typeIn(session, text, () => {
+        const at = this.stamp();
+        this.updateSession(sid, (s) => ({ ...s, deskTyped: [...(s.deskTyped ?? []), { text, at }].slice(-DESK_TYPED_KEPT) }));
+        mark = at;
+      });
+      if (typed !== "typed") unmark();
+      return typed;
+    } catch (error) {
+      if (error instanceof TypedPartly) {
+        this.told(how, `the desk's text for session ${sid}: ${error.message}`);
+        return "unconfirmed";
+      }
+      unmark();
+      this.told(how, `the desk's text could not be typed into session ${sid}'s terminal, so it goes as the desk's message: ${reasonOf(error)}`);
+      return "not-typed";
+    }
+  }
+
+  /** A problem met delivering, once what was asked is done: given back with `how.problems`, else to the log. */
+  private told(how: DeskSend, problem: string): void {
+    if (how.problems) how.problems.push(problem);
+    else this.errors.report("server", problem);
+  }
+
+  /**
+   * `message` marked with what typing it into its terminal met (`lineBusy`: its input line held text, so it
+   * goes as the desk's message; `typedUnsent`: typed, but maybe not sent); when that fails, said and left as it was.
+   */
+  private markTyping(message: ConversationEntry, mark: "lineBusy" | "typedUnsent", how: DeskSend): ConversationEntry {
+    const marked = { ...message, [mark]: true };
+    try {
+      this.rewriteMessage(marked);
+      return marked;
+    } catch (error) {
+      this.told(how, `message ${message.id} to session ${message.sessionId}: marking ${mark === "lineBusy" ? "that its terminal's input line held text, so it goes as the desk's message," : "that it was typed into its terminal but may stand there unsent"} failed: ${reasonOf(error)}`);
+      return message;
+    }
+  }
+
+  /**
+   * Whether `prompt`, which the session's terminal just handed over as the developer's, holds texts the desk
+   * typed into it (`deskTyped`, typedRun: one, or several queued together, that it is or ends with): those are
+   * taken off the session, and `before`, what the developer typed ahead of them ("" when nothing), is returned;
+   * undefined when it holds none. A mark is dropped DESK_TYPED_MS after the session's turn ended since it was
+   * typed (or after it was typed, while the session waited), never while the session works with no end since:
+   * a message typed mid-turn waits for that turn's next step or end, however long it works.
+   */
+  takeDeskTyped(sessionId: string, prompt: string): { before: string } | undefined {
+    if (!this.getSession(sessionId)?.deskTyped) return undefined;
+    let found: { before: string } | undefined;
+    const now = this.now().getTime();
+    this.updateSession(sessionId, (s) => {
+      const live = (s.deskTyped ?? []).filter((t) => {
+        const ended = s.turnEndedAt !== undefined && s.turnEndedAt > t.at ? s.turnEndedAt : undefined;
+        if (ended === undefined && s.state === "working") return true;
+        return now - Date.parse(ended ?? t.at) < DESK_TYPED_MS;
+      });
+      const run = typedRun(live.map((t) => t.text), prompt);
+      found = run && { before: run.before };
+      return withoutTyped({ ...s, deskTyped: live }, (_, i) => run !== undefined && i >= run.from && i < run.to);
+    });
+    return found;
+  }
+
   /** A message or answer to a session while it works is kept on it, to show later whether its turn took it in; `at`, when it was sent. */
   private noteSentWhileWorking(sessionId: string, text: string, at = this.stamp()): void {
     this.updateSession(sessionId, (s) => (s.state === "working" ? { ...s, sentWhileWorking: withSent(s.sentWhileWorking, text, at) } : s));
@@ -874,7 +984,7 @@ export class Store {
    * message while it works, which it receives at its next step. It is kept in the history as an
    * answered item whose text is that last report. `how`: as `answerFromDesk`'s.
    */
-  messageFromDesk(sessionId: string, text: string, images: string[] = [], how: DeskSend = {}): Question {
+  messageFromDesk(sessionId: string, text: string, images: string[] = [], how: DeskSend = {}): DeskAnswer {
     const session = this.getSession(sessionId);
     if (!session) throw new InputError(`no session ${sessionId} in the store`);
     return this.once(sessionId, how, () => {
@@ -2776,7 +2886,7 @@ export class Store {
       const [decision] = recorded;
       if (delivered !== undefined && decision) {
         try {
-          this.deliver(decision, delivered, undefined, true); // the line names its review: no question of the session to quote
+          this.deliver(decision, delivered, undefined, true, {}); // the line names its review: no question of the session to quote; it is the desk's, never typed as the developer's
         } catch (error) {
           writeJson(file, review);
           throw error;
@@ -4006,7 +4116,14 @@ function bounded(answer: string): string {
   return answer.length > ANSWER_MAX ? `${answer.slice(0, ANSWER_MAX - 1)}…` : answer;
 }
 
+/** `s` without the texts the desk typed that `drop` picks, and without the field once none is left. */
+function withoutTyped({ deskTyped, ...s }: Session, drop: (t: { text: string; at: string }, i: number) => boolean): Session {
+  const left = (deskTyped ?? []).filter((t, i) => !drop(t, i));
+  return left.length > 0 ? { ...s, deskTyped: left } : s;
+}
+
 /** How an inbox entry is claimed: by a session taking it, or by the desk while it edits or deletes it. */
+
 const TAKEN = "taken";
 const HELD = "held";
 const CLAIMS = [TAKEN, HELD];

@@ -51,6 +51,17 @@ export type Session = {
    */
   takesMessagesWhileWorking?: boolean;
   /**
+   * How its terminal takes text pasted into it as the developer's own prompt, as its adapter describes it
+   * (`TypedInput`): the desk then types its answers and messages there while that line is empty
+   * (src/core/typing.ts). Absent: they go only as its adapter delivers them.
+   */
+  typedInput?: TypedInput;
+  /**
+   * The developer's answers and messages the desk typed into its terminal as theirs, oldest first, until
+   * its adapter sees each arrive as a prompt: already in its conversation as sent from the desk.
+   */
+  deskTyped?: { text: string; at: string }[];
+  /**
    * The id of the `ProjectResumes` record its adapter files the notes it can resume from under, which
    * may not be its project's (a session in a subfolder shares its repository's): its project's filter shows them.
    */
@@ -198,6 +209,11 @@ export type Question = {
    * goes only to the provider hook that waits for it, as a permission answer does.
    */
   dialog?: boolean;
+  /**
+   * Shown by the session's terminal over its input line until answered there (a form a tool asks the
+   * developer to fill in): what is typed in that terminal goes to it, not to the session as a prompt.
+   */
+  overInput?: boolean;
   /** More than one option can be picked: the answer names them, separated by commas. */
   several?: boolean;
   /**
@@ -389,6 +405,15 @@ export type Metrics = {
 export const MESSAGE_AUTHORS = ["session", "developer", "peer", "agent"] as const;
 export type MessageAuthor = (typeof MESSAGE_AUTHORS)[number];
 
+/**
+ * A terminal's input line as an adapter describes it, read from what the terminal shows: the one line
+ * between two lines drawn of `rule`, starting with one of `marks` (followed by nothing but blanks or dim text
+ * while it is empty); a prompt starting with one of `commands` runs a command of the tool instead of saying
+ * something, and one whose last word starts with one of `completes` opens a completion menu that takes the
+ * Enter meant to send it.
+ */
+export type TypedInput = { marks: string[]; rule: string; commands: string[]; completes: string[] };
+
 /** One message of a session's conversation: a turn's last message, a reply, or what another session or an agent sent it. */
 export type ConversationEntry = {
   id: string;
@@ -406,6 +431,16 @@ export type ConversationEntry = {
   editedAt?: string;
   /** For the developer's messages from the desk: the id the page sent it with, which no later post of it delivers again. */
   sendId?: string;
+  /**
+   * For the developer's messages from the desk: not typed into the session's terminal as theirs because
+   * its input line held text then, so it went as the desk's message (`Session.typedInput`).
+   */
+  lineBusy?: boolean;
+  /**
+   * For the developer's messages from the desk: typed into the session's terminal as theirs, but its input
+   * line did not show it sent, so it may stand there unsent (`Session.typedInput`).
+   */
+  typedUnsent?: boolean;
   /** For the session's messages: written between its tool calls, not at the end of its turn. */
   step?: boolean;
   /**

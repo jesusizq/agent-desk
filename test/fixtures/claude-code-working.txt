@@ -1,0 +1,20 @@
+  Saving a real pane capture as evidence
+  ⎿  $ mkdir -p ~/Projects/personal/wt/answer-paste && tmux capture-pane -p -t "$TMUX_PANE"
+     > ~/Projects/personal/wt/answer-paste/real-pane-working.txt 2>&1; wc -l
+     ~/Projects/personal/wt/answer-paste/real-pane-working.txt; awk '/^─+$/{n=NR} END{print
+     "last rule line", n}' ~/Projects/personal/wt/answer-p…
+
+✶ Cascading… (16s · ↓ 1.2k tokens)
+
+────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5 ●high │ agent-desk main*
+  Ctx ██████ 330k 33% │ 7d ██░░░░ 26% out ~3d10h ↻5d18h
+  ⚙ 4 agents (Fix phase B review findings, Build answer paste into tmux, Fix compact/pick…
+  cache 59m
+  ⏵⏵ auto mode on · 5 background tasks · /tasks to see subagents · esc to interrupt · ← 2…
+
+  ● main
+  ◯ claude  Checking phone-board-file.png baseline layout         46m 7s · ↓ 411.2k tokens
+  ◯ claude  Finding second subtask assertion in board.test.ts     37m 4s · ↓ 227.2k tokens

@@ -6,7 +6,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import { compact, fields, InputError, int, list, oneOf, optional, text } from "../core/check.ts";
-import { FRESH_COMMAND, sendTmuxAction, TMUX_ACTIONS, type TmuxAction } from "../core/tmux.ts";
+import { FRESH_COMMAND, type PaneOwner, pasteIntoPane, sendTmuxAction, TMUX_ACTIONS, type TmuxAction } from "../core/tmux.ts";
+import { inputLine, type TypeIn, untypable } from "../core/typing.ts";
 import { ID_PATTERN, id, sendId } from "../core/ids.ts";
 import { closedNow } from "../core/closed.ts";
 import { planForecasts } from "../core/limits.ts";
@@ -272,10 +273,35 @@ function reply(body: unknown): [text: string, images: string[], sendId: string |
   return [text(f.text ?? "", "text"), optional(f.images, "images", imageIds) ?? [], optional(f.sendId, "sendId", sendId)];
 }
 
-/** Delivers what `reply` read from `body` with `deliver`; a side problem once delivered goes to the log. */
+/**
+ * Delivers what `reply` read from `body` with `deliver`, typed into the session's terminal as the developer's
+ * prompt when it may be (typeIntoPane); a side problem once delivered goes to the log.
+ */
 const replied = (store: Store, body: unknown, deliver: (text: string, images: string[], how: DeskSend) => Question) => {
   const [said, images, sent] = reply(body);
-  return reported(store, (problems) => deliver(said, images, { sendId: sent, problems }));
+  return reported(store, (problems) => deliver(said, images, { sendId: sent, problems, typeIn: typeIntoPane }));
+};
+
+/**
+ * The tmux pane of a registered, live session, with the session's process, which it must host (PaneOwner); none
+ * for a session that recorded no start time for its process, which could not be told from a process reusing its pid.
+ */
+function livePane(s: Session | undefined): { tmux: NonNullable<Session["tmux"]>; owner: PaneOwner } | undefined {
+  const start = s?.process?.start;
+  if (!s?.tmux || !s.process || !start || sessionFinished(s)) return undefined;
+  return { tmux: s.tmux, owner: { pid: s.process.pid, start, ancestors: s.process.ancestors } };
+}
+
+/**
+ * Types the developer's answer or message into the session's tmux pane as their own prompt (security-keys.md),
+ * where its adapter describes the terminal's input line; any other session, or a text that would type other
+ * than the page showed or run a command (`untypable`), goes as its adapter delivers it.
+ */
+const typeIntoPane: TypeIn = (s, said, typing) => {
+  const pane = livePane(s);
+  const input = s.typedInput;
+  if (!pane || !input || untypable(said, input) !== undefined) return "not-typed";
+  return pasteIntoPane(pane.tmux, pane.owner, said, (screen) => inputLine(screen, input), typing);
 };
 
 /** The new text of an answer from the desk not delivered yet: its images stay as they were sent. */
@@ -313,9 +339,8 @@ const ACTIONS: Record<string, Action> = {
     const shownCommand = optional(f.command, "command", (v, w) => text(v, w, SHELL_LINE_MAX)) ?? "";
     if (shownCommand !== "" && action !== "fresh" && action !== "shell") throw new InputError(`only fresh and shell take a command, not ${action}`);
     const s = store.getSession(target);
-    if (!s?.tmux || !s.process || sessionFinished(s)) {
-      throw new InputError("this session does not run in a live tmux pane; use its terminal");
-    }
+    const pane = livePane(s);
+    if (!s || !pane) throw new InputError("this session does not run in a live tmux pane; use its terminal");
     const instructions = action === "compact" ? (s.compactInstructions?.text ?? "") : "";
     if (shown !== instructions) {
       throw new InputError("the session's suggested compact instructions changed since the page showed them; nothing was sent, look at the button again");
@@ -330,7 +355,7 @@ const ACTIONS: Record<string, Action> = {
       // Waiting from its own Stop hook on, while the other turn-end checks still run and may send it back to work.
       if (store.listeners(target).some((l) => l.checks)) throw new InputError("the checks that run at the session's turn end are still running and may send it back to work; nothing was sent, try again once they end");
       // Dropped before its first key: if tmux fails part way, a retry cannot type the line a second time.
-      sendTmuxAction(s.tmux, [s.process.pid, ...s.process.ancestors], "shell", asked, () => store.updateSession(target, ({ shellSuggestion: _typing, ...rest }) => rest));
+      sendTmuxAction(pane.tmux, pane.owner, "shell", asked, () => store.updateSession(target, ({ shellSuggestion: _typing, ...rest }) => rest));
       store.updateSession(target, (rest) => sentFromDesk(rest, "shell", asked));
       return { sent: action };
     }
@@ -341,7 +366,7 @@ const ACTIONS: Record<string, Action> = {
     if (shownCommand !== command) {
       throw new InputError("the command that starts this session afresh changed since the page showed it; nothing was sent, look at the button again");
     }
-    sendTmuxAction(s.tmux, [s.process.pid, ...s.process.ancestors], action, action === "fresh" ? command : instructions);
+    sendTmuxAction(pane.tmux, pane.owner, action, action === "fresh" ? command : instructions);
     if (action === "compact" || action === "fresh") store.updateSession(target, (rest) => sentFromDesk(rest, action, action === "fresh" ? command : instructions));
     return { sent: action };
   },

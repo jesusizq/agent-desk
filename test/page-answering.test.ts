@@ -1,6 +1,7 @@
 // The page in a real headless Chrome, over the demo store: answering what a session asks, in the card it holds on the board.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { TypedPartly } from "../src/core/typing.ts";
 import { Store } from "../src/store/store.ts";
 import { LONG_ASK, markedParagraphs } from "./helpers.ts";
 import { arrived, LOW_DISK, loggedErrors, open, ownDesk, pickQuestion, setupPage, SKIP, smooth, STILL, store, takeErrors, toConversation, withBoards } from "./page-harness.ts";
@@ -50,6 +51,41 @@ describe("page: answering what a session asks", SKIP, () => {
         await page.click(".next .opts button", "API reference");
         await page.click(".next .send");
         assert.deepEqual(await answers("picking", 1), ["API reference, Changelog"]);
+      } finally {
+        done();
+      }
+    });
+
+    it("says an answer typed into its terminal that may stand there unsent on the status line, and on its message in the conversation", async () => {
+      const done = asking("typed-unsent", "typed but maybe unsent");
+      try {
+        store.ask({ sessionId: "typed-unsent", kind: "question", text: "Ship it now?" });
+        const page = await open();
+        await pickQuestion(page, "typed but maybe unsent", "Ship it now?");
+        // The desk's answer when its paste may stand unsent (the real paste is typing.test.ts's): its card leaves, the status line says it.
+        await page.eval(`(() => {
+          const real = window.fetch;
+          window.fetch = (url, init) => init?.method === "POST" && String(url).endsWith("/answer") ? (window.fetch = real, real(url, init).then(async (r) => new Response(JSON.stringify({ ...(await r.json()), typedUnsent: true }), { status: r.status, headers: r.headers }))) : real(url, init);
+        })()`);
+        await page.click(".next textarea");
+        await page.type("yes");
+        await page.click(".next .send");
+        const notice = "document.querySelector('#status .status-line[data-key=said-notice] .status-text')?.textContent";
+        await page.waitFor(`${notice}?.startsWith("Typed in web-shop › typed but maybe unsent's terminal, but it may stand there unsent")`);
+        assert.deepEqual(await answers("typed-unsent", 1), ["yes"]);
+
+        const problems: string[] = [];
+        store.messageFromDesk("typed-unsent", "go on", [], { problems, typeIn: () => {
+          throw new TypedPartly("pasted, but no Enter was sent");
+        } });
+        assert.match(problems.join("\n"), /no Enter was sent/);
+        await page.click(".pv-ses", "typed but maybe unsent");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
+        const said = "[...document.querySelectorAll('#session .msg.from-developer')].find((m) => m.textContent.includes('go on'))?.querySelector('.unsent[role=alert] .unsent-why')?.textContent";
+        await page.waitFor(`${said}?.startsWith("Typed in its terminal, but it may stand there unsent")`);
+        assert.equal(await page.eval<boolean>("!!document.querySelector('#session .msg:not(.out) .unsent button')"), false, "no Retry: it would type it twice");
+        await page.press("Escape");
       } finally {
         done();
       }

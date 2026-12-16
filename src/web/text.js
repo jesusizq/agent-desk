@@ -172,6 +172,9 @@ export const TEXT = {
   /** @param {string} t */
   conversation: {
     whileWorking: "sent while it worked",
+    lineBusy: "not typed in its terminal: its input line held unsent text",
+    /** Said on the message, or on the status line naming its session. @param {string} [session] */
+    typedUnsent: (session) => `Typed in ${session ? `${session}'s` : "its"} terminal, but it may stand there unsent: look at that terminal; the desk does not send it again`,
     /** @param {number} n @param {number} agents */
     steps: (n, agents) => `${n === 1 ? "1 message" : `${n} messages`} while it worked${agents ? ` · ${agents === 1 ? "1 agent" : `${agents} agents`}` : ""}`,
     /** An activity line's summary: the agents' reports and the messages written between tool calls it gathers. @param {number} reports @param {number} messages */

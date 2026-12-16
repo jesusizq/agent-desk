@@ -202,10 +202,11 @@ export async function postForm(route, form, signal) {
 }
 /** A read from the desk. @param {string} route */
 export const getJson = async (route) => ask(route);
-/** A write to the desk, then its state fetched again. @param {string} route @param {unknown} [body] */
+/** A write to the desk, then its state fetched again; returns what the desk answered. @param {string} route @param {unknown} [body] */
 export async function post(route, body = {}) {
-  await postJson(route, body);
+  const answer = await postJson(route, body);
   await refresh();
+  return answer;
 }
 
 let etag = "";

@@ -107,9 +107,24 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
     }
 
     case "UserPromptSubmit": {
-      const prompt = text(f.prompt ?? "", "hook input.prompt", 10_000_000);
+      const handed = text(f.prompt ?? "", "hook input.prompt", 10_000_000);
       const transcript = transcriptOf(input); // validated before anything is written
       recordResumes(input, ctx, problems); // a turn interrupted after loading a handoff ran no Stop
+      const typed = store.takeDeskTyped(sid, handed);
+      if (typed?.before === "") {
+        // The desk typed it (answers or messages from the page, already in the conversation as sent from
+        // there): it goes on the session as the desk's answers do at a turn's end (waitForAnswer), mid-turn as a message.
+        const session = store.getSession(sid);
+        if (session?.state !== "working") {
+          const failed = deskAnswerTaken(store, sid, session?.turnEndedAt, new Date().toISOString(), true, problems);
+          if (failed.hold !== undefined) problems.push(failureText(`the desk's typed answer reached session ${sid}, but agent-desk could not hold what its turn's end asked while the turn goes on`, failed.hold));
+          if (failed.working !== undefined) problems.push(failureText(`the desk's typed answer reached session ${sid}, but the session could not be marked as working`, failed.working));
+        }
+        settleAgents(input, ctx, problems);
+        return withNotices(input, store, problems);
+      }
+      // What the developer typed: the whole prompt, or what they had queued ahead of the desk's texts handed over with it.
+      const prompt = typed ? typed.before : handed;
       const sent = fromAnother(prompt);
       if (sent || fromClaudeCode(prompt)) {
         // A background task's notification, another session's message or an agent's report wakes the
@@ -184,7 +199,8 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
     case "Notification": {
       const type = optional(f.notification_type, "hook input.notification_type", (v, w) => text(v, w, 100));
       if (type === "elicitation_dialog" || type === "agent_needs_input") {
-        store.ask({ sessionId: sid, kind: "question", text: text(f.message ?? "", "hook input.message") || type });
+        // An MCP server's form is drawn over the input line: what the desk would type there goes to that form.
+        store.ask({ sessionId: sid, kind: "question", text: text(f.message ?? "", "hook input.message") || type, overInput: type === "elicitation_dialog" });
       }
       return { code: 0 };
     }
@@ -316,6 +332,19 @@ function writesHandoff(toolInput: unknown, env: NodeJS.ProcessEnv): boolean {
 /** The folder the session was started in. */
 const workDir = (input: Common, ctx: HookContext) => ctx.env.CLAUDE_PROJECT_DIR || input.cwd;
 
+/**
+ * Claude Code's input line as its terminal shows it, for the desk to type the developer's answers there as
+ * their prompts (src/core/typing.ts): `❯` (`>` in older versions) at column 0 between the screen's last two
+ * rules of `─` across the pane (the top one may end in the session's name), nothing after it while empty (a
+ * no-break space) but a dimmed suggestion of what to say next, with the status line and the background tasks
+ * under it; it stays drawn while a turn works, and what is typed then is queued as the next prompt. Checked
+ * against captures of Claude Code 2.1.348 (test/fixtures/claude-code-*.txt); a screen that differs is never typed
+ * into. A prompt starting with `/` runs a command, `!` a shell line, `#` (older versions) writes a memory and
+ * `&` may hand the task to the cloud: those go as the hooks deliver them; one ending in an `@` word leaves its
+ * file menu open, which takes the Enter.
+ */
+const CLAUDE_CODE_INPUT = { marks: [">", "❯"], rule: "─", commands: ["/", "!", "#", "&"], completes: ["@"] };
+
 /** Every event refreshes who and where the session is: it may have been resumed in another terminal. */
 function register(input: Common, ctx: HookContext): void {
   const title = optional(input.raw.session_title, "hook input.session_title", (v, w) => text(v, w, 200));
@@ -333,6 +362,7 @@ function register(input: Common, ctx: HookContext): void {
       title: title || undefined,
       process: proc,
       takesMessagesWhileWorking: true, // deliverWhileWorking, after each tool call
+      typedInput: CLAUDE_CODE_INPUT,
       // Inside tmux the terminal is the one attached to it, looked up only with the pane; the other
       // events keep what was found then.
       terminal: (terminal === "tmux" ? tmux && outerTerminal(tmux.clients) : terminal) || undefined,
@@ -2151,18 +2181,11 @@ export async function waitForAnswer(sessionId: string, store: Store, options: Wa
       // The answers are already taken: they must reach the session whatever cannot be saved below.
       const failures: string[] = [];
       let stderr = message;
-      try {
-        // The turn goes on past this end: what it asked waits for the next end, as at a refusal.
-        store.holdWentOn(sessionId, session.turnEndedAt, problems);
-      } catch (error) {
-        failures.push(failureText(`wait (session ${sessionId}): the desk's answers were delivered, but agent-desk could not hold what the end asked while the turn goes on`, error));
-      }
-      try {
-        // The developer answered: a shell command asked for before it is for a reply that moved on.
-        store.updateSession(sessionId, ({ shellSuggestion: _shell, ...s }) => compact({ ...s, state: "working" as const, activityAt: new Date(now()).toISOString(), wokenAt: session.turnEndedAt }));
-      } catch (error) {
-        failures.push(failureText(`wait (session ${sessionId}): the desk's answers were delivered, but the session could not be marked as working`, error));
-        stderr = `${message}\n\n(agent-desk could not mark the session as working: ${reasonOf(error)})`;
+      const failed = deskAnswerTaken(store, sessionId, session.turnEndedAt, new Date(now()).toISOString(), false, problems);
+      if (failed.hold !== undefined) failures.push(failureText(`wait (session ${sessionId}): the desk's answers were delivered, but agent-desk could not hold what the end asked while the turn goes on`, failed.hold));
+      if (failed.working !== undefined) {
+        failures.push(failureText(`wait (session ${sessionId}): the desk's answers were delivered, but the session could not be marked as working`, failed.working));
+        stderr = `${message}\n\n(agent-desk could not mark the session as working: ${reasonOf(failed.working)})`;
       }
       // No systemMessage: from a background (asyncRewake) hook it reaches Claude, not the developer's terminal.
       return failures.length > 0 ? { code: 2, stderr, failure: failures.join("\n") } : { code: 2, stderr };
@@ -2172,6 +2195,31 @@ export async function waitForAnswer(sessionId: string, store: Store, options: Wa
   // What went wrong reading the turn's checks is told only where it cannot reach Claude as the developer's answer.
   const problems = settle?.problems ?? [];
   return out.code === 2 || problems.length === 0 ? out : { ...out, stderr: [out.stderr, ...problems.map((p) => `agent-desk: ${p}`)].filter(Boolean).join("\n") };
+}
+
+/**
+ * The desk's answers reached a session waiting at its turn's end: the turn goes on past that end, so what it
+ * asked waits for the next end, as at a refusal (holdWentOn); and the session works again, the shell command its
+ * last reply asked for gone with the reply that moved on (`newTurn`, the answer typed as a prompt: a new turn,
+ * with no refusals of its end yet). Both steps are tried, whatever the other did; what each failed with is returned.
+ */
+function deskAnswerTaken(store: Store, sid: string, turnEndedAt: string | undefined, at: string, newTurn: boolean, problems: string[]): { hold?: unknown; working?: unknown } {
+  const failed: { hold?: unknown; working?: unknown } = {};
+  try {
+    store.holdWentOn(sid, turnEndedAt, problems);
+  } catch (error) {
+    failed.hold = error;
+  }
+  try {
+    store.updateSession(sid, ({ shellSuggestion: _shell, ...s }) => {
+      const { checkReopened: _reopened, ...fresh } = s;
+      // Sent on by the waiter (no new turn), the next end continues from this one: no check refused it.
+      return compact({ ...(newTurn ? runningAgain(fresh) : s), state: "working" as const, activityAt: at, wokenAt: newTurn ? undefined : turnEndedAt });
+    });
+  } catch (error) {
+    failed.working = error;
+  }
+  return failed;
 }
 
 /** Tries at recording a turn's checks: a minute at the adapter's half-second polls, past a stale lock's 15 s. */

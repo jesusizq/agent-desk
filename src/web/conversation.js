@@ -271,7 +271,8 @@ export function conversationView(list, whileWorking = new Set()) {
     // Not a message: a thin line across the conversation where its context was compacted.
     if (m.compaction) return h("div", { class: "cmark", role: "note", "data-key": m.id }, h("span", {}, TEXT.conversation.compacted(hm(m.at), m.compaction.trigger)));
     const who = author(m);
-    const mark = m.from === "developer" && whileWorking.has(m.id) ? ` · ${TEXT.conversation.whileWorking}` : "";
+    // Quiet notes: sent while it worked; not typed into its terminal as the developer's (its input line held text).
+    const mark = `${m.from === "developer" && whileWorking.has(m.id) ? ` · ${TEXT.conversation.whileWorking}` : ""}${m.lineBusy ? ` · ${TEXT.conversation.lineBusy}` : ""}`;
     // Sent from the desk: its ticks, and a long press or right-click opens what can be done with it.
     const desk = m.from === "developer" && m.via === "desk";
     return h(
@@ -280,6 +281,8 @@ export function conversationView(list, whileWorking = new Set()) {
       m.text.trim() ? h("div", { class: "md" }, mdBlocks(m.text, { breaks: m.from === "developer" })) : null,
       m.images?.length ? attachedImages(m.images) : null,
       desk ? sentMeta(m, who, mark) : h("div", { class: "msg-meta" }, who ? [who, " · "] : null, hm(m.at), mark),
+      // Typed but maybe not sent: said as a send that failed is, without Retry, which would type it twice.
+      m.typedUnsent ? h("div", { class: "unsent", role: "alert" }, h("span", { class: "unsent-why" }, TEXT.conversation.typedUnsent())) : null,
     );
   };
   /** @param {string} key */
