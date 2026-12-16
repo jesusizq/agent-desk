@@ -425,6 +425,13 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("todo", "web-shop"), -3));
     await page.waitFor(`${barText}.includes("Couldn't")`);
     assert.equal(await page.eval(barText), `Couldn't move "Stripe webhooks". card: must not be empty`);
+    // An id on two cards: no redraw settles it, so the bar says the desk's reason, not that the board changed.
+    const twice = "#5e1f0a is on two cards of web-shop's board (lines 12 and 30): the developer chooses on the desk which keeps it. Name the card by its title meanwhile.";
+    await stub(page, { status: 409, body: { error: twice, twin: { id: "5e1f0a", lines: [12, 30] } } });
+    await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("todo", "web-shop"), -3));
+    await page.waitFor(`${barText}.includes("two cards")`);
+    assert.equal(await page.eval(barText), `"Stripe webhooks" was not moved. ${twice}`);
+    await page.click("#move-bar .mv-close");
     const board = { project: "web-shop", exists: true, title: "web-shop", columns: [{ name: "Doing", cards: [{ title: "Coupon field", subtasks: [], links: [], notes: [] }] }, { name: "Waiting", cards: [] }, { name: "Todo", cards: [] }, { name: "Done", cards: [] }] };
     const todo = (...titles: string[]) => board.columns.map((c) => (c.name === "Todo" ? { ...c, cards: titles.map((title) => ({ title, subtasks: [], links: [], notes: [] })) } : c));
     await stub(page, { status: 500, body: { error: "the session holding it was not told of the move", token: "a".repeat(32), board: { ...board, columns: todo("Stripe webhooks", "Saved cards") } } });

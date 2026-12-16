@@ -189,7 +189,8 @@ function writtenBar(edit, written, say, unsaid, started) {
 
 /**
  * The bar after an edit the desk refused or could not finish: written but a session not told (500) keeps
- * its Undo; the board changed (409) is drawn as it is now; busy (503) offers Try again; then what only its
+ * its Undo; an id on two cards (409 `twin`) says the desk's reason; the board changed (409) is drawn as it is
+ * now; busy (503) offers Try again; then what only its
  * kind is refused for, null once its kind said it where the developer acted.
  * @param {Edit} edit @param {DeskError | OfflineError} error @param {ReturnType<Edit["says"]>} say @param {number} started @returns {Bar | null}
  */
@@ -201,6 +202,8 @@ function refusedBar(edit, error, say, started) {
     land(edit, written);
     return writtenBar(edit, written, say, true, started);
   }
+  // An id on two cards: no redraw settles it; the desk says how the developer chooses which keeps it.
+  if (status === 409 && error instanceof DeskError && "twin" in error.body) return { key: "twin", head: t.notDone(card), detail: error.message, notice: true };
   if (status === 409) return { key: "changed", head: t.changed(project, card), detail: t.shownNow, notice: true };
   if (status === 503) return { key: "busy", head: TEXT.edits.busy(project), detail: t.notDone(card), notice: true, again: () => sendEdit(edit) };
   const own = error instanceof DeskError ? edit.refused?.(status, error.message, error.body) : undefined;
