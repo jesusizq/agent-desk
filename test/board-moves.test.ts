@@ -9,7 +9,8 @@ import { type HistoryEntry, changeBoard, projectBoard } from "../src/board/file.
 import type { DeskBoard } from "../src/core/protocol.ts";
 import { BOARD_EDITS, type BoardEditKind, BoardMoves, EditWritten } from "../src/server/board-moves.ts";
 import type { Store } from "../src/store/store.ts";
-import { addSession, running, serve, tempHome, testStore, tree } from "./helpers.ts";
+import { LockBusy } from "../src/store/fsx.ts";
+import { addSession, running, serve, tempHome, testStore, tree, withFsMock } from "./helpers.ts";
 
 const BOARD = ["Pay button", "Search", "Refunds"];
 
@@ -305,6 +306,41 @@ describe("the developer's edits of a board on the desk", () => {
       }));
     assert.match(board(), /## Waiting\n- Pay button\n {2}waits: the designer\n/, "the move stands");
     assert.match(written?.edited.token ?? "", /^[0-9a-f]{32}$/, "with its undo");
+  });
+
+  it("forgets a keeper it could not read once the board, changed meanwhile, is written again: what the page says is what was written", () => {
+    const moves = new BoardMoves(store);
+    moves.edit("move", "shop", { card: "Pay button", from: "Doing", to: "Todo" }); // released from s1: back to Doing gives it back
+    const boardFile = path.join(root, "shop", "board.md");
+    let busy = true;
+    withFsMock("openSync", (real) => ((p: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode | null) => {
+      if (busy && flags === "wx" && String(p).endsWith(".notices.lock")) {
+        busy = false;
+        // The keeper's first read finds the lock taken, and board.md is saved by hand meanwhile: the write runs again.
+        const copy = `${boardFile}.hand`;
+        fs.writeFileSync(copy, fs.readFileSync(boardFile));
+        fs.renameSync(copy, boardFile);
+        throw new LockBusy(`${String(p)}: still locked after 5000 ms`);
+      }
+      return real(p, flags ?? "r", mode);
+    }) as typeof fs.openSync, () => moves.edit("move", "shop", { card: "Pay button", from: "Todo", to: "Doing" }));
+    assert.equal(busy, false);
+    assert.match(board(), /## Doing\n- Pay button \[lock\] s1\n/, "given back to s1 at the second run");
+  });
+
+  it("says the card went back to no session when its notices' lock stays taken as the keeper is read, the move standing", () => {
+    const moves = new BoardMoves(store);
+    moves.edit("move", "shop", { card: "Pay button", from: "Doing", to: "Todo" }); // released from s1: back to Doing gives it back
+    let busy = true;
+    withFsMock("openSync", (real) => ((p: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode | null) => {
+      if (busy && flags === "wx" && String(p).endsWith(".notices.lock")) {
+        busy = false; // the keeper's read only: the move's notice is then written
+        throw new LockBusy(`${String(p)}: still locked after 5000 ms`);
+      }
+      return real(p, flags ?? "r", mode);
+    }) as typeof fs.openSync, () =>
+      assert.throws(() => moves.edit("move", "shop", { card: "Pay button", from: "Todo", to: "Doing" }), (e: unknown) => e instanceof EditWritten && /but what follows the write failed: the desk's move gave "Pay button" back to no session, as its board notices could not be read \(.*still locked after 5000 ms\); a session the desk released it from earlier must lock it again from its terminal$/.test(String(e))));
+    assert.match(board(), /## Doing\n- Pay button\n/, "moved, locked by nobody");
   });
 
   it("says the board was written but the session not told when its notice cannot be written, keeping the history and the undo", async () => {

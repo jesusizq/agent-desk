@@ -1003,35 +1003,28 @@ export class Store {
    * held it since (BoardNotice.yours); none when there is none, or several (no notice then says it stays theirs).
    * Read under the board's lock, before the move, so the move and its notices agree, once the notices of a
    * conversation that went on are passed to the session that runs it (passNoticesOf): an earlier pass may have
-   * failed. None either when the notices' lock stays taken, said: the move then gives the card back to nobody.
+   * failed. Raises LockBusy when the notices' lock stays taken: its caller's move then gives the card back to
+   * nobody, and says so.
    */
   boardKeeper(project: string, card: string, problems?: string[]): string | undefined {
-    try {
-      return this.underNotices(NOTICES_WAIT_MS, problems, (run) => {
-        const key = noticeKey(project, card);
-        this.passNoticesOf(run, key);
-        const keepers = this.noticeSessions().filter((sid) => {
-          const s = this.getSession(sid);
-          if (s === undefined || sessionFinished(s)) return false;
-          const file = this.paths.notice(sid, key);
-          try {
-            const raw = readJson(file);
-            return raw !== undefined && readBoardNotice(raw, file).yours;
-          } catch (error) {
-            // Not a keeper: the move then tells it from where it starts, replacing what cannot be read (noteBoardMove).
-            run.said.push(`board notice ${file} could not be read, so its session is not given the card back: ${reasonOf(error)}`);
-            return false;
-          }
-        });
-        return keepers.length === 1 ? keepers[0] : undefined;
+    return this.underNotices(NOTICES_WAIT_MS, problems, (run) => {
+      const key = noticeKey(project, card);
+      this.passNoticesOf(run, key);
+      const keepers = this.noticeSessions().filter((sid) => {
+        const s = this.getSession(sid);
+        if (s === undefined || sessionFinished(s)) return false;
+        const file = this.paths.notice(sid, key);
+        try {
+          const raw = readJson(file);
+          return raw !== undefined && readBoardNotice(raw, file).yours;
+        } catch (error) {
+          // Not a keeper: the move then tells it from where it starts, replacing what cannot be read (noteBoardMove).
+          run.said.push(`board notice ${file} could not be read, so its session is not given the card back: ${reasonOf(error)}`);
+          return false;
+        }
       });
-    } catch (error) {
-      if (!(error instanceof LockBusy)) throw error;
-      const problem = `the board notices of ${JSON.stringify(card)} on the board of ${project} could not be read, so the desk's move gives it back to no session: ${reasonOf(error)}`;
-      if (!problems) throw new Error(problem, { cause: error });
-      problems.push(problem);
-      return undefined;
-    }
+      return keepers.length === 1 ? keepers[0] : undefined;
+    });
   }
 
   /**

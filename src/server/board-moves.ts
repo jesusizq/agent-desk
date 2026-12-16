@@ -9,6 +9,7 @@ import { lockRules } from "../core/proc.ts";
 import { ARCHIVE_FILE, BOARD_FILE, boardProject, boardsRoot, changeBoard } from "../board/file.ts";
 import type { DeskMove } from "../board/notice.ts";
 import { reasonOf } from "../store/error-log.ts";
+import { LockBusy } from "../store/fsx.ts";
 import { NoticesUntold, type Store } from "../store/store.ts";
 
 /** How long an edit can be undone: the page's "Undo" lasts as long, then the edit stays. */
@@ -26,6 +27,8 @@ const TITLE_MAX = 4096;
  * and come back with its undo.
  */
 type Follows = { undoes: string; move?: DeskMove; gone?: { card: string; how: CardGone; key: string } };
+/** What follows an edit, and what it could not do (`untold`), said on the page once the board is written, as `tell`'s failure is. */
+type Followed = Follows & { untold?: string };
 
 /**
  * An edit as its body asks it. `change`: its operation on the board, run under the board's lock, refused
@@ -35,7 +38,7 @@ type Follows = { undoes: string; move?: DeskMove; gone?: { card: string; how: Ca
  * would lose the Undo.
  */
 type BoardEdit = ({ change: (parsed: ParsedBoard, project: string) => Change } | { archives: (parsed: ParsedBoard, archive: ParsedBoard) => ArchiveChange }) & {
-  follows: (project: string, written: Written) => Follows;
+  follows: (project: string, written: Written) => Followed;
 };
 
 /**
@@ -108,10 +111,16 @@ export class BoardMoves {
         waitMs: this.waitMs,
         by: { desk: true },
         written: (done) => {
-          const follows = edit.follows(project, done);
+          const { untold, ...follows } = edit.follows(project, done);
           edited = this.remember(project, keptFiles(before, done), done, follows);
-          if (follows.move !== undefined) this.tell(follows.move, done.held);
-          if (follows.gone !== undefined) this.unbind(project, follows.gone, "leave");
+          try {
+            if (follows.move !== undefined) this.tell(follows.move, done.held);
+            if (follows.gone !== undefined) this.unbind(project, follows.gone, "leave");
+          } catch (error) {
+            if (untold === undefined) throw error;
+            throw new Error(`${untold}; ${reasonOf(error)}`, { cause: error });
+          }
+          if (untold !== undefined) throw new Error(untold);
         },
       });
       if (!change.changed) throw new InputError(change.why);
@@ -244,16 +253,25 @@ export class BoardMoves {
  */
 function move(body: unknown, store: Store): BoardEdit {
   const seen = seenMove(body);
+  let untold: string | undefined; // the keeper could not be read: the move goes on, giving the card back to nobody
   return {
     change: (parsed, project) => {
+      untold = undefined; // changeBoard runs this again when the board changed meanwhile: only the last run is written
       const problems: string[] = [];
-      const keeper = store.boardKeeper(project, seen.card, problems);
-      for (const p of problems) store.errors.report("server", p);
+      let keeper: string | undefined;
+      try {
+        keeper = store.boardKeeper(project, seen.card, problems);
+      } catch (error) {
+        if (!(error instanceof LockBusy)) throw error;
+        untold = `the desk's move gave ${JSON.stringify(seen.card)} back to no session, as its board notices could not be read (${reasonOf(error)}); a session the desk released it from earlier must lock it again from its terminal`;
+      } finally {
+        for (const p of problems) store.errors.report("server", p);
+      }
       return moveSeen(parsed, seen, keeper);
     },
     follows: (project, written) => {
       const told = deskMove(project, written);
-      return { undoes: `undo the desk's move of ${JSON.stringify(told.card)} to ${told.to}`, move: told };
+      return { undoes: `undo the desk's move of ${JSON.stringify(told.card)} to ${told.to}`, move: told, ...(untold === undefined ? {} : { untold }) };
     },
   };
 }
