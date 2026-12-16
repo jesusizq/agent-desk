@@ -6,7 +6,7 @@ import { renderClosed } from "./closed.js";
 import { clockAt, gb } from "./format.js";
 import { markCut } from "./layout.js";
 import { projectMark } from "./pieces.js";
-import { mergedOf, openProject, openResumes, pendingNotes, projectsInView, resumesInView, sum, worthWarning } from "./projects.js";
+import { mergedOf, openProject, projectsInView, sum, worthWarning } from "./projects.js";
 import { statusLine } from "./server.js";
 import { chooseProjects, data, page, projectNames, pushedCount, ui, waitingOnYou } from "./state.js";
 
@@ -88,7 +88,6 @@ function warnings() {
     ...data.machine.map((m) => warning(m.reading === "memory" ? TEXT.machine.memory(gb(m.value), gb(m.limit)) : TEXT.machine[m.reading](m.value, m.limit), true)),
     // A window that runs out before its reset warns; how full one gets by its reset only informs.
     ...data.planForecasts.map((f) => (f.fullAt !== undefined ? warning(t.out(f.label, t.pace[f.pace], clockAt(f.fullAt), clockAt(f.resetsAt)), true) : warning(t.high(f.label, t.pace[f.pace], f.atReset, clockAt(f.resetsAt)), false))),
-    ...resumesInView().map((p) => warning(TEXT.resumes.chip(p.name, pendingNotes(p).length), false, { open: () => openResumes(p.id) })),
     ...projectsInView()
       .filter((p) => worthWarning(p))
       .map((p) => {

@@ -389,17 +389,6 @@ export const TEXT = {
   worktreeChip: (name, size, merged, reclaim) => `${name}: ${size} in worktrees${merged ? ` · ${merged} merged (${reclaim})` : ""}`,
   /** @param {number} n @param {string} size @param {number} merged */
   worktreeLine: (n, size, merged) => `${plural(n, "checkout", "checkouts")} · ${size}${merged ? ` · ${merged} already merged` : ""}`,
-  resumes: {
-    title: "To resume",
-    /** @param {string} name @param {number} n */
-    chip: (name, n) => `${name}: ${plural(n, "handoff", "handoffs")} to resume`,
-    /** @param {string} t @param {string} until */
-    written: (t, until) => `written ${t} ago · offered until ${until}`,
-    untitled: "A handoff with no objective",
-    /** @param {string} name */
-    note: (name) => `Paste the command in a new conversation of ${name}: it loads that handoff.`,
-    copy: "Copy the command",
-  },
   worktrees: {
     title: "Worktrees",
     /** @param {string} size @param {string} grew @param {string} t */

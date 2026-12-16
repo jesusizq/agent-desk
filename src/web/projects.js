@@ -2,15 +2,13 @@
 // Projects: their worktrees on disk, what can go and what is still open.
 import { dialog, h, icon } from "./dom.js";
 import { TEXT } from "./text.js";
-import { ago, clockAt, gb } from "./format.js";
+import { ago, gb } from "./format.js";
 import { copy, dialogHead, projectMark } from "./pieces.js";
-import { data, inSelected, ui } from "./state.js";
+import { data, inSelected } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").ProjectScan} ProjectScan */
 /** @typedef {import("../core/protocol.ts").Worktree} Worktree */
-/** @typedef {import("../core/protocol.ts").ProjectResumes} ProjectResumes */
-/** @typedef {import("../core/protocol.ts").ResumeNote} ResumeNote */
 
 const WARN_BYTES = 5e9;
 /** @param {Worktree[]} ws */
@@ -56,49 +54,6 @@ export function openProject(projectId) {
       open.length ? h("div", { class: "rsec" }, h("h4", {}, t.open(open.length)), rows(open, (w) => (w.ahead !== undefined ? t.ahead(w.ahead) : ""))) : null,
       h("div", { class: "rsec" }, h("h4", {}, t.main), rows(main, (w) => w.branch ?? "")),
       p.problems.length ? h("div", { class: "rsec faint" }, p.problems.join("\n")) : null,
-    ),
-  );
-  if (!d.open) d.showModal();
-}
-
-/** A project's notes that can still be loaded: one past its end is hidden even when no hook ran since. @param {ProjectResumes} p */
-export const pendingNotes = (p) => p.notes.filter((n) => Date.parse(n.expiresAt) > Date.now());
-/**
- * The projects shown that have work left for a new conversation: under a project's filter, those of
- * its name and those its sessions' adapters file their notes under (a subfolder's, its repository's).
- */
-export function resumesInView() {
-  const filed = new Set(data.sessions.flatMap((s) => (ui.projects.has(s.project.name) && s.resumesId ? [s.resumesId] : [])));
-  return data.resumes.filter((p) => (inSelected(p.name) || filed.has(p.id)) && pendingNotes(p).length > 0);
-}
-
-/**
- * A project's pending handoffs, newest first: what each is about, its age, until when it is offered,
- * and the command that loads it, copied with a click. @param {string} projectId
- */
-export function openResumes(projectId) {
-  const p = data.resumes.find((x) => x.id === projectId);
-  if (!p) return;
-  const d = dialog("result");
-  const t = TEXT.resumes;
-  d.replaceChildren(
-    dialogHead(d, projectMark(p.name), t.title),
-    h(
-      "div",
-      { class: "dbody" },
-      h("div", { class: "status" }, h("span", {}, t.note(p.name))),
-      h(
-        "div",
-        { class: "alist resume-list" },
-        pendingNotes(p).map((n) =>
-          h(
-            "div",
-            { class: "arow resume" },
-            h("span", { class: "awhat" }, h("span", { class: "agoal" }, n.title ?? t.untitled), h("span", { class: "adoing" }, t.written(ago(n.writtenAt), clockAt(n.expiresAt)))),
-            h("button", { class: "secondary", title: t.copy, onclick: (/** @type {Event} */ e) => e.currentTarget instanceof Element && copy(n.command, e.currentTarget) }, icon("copy"), h("code", {}, n.command)),
-          ),
-        ),
-      ),
     ),
   );
   if (!d.open) d.showModal();

@@ -10,7 +10,7 @@ import { type Page } from "./browser.ts";
 
 /** The warnings' rows in the bell's menu, each row's text. */
 const ROWS = "[...document.querySelectorAll('#warnings .alert-row')].map((r) => r.textContent)";
-/** A handoff to resume in web-shop, written ten hours ago. */
+/** A handoff pending in web-shop, written ten hours ago: the bell must not list it. */
 function handoffs() {
   const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
   return { id: "web-shop-0badc0de", name: "web-shop", dir: "/home/demo/Projects/web-shop", source: "test-notes", at: iso(0), notes: [{ title: "Pick up the pay page", writtenAt: iso(-10 * 3600_000), expiresAt: iso(38 * 3600_000), command: "/load" }] };
@@ -32,8 +32,8 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
         await page.click("#alerts");
         await page.waitFor(MENU_OPEN);
         const rows = "[...document.querySelectorAll('#warnings button.alert-row')]";
-        assert.equal(await page.eval<number>(`${rows}.length`), 2, "the handoff and the worktrees open what they name");
-        for (let i = 0; i < 2; i++) {
+        assert.equal(await page.eval<number>(`${rows}.length`), 1, "the worktrees open what they name, a pending handoff is not a row");
+        for (let i = 0; i < 1; i++) {
           const row = `${rows}[${i}]`;
           const name = await page.eval<string>(`${row}.textContent`);
           assert.ok((await page.eval<number>(`${row}.getBoundingClientRect().height`)) >= 44, `${name}: a finger's height, drawn, with no invisible margin, which would cover the row above or below`);
@@ -64,26 +64,21 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
         };
         await openAlerts();
         const rows = await page.eval<string[]>(ROWS);
-        assert.equal(rows.length, 8, rows.join(" | "));
+        assert.equal(rows.length, 7, rows.join(" | "));
         assert.match(rows[0] ?? "", /^1 unreadable file[\s\S]*broken\.json/, "with the file and why, which a finger cannot hover for");
         assert.equal(rows[1], "Disk: 12.0 GB free (web-shop)");
         assert.deepEqual(rows.slice(2, 4), ["Load: 21.4, above its 12 cores", "Memory: 2.0 GB free, under 3.3 GB"]);
         assert.match(rows[4] ?? "", /^5 h limit: at this pace, out around /, "a window running out before its reset");
         assert.match(rows[5] ?? "", /^7 d limit: at its pace so far, about 90% by its reset/, "how full a window gets by its reset, which only informs");
-        assert.deepEqual(rows.slice(6), ["web-shop: 1 handoff to resume", "a-checkout-project-with-a-long-name: 9.0 GB in worktrees · 2 merged (8.0 GB)"]);
-        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "6 warnings", "the bell counts the warnings, not the handoff nor the 7 d window, which only inform");
+        assert.deepEqual(rows.slice(6), ["a-checkout-project-with-a-long-name: 9.0 GB in worktrees · 2 merged (8.0 GB)"]);
+        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "6 warnings", "the bell counts the warnings, not the 7 d window, which only inform");
         assert.equal(await page.eval<string>("document.querySelector('#warnings .menu-h').textContent"), "6 warnings");
-        assert.doesNotMatch(rows.join(" "), /Context|Not reviewed|Mark all as seen/, "the menu holds warnings only");
+        assert.doesNotMatch(rows.join(" "), /Context|Not reviewed|Mark all as seen|handoff/, "the menu holds warnings only, and no handoff even though web-shop has one pending");
         const buttons = "[...document.querySelectorAll('#warnings button.alert-row')]";
         assert.ok((await page.eval<number>(`Math.min(...${buttons}.map((r) => r.getBoundingClientRect().height))`)) >= 44, "each a finger's height");
-        assert.deepEqual(await page.eval<boolean[]>(`${buttons}.map((_, i) => ${underFinger(`${buttons}[i]`)})`), [true, true], "each in sight, nothing over it");
+        assert.deepEqual(await page.eval<boolean[]>(`${buttons}.map((_, i) => ${underFinger(`${buttons}[i]`)})`), [true], "each in sight, nothing over it");
         await page.tap("#warnings .alert-row", "in worktrees");
         await page.waitFor(`document.getElementById('alerts-menu').hidden && ${arrived("result")} && document.querySelector('#result h3')?.textContent === 'Worktrees'`);
-        await page.press("Escape");
-        await page.waitFor("!document.getElementById('result').open");
-        await openAlerts();
-        await page.tap("#warnings .alert-row", "handoff to resume");
-        await page.waitFor(`document.getElementById('alerts-menu').hidden && ${arrived("result")} && document.querySelector('#result .resume')?.textContent.includes('/load')`);
         await page.press("Escape");
         await page.waitFor("!document.getElementById('result').open");
         // Beside the columns, the same menu holds the same rows.
@@ -92,7 +87,7 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
         await page.waitFor(MENU_OPEN);
         assert.deepEqual(await page.eval<string[]>(ROWS), rows, "every warning, on every device");
         await page.press("Escape");
-        // Back on a phone, the machine and the disk well again, the file read and the worktrees gone: the 5 h window, which warns, and two rows that only inform.
+        // Back on a phone, the machine and the disk well again, the file read and the worktrees gone: the 5 h window, which warns, and the 7 d row that only informs.
         await page.resize(390, 844);
         fs.writeFileSync(path.join(machine.proc, "loadavg"), "0.50 0.50 0.50 1/900 1234\n");
         fs.writeFileSync(path.join(machine.proc, "meminfo"), "MemTotal:       32000000 kB\nMemAvailable:   30000000 kB\n");
@@ -100,13 +95,9 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
         worktrees(own, false);
         await page.eval("window.fetch = window.realFetch");
         await fetchNow(page);
-        await page.waitFor(`${ROWS}.length === 3`);
-        assert.deepEqual((await page.eval<string[]>(ROWS)).map((r) => r.slice(0, 9)), ["5 h limit", "7 d limit", "web-shop:"]);
-        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "1 warning", "only the 5 h window warns");
-        own.putResumes({ ...resumes, notes: [] });
-        await fetchNow(page);
         await page.waitFor(`${ROWS}.length === 2`);
-        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "1 warning", "a handoff gone takes nothing off the count: it never warned");
+        assert.deepEqual((await page.eval<string[]>(ROWS)).map((r) => r.slice(0, 9)), ["5 h limit", "7 d limit"]);
+        assert.equal(await page.eval<string>("document.getElementById('alerts').dataset.warnings"), "1 warning", "only the 5 h window warns");
       },
       (own) => {
         worktrees(own);

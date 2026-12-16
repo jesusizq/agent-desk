@@ -577,59 +577,6 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
     store.dismiss(asked.id);
   });
 
-  it("offers a project's pending handoffs from the bell's menu, each with its age and its command copied with a click, and hides one past its end", async () => {
-    const hour = 3600_000;
-    const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
-    const resumes = { id: "web-shop-0badc0de", name: "web-shop", dir: "/home/demo/Projects/web-shop", source: "test-notes", at: iso(0), notes: [
-      { title: "Finish the pay page <b>now</b>", writtenAt: iso(-3 * hour), expiresAt: iso(45 * hour), command: "/load 1" },
-      { writtenAt: iso(-5 * hour), expiresAt: iso(43 * hour), command: "/load 2" },
-      { title: "Expired since", writtenAt: iso(-49 * hour), expiresAt: iso(-hour), command: "/load 3" },
-    ] };
-    store.putResumes(resumes);
-    try {
-      await browser.send("Browser.grantPermissions", { origin: base, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
-      const page = await open();
-      await page.click("#alerts");
-      await page.click("#warnings button.alert-row", "web-shop: 2 handoffs to resume");
-      await page.waitFor(`${arrived("result")} && document.getElementById('alerts-menu').hidden`);
-      const rows = await page.eval<string[]>("[...document.querySelectorAll('#result .resume')].map((r) => r.textContent)");
-      assert.equal(rows.length, 2, "the expired one is not offered");
-      assert.match(rows[0] ?? "", /^Finish the pay page <b>now<\/b>written 3 h ago · offered until \w{3} \d\d:\d\d\/load 1$/, "its objective as plain text, and until when its note says it is offered");
-      assert.equal(await page.eval<string>("document.querySelector('#result .status').textContent"), "Paste the command in a new conversation of web-shop: it loads that handoff.", "no adapter's own policy in the page's words");
-      assert.match(rows[1] ?? "", /^A handoff with no objective/);
-      assert.equal(await page.eval<number>("document.querySelectorAll('#result .resume b').length"), 0);
-      await page.click("#result .resume button", "/load 1");
-      await page.waitFor("[...document.querySelectorAll('#result .resume button')].find((b) => b.textContent.includes('/load 1')).querySelector('.said.over')?.textContent === 'Copied'");
-      assert.equal(await page.eval<string>("navigator.clipboard.readText()"), "/load 1");
-    } finally {
-      store.putResumes({ ...resumes, notes: [] });
-    }
-  });
-
-  it("shows under a project's filter the handoffs its sessions file under, named after another folder", async () => {
-    const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
-    // A session in the repository's subfolder: its filter says "shop-ui", its handoffs are the repository's.
-    const resumes = { id: "shop-0badc0de", name: "shop", dir: "/home/demo/Projects/shop", source: "test-notes", at: iso(0), notes: [{ title: "Wire the cart", writtenAt: iso(-3600_000), expiresAt: iso(40 * 3600_000), command: "/load" }] };
-    store.putResumes(resumes);
-    store.upsertSession({ id: "in-subfolder", provider: "Test", project: { name: "shop-ui", dir: "/home/demo/Projects/shop/shop-ui" }, resumesId: resumes.id, title: "subfolder work", state: "waiting" });
-    const handoffs = "[...document.querySelectorAll('#warnings .alert-row')].map((r) => r.textContent).filter((t) => t.includes('to resume')).join()";
-    try {
-      const page = await open();
-      await page.click("#projects button", "shop-ui");
-      await page.waitFor(`${handoffs} === 'shop: 1 handoff to resume'`);
-      // The filter takes several projects: shop-ui left, invoices-api alone chosen.
-      await page.click("#projects button", "shop-ui");
-      await page.click("#projects button", "invoices-api");
-      await page.waitFor("[...document.querySelectorAll('#projects button[aria-pressed=\"true\"]')].map((b) => b.dataset.key).join() === 'invoices-api'");
-      await page.waitFor(`${handoffs} === ''`);
-      await page.click("#projects button", "All");
-    } finally {
-      store.putResumes({ ...resumes, notes: [] });
-      store.updateSession("in-subfolder", (x) => ({ ...x, state: "ended" }));
-      store.forgetSession("in-subfolder");
-    }
-  });
-
   it("draws the board, the window, a review and the menus in the identity's four sizes and two weights", () =>
     withBoards({ "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD }, () => ownDesk(
       async (page) => {

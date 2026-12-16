@@ -33,10 +33,6 @@ and step away. When you come back, one browser tab shows:
   reading is; `agent-desk status` prints the same for the session, and before a compaction it is
   kept for the session to get back.
 - **What was said,** so a question makes sense without scrolling back through the terminal.
-- **Work left for a new conversation:** each project's pending handoffs (written by a handoff
-  plugin, while it still offers them and they are not loaded yet; the Claude Code adapter reads the
-  `ahorro` plugin's), with what each is about, how old it is, until when it is offered and the
-  command that loads it, copied with a click, from the project's row in the bell menu.
 - **Warnings before something breaks:** a disk nearly full, the machine loaded past its cores,
   short of memory or at 95 °C, a plan window running out before its reset, worktrees piling
   up (how much each takes, which are already merged into the main branch or landed there by
