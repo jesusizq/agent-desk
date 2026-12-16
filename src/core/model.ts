@@ -95,6 +95,7 @@ export function readSession(value: unknown, where = "session"): Session {
     endedAsking: optional(f.endedAsking, `${where}.endedAsking`, bool),
     sentWhileWorking: optional(f.sentWhileWorking, `${where}.sentWhileWorking`, (v, w) => list(v, w, readSent, 20)),
     checkReopened: optional(f.checkReopened, `${where}.checkReopened`, readCheckReopened),
+    wokenAt: optional(f.wokenAt, `${where}.wokenAt`, isoTime),
     compactInstructions: optional(f.compactInstructions, `${where}.compactInstructions`, readCompactInstructions),
     shellSuggestion: optional(f.shellSuggestion, `${where}.shellSuggestion`, readShellSuggestion),
     deskSent: optional(f.deskSent, `${where}.deskSent`, readDeskSent),

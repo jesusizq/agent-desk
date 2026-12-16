@@ -369,7 +369,10 @@ function endTurn(input: Common, { message, continued, running, shells }: StopInp
   const at = new Date().toISOString();
   // Continued by a Stop hook's refusal: the refusals so far are those counted on the session, or read
   // from the transcript's tail, whichever saw more (a long fix loop pushes the early ones out of it).
-  const seen = continued ? reopenedBy(stopRounds(transcriptOf(input))) : undefined;
+  // Sent on by the desk's answers delivered at the previous end, the turn was refused by no check.
+  const previous = store.getSession(sid);
+  const refused = continued && (previous?.wokenAt === undefined || previous.wokenAt !== previous.turnEndedAt);
+  const seen = refused ? reopenedBy(stopRounds(transcriptOf(input))) : undefined;
   // The previous end, if no waiter recorded its checks: continued by a Stop hook, it was refused and
   // keeps what it replaced; otherwise it stood. What it asked stays open either way.
   store.settleReplacement(sid, !continued, problems);
@@ -378,12 +381,12 @@ function endTurn(input: Common, { message, continued, running, shells }: StopInp
   // kept as steps, and a command asked for there was already answered or dropped.
   const shell = message !== "" ? shellSuggestionIn(message) : undefined;
   // The turn is over: what its calls were doing, failing in a row or waiting on, ends with it.
-  store.updateSession(sid, ({ failedAt: _failed, failedWhat: _what, waitsForJob: _waits, checkReopened: counted, ...s }) =>
+  store.updateSession(sid, ({ failedAt: _failed, failedWhat: _what, waitsForJob: _waits, checkReopened: counted, wokenAt: _woken, ...s }) =>
     compact({
       ...s,
       compactInstructions: suggested !== undefined ? { text: suggested, at } : s.compactInstructions,
       shellSuggestion: shell !== undefined ? { text: shell, at } : undefined,
-      checkReopened: continued ? (latestOf(seen, counted) ?? { times: 1, reason: REASON_UNSEEN, at }) : undefined,
+      checkReopened: refused ? (latestOf(seen, counted) ?? { times: 1, reason: REASON_UNSEEN, at }) : undefined,
       state: "waiting" as const,
       activity: undefined,
       activityIsCall: undefined,
@@ -2156,7 +2159,7 @@ export async function waitForAnswer(sessionId: string, store: Store, options: Wa
       }
       try {
         // The developer answered: a shell command asked for before it is for a reply that moved on.
-        store.updateSession(sessionId, ({ shellSuggestion: _shell, ...s }) => ({ ...s, state: "working", activityAt: new Date(now()).toISOString() }));
+        store.updateSession(sessionId, ({ shellSuggestion: _shell, ...s }) => compact({ ...s, state: "working" as const, activityAt: new Date(now()).toISOString(), wokenAt: session.turnEndedAt }));
       } catch (error) {
         failures.push(failureText(`wait (session ${sessionId}): the desk's answers were delivered, but the session could not be marked as working`, error));
         stderr = `${message}\n\n(agent-desk could not mark the session as working: ${reasonOf(error)})`;

@@ -2488,6 +2488,26 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     assert.match(store.getSession("cc-1")?.checkReopened?.reason ?? "", /no longer in the part of the transcript read/);
   });
 
+  it("counts no refusal for a turn the desk's answer sent on, which Claude Code reports as a Stop hook's", async () => {
+    const store = testStore();
+    const file = transcript([rows.said("Shall I push it?", at(40))]);
+    handleHook(event("Stop", { last_assistant_message: "Shall I push it?", transcript_path: file }), ctx(store));
+    const [q] = store.openQuestions("cc-1");
+    const waiting = waitForAnswer("cc-1", store, { pollMs: 10, armWithinMs: 1000, deadline: Date.now() + 5000 });
+    await new Promise((r) => setTimeout(r, 50));
+    store.answerFromDesk(q?.id ?? "", "Push it.");
+    assert.equal((await waiting).code, 2);
+    handleHook(event("Stop", { last_assistant_message: "Pushed.", transcript_path: file, stop_hook_active: true }), ctx(store));
+    assert.equal(store.getSession("cc-1")?.checkReopened, undefined, "no check refused the end the answer went on from");
+    assert.equal(store.getSession("cc-1")?.wokenAt, undefined, "gone at the next end");
+    // So a check that only speaks at this end asks nothing of the developer.
+    store.recordTurnCheck("cc-1", turnCheck([{ refusals: [], said: [GAVE_UP], finishedAt: at(50) }], at(45), store.getSession("cc-1")?.checkReopened) ?? { outcome: "passed" });
+    assert.deepEqual(store.openQuestions("cc-1").filter((x) => x.checkFailing), []);
+    // A refusal of the end after it still counts.
+    handleHook(event("Stop", { last_assistant_message: "Pushed again.", transcript_path: file, stop_hook_active: true }), ctx(store));
+    assert.equal(store.getSession("cc-1")?.checkReopened?.times, 1);
+  });
+
   it("a waiting item an end asked is held when a check refuses that end, and a later message of a check goes after the failing one", async () => {
     // On the real clock: the hook stamps the end of the turn with it, the store the item it asks.
     const { Store } = await import("../src/store/store.ts");

@@ -104,6 +104,11 @@ export type Session = {
    */
   checkReopened?: CheckReopened;
   /**
+   * The end of the turn (its `turnEndedAt`) past which answers the desk delivered sent the session
+   * on: going on from that end is no check's refusal of it. Gone at the next end.
+   */
+  wokenAt?: string;
+  /**
    * The instructions the session last suggested compacting its context with, and when its adapter
    * read them: one line (`compactInstructionsLine`). Gone once a compaction has been done, so an
    * older suggestion never compacts the context that followed it.
