@@ -1520,6 +1520,42 @@ describe("the shim in a browser", { skip: chrome ? false : "no Chrome found (set
     }
   });
 
+  it("marks a question in a tab the page hides at first, its text rich in markup and its labels those of the next question, and counts it", async () => {
+    // As a session's page wrote one: tabs it switches with its own script, a question whose text is a
+    // before/after with <del> and <ins>, and two questions offering the same two labels.
+    const text = (name: string) => `<div class="dq" data-agent-desk-group="${name}"><span>State 6 · text · <code>plan.md</code>, point 4</span><h2>${name}</h2><p>Point 4 as approved.</p>
+<div class="rule"><div><b>Before</b><p>4. The note<del>, From you</del>. <del>Lists keep their items.</del></p></div><div><b>After</b><p>4. The note. <ins>How the card stands now.</ins></p></div></div>
+<div class="dq-opts"><div class="dq-opt is-rec" data-agent-desk-option="Approve"><h3>Approve<span class="rec">(recommended)</span></h3><p>The plan says it.</p></div><div class="dq-opt" data-agent-desk-option="Not yet"><h3>Not yet</h3><p>Lists stay.</p></div></div></div>`;
+    const html = `<!doctype html><html><head><title>tabs</title><style>.panel { display: none; } .panel.on { display: block; } .rule { display: grid; } .dq-opts { display: grid; grid-template-columns: 1fr 1fr; }</style></head><body>
+<button class="tab" data-tab="e1">Decisions</button><button class="tab" data-tab="e3">State, not a diary</button>
+<div class="panel on" id="e1"><div class="dq" data-agent-desk-group="Which folder?"><div class="dq-opts"><div class="dq-opt" data-agent-desk-option="Fixed"><h3>Fixed</h3></div></div></div></div>
+<div class="panel" id="e3">${text("Text: the note, in the plan")}${text("Text: the other lines of the plan")}</div>
+<script>document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("on", p.id === t.dataset.tab))));</script>
+</body></html>`;
+    const review = store.publishReview({ sessionId: "demo-checkout", title: "Tabs and text questions", html, separate: true });
+    const page = await browser.newPage(1000, 700);
+    const group = (name: string) => `document.querySelector('[data-agent-desk-group=${JSON.stringify(name)}]')`;
+    /** The question's own controls: on each option, and None of these last in it. */
+    const controlsOf = (name: string) =>
+      `(() => { const g = ${group(name)}; return { options: [...g.querySelectorAll('[data-agent-desk-option]')].map((o) => o.querySelectorAll(':scope > agent-desk-control').length), none: g.lastElementChild.tagName }; })()`;
+    try {
+      await page.goto(`${server.base}/review/${review.id}`);
+      await page.eval(`(window.seen = [], addEventListener("message", (e) => e.data?.agentDesk && seen.push(e.data)), true)`);
+      await page.waitFor("document.querySelectorAll('agent-desk-control').length === 8");
+      await page.eval("document.querySelector('.tab[data-tab=e3]').click()");
+      const note = "Text: the note, in the plan";
+      assert.equal(await page.eval(`${group(note)}.getBoundingClientRect().height > 0 && ${group("Which folder?")}.getBoundingClientRect().height === 0`), true, "the second tab shown");
+      for (const name of [note, "Text: the other lines of the plan"]) assert.deepEqual(await page.eval(controlsOf(name)), { options: [1, 1], none: "AGENT-DESK-CONTROL" }, name);
+      await page.eval(`${group(note)}.querySelector('[data-agent-desk-option="Approve"] > agent-desk-control').shadowRoot.querySelector('button.choose').click()`);
+      await page.waitFor("seen.some((m) => m.type === 'progress' && m.text === '1/3')");
+      const last = await page.eval<string>(`seen.filter((m) => m.type === 'set' && m.key === ${JSON.stringify(OPTIONS_KEY)}).at(-1).value`);
+      assert.equal(optionsText({ [OPTIONS_KEY]: last }), ["Options marked in the page:", `[${note}] Chosen: "Approve"`].join("\n"), "the pick is the question's own, not the next one's with the same label");
+      assert.deepEqual(page.errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it("hands the desk the links the developer clicks instead of following them, and window.open only within a click", async () => {
     const html = `<!doctype html><html><head><title>links</title></head><body>
 <a id="live" href="http://localhost:8790/r3/desk4.html" target="_blank">Open live →</a>
