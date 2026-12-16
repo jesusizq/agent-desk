@@ -27,3 +27,8 @@ Part of `security.md` (always loaded), moved here word for word; it loads when y
     and once; all only to the pane of a registered,
     live session, after checking that the pane's process is that session's process or one of its
     ancestors;
+  - the developer's answer or message to a session, pasted into that session's pane as one
+    bracketed paste (`tmux load-buffer` from stdin, `paste-buffer -p`) and then Enter, exactly as the
+    page showed it (no control or invisible characters), only to the session it was written to, only
+    while its input line is empty (read with `tmux capture-pane`, its text used for nothing else),
+    and once; otherwise it is delivered as today.
