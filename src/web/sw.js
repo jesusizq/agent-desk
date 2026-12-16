@@ -104,13 +104,14 @@ async function networkOrSaved(e, key, saved = savedCopy, stop) {
   const giveUp = new AbortController();
   request.signal.addEventListener("abort", () => giveUp.abort());
   stop?.addEventListener("abort", () => giveUp.abort());
+  const era = forgotten;
   const network = fetch(request, { signal: giveUp.signal }).then(async (res) => {
     // The PIN page is not the desk, and says this device's unlock ended: what it kept goes too.
     // A failed delete is logged, not thrown: thrown, it would have the saved copy answer instead of the PIN page.
     if (res.headers.has(LOCKED_HEADER)) await forget().catch((error) => console.error("agent-desk: could not delete the saved desk once locked:", error));
     // Kept as it arrives, not before answering: the computer answered, and a slow link may take long to carry it all.
     else if (res.ok && !unlockEnded(res) && saved === savedCopy) {
-      const keeping = keep(key, res.clone());
+      const keeping = keep(key, res.clone(), era);
       try {
         e.waitUntil(keeping);
       } catch {
@@ -143,6 +144,7 @@ let reviewsKept = Promise.resolve();
  */
 async function saveReview(request, id) {
   const sent = await request.clone().json();
+  const era = forgotten;
   /** @type {Response | undefined} */
   let res;
   try {
@@ -150,7 +152,7 @@ async function saveReview(request, id) {
   } finally {
     if (!res || res.ok || DESK_DOWN.has(res.status)) {
       const reply = res?.ok ? await res.clone().json() : {};
-      const change = (reviewsKept = reviewsKept.then(() => keepChanges(id, sent, reply.rev)));
+      const change = (reviewsKept = reviewsKept.then(() => keepChanges(id, sent, reply.rev, era)));
       // Logged, not thrown: the desk's answer, or its absence, is what the page must hear.
       await change.catch((error) => failed(`could not keep review ${id}'s changes on this device`, error));
     }
@@ -158,11 +160,12 @@ async function saveReview(request, id) {
   return res;
 }
 
-/** @param {string} id @param {{ ops?: unknown, summary?: unknown }} sent @param {unknown} rev */
-async function keepChanges(id, sent, rev) {
+/** @param {string} id @param {{ ops?: unknown, summary?: unknown }} sent @param {unknown} rev @param {number} era `forgotten` when the change left */
+async function keepChanges(id, sent, rev, era) {
   const key = `/api/reviews/${id}/state`;
-  const cache = await caches.open(CACHE); // before reading, as keep does: a lock meanwhile is not undone
-  const kept = await savedCopy(key);
+  const cache = await caches.open(CACHE);
+  if (era !== forgotten) return; // every copy deleted since the change left: nothing to keep up to date
+  const kept = await savedCopy(key, cache);
   if (!kept) return; // never opened on this device: nothing to keep up to date
   const state = await kept.json();
   for (const o of Array.isArray(sent.ops) ? sent.ops : []) {
@@ -175,7 +178,7 @@ async function keepChanges(id, sent, rev) {
   if (Array.isArray(sent.ops) && sent.ops.length) delete state.options;
   if (typeof rev === "number") state.rev = rev;
   const headers = new Headers(kept.headers);
-  await cache.put(key, new Response(JSON.stringify(state), { status: 200, headers }));
+  if (era === forgotten) await cache.put(key, new Response(JSON.stringify(state), { status: 200, headers }));
 }
 
 /**
@@ -193,9 +196,12 @@ async function reviewOffline(id) {
   return new Response(html, { status: 200, headers });
 }
 
-/** The copy saved for `key`; none once its unlock has ended, and then every copy is deleted. @param {string} key */
-async function savedCopy(key) {
-  const saved = await caches.match(key, { cacheName: CACHE });
+/**
+ * The copy saved for `key`; none once its unlock has ended, and then every copy is deleted.
+ * @param {string} key @param {Cache} [cache] the saved cache already opened, read instead of the one under its name now
+ */
+async function savedCopy(key, cache) {
+  const saved = await (cache ? cache.match(key) : caches.match(key, { cacheName: CACHE }));
   if (!saved || !unlockEnded(saved)) return saved;
   await forget();
   return undefined;
@@ -207,17 +213,25 @@ function unlockEnded(res) {
   return ends !== null && !(Number(ends) > Date.now());
 }
 
+/** How many times every copy was deleted: an answer whose request left before a deletion is not kept after it. */
+let forgotten = 0;
+
 /** Deletes every copy this device kept of the desk. */
 async function forget() {
+  forgotten++;
   await caches.delete(CACHE);
 }
 
-/** Logged, not thrown: the page already has the desk's answer, only this device's copy of it is older. @param {string} key @param {Response} res */
-async function keep(key, res) {
+/**
+ * Logged, not thrown: the page already has the desk's answer, only this device's copy of it is older.
+ * @param {string} key @param {Response} res @param {number} era `forgotten` when its request left
+ */
+async function keep(key, res, era) {
   try {
-    // Opened before the body is read: a lock deleting the copies meanwhile takes this one too, never written back.
+    // Opened first and checked last: a deletion before the put stops it, one during it takes the copy with the cache.
     const cache = await caches.open(CACHE);
-    await cache.put(key, await stamped(res));
+    const copy = await stamped(res);
+    if (era === forgotten) await cache.put(key, copy);
   } catch (error) {
     failed(`could not keep ${key} on this device`, error);
   }
