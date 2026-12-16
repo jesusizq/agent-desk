@@ -20,7 +20,7 @@ import { ancestors, lockRules, sessionFinished } from "../core/proc.ts";
 import { locateProject } from "../project/locate.ts";
 import { keepCrashes, reasonOf, sayOnStderr } from "../store/error-log.ts";
 import { storeHome } from "../store/paths.ts";
-import { type Decision, type DecisionQuery, heldOf, Store } from "../store/store.ts";
+import { type Decision, type DecisionQuery, heldOf, NOTICES_WAIT_MS, Store } from "../store/store.ts";
 import { OPTIONS_LIMITS, readOptionsFile, renderOptionsPage } from "./review-options.ts";
 import { inlinePage } from "./review-page.ts";
 
@@ -555,7 +555,7 @@ function refuseUntold(store: Store, session: string, project: string, parsed: Pa
     throw error;
   }
   const problems: string[] = [];
-  const [notice] = store.takeNotices(session, { project, card: title }, problems);
+  const [notice] = store.takeNotices(session, { project, card: title }, problems, NOTICES_WAIT_MS);
   for (const p of problems) warn("board", p);
   if (notice === undefined) return;
   throw new NoticeRefusal(`agent-desk board: refused once, nothing written, as the developer moved this card on the desk since you last changed it:\n${noticeText(notice)}\nRun the command again if it still applies.`);

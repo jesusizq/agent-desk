@@ -772,6 +772,38 @@ describe("board CLI", () => {
     assert.equal(store.pendingNotices("s1").length, 1);
   });
 
+  it("waits the desk's 5 s for the notices' lock before a session's write, and writes nothing while it stays taken", async () => {
+    const { env, file, store, home } = deskEnv();
+    const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
+    assert.equal((await run("add", "Pay button", "--column", "Doing", "--subtask", "wire", "--session", "s1")).code, 0);
+    changeBoard(path.dirname(path.dirname(file())), "shop", (p) => moveCard(p, "Pay button", "Todo"), { by: { desk: true } });
+    store.noteBoardMove({ project: "shop", card: "Pay button", from: "Doing", to: "Todo", lock: undefined }, "s1");
+    const lock = path.join(home, ".notices.lock");
+    const before = fs.readFileSync(file(), "utf8");
+    // Held by another live process (this test's) for 2 s, past a hook's wait: the refusal still comes first.
+    fs.writeFileSync(lock, `${process.pid}.busy`);
+    const freed = setTimeout(() => fs.rmSync(lock), 2_000);
+    const refused = await run("tick", "pay", "wire", "--session", "s1");
+    clearTimeout(freed);
+    assert.equal(refused.code, 2, refused.stderr);
+    assert.match(refused.stderr, /^agent-desk board: refused once, nothing written, as the developer moved this card on the desk since you last changed it:/);
+    assert.equal(fs.readFileSync(file(), "utf8"), before, "nothing written");
+    // Held past the 5 s: nothing written, and the notice still there for the next run.
+    store.noteBoardMove({ project: "shop", card: "Pay button", from: "Todo", to: "Done", lock: undefined }, "s1");
+    fs.writeFileSync(lock, `${process.pid}.busy`);
+    let busy: Awaited<ReturnType<typeof run>>;
+    try {
+      busy = await run("tick", "pay", "wire", "--session", "s1");
+    } finally {
+      fs.rmSync(lock);
+    }
+    assert.equal(busy.code, 1, busy.stderr);
+    assert.match(busy.stderr, /the desk is busy with the board's notices, so whether it has a notice of "Pay button" for session s1 could not be read: nothing was written; run the command again in a moment/);
+    assert.doesNotMatch(busy.stderr, /remove it/, "no advice to remove a lock the desk may hold");
+    assert.equal(fs.readFileSync(file(), "utf8"), before, "nothing written");
+    assert.equal(store.pendingNotices("s1").length, 1, "the notice waits for the next run");
+  });
+
   it("gives a card the desk released back to no session once another session's write locked it", async () => {
     const { env, file, store, boards } = deskEnv();
     const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);

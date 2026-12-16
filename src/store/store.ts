@@ -1220,11 +1220,13 @@ export class Store {
    * exactly one caller: read and removed under the notices' lock, so a taker killed before the removal leaves
    * it for the next. Nothing is raised: one that cannot be read is set aside as `.<name>.rejected`, one that
    * cannot be removed or waits for its join with one a dead taker left stays for the next take, and all stay
-   * when the notices' lock stays taken past a hook's short wait; each said in `problems`, the others taken all the same.
+   * when the notices' lock stays taken past `waitMs` (a hook's short wait by default); each said in `problems`, the
+   * others taken all the same. With `only` (a write refused once while its card has a notice) a lock that stays
+   * taken raises instead: the write must not go on without the refusal it may owe.
    */
-  takeNotices(sessionId: string, only: { project: string; card: string } | undefined, problems: string[]): BoardNotice[] {
+  takeNotices(sessionId: string, only: { project: string; card: string } | undefined, problems: string[], waitMs = NOTICES_HOOK_WAIT_MS): BoardNotice[] {
     try {
-      return this.underNotices(NOTICES_HOOK_WAIT_MS, problems, ({ said, stuck }) => {
+      return this.underNotices(waitMs, problems, ({ said, stuck }) => {
         const dir = this.paths.sessionNotices(sessionId);
         const names = only === undefined ? listJson(dir) : [path.basename(this.paths.notice(sessionId, noticeKey(only.project, only.card)))];
         const taken: BoardNotice[] = [];
@@ -1247,6 +1249,8 @@ export class Store {
       });
     } catch (error) {
       if (!(error instanceof LockBusy)) throw error;
+      // Read by the session's model: without LockBusy's advice to remove the lock, which the desk may be holding.
+      if (only !== undefined) throw new Error(`the desk is busy with the board's notices, so whether it has a notice of ${JSON.stringify(only.card)} for session ${sessionId} could not be read: nothing was written; run the command again in a moment`, { cause: error });
       problems.push(`the board notices of session ${sessionId} were not taken, so they wait for its next step: ${reasonOf(error)}`);
       return [];
     }
@@ -3734,7 +3738,7 @@ const CLAIMS = [TAKEN, HELD];
  */
 const JOINED = ".joined";
 /** How long the desk and the CLI wait for the notices' lock, and a hook (SessionEnd's has 2 s in all): every holder runs in milliseconds. */
-const NOTICES_WAIT_MS = 5_000;
+export const NOTICES_WAIT_MS = 5_000;
 const NOTICES_HOOK_WAIT_MS = 1_000;
 /** A claim older than this is abandoned even while its pid runs (reused, or a hold whose rollback failed): far above any take or hold. */
 const CLAIM_STALE_MS = 2 * 60_000;

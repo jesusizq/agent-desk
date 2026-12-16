@@ -3257,7 +3257,7 @@ describe("board notices", () => {
     const take = (p: unknown) => {
       if (ran || String(p) !== file) return;
       ran = true;
-      hook.takeNotices("s1", { project: "shop", card: "Other" }, hooked);
+      hook.takeNotices("s1", undefined, hooked); // as the hook takes: all the session's notices
     };
     withFsMock("renameSync", (real) => (a, b) => {
       try {
