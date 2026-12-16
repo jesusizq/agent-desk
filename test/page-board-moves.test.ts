@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { tempHome, withoutIds } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { arrived, browser, DRAWN, fetchNow, loggedErrors, openCard, pages, setupPage, SKIP, STILL, store, base, takeErrors } from "./page-harness.ts";
+import { arrived, browser, DRAWN, fetchNow, loggedErrors, openCard, pages, RECORD, setupPage, SKIP, STILL, store, base, takeErrors } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const KEY = "agent-desk:projects";
@@ -25,37 +25,6 @@ const titles = (column: string, project: string) => `[...(${group(column, projec
 const barText = "(document.querySelector('#move-bar .mv-bar')?.textContent ?? '')";
 /** The moves and undos the page posted, each its route and body. */
 const posted = "window.moves";
-
-/**
- * Records every post to a board, and answers the next ones from `window.stubs` (status and body) while
- * it holds some: what the desk answers when a board changed, is busy or a session was not told. A stub
- * `{ hold: true }` lets the desk answer, delivered when the test calls the release it puts in `window.held`.
- * While `window.holdState`, each read of the state is answered in full (no ETag sent) at once, as the desk
- * was then, and delivered when the test calls its release in `window.heldStates`. `window.skew` moves the page's clock;
- * `window.pinned` stops it at that time of the real clock (`window.realNow`).
- */
-const RECORD = `window.moves = []; window.stubs = []; window.held = []; window.holdState = false; window.heldStates = []; window.stateAsked = 0; window.stateAnswered = 0; window.skew = 0; window.pinned = undefined;
-  { const now = Date.now; window.realNow = now; Date.now = () => (window.pinned ?? now()) + window.skew; }
-  { const real = window.fetch;
-    const later = (answer, releases) => new Promise((resolve) => releases.push(() => resolve(answer)));
-    window.fetch = (url, init) => {
-    const route = String(url);
-    if (init?.method === "POST" && route.startsWith("/api/boards/")) {
-      moves.push({ route, body: JSON.parse(init.body) });
-      const stub = stubs.shift();
-      if (stub?.hold) return later(real(url, init), held);
-      if (stub) return Promise.resolve(new Response(JSON.stringify(stub.body), { status: stub.status, headers: { "Content-Type": "application/json" } }));
-    }
-    if (route === "/api/state") {
-      stateAsked++;
-      if (holdState) {
-        const answer = real(url, { ...init, headers: {} });
-        answer.then(() => stateAnswered++);
-        return later(answer, heldStates);
-      }
-    }
-    return real(url, init);
-  }; }`;
 
 describe("page: the developer's edits of a board", SKIP, () => {
   afterEach(async () => {
@@ -456,7 +425,6 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("todo", "web-shop"), -3));
     await page.waitFor(`${barText}.includes("Couldn't")`);
     assert.equal(await page.eval(barText), `Couldn't move "Stripe webhooks". card: must not be empty`);
-    await page.click("#move-bar .mv-close");
     const board = { project: "web-shop", exists: true, title: "web-shop", columns: [{ name: "Doing", cards: [{ title: "Coupon field", subtasks: [], links: [], notes: [] }] }, { name: "Waiting", cards: [] }, { name: "Todo", cards: [] }, { name: "Done", cards: [] }] };
     const todo = (...titles: string[]) => board.columns.map((c) => (c.name === "Todo" ? { ...c, cards: titles.map((title) => ({ title, subtasks: [], links: [], notes: [] })) } : c));
     await stub(page, { status: 500, body: { error: "the session holding it was not told of the move", token: "a".repeat(32), board: { ...board, columns: todo("Stripe webhooks", "Saved cards") } } });

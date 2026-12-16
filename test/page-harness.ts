@@ -376,3 +376,34 @@ export async function withBoards(boards: Record<string, string>, test: (change: 
     else process.env.AGENT_DESK_BOARDS = saved;
   }
 }
+
+/**
+ * Records every post to a board, and answers the next ones from `window.stubs` (status and body) while
+ * it holds some: what the desk answers when a board changed, is busy or a session was not told. A stub
+ * `{ hold: true }` lets the desk answer, delivered when the test calls the release it puts in `window.held`.
+ * While `window.holdState`, each read of the state is answered in full (no ETag sent) at once, as the desk
+ * was then, and delivered when the test calls its release in `window.heldStates`. `window.skew` moves the page's clock;
+ * `window.pinned` stops it at that time of the real clock (`window.realNow`).
+ */
+export const RECORD = `window.moves = []; window.stubs = []; window.held = []; window.holdState = false; window.heldStates = []; window.stateAsked = 0; window.stateAnswered = 0; window.skew = 0; window.pinned = undefined;
+  { const now = Date.now; window.realNow = now; Date.now = () => (window.pinned ?? now()) + window.skew; }
+  { const real = window.fetch;
+    const later = (answer, releases) => new Promise((resolve) => releases.push(() => resolve(answer)));
+    window.fetch = (url, init) => {
+    const route = String(url);
+    if (init?.method === "POST" && route.startsWith("/api/boards/")) {
+      moves.push({ route, body: JSON.parse(init.body) });
+      const stub = stubs.shift();
+      if (stub?.hold) return later(real(url, init), held);
+      if (stub) return Promise.resolve(new Response(JSON.stringify(stub.body), { status: stub.status, headers: { "Content-Type": "application/json" } }));
+    }
+    if (route === "/api/state") {
+      stateAsked++;
+      if (holdState) {
+        const answer = real(url, { ...init, headers: {} });
+        answer.then(() => stateAnswered++);
+        return later(answer, heldStates);
+      }
+    }
+    return real(url, init);
+  }; }`;
