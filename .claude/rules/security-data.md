@@ -28,7 +28,7 @@ Part of `security.md` (always loaded), moved here word for word; it loads when y
   writes one only through the board writer, only at the developer's own action on the page (moving
   a card, adding one, renaming one, setting what it waits for, adding, changing, ticking or removing
   one of its subtasks, deleting, archiving or restoring one, saving the board's whole text from «Edit
-  file» after its review, undoing the last of those), for a
+  file» after its review, putting back a card a hand edit took away, undoing the last of those), for a
   validated project whose board exists: it never makes a root, a project's folder or a board.
 - A device that reached the desk through the tailnet keeps what it saved of the desk (the service
   worker's copy, images in its browser cache, review pages and their progress, drafts and unsent

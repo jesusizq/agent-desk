@@ -1,7 +1,10 @@
 ---
 paths:
+  - "src/core/start.ts"
   - "src/core/tmux.ts"
+  - "src/server/start.ts"
   - "src/server/server.ts"
+  - "src/project/places.ts"
   - "src/web/start.js"
   - "adapters/**"
 ---
@@ -24,6 +27,10 @@ Part of `security.md` (always loaded); it loads when you open a file it governs.
   session, model and effort from the adapter's lists (its defaults read from the tool's own
   settings), and the first message after `--`, unchanged.
 - Resumes only a conversation the desk recorded, in the folder it recorded.
+- Opening the window runs the adapter only to read its lists and the tool's defaults, with no
+  confirming click; it starts nothing.
+- A message that is exactly one of the tool's own subcommand names (update, doctor…) is refused: the
+  tool could run it instead of taking it as a message.
 - Starts only in a validated folder: a known project, a recorded session's folder, or at most two
   levels inside `~/Projects` (resolved, no link out); never a typed path. Lists folder names only.
 - Each point is enforced by the start code's validation and its tests.
