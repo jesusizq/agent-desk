@@ -426,7 +426,7 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
       { class: "faint send-hint" },
       off ?? [
         h("span", { class: "keys-only" }, `${decide ? TEXT.permission.keys : options.length ? TEXT.optionKeys : TEXT.sendKeys} `),
-        options.length && !several ? TEXT.optionSends : hint,
+        options.length && !several ? null : hint,
         images ? ` ${TEXT.pasteImages}` : "",
       ],
     ),

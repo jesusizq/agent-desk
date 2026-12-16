@@ -109,7 +109,6 @@ export const TEXT = {
   sending: "Sending…",
   sendKeys: "Enter sends, Shift+Enter adds a line.",
   optionKeys: "1–9 picks, Enter sends.",
-  optionSends: "An option is sent as you choose it, exactly as written.",
   /** @param {string} option */
   answerWith: (option) => `Answer: ${option}`,
   sendHint: "It reaches this session exactly as written.",
