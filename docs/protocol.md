@@ -317,7 +317,8 @@ board leaves the state's version as it was.
 ### The developer edits a board
 
 The desk writes a board only at the developer's own action on the page: moving a card, adding one,
-deleting, archiving or restoring one, or undoing the last of those (`src/server/board-moves.ts`, the one module of the server
+deleting, archiving or restoring one, changing one in its window, saving the board's whole text from
+«Edit file» after its review, putting back a card a hand edit took away, or undoing the last of those (`src/server/board-moves.ts`, the one module of the server
 that writes a board). Each kind of edit is an entry of `BOARD_EDITS`, named as its route ends, which reads
 its own body; all are written through the board writer (`changeBoard`, `src/board/file.ts`) as
 `{"desk": true}` in the history, with `create: false`, so the desk never makes a root, a project's folder
@@ -331,7 +332,9 @@ then refused with 503. It runs no process.
 | «Delete» in a card's window, one click with no question; off, saying why, while a session still running holds the card | `delete` | nobody: the card had no running holder |
 | «Archive» in a Done card's window; off, saying why, while a session still running holds the card | `archive` | nobody: the card had no running holder |
 | «Restore» beside a card in the archive's list, which «Archived · N» at Done's foot opens in the large window; the window closes, so the bar that says it is in view | `restore` | nobody: nobody holds an archived card |
-| «Undo» on the bar that says what was done, for 30 s | `undo` | as a move back, for a move; nobody else |
+| «Save N changes» in «Edit file», which the project's «⋯» menu opens between «Archived» and «Close project» in the large window | `file` | each session holding a card the text moved or changed, as of a change in the card's window |
+| «Put it back» on the notice of a card a hand edit took away | `put-back` | nobody |
+| «Undo» on the bar that says what was done, for 30 s | `undo` | as a move back, for a move or a change; nobody else |
 
 Every edit answers `{ token, board }` (`BoardView` as written; with `archived`, how many cards the archive
 then holds, when the edit wrote it) and refuses alike: 404 no board or no
@@ -401,6 +404,42 @@ state shows it.
   undo would take the later change away: put the board back by hand" ("the archive changed since that
   edit, …: put the card back by hand" for archive.md); a token past its time, used or unknown is 409
   too. After that the desk keeps no copy of a deleted card's lines.
+- `POST /api/boards/<project>/file` `{ sha, text, choices }`: the developer's whole text of board.md
+  («Edit file»), saved only while board.md is still the text the editor read (`sha`, its sha256), else 409
+  `{ error, redraw: true }` saying a session changed it, nothing overwritten. `text` is refused (400) past
+  what a board may hold, with a lone surrogate or a NUL, or when a line does not read as a board (`{ error,
+  line, why }`). Before it is written it is reviewed against the text read (`src/board/file-edit.ts`): an id
+  two lines carry, a card written without the id a card of its title had (the id on no line now), or an id
+  the board never gave (not in board.json) or a card of its archive carries is a question, and the save is refused (400, naming each) until
+  `choices` answers every one, each `{ line, id, answer }` on a line of `text`: `keep` (that line keeps the
+  id; the others become new cards), `id` or `new` (the card is the one that lost the id, or a new one), and
+  `title` or `remove` (the foreign or archived id is part of the card's title, which gets an id of its own, or goes);
+  an answer to what no line asks is refused. Nothing is renumbered without an answer; cards left without
+  an id get one as it is written. 423 when the text deletes a card a session still running holds, as
+  `delete`. Each session holding a card the text moved, changed, locked or unlocked is told, as of a change
+  in the card's window (cardChanges; an unlock tells the session that held it); the pending notices of a
+  card it deleted leave it. What it refuses, writes and tells comes from the one comparison its review shows,
+  never from the text again. A card a hand edit took away that the text brings back ends its loss once
+  written; its undo, which puts the whole file back, keeps that loss again before it writes. 400 for the text
+  as read (nothing to save).
+- `POST /api/boards/<project>/file-review` `{ base, text, choices }`: what saving `text` over `base` (the
+  text the editor read) does and asks (`FileReview`: `changes`, each card by its id `changed` (moved,
+  `edits`, `locks` its lock before and after, `reordered` among its column's cards, `lines` its other lines),
+  `new`, `back` or `deleted`; `questions`, as the save asks them, each with its answer when `choices` gives one;
+  an answer to what no line asks is left out). It writes nothing and tells no other page; 400 `{ error,
+  line, why }` for a text whose line does not read.
+- `POST /api/boards/<project>/put-back` `{ id }`: a card a hand edit took away (`lost` in the state) goes
+  back, its lines as the desk last wrote them, to the end of the column it was in (`putBack`); its loss
+  ends once it is written (a write that fails keeps it, so the put back can be tried again). 409 `{ error,
+  redraw: true }` once none waits for an answer (a second put back never makes a twin), 422 `{ error, taken:
+  true }` while a card carries its title. Its undo keeps its loss again before it takes the card off, so its
+  notice shows; one that cannot keep it writes nothing.
+- `POST /api/boards/<project>/settle` `{ id }`: the developer answers that a card a hand edit took away is
+  deleted (`Store.settleBoardLoss`): its notice ends, never shown again for the same text; the board is not
+  written, and there is no undo, so the page asks a second click first. 409 once none waits for an answer.
+- `GET /api/boards/<project>/file`: `{ project, text, sha, path }`, board.md for «Edit file» with the
+  sha256 its save checks and where it is (`~` for the home folder), read behind a board's guards; 404 no
+  board, 400 naming the line of a board that does not read.
 - `GET /api/boards/<project>/archive`: `{ project, cards }`, the archive's cards in its order
   (`ArchivedCard`: a card without its lock, `at`, its place, and `sha`, the sha256 of its lines as
   written, from its title to its last non-blank line, joined by `\n`), read behind a board's guards and

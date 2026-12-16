@@ -863,6 +863,96 @@ export const TEXT = {
     taken: (title) => `A card on the board is called "${title}": rename one to restore it.`,
     rename: "Rename one in the board file to archive it.",
   },
+  /** «Edit file» (board-file.js): a project's whole board.md in the large window, what saving does, its questions, its save. */
+  boardFile: {
+    entry: "Edit file",
+    /** @param {string} t when the editor read the file */
+    read: (t) => `read ${t}`,
+    reading: "Reading board.md…",
+    title: "board.md",
+    saving: "What saving does",
+    reviewing: "Reading your text…",
+    nothing: "Nothing to save: the text is board.md as read.",
+    outside: "No card changes: only lines outside the cards do.",
+    newTag: "new",
+    /** @param {string} title */
+    isNew: (title) => `«${title}» is a new card: it gets its id when saved`,
+    /** @param {string} title */
+    back: (title) => `«${title}» comes back with its id`,
+    /** @param {string} title */
+    deleted: (title) => `«${title}» is deleted: its lines are gone`,
+    /** @param {string} title */
+    renamed: (title) => `Renamed to «${title}»`,
+    /** @param {string} column */
+    moved: (column) => `Moved to ${column}`,
+    reordered: "Put elsewhere in its column",
+    lines: "Other lines changed",
+    /** @param {string | undefined} holder who holds it after, by name */
+    locked: (holder) => (holder === undefined ? "Lock taken off" : `Locked by ${holder}`),
+    /** @param {string | undefined} why */
+    waits: (why) => (why === undefined ? "No longer waits" : `Waits for «${why}»`),
+    /** How many subtasks each change touched, in one phrase. @type {Record<"ticked" | "unticked" | "subtaskAdded" | "subtaskRemoved" | "subtaskChanged", string>} */
+    subtasks: { ticked: "ticked", unticked: "unticked", subtaskAdded: "added", subtaskRemoved: "removed", subtaskChanged: "reworded" },
+    /** @param {number} n */
+    subtask: (n) => (n === 1 ? "1 subtask" : `${n} subtasks`),
+    needsYou: "Needs you",
+    /** @param {string} id @param {number[]} lines */
+    twin: (id, lines) => `#${id} is on ${lines.length === 2 ? "two" : lines.length} lines, ${lines.slice(0, -1).join(", ")} and ${lines.at(-1)}. One keeps #${id}; ${lines.length === 2 ? "the other becomes a new card" : "the others become new cards"}.`,
+    /** @param {number} line @param {string} id */
+    keeps: (line, id) => `Line ${line} keeps #${id}`,
+    /** @param {number} line @param {string} id @param {string} title */
+    lost: (line, id, title) => `Line ${line} lost its #${id} («${title}»).`,
+    /** @param {string} id */
+    itIs: (id) => `It is #${id}`,
+    newCard: "It is a new card",
+    /** @param {string} id @param {number} line */
+    foreign: (id, line) => `#${id} on line ${line} is not an id this board gave.`,
+    /** @param {string} id @param {number} line */
+    archived: (id, line) => `#${id} on line ${line} is the id of a card in the archive: restore that card from Archived instead.`,
+    partOfTitle: "Part of the title",
+    removeIt: "Remove it",
+    /** @param {number} n */
+    answer: (n) => `Answer the ${n === 1 ? "question" : `${n} questions`} above to save`,
+    /** @param {number} n */
+    save: (n) => (n > 0 ? `Save ${plural(n, "change", "changes")}` : "Save"),
+    cancel: "Cancel",
+    /** @param {number} line @param {string} why */
+    unreadable: (line, why) => `Line ${line} does not read as a board: ${why}`,
+    /** @param {string} t */
+    changed: (t) => `board.md changed outside this editor (seen at ${t}), so nothing was saved. Your text stays here.`,
+    theyChanged: "What changed meanwhile",
+    openAgain: "Open the new file",
+    openAgainNote: "It replaces your text: copy what you want to keep first.",
+    /** @param {number} n */
+    saved: (n) => `Saved board.md: ${plural(n, "change", "changes")}.`,
+    undone: "board.md is back as it was.",
+    /** @param {string[]} ids */
+    told: (ids) => (ids.length === 1 ? `The session holding #${ids[0]} reads them at its next step.` : `The sessions holding ${ids.slice(0, -1).map((id) => `#${id}`).join(", ")} and #${ids.at(-1)} read them at their next step.`),
+    nobody: "No session holds those cards: nobody is told.",
+    toldBack: "Each session told is told back.",
+  },
+  /** The notice of a card a hand change of board.md took away, in its project, and the mark of two cards with one id (projects-tab.js). */
+  lost: {
+    needsYou: "Needs you",
+    /** @param {string} t */
+    changed: (t) => `board.md changed outside the desk at ${t}.`,
+    /** @param {string} id @param {string} title */
+    gone: (id, title) => `#${id} «${title}» is no longer on it.`,
+    putBack: "Put it back",
+    deleted: "It is deleted",
+    deletedAsk: "Deleted for good?",
+    /** @param {string} title @param {string} column */
+    putBackDone: (title, column) => `Put back "${title}" in ${column}.`,
+    /** @param {string} title */
+    offAgain: (title) => `"${title}" is off the board again: its notice is back.`,
+    /** @param {string} title */
+    taken: (title) => `A card on the board is called "${title}": if it is this card, answer "It is deleted"; else rename it, then put it back.`,
+    /** @param {string} id */
+    twin: (id) => `Same #${id} as another card`,
+    choose: "Choose",
+    /** @param {string} id */
+    chooseLong: (id) => `Choose which card keeps #${id}, in Edit file`,
+  },
   /** The bar of the desk's edits of a board (edits.js): its own words, then each kind's. */
   edits: {
     undo: "Undo",
@@ -928,6 +1018,26 @@ export const TEXT = {
         byHand: (title) => `Change "${title}" back in its window.`,
         failed: (title) => `Couldn't change "${title}".`,
         failedBack: (title) => `Couldn't undo the change of "${title}".`,
+      },
+      file: {
+        changed: (project) => `${project}'s board.md changed while you edited it.`,
+        shownNow: "Nothing was saved.",
+        notDone: () => "board.md was not saved.",
+        notUndone: () => "board.md was not put back.",
+        undoRefused: (project) => `Can't undo: ${project}'s board changed since that save.`,
+        byHand: () => "Put it back by hand in Edit file.",
+        failed: () => "Couldn't save board.md.",
+        failedBack: () => "Couldn't undo the save of board.md.",
+      },
+      putBack: {
+        changed: (project, title) => `${project}'s board changed while you put back "${title}".`,
+        shownNow: "Shown as it is now; nothing was put back.",
+        notDone: (title) => `"${title}" was not put back.`,
+        notUndone: (title) => `"${title}" is still on the board.`,
+        undoRefused: (project) => `Can't undo: ${project}'s board changed since that put back.`,
+        byHand: (title) => `Delete "${title}" from its window.`,
+        failed: (title) => `Couldn't put back "${title}".`,
+        failedBack: (title) => `Couldn't undo the put back of "${title}".`,
       },
       restore: {
         changed: (project, title) => `${project}'s archive changed while you restored "${title}".`,

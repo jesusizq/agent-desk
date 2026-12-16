@@ -2,12 +2,13 @@
 // Closing a project and reopening it: the last item of a chosen project's menu, and the filter's last entry
 // with the list of the projects closed.
 import { archivedButton } from "./archive.js";
+import { openBoardFile } from "./board-file.js";
 import { armedButton } from "./control.js";
 import { byId, h, patch } from "./dom.js";
 import { ago, stamp } from "./format.js";
 import { drawnMenu, headerMenu, projectMark } from "./pieces.js";
 import { post, run } from "./server.js";
-import { data, isLive, page } from "./state.js";
+import { data, isLive, page, readBoard } from "./state.js";
 import { startHereButton } from "./start.js";
 import { TEXT } from "./text.js";
 
@@ -25,7 +26,8 @@ const filterChoice = () => byId("projects").querySelector('button[aria-pressed="
 
 /**
  * The menu of a chosen project's header: «Archived · N», opening its archive's list while it holds a card
- * (archive.js), and Close project, which a second click confirms (the project then leaves the board, the filter
+ * (archive.js), «Edit file», opening its board.md in the editor while it can be read (board-file.js), and Close
+ * project, which a second click confirms (the project then leaves the board, the filter
  * and the counts), or says why it cannot while a session of it runs.
  * @param {string} name
  */
@@ -36,10 +38,11 @@ export function projectMenu(name) {
   return drawnMenu(key, t.more(name), (close) => {
     const archived = archivedButton([name], "menu-item", close);
     const here = startHereButton(name, close);
-    if (running) return [here, archived, h("button", { class: "menu-item", "data-key": "close", disabled: true }, t.close, h("small", {}, t.closeRunning(running)))];
+    const file = readBoard(name) === undefined ? null : h("button", { class: "menu-item", "data-key": "edit-file", "aria-haspopup": "dialog", onclick: () => (close(), openBoardFile(name)) }, TEXT.boardFile.entry);
+    if (running) return [here, archived, file, h("button", { class: "menu-item", "data-key": "close", disabled: true }, t.close, h("small", {}, t.closeRunning(running)))];
     // Confirmed, its menu closes at once: the project leaves with its header, or why not is said under it.
     const act = () => (close(), send(name, "close").then(() => focusOn(filterChoice())));
-    return [here, archived, armedButton({ key: `${key} close`, id: "close", text: t.close, ask: t.closeConfirm, act, redraw: () => page.render(), cls: "menu-item danger" })];
+    return [here, archived, file, armedButton({ key: `${key} close`, id: "close", text: t.close, ask: t.closeConfirm, act, redraw: () => page.render(), cls: "menu-item danger" })];
   });
 }
 

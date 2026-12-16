@@ -132,6 +132,7 @@ const NO_DRAFT: Record<string, string> = {
   "card-edits.js textarea": "a card's title, what it waits for or a subtask, changed where it is in the card's window: one line typed in a moment over what the card already holds; Escape or a click outside leaves it as it was, as the developer asked, and so does the window closing",
   "adds.js input": "a card's title in quick add, one line typed in a moment: Escape or a press outside closes the line and drops it, as the developer asked, and so does its project leaving those a card can be added to (the filter changed, its board no longer readable)",
   "find.js input": "words to find in the conversation, worth nothing once the bar closes",
+  "board-file.js textarea": "the whole board.md in «Edit file», saved only over the text the editor read: kept past the window, it would be a text of a file that may have changed since; only Cancel drops what was typed, Escape does not",
   "archive.js input": "words to find among the archived cards' titles, worth nothing once the archive's window closes",
   "start.js input": "words to find among the places a session can start in, worth nothing once the list closes",
   "unlock.js input": "the PIN, which is never stored",

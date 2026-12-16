@@ -29,8 +29,9 @@ import { page, putBoard, readBoard } from "./state.js";
  * @property {() => (() => void) | void} lands run before the board the desk answered is drawn; what it returns,
  *   once it is drawn
  * @property {(status: number, why: string, answered: object) => (Line & { key: string }) | "there" | undefined} [refused]
- *   a refusal only its kind meets (`why`, the desk's reason; `answered`, the rest of its answer): what the bar says
- *   of it, or "there" once its kind said it where the developer acted, the bar left as it is
+ *   asked first of a refusal (`status` 0: the desk not reached; `why`, the reason; `answered`, the rest of the desk's
+ *   answer): what the bar says of it, or "there" once its kind said it where the developer acted, the bar left as it is;
+ *   undefined leaves it to what the bar says of every kind
  */
 /**
  * What the desk answers an edit: the token of its undo, the board as written and, when it wrote the archive, how
@@ -213,9 +214,9 @@ function writtenBar(edit, written, say, unsaid, started) {
 
 /**
  * The bar after an edit the desk refused or could not finish: written but a session not told (500) keeps
- * its Undo; an id on two cards (409 `twin`) says the desk's reason; the board changed (409) is drawn as it is
- * now; busy (503) offers Try again; then what only its
- * kind is refused for, null once its kind said it where the developer acted.
+ * its Undo; then what its kind says of the refusal (null once it said it where the developer acted); an id on
+ * two cards (409 `twin`) says the desk's reason; the board changed (409) is drawn as it is now; busy (503)
+ * offers Try again.
  * @param {Edit} edit @param {DeskError | OfflineError} error @param {ReturnType<Edit["says"]>} say @param {number} started @returns {Bar | null}
  */
 function refusedBar(edit, error, say, started) {
@@ -226,13 +227,14 @@ function refusedBar(edit, error, say, started) {
     land(edit, written);
     return writtenBar(edit, written, say, true, started);
   }
+  // First what its kind says where the developer acted: a window over the page (Edit file) says every refusal there.
+  const own = edit.refused?.(status, error.message, error instanceof DeskError ? error.body : {});
+  if (own === "there") return null;
+  if (own) return { ...own, notice: true };
   // An id on two cards: no redraw settles it; the desk says how the developer chooses which keeps it.
   if (status === 409 && error instanceof DeskError && "twin" in error.body) return { key: "twin", head: t.notDone(card), detail: error.message, notice: true };
   if (status === 409) return { key: "changed", head: t.changed(project, card), detail: t.shownNow, notice: true };
   if (status === 503) return { key: "busy", head: TEXT.edits.busy(project), detail: t.notDone(card), notice: true, again: () => sendEdit(edit) };
-  const own = error instanceof DeskError ? edit.refused?.(status, error.message, error.body) : undefined;
-  if (own === "there") return null;
-  if (own) return { ...own, notice: true };
   return { key: "failed", head: t.failed(card), detail: error.message, notice: true };
 }
 

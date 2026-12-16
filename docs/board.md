@@ -190,6 +190,17 @@ board carries its title, in any case; a card a session
 still running holds is not deleted or archived there, and no command deletes, archives or restores a
 card: that is the developer's on the page, or an edit of the files by hand.
 
+«Edit file», in a project's «⋯» menu, opens the whole `board.md` in a plain editor; saving it writes the
+text through the same writer, only while `board.md` is still the text the editor read (a session's change
+meanwhile is never overwritten), after a review that says per card by id what saving does and asks first
+about every id lost, carried by two cards, never given by the board or carried by a card of its archive
+(Ids and hand edits): nothing is renumbered without the developer's answer. What is typed stays in the
+editor until saved or cancelled, also when the window closes otherwise. Its history line reads `save
+board.md's text from the desk`, and its one undo puts the whole file back. A card a hand edit took away shows as a notice in its project
+until answered: «Put it back» writes its lines as last written at the end of its column (`put back "Pay
+button" in Todo`), once; «It is deleted», after a second click, ends the notice, writing nothing. Two cards carrying one id are
+marked on the page, and «Choose» opens «Edit file» on that question.
+
 The session that held a card the developer moved is told by a notice, kept in the desk's store, not on
 the board. A card the desk released (to Todo or Done) and then moves to Doing
 or Waiting while that notice is still untold, and no other session has locked it since, is locked for

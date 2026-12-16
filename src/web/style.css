@@ -226,6 +226,43 @@ dialog.sess.st { width: min(640px, calc(100vw - var(--gap-out))); height: fit-co
 .st-go > button { margin-left: auto; }
 button.primary.arm.armed { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
 .st-starting { opacity: .75; cursor: default; }
+/* «Edit file»: the text over its mirror (numbered and marked lines, the same wrapping), beside it what saving does. */
+.bf-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); }
+.bf-text { min-height: 0; overflow: auto; font: var(--fs-2)/1.6 var(--mono); }
+.bf-wrap { position: relative; min-height: 100%; }
+.bf-lines { padding: 10px 0 24px; }
+.bf-l { display: grid; grid-template-columns: 3.2em minmax(0, 1fr); }
+.bf-n { padding-right: 10px; text-align: right; color: var(--muted); -webkit-user-select: none; user-select: none; }
+.bf-t { min-height: 1.6em; padding-right: 14px; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; color: transparent; }
+.bf-l.ask { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.bf-l.new { background: color-mix(in srgb, var(--done) 12%, transparent); }
+.bf-l.bad { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.bf-area { position: absolute; inset: 0 0 0 3.2em; width: calc(100% - 3.2em); height: 100%; margin: 0; padding: 10px 14px 24px 0; border: 0; outline: 0; resize: none; overflow: hidden; background: transparent; color: var(--text); font: inherit; line-height: inherit; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; caret-color: var(--accent); }
+.bf-side { min-height: 0; overflow: auto; padding: 14px 18px 24px; background: var(--surface-2); }
+.bf-h { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font: 600 var(--fs-2) var(--sans); }
+ul.bf-changes { margin: 0 0 14px; padding: 0; list-style: none; }
+.bf-c { display: grid; grid-template-columns: 4.2em minmax(0, 1fr); gap: 8px; padding: 5px 0; overflow-wrap: anywhere; }
+.bf-id { color: var(--muted); font-size: var(--fs-1); }
+.bf-q, .bf-stale { margin: 0 0 10px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: var(--r-card); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.bf-q.done { border-color: var(--border); background: var(--surface); }
+.bf-q > p, .bf-stale > p { margin: 6px 0 8px; overflow-wrap: anywhere; }
+.bf-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.bf-opt[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.bf-stale .bf-h { margin-top: 8px; }
+.bf-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 10px; padding: 10px 18px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
+.bf-why { flex: 1 1 14em; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-2); }
+.bf-why.bad { color: var(--danger); }
+.bf-path { min-width: 0; font-size: var(--fs-1); white-space: normal; word-break: break-all; }
+@media (max-width: 760px) {
+  .bf-body { display: block; overflow: auto; }
+  .bf-text { overflow: visible; }
+}
+/* A card a hand change took away, in its project until answered; two cards carrying one id. */
+.pv-lost { padding: var(--sp-2) var(--sp-3); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: var(--r-card); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.pv-lost > p { margin: 6px 0 8px; overflow-wrap: anywhere; }
+.pv-lost-do { display: flex; flex-wrap: wrap; gap: 6px; }
+.pv-twin { margin-top: 4px; color: var(--muted); font-size: var(--fs-1); }
+.pv-twin .linkish { color: var(--accent); font-weight: 600; }
 .dhead { display: flex; align-items: flex-start; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--surface); z-index: 1; }
 .dhead h3 { margin: 2px 0 0; font: 600 var(--fs-3) var(--sans); }
 .dbody { padding: 16px 18px 24px; overflow: auto; }

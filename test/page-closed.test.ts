@@ -101,10 +101,10 @@ describe("page: closing a project", SKIP, () => {
       assert.equal(await page.eval<boolean>(`!${MENU}`), true, "closed until asked for");
       await openMenu(page);
       assert.equal(await page.eval<string>(`${more}.getAttribute('aria-expanded')`), "true");
-      assert.deepEqual(await page.eval<string[]>(ROWS), ["Close project"], "its one item: none of the later steps' items");
+      assert.deepEqual(await page.eval<string[]>(ROWS), ["Edit file", "Close project"], "its items: «Edit file» of its board, then Close project");
       assert.equal(await page.eval<boolean>(`(() => { const m = ${MENU}.getBoundingClientRect(); return m.left >= 0 && m.right <= innerWidth && Math.round(m.top - ${more}.getBoundingClientRect().bottom) === 6; })()`), true, "under its button as a header's menu is, inside the window");
       // A redraw at a change of the desk keeps the menu, the same element with its focus.
-      await page.eval(`(${MENU}.querySelector('button').focus(), ${MENU}.kept = true)`);
+      await page.eval(`(${MENU}.querySelector('.menu-item:last-child').focus(), ${MENU}.kept = true)`);
       own.upsertSession({ id: "demo-pipe", provider: "Test", project: { name: "data-pipeline", dir: "/home/demo/Projects/data-pipeline" }, title: "nightly import", state: "working" });
       await page.waitFor(`${OFFERED}.includes('data-pipeline')`);
       assert.deepEqual(await page.eval<[boolean, string]>(`[${MENU}?.kept === true, ${FOCUSED}]`), [true, "menu-item danger arm | Close project"]);
@@ -135,11 +135,11 @@ describe("page: closing a project", SKIP, () => {
       await openMenu(page);
       await page.click(".pv-ph .menu-item[data-key=close]");
       await page.waitFor(ARMED);
-      assert.deepEqual(await page.eval<[string[], string | null, string]>(`[${ROWS}, ${ITEM}.getAttribute('aria-label'), ${FOCUSED}]`), [["Start a session here", "Close project?"], "Close project?", "menu-item danger arm armed | Close project?"], "the first click only asks, in the item's place, the focus kept on it");
+      assert.deepEqual(await page.eval<[string[], string | null, string]>(`[${ROWS}, ${ITEM}.getAttribute('aria-label'), ${FOCUSED}]`), [["Start a session here", "Edit file", "Close project?"], "Close project?", "menu-item danger arm armed | Close project?"], "the first click only asks, in the item's place, the focus kept on it");
       assert.deepEqual(own.closedProjects([]), [], "the first click closes nothing");
       // Left alone, it lapses as every control that asks for a second click: the menu stays, its item itself again.
       await page.waitFor(`${ITEM} && !${ARMED}`);
-      assert.deepEqual(await page.eval<[string[], string]>(`[${ROWS}, ${FOCUSED}]`), [["Start a session here", "Close project"], "menu-item danger arm | Close project"]);
+      assert.deepEqual(await page.eval<[string[], string]>(`[${ROWS}, ${FOCUSED}]`), [["Start a session here", "Edit file", "Close project"], "menu-item danger arm | Close project"]);
       assert.deepEqual(own.closedProjects([]), [], "nor does letting it lapse");
       // A click elsewhere closes the menu and takes the question back: opened again within its 3 s, the item asks afresh.
       const armedAt = Date.now();
@@ -148,7 +148,7 @@ describe("page: closing a project", SKIP, () => {
       await page.click(".pv-ch");
       await page.waitFor(`!${MENU}`);
       await openMenu(page);
-      assert.deepEqual(await page.eval<[string[], boolean]>(`[${ROWS}, ${ARMED}]`), [["Start a session here", "Close project"], false], "one click on it would not close the project");
+      assert.deepEqual(await page.eval<[string[], boolean]>(`[${ROWS}, ${ARMED}]`), [["Start a session here", "Edit file", "Close project"], false], "one click on it would not close the project");
       assert.ok(Date.now() - armedAt < 3000, "taken back by the click elsewhere, before its 3 s ran out");
       assert.deepEqual(own.closedProjects([]), []);
       await closeFromMenu(page);
@@ -183,7 +183,7 @@ describe("page: closing a project", SKIP, () => {
       await openMenu(page);
       endInvoices(own);
       await page.waitFor(`${MENU}.querySelector('.menu-item[data-key=close]:not([disabled])')`);
-      assert.deepEqual(await page.eval<string[]>(ROWS), ["Start a session here", "Close project"]);
+      assert.deepEqual(await page.eval<string[]>(ROWS), ["Start a session here", "Edit file", "Close project"]);
     }));
 
   it("says under the project's header why the desk refused to close it, and keeps it on the board", () =>
@@ -386,7 +386,9 @@ describe("page: closing a project", SKIP, () => {
       await enter(page);
       await page.waitFor(MENU);
       await page.press("Tab");
-      assert.equal(await page.eval<string>(FOCUSED), "menu-item danger arm | Close project", "the menu follows its button in the Tab order");
+      assert.equal(await page.eval<string>(FOCUSED), "menu-item | Edit file", "the menu follows its button in the Tab order");
+      await page.press("Tab");
+      assert.equal(await page.eval<string>(FOCUSED), "menu-item danger arm | Close project");
       await enter(page);
       await page.waitFor(ARMED);
       assert.equal(await page.eval<string>(FOCUSED), "menu-item danger arm armed | Close project?", "Enter asks, the focus kept on the item");
@@ -396,6 +398,7 @@ describe("page: closing a project", SKIP, () => {
       assert.deepEqual([await page.eval<boolean>("document.activeElement === document.querySelector('.pv-ph .more')"), own.closedProjects([])], [true, []], "nothing closed, the focus back on its button");
       await enter(page);
       await page.waitFor(MENU);
+      await page.press("Tab");
       await page.press("Tab");
       assert.equal(await page.eval<string>(FOCUSED), "menu-item danger arm | Close project");
       await enter(page);

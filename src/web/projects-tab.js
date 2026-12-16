@@ -13,6 +13,7 @@ import { askKind, openAsk, waitAge } from "./answer.js";
 import { COLUMN_ORDER, drawnAs, holderOf, isCard, markOf, needsNow, projectStatusOf, refKey, refOf } from "./board-status.js";
 import { NOTHING_HELD, needLines, newMessage, newResults, onControl, otherNeeds, questionLine, sessionWords } from "./cards.js";
 import { archivedButton } from "./archive.js";
+import { lostNotices, twinMark } from "./hand-changes.js";
 import { projectMenu } from "./closed.js";
 import { ago } from "./format.js";
 import { folded, ONE_COLUMN, showWaitingElsewhere } from "./layout.js";
@@ -268,7 +269,9 @@ function group(p, name, whole, lead, part) {
   const rows = part === "now" ? all.filter(needsNow) : part === "parked" ? all.filter((r) => !needsNow(r)) : all;
   const drag = part !== "now" && moving.held?.dragging && moving.held.project === p.name ? moving.held : null;
   const dim = moving.held?.dragging && moving.held.project !== p.name ? " mv-dim" : "";
-  if (!rows.length && !drag) return null;
+  // A card a hand change took away needs the developer: in Waiting on you, with what needs them now.
+  const lost = part === "parked" ? [] : lostNotices(p.name, name);
+  if (!rows.length && !drag && !lost.length) return null;
   const key = `${part === "now" ? "n" : "g"}-${p.name}`;
   if (folded(p.name, part) && !drag) {
     const calling = rows.filter((r) => {
@@ -279,7 +282,8 @@ function group(p, name, whole, lead, part) {
     return h(
       "div",
       { class: `pv-g folded${dim}`, "data-key": key },
-      h("button", { class: "pv-fold", title: TEXT.projects.unfold(p.name), "aria-expanded": "false", onclick: () => setFold(p.name, false, part) }, projectMark(p.name), h("span", { class: "pv-fold-t" }, titles.join(" · ")), part === "now" ? waitingCount(calling.length) : null),
+      lost,
+      rows.length ? h("button", { class: "pv-fold", title: TEXT.projects.unfold(p.name), "aria-expanded": "false", onclick: () => setFold(p.name, false, part) }, projectMark(p.name), h("span", { class: "pv-fold-t" }, titles.join(" · ")), part === "now" ? waitingCount(calling.length) : null) : null,
     );
   }
   const tasks = /** @type {TaskRow[]} */ (rows.filter((r) => r.kind === "task"));
@@ -296,6 +300,7 @@ function group(p, name, whole, lead, part) {
     "div",
     { class: `pv-g${slot}${dim}`, "data-key": key, "data-list": true },
     h("button", { class: "pv-gl", title: TEXT.projects.fold(p.name), "aria-expanded": "true", onclick: () => setFold(p.name, true, part) }, projectMark(p.name)),
+    lost,
     drag && !tasks.length ? h("div", { class: "mv-empty", "data-key": "mv-empty" }, TEXT.moves.dropHere) : null,
     cards,
     drag && name === "Done" && !whole ? h("p", { class: "mv-note", "data-key": "mv-note" }, TEXT.moves.latestDone) : null,
@@ -421,6 +426,7 @@ function taskCard(project, drawnIn, r, at, key, lead) {
     "div",
     { ...attrs, class: `pv-card${slim ? " slim" : ""}${listed ? " listed" : ""}${r.joins ? " joined" : ""}${marks}` },
     top,
+    twinMark(project, r.card),
     waits ? h("div", { class: `pv-line${whole ? "" : " cut"}`, title: whole ? null : waits }, codePointMarks(waits)) : null,
     r.left ? leftLine(lock, r.left) : null,
     who.length ? h("div", { class: "st-t-tags" }, who) : null,

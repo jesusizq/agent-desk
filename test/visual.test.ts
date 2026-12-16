@@ -2,6 +2,7 @@
 // layout or colour fails with a picture of where. `npm run visual:update` accepts an intended change.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -43,8 +44,8 @@ type Device = "desktop" | "phone";
 type Theme = "light" | "dark";
 /** The demo desk a screen opens, as `before` prepares each: `busy` unless it says otherwise. */
 type Desk = "busy" | "marked" | "sent" | "activity" | "servers" | "moving" | "sick" | "asking" | "left" | "closed" | "alone" | "start";
-/** `moving`: on boards of its own, which its show moves cards of. */
-type Screen = { name: string; device: Device; theme: Theme; desk?: Desk; boards?: boolean; show?: (page: Page) => Promise<void> };
+/** `moving`: on boards of its own, which its show moves cards of. `boards: "hand"`: on boards of its own a hand edit changed (handBoards). */
+type Screen = { name: string; device: Device; theme: Theme; desk?: Desk; boards?: boolean | "hand"; show?: (page: Page) => Promise<void> };
 const SIZES: Record<Device, { width: number; height: number; deviceScaleFactor: number; mobile: boolean }> = {
   desktop: { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false },
   // Twice the pixels, as a phone draws them; three times would only make the files larger.
@@ -249,6 +250,26 @@ describe("what the page looks like", { skip: skipped() }, () => {
     return root;
   }
 
+  /**
+   * The mock's boards as the web shop's was after a write and then a hand edit, every id fixed: the write's text kept as
+   * board.last (with "Old drawer", #c4d5e6), then board.md changed by hand: that card gone, Coupon field's line copied
+   * into Done (#b7e2d4 twice), and a card with an id the board never gave (#ff0000).
+   */
+  function handBoards(): string {
+    const root = mockBoards(true);
+    const dir = path.join(root, "web-shop");
+    const file = path.join(dir, "board.md");
+    const written = fs.readFileSync(file, "utf8").replace("- Saved cards\n", "- Saved cards\n- Old drawer #c4d5e6\n");
+    const sha = createHash("sha256").update(written).digest("hex");
+    fs.writeFileSync(path.join(dir, "board.last"), written, { mode: 0o600 });
+    fs.writeFileSync(path.join(dir, "history.jsonl"), `${JSON.stringify({ at: "2026-11-10T10:20:00.000Z", by: { desk: true }, what: 'move "Saved cards" to Todo', after: sha })}\n`, { mode: 0o600 });
+    fs.writeFileSync(path.join(dir, "board.json"), `${JSON.stringify({ id: "0123456789abcdef", given: ["a3f9c1", "b7e2d4", "c4d5e6"] })}\n`, { mode: 0o600 });
+    fs.writeFileSync(file, written.replace("- Old drawer #c4d5e6\n", "- Wrap #ff0000\n").replace("## Done\n", "## Done\n- Coupon field #b7e2d4\n"), { mode: 0o600 });
+    const changed = new Date(Date.parse(NOW) - 3 * 60_000);
+    fs.utimesSync(file, changed, changed);
+    return root;
+  }
+
   /** The desk as `device` shows it, in `theme`, drawn and at rest. */
   async function open(device: Device, theme: Theme, desk: Desk = "busy"): Promise<Page> {
     const size = SIZES[device];
@@ -407,6 +428,12 @@ describe("what the page looks like", { skip: skipped() }, () => {
     // A card deleted from its window: the bar, with its Undo.
     ...desktop("projects-delete-bar", { boards: true, desk: "moving", show: (page) => deleteCard(page) }),
     { name: "phone-projects-delete-bar", device: "phone", theme: "light", boards: true, desk: "moving", show: (page) => deleteCard(page, true) },
+    // A hand edit of board.md: the notice of the card it took away, in its project until answered, and the two cards
+    // carrying one id marked; «Edit file» opened on that board, its questions asked beside the text.
+    { name: "projects-hand-change-light", device: "desktop", theme: "light", boards: "hand", desk: "moving", show: (page) => showProjects(page, []) },
+    { name: "phone-projects-hand-change", device: "phone", theme: "light", boards: "hand", desk: "moving", show: (page) => page.eval("document.querySelector('.pv-lost').scrollIntoView({ block: 'center' })") },
+    ...desktop("board-file", { boards: "hand", desk: "moving", show: (page) => openBoardFile(page, false) }),
+    { name: "phone-board-file", device: "phone", theme: "light", boards: "hand", desk: "moving", show: (page) => openBoardFile(page, true) },
     // The machine's warnings, the bell counting them.
     {
       name: "alerts-menu-light",
@@ -799,7 +826,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
   /** The docs site, which no session works on, chosen in the filter, and Close project of its header's menu asking for its confirming click. */
   async function askToClose(page: Page, phone: boolean): Promise<void> {
     await showProjects(page, ["docs-site"]);
-    for (const selector of [".pv-ph .more", ".pv-ph .menu-item"]) await (phone ? page.tap(selector) : page.click(selector));
+    for (const selector of [".pv-ph .more", ".pv-ph .menu-item:last-child"]) await (phone ? page.tap(selector) : page.click(selector));
     await page.waitFor(`document.querySelector('.pv-ph .menu-item.armed') && ${STILL}`);
   }
   /** «New session» from the top bar: the window with its list of where to start, read from the desk. */
@@ -815,6 +842,12 @@ describe("what the page looks like", { skip: skipped() }, () => {
     await page.waitFor(`${arrived("start-session")} && document.querySelector('#start-session select') && ${STILL}`);
     await page.eval("(() => { const box = document.querySelector('#start-session .st-msg textarea'); box.value = 'Add Apple Pay to the checkout, behind the same pay button; start with a plan and wait for me.'; box.dispatchEvent(new Event('input', { bubbles: true })); box.blur(); })()");
     await page.waitFor(`!document.querySelector('#start-session [data-key=start]').disabled && ${STILL}`);
+  }
+  /** «Edit file» of the web shop, from its header's menu, the desk's review of its text beside it. */
+  async function openBoardFile(page: Page, phone: boolean): Promise<void> {
+    await showProjects(page, ["web-shop"]);
+    for (const selector of [".pv-ph .more", '.pv-ph .menu [data-key="edit-file"]']) await (phone ? page.tap(selector) : page.click(selector));
+    await page.waitFor(`document.getElementById('board-file').querySelector('.bf-side[aria-busy="false"] .bf-q') && ${STILL}`);
   }
   /** The list of the projects closed, opened from the filter's last entry. */
   async function openClosedList(page: Page, phone: boolean): Promise<void> {
@@ -903,8 +936,13 @@ describe("what the page looks like", { skip: skipped() }, () => {
     it(screen.name, async (t) => {
       if (mismatch) return t.skip(mismatch);
       // Only these screens read boards: the board of every other one shows its projects off the board.
-      if (screen.boards) process.env.AGENT_DESK_BOARDS = screen.desk === "moving" ? mockBoards(true) : boards;
+      if (screen.boards) process.env.AGENT_DESK_BOARDS = screen.boards === "hand" ? handBoards() : screen.desk === "moving" ? mockBoards(true) : boards;
+      // «Edit file» shows where board.md is from the home folder: the same on every run.
+      const home = process.env.HOME;
+      if (screen.boards === "hand") process.env.HOME = path.dirname(process.env.AGENT_DESK_BOARDS ?? "");
       t.after(() => {
+        if (home === undefined) delete process.env.HOME;
+        else process.env.HOME = home;
         if (noBoards === undefined) delete process.env.AGENT_DESK_BOARDS;
         else process.env.AGENT_DESK_BOARDS = noBoards;
       });
