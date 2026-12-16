@@ -2253,7 +2253,8 @@ describe("answers from the desk", () => {
     } finally {
       restore();
     }
-    assert.match(store.errors.last(5).join("\n"), / adapter wait \(session cc-mark\): the desk's answers were delivered, but the session could not be marked as working: Error: .*\\n {4}at /);
+    // Every line of this test's own log: the scans its hooks start in the background log their failures at any time, also after this one.
+    assert.match(store.errors.last(1000).join("\n"), / adapter wait \(session cc-mark\): the desk's answers were delivered, but the session could not be marked as working: Error: .*\\n {4}at /);
   });
 
   it("exits with the answers at once while another process holds the log's lock, its failure then on stderr only", async () => {
@@ -2276,7 +2277,7 @@ describe("answers from the desk", () => {
       restore();
       await new Promise((r) => (holder.exitCode === null ? holder.once("exit", r) : r(null)));
     }
-    assert.ok(!store.errors.last(5).some((l) => l.includes("cc-lock")), "and not in the log");
+    assert.ok(!store.errors.last(1000).some((l) => l.includes("cc-lock")), "and not in the log");
   });
 });
 
