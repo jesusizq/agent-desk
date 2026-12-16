@@ -3279,11 +3279,14 @@ export class Store {
     this.changeBoardLosses((kept) => withLosses(kept, found, back));
   }
 
-  /** Answers the loss of `project`'s card `id` (`settleLoss`): it leaves the list, never shown again for the same text. The loss answered; undefined when none waits. */
-  settleBoardLoss(project: string, id: string): BoardLoss | undefined {
+  /**
+   * Answers the loss of `project`'s card `id` (`settleLoss`; `shown`, as the desk showed it, for one no write kept yet): it
+   * leaves the list, never shown again for the same text. The loss answered; undefined when none waits.
+   */
+  settleBoardLoss(project: string, id: string, shown?: BoardLoss): BoardLoss | undefined {
     let loss: BoardLoss | undefined;
     this.changeBoardLosses((kept) => {
-      const settled = settleLoss(kept, project, id);
+      const settled = settleLoss(kept, project, id, shown);
       loss = settled?.loss;
       return settled?.kept ?? kept;
     });

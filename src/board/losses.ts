@@ -67,9 +67,13 @@ export function withLosses(kept: BoardLosses, found: readonly BoardLoss[], back?
   return { losses: [...kept.losses.filter((l) => !replaced(l)), ...fresh], settled: kept.settled };
 }
 
-/** The losses kept with the one of `project`'s card `id` answered: it leaves the list and is remembered (SETTLED_KEPT). Undefined when none waits. */
-export function settleLoss(kept: BoardLosses, project: string, id: string): { kept: BoardLosses; loss: BoardLoss } | undefined {
-  const loss = kept.losses.find((l) => l.project === project && l.id === id);
+/**
+ * The losses kept with the one of `project`'s card `id` answered: it leaves the list and is remembered (SETTLED_KEPT).
+ * `shown`: the loss as the desk showed it, for one no write has kept yet (found since the board's last write). Undefined
+ * when none waits.
+ */
+export function settleLoss(kept: BoardLosses, project: string, id: string, shown?: BoardLoss): { kept: BoardLosses; loss: BoardLoss } | undefined {
+  const loss = kept.losses.find((l) => l.project === project && l.id === id) ?? (shown?.project === project && shown.id === id ? shown : undefined);
   if (loss === undefined) return undefined;
   const settled = [...kept.settled, { project, id, from: loss.from }].slice(-SETTLED_KEPT);
   return { kept: { losses: kept.losses.filter((l) => l !== loss), settled }, loss };

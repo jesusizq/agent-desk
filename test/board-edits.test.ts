@@ -243,7 +243,7 @@ describe("the developer's changes of a card in its window on the desk", () => {
     const huge = long("huge ".repeat(14));
     const res = await post("rename", { id: idOf("Hand card"), from: "Waiting", was: huge, title: "Hand" });
     assert.equal(res.status, 413);
-    assert.match(((await res.json()) as { error: string }).error, /^request body larger than 65536 bytes, as the card's lines written by hand are too long to send back from the desk: change this card in board\.md by hand$/);
+    assert.match(((await res.json()) as { error: string }).error, /^request body larger than 65536 bytes, as the card's lines written by hand are too long to send back from the desk: change this card with «Edit file»$/);
     assert.equal(raw(), before);
   });
 

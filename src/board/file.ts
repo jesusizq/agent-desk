@@ -10,7 +10,7 @@ import { fields, InputError, isSha256, nonEmpty, oneOf, sha256, text } from "../
 import type { BoardIds, BoardLoss } from "../core/protocol.ts";
 import { ID_PATTERN } from "../core/ids.ts";
 import { gitDirs, locateProject } from "../project/locate.ts";
-import { reasonOf } from "../store/error-log.ts";
+import { reasonOf, runEvery } from "../store/error-log.ts";
 import { appendRotating, atomicTempOf, atomicTempWriter, ensureDir, isCode, isRunning, NotPlainFile, openPlainFile, type StagedWrite, stageAtomic, withLock, writeAtomic } from "../store/fsx.ts";
 import { type ArchiveChange, type Board, BOARD_MAX_CHARS, boardText, boardSha, CARD_ID, CardIdTwice, cardIdOf, cardLines, type Change, emptyBoard, type GivenId, giveIds, type ParsedBoard, parseBoard, twinIds, type Written } from "./board.ts";
 
@@ -173,22 +173,30 @@ export type HistoryEntry = { at: string; by: BoardActor; what: string; after: st
  * A write without it that finds such cards fails, writing nothing.
  */
 export type BoardWriteOptions = { create?: boolean; waitMs?: number; by?: BoardActor; written?: (change: Written | ArchiveChange, adopted: readonly GivenId[]) => void; lost?: KeepLosses };
-/** The ids on `project`'s board as a write read it and as it writes it: a kept loss of one of them is over, its card back. */
+/** The ids on `project`'s board as a write read it, or that it brings back once written: a kept loss of one of them is over, its card back. */
 export type BoardBack = { project: string; ids: ReadonlySet<string> };
 /**
  * Keeps the cards a change outside the writer took off a board for the desk and ends the kept ones whose card is
  * `back` (Store.keepBoardLosses), under the board's lock, before the write's history line and board.md; throwing when
- * it cannot keep them, which refuses the write, nothing written, so the board's files still tell them.
+ * it cannot keep them, which refuses the write, nothing written, so the board's files still tell them. Called again,
+ * nothing to keep, once board.md is written, for the cards the write brought back.
  */
 export type KeepLosses = (lost: readonly BoardLoss[], back: BoardBack) => void;
 /** A write: what changed, and the file. */
 export type BoardWrite = { change: Change; file: string };
 /**
- * What a write does to the board as read; `archive` reads its archive (none: no card), under the same lock, for
- * an operation that takes a card there or back and so answers both files' texts (ArchiveChange); `given`, the ids
- * this write gave to cards written by hand without one, whose notices are still kept under their titles (noticeKeysOf).
+ * What a write read, for an operation that works on board.md's text as it was: `text`, board.md before any id was
+ * given (empty when there is none); `given`, the card ids board.json lists (undefined until it is made); `adopted`,
+ * the ids this write gave to cards written by hand without one, whose notices are still kept under their titles
+ * (noticeKeysOf); `give`, a new card id for the card `title` names, listed as given by this write.
  */
-export type BoardOperation = (parsed: ParsedBoard, archive: () => ParsedBoard, given: readonly GivenId[]) => Change | ArchiveChange;
+export type BoardRead = { text: string; given: ReadonlySet<string> | undefined; adopted: readonly GivenId[]; give: (title: string) => string };
+/**
+ * What a write does to the board as read; `archive` reads its archive (none: no card), under the same lock, for
+ * an operation that takes a card there or back and so answers both files' texts (ArchiveChange); `read`, what the
+ * write read (BoardRead).
+ */
+export type BoardOperation = (parsed: ParsedBoard, archive: () => ParsedBoard, read: BoardRead) => Change | ArchiveChange;
 
 /**
  * Applies `operation` to the project's board under its lock and writes the result atomically (`commitBoard`: board.last
@@ -232,17 +240,29 @@ export function changeBoard(root: string, project: string, operation: BoardOpera
       // board.last's ids too: one a card lost by hand carries there, given again, would end its loss as a card back.
       const draw = drawer(new Set([...(identity?.identity.given ?? []), ...idsOf(asRead), ...(writer.last === undefined ? [] : idsOf(writer.last.parsed))]), () => archiveIds(archived));
       const adopted = giveIds(asRead, draw, "give an id to each card written without one");
+      const drawn: GivenId[] = [];
+      const give = (title: string): string => {
+        const id = draw();
+        drawn.push({ id, title });
+        return id;
+      };
       let operated: Change | ArchiveChange;
       try {
-        operated = operation(adopted.parsed, () => archived().parsed, adopted.given);
+        operated = operation(adopted.parsed, () => archived().parsed, { text: read?.text ?? "", given: identity === undefined ? undefined : new Set(identity.identity.given), adopted: adopted.given, give });
       } catch (error) {
         throw error instanceof CardIdTwice ? error.onProject(project) : error;
       }
       if (!operated.changed) return { change: operated, file };
       const named = giveIds(parseBoard(operated.text, BOARD_FILE), draw, operated.what);
-      const ids = nextIdentity(identity?.identity, [...adopted.given, ...named.given]);
-      const change = { ...operated, text: boardText(named.parsed), what: `${operated.what}${idsSaid(adopted.given, named.given)}` };
-      const back: BoardBack = { project, ids: new Set([...idsOf(adopted.parsed), ...idsOf(named.parsed)]) };
+      // Every id drawn is listed as given, never to be drawn again; the history names those the board keeps.
+      const ids = nextIdentity(identity?.identity, [...adopted.given, ...drawn, ...named.given]);
+      const on = idsOf(named.parsed);
+      const kept = (given: readonly GivenId[]) => given.filter((g) => on.has(g.id));
+      const change = { ...operated, text: boardText(named.parsed), what: `${operated.what}${idsSaid(kept(adopted.given), kept([...drawn, ...named.given]))}` };
+      // Only the cards on the board as read: a loss whose card this write brings back ends once it is written, never before.
+      const back: BoardBack = { project, ids: idsOf(adopted.parsed) };
+      const fresh = new Set([...drawn, ...named.given].map((g) => g.id));
+      const returned = new Set([...on].filter((id) => !back.ids.has(id) && !fresh.has(id)));
       const board: FileWrite = { file, text: change.text, read, why: BOARD_WHY };
       const identityWrite: FileWrite | undefined = identity !== undefined && identity.identity === ids ? undefined : { file: path.join(dir, BOARD_IDENTITY), text: identityText(ids), read: identity?.read, why: IDENTITY_WHY };
       const both = "archive" in change ? bothFiles(board, adopted.parsed, { file: archiveFile(file), text: change.archive, read: archived().read, why: ARCHIVE_WHY }, archived().parsed, operated.what) : undefined;
@@ -281,18 +301,14 @@ export function changeBoard(root: string, project: string, operation: BoardOpera
       // A hand save while it was written: start again from the read.
       if (!committed) continue;
       // What follows the write made: each step runs whatever the one before it did, its failure said once the write's bookkeeping is done.
-      const failed: unknown[] = [];
-      const follow = (step: () => void) => {
-        try {
-          step();
-        } catch (error) {
-          failed.push(error);
-        }
-      };
-      if (second !== undefined) follow(() => removeIntent(intent));
-      // Only once written: a dead writer's temp file of board.md may tell its board.md was not renamed (`stagedFor`).
-      follow(() => removeDeadTemps(dir, (base) => OWN_TEMPS.includes(base)));
-      follow(() => written?.(change, adopted.given));
+      const failed = runEvery([
+        ...(second === undefined ? [] : [() => removeIntent(intent)]),
+        // Only once written: a dead writer's temp file of board.md may tell its board.md was not renamed (`stagedFor`).
+        () => removeDeadTemps(dir, (base) => OWN_TEMPS.includes(base)),
+        // One not ended here stays kept, not shown while its card is on the board, and the next write ends it.
+        ...(returned.size === 0 ? [] : [() => keep?.([], { project, ids: returned })]),
+        () => written?.(change, adopted.given),
+      ]);
       const wrote = second === undefined ? `${BOARD_FILE} was written` : `${BOARD_FILE} and ${ARCHIVE_FILE} were written`;
       const follows = failed.length === 0 ? undefined : new Error(`${wrote} (${change.what}), but what follows the write failed: ${failed.map(reasonOf).join("; also, ")}`, { cause: failed.length === 1 ? failed[0] : new AggregateError(failed) });
       const also = follows === undefined ? "" : `; also, ${follows.message}`;
@@ -379,7 +395,7 @@ export function identityOf(raw: string): BoardIdentity {
 const identityText = (identity: BoardIdentity): string => `${JSON.stringify(identity)}\n`;
 
 /** The ids the cards of `parsed` carry, each once. */
-const idsOf = (parsed: ParsedBoard): Set<string> => new Set(parsed.cards.flatMap((c) => (c.card.id === undefined ? [] : [c.card.id])));
+export const idsOf = (parsed: ParsedBoard): Set<string> => new Set(parsed.cards.flatMap((c) => (c.card.id === undefined ? [] : [c.card.id])));
 
 /**
  * A drawer of new card ids, at random (`random`: 6 hex characters a call), each one none of `taken` (the ids given, and
@@ -507,6 +523,13 @@ export function loadIds(file: string, project: string, loaded: LoadedBoard, arch
   const given = new Set(identity?.given ?? []);
   const foreign = identity === undefined ? [] : [...idsOf(loaded.parsed)].filter((id) => !given.has(id));
   return { ...(identity === undefined ? {} : { boardId: identity.id }), twins: twinIds(loaded.parsed), foreign, found, present: new Set([...idsOf(loaded.parsed), ...idsOf(archived)]) };
+}
+
+/** The card ids the board `file` gave (board.json), read behind `loadBoard`'s refusals, writing nothing; undefined until a write makes it. */
+export function givenIds(file: string): ReadonlySet<string> | undefined {
+  deskFolder(file);
+  const identity = readIdentity(path.dirname(file))?.identity;
+  return identity === undefined ? undefined : new Set(identity.given);
 }
 
 type CardKey = (parsed: ParsedBoard, at: ParsedBoard["cards"][number]) => string;
@@ -776,7 +799,7 @@ function recordOutside(dir: string, project: string, { writer, read, archive, ke
   try {
     keep?.(replaced === undefined ? lost : lost.map((loss) => ({ ...loss, kept: replaced.name })), back);
   } catch (error) {
-    const what = lost.length === 0 ? `the desk could not end the notices of the cards back on ${BOARD_FILE}` : `${BOARD_FILE} was changed outside the board writer, taking away ${named}, and the desk could not keep them until the developer answers`;
+    const what = lost.length === 0 ? `the desk could not keep its notices of the cards hand edits took away from ${BOARD_FILE}` : `${BOARD_FILE} was changed outside the board writer, taking away ${named}, and the desk could not keep them until the developer answers`;
     // It may reach an AI session through the CLI, and the store's reason offers removing its file, which forgets every board's notices.
     throw new Error(`${what} (${reasonOf(error)}), so nothing was written${lost.length === 0 ? "" : `: the desk still shows them from the board's files`}. Only the developer puts this right: an AI session stops here and tells them, removing no file of the desk. Once it is put right, run the command again`, { cause: error });
   }

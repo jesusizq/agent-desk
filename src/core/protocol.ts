@@ -724,6 +724,43 @@ export const CARD_CHANGES = ["renamed", "ticked", "unticked", "subtaskAdded", "s
  */
 export type BoardNotice = { sessionId: string; project: string; card: string; id?: string; from: ColumnName; to: ColumnName; yours: boolean; waits?: string; edits?: CardChange[]; more?: true; gone?: CardGone; at: string };
 
+/**
+ * «Edit file» (src/board/file-edit.ts): an answer the developer gives on one line of a question: "keep", this line keeps the id two lines carry; "id", the
+ * card is the one that lost its id; "new", it is a new card; "title", the id is part of its title; "remove", it goes.
+ */
+export const FILE_ANSWERS = ["keep", "id", "new", "title", "remove"] as const;
+export type FileAnswer = (typeof FILE_ANSWERS)[number];
+/** An answer on line `line` (from 1) of the text saved, to the question about the id `id` there. */
+export type FileChoice = { line: number; id: string; answer: FileAnswer };
+
+/**
+ * A question saving asks first, its lines from 1 in the text saved: `twin`, an id two or more lines carry, which one
+ * keeps (`keeps`), the others becoming new cards; `lost`, a card written without its id whose title a card of the text
+ * read had, with an id no line carries now: that card (`id`) or a new one (`new`, the other then deleted); `foreign`, an
+ * id the board never gave, or (`archived`) one a card of its archive carries: part of the card's title, which gets an id
+ * of its own (`title`), or taken off (`remove`). Nothing is renumbered without an answer.
+ */
+export type FileQuestion =
+  | { kind: "twin"; id: string; title: string; lines: number[]; keeps?: number }
+  | { kind: "lost"; id: string; title: string; line: number; answer?: "id" | "new" }
+  | { kind: "foreign"; id: string; title: string; line: number; archived?: true; answer?: "title" | "remove" };
+
+/**
+ * What saving does to a card: `changed`, a card of the text read (by its id) moved (`from`, `to`), changed (`edits`),
+ * locked or unlocked (`locks`, the sessions its lines named before and after), put elsewhere among the cards of its
+ * column (`reordered`), or with other lines changed (`lines`: notes, links, its subtasks' order, the lines' form);
+ * `new`, a card that gets its id at the save; `back`, one carrying an id the board gave that no line of the text read
+ * carries; `deleted`, a card of the text read whose lines are gone. `lock`: the session its lines name.
+ */
+export type FileChange =
+  | { kind: "changed"; id: string; title: string; from: ColumnName; to: ColumnName; edits: CardChange[]; lock?: string; locks?: { was?: string; now?: string }; reordered?: true; lines?: true }
+  | { kind: "new"; title: string; column: ColumnName; line: number }
+  | { kind: "back"; id: string; title: string; column: ColumnName; line: number }
+  | { kind: "deleted"; id: string; title: string; column: ColumnName; lock?: string };
+
+/** What saving the text does (`changes`, in the text's order, the deleted last) and what it asks first (`questions`). */
+export type FileReview = { changes: FileChange[]; questions: FileQuestion[] };
+
 /** How the desk takes a card off its board: deleted, or archived (a Done card, to the board's archive). */
 export const CARD_GONE = ["deleted", "archived"] as const;
 export type CardGone = (typeof CARD_GONE)[number];

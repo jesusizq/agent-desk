@@ -469,6 +469,8 @@ describe("who may change a board", () => {
   for (const name of ["nextNotice", "joinNotices", "noticeKey", "noticeKeysOf", "readBoardNotice", "movedCard", "noticeTitle", "changedOnly"]) READS.add(name);
   // The ids and the losses (src/board/losses.ts: pure functions of values read) touch no board file.
   for (const name of ["loadIds", "shownLosses", "readBoardLosses", "settleLoss", "withLosses", "isBack", "CardIdTwice"]) READS.add(name);
+  // «Edit file»'s read and review (src/server/board-file.ts): pure functions of the texts, the ids board.json lists and those its archive's cards carry; its save is a kind of the desk's edits.
+  for (const name of ["boardSha", "parseBoard", "BOARD_MAX_BYTES", "BoardLineError", "givenIds", "idsOf", "boardTextIn", "fileChoices", "parseEdited", "reviewFile"]) READS.add(name);
 
   function sources(dir: string): string[] {
     return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {

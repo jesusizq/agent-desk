@@ -952,7 +952,7 @@ describe("PIN in front of remote access", () => {
       const page = await call("GET", "/");
       assert.equal(page.status, 200);
       assert.ok(page.body.includes("unlock.js") && !page.body.includes(store.secret()), "the PIN page carries no secret");
-      for (const asset of ["/unlock.js", "/dom.js", "/input-rules.js", "/mark-rules.js", "/text.js", "/theme.js", "/style.css", "/manifest.webmanifest", "/apple-touch-icon.png"]) assert.equal((await call("GET", asset)).status, 200, `the PIN page loads ${asset}`);
+      for (const asset of ["/unlock.js", "/dom.js", "/input-rules.js", "/mark-rules.js", "/runs.js", "/text.js", "/theme.js", "/style.css", "/manifest.webmanifest", "/apple-touch-icon.png"]) assert.equal((await call("GET", asset)).status, 200, `the PIN page loads ${asset}`);
       assert.equal(page.locked, "1", "a locked answer is marked, so the device never keeps it as the desk");
       assert.equal((await call("GET", "/app.js")).status, 401, "but not the desk itself");
       assert.equal((await call("GET", "/review.js", { "Sec-Fetch-Dest": "script", Cookie: "agent_desk_unlock=1.forged" })).status, 401);

@@ -2,14 +2,16 @@
 // server writes a board, only through the board writer (changeBoard), never making a root, folder or board, and running no process.
 import { randomBytes } from "node:crypto";
 import { bool, type Fields, fields, InputError, int, nonEmpty, oneOf, optional, sha256, text } from "../core/check.ts";
-import { BOARD_COLUMNS, type BoardView, type CardGone } from "../core/protocol.ts";
-import { addCard, addSubtask, ARCHIVED_FROM, type ArchiveChange, archiveSeen, BoardChanged, boardLine, boardSha, boardText, boardView, cardIdOf, cardsWithId, type Change, changeSubtask, editCard, heldToday, type LockRules, moveSeen, type ParsedBoard, parseBoard, removeSeen, removeSubtask, restoreBoard, restoreSeen, type GivenId, type SeenCard, seenCard as seenOn, type SeenMove, seenName, type SeenSubtask, tickSubtask, TitleRefused, type Written, WRITTEN_LINE_MAX } from "../board/board.ts";
+import { BOARD_COLUMNS, type BoardLoss, type BoardView, type CardGone } from "../core/protocol.ts";
+import { addCard, addSubtask, ARCHIVED_FROM, type ArchiveChange, archiveSeen, BoardChanged, boardLine, boardSha, boardText, boardView, cardIdOf, cardsWithId, type Change, changeSubtask, editCard, type GivenId, heldToday, type LockRules, moveSeen, type ParsedBoard, parseBoard, putBack, refuseLive, removeSeen, removeSubtask, restoreBoard, restoreSeen, type SeenCard, seenCard as seenOn, type SeenMove, seenName, type SeenSubtask, tickSubtask, TitleRefused, type Written, WRITTEN_LINE_MAX } from "../board/board.ts";
 import { cardChanges, inverseChange } from "../board/diff.ts";
+import { boardTextIn, fileChoices, type FileSave, fileText, parseEdited } from "../board/file-edit.ts";
+import { projectLosses } from "./boards.ts";
 import { lockHolders } from "../core/continued.ts";
 import { lockRules } from "../core/proc.ts";
-import { ARCHIVE_FILE, BOARD_FILE, boardProject, boardsRoot, changeBoard } from "../board/file.ts";
+import { ARCHIVE_FILE, BOARD_FILE, type BoardBack, type BoardRead, boardProject, boardsRoot, changeBoard, idsOf } from "../board/file.ts";
 import { type DeskMove, type NoticeCard, noticeCardOf, noticeTitle, quoted } from "../board/notice.ts";
-import { reasonOf } from "../store/error-log.ts";
+import { eachStep, reasonOf } from "../store/error-log.ts";
 import { LockBusy } from "../store/fsx.ts";
 import { NoticesUntold, type Store } from "../store/store.ts";
 
@@ -20,13 +22,18 @@ export const BOARD_WAIT_MS = 250;
 
 const TOKEN = /^[0-9a-f]{32}$/;
 
+/** A move or a change of a card the sessions it concerns are told of (Store.noteBoardMove): `held`, who held the card before it. */
+type Told = { move: DeskMove; held: string | undefined };
+/** A card the desk took off the board, whose pending notices leave its card for `key` (Store.leaveBoardNotices). */
+type Gone = { card: NoticeCard; how: CardGone; key: string };
 /**
- * What follows an edit written: `undoes`, its undo as the board's history says it; `move`, what the sessions it
- * concerns are told of it, a move or a change in the card's window (Store.noteBoardMove), and its undo tells them
- * back, absent when it concerns none; `gone`, a card it took off the board, whose pending notices leave its card for
- * `key` (Store.leaveBoardNotices) and come back with its undo.
+ * What follows an edit written: `undoes`, its undo as the board's history says it; `told`, what the sessions it
+ * concerns are told of it, a move or a change of each card it moved or changed, and its undo tells them back;
+ * `gone`, the cards it took off the board, whose notices come back with its undo; `lost`, the cards a hand edit took
+ * away that it put back, whose losses its undo keeps again before it writes, so a card never leaves unseen; `file`,
+ * its undo puts back a whole text, which no one card's move says.
  */
-type Follows = { undoes: string; move?: DeskMove; gone?: { card: NoticeCard; how: CardGone; key: string } };
+type Follows = { undoes: string; told?: Told[]; gone?: Gone[]; lost?: BoardLoss[]; file?: true };
 /** What follows an edit, and what it could not do (`untold`), said on the page once the board is written, as `tell`'s failure is. */
 type Followed = Follows & { untold?: string };
 
@@ -37,7 +44,7 @@ type Followed = Follows & { untold?: string };
  * the change it wrote (`before`, the board it changed). It only describes: it runs before the undo is kept,
  * which its failure keeps all the same, told as written but not followed.
  */
-type BoardEdit = ({ change: (parsed: ParsedBoard, project: string, given: readonly GivenId[]) => Change } | { archives: (parsed: ParsedBoard, archive: ParsedBoard) => ArchiveChange }) & {
+type BoardEdit = ({ change: (parsed: ParsedBoard, project: string, read: BoardRead, archive: () => ParsedBoard) => Change } | { archives: (parsed: ParsedBoard, archive: ParsedBoard) => ArchiveChange }) & {
   follows: (project: string, written: Written, before: ParsedBoard) => Followed;
 };
 
@@ -46,7 +53,7 @@ type BoardEdit = ({ change: (parsed: ParsedBoard, project: string, given: readon
  * body, every field checked, into the edit it asks, with the store when its operation reads it. "undo" is the
  * route of every kind's undo, so never a kind.
  */
-export const BOARD_EDITS = { move, add, delete: remove, archive, restore, rename, waits, tick, "add-subtask": addTo, "change-subtask": reword, "remove-subtask": unlist } as const satisfies Record<string, (body: unknown, store: Store) => BoardEdit> & { undo?: never };
+export const BOARD_EDITS = { move, add, delete: remove, archive, restore, rename, waits, tick, "add-subtask": addTo, "change-subtask": reword, "remove-subtask": unlist, file: saveFile, "put-back": putBackLost } as const satisfies Record<string, (body: unknown, store: Store) => BoardEdit> & { undo?: never };
 export type BoardEditKind = keyof typeof BOARD_EDITS;
 /** Whether `kind`, the end of a route, names a kind of edit: its own key only, never one every object has. */
 export const isBoardEdit = (kind: string): kind is BoardEditKind => Object.hasOwn(BOARD_EDITS, kind);
@@ -114,11 +121,11 @@ export class BoardMoves {
     let seen: ParsedBoard | undefined;
     let edited: Edited | undefined;
     try {
-      const { change } = changeBoard(boardsRoot(), project, (parsed, archive, given) => {
+      const { change } = changeBoard(boardsRoot(), project, (parsed, archive, read) => {
         seen = parsed;
         if ("change" in edit) {
           before = { board: boardText(parsed) };
-          return edit.change(parsed, project, given);
+          return edit.change(parsed, project, read, archive);
         }
         const archived = archive();
         before = { board: boardText(parsed), archive: boardText(archived) };
@@ -142,10 +149,15 @@ export class BoardMoves {
             throw new Error(`what follows the desk's ${kind} could not be worked out (${reasonOf(error)}), so no session was told of it; tell the session holding the card in its terminal`, { cause: error });
           }
           const { untold, ...follows } = followed;
-          edited = this.remember(project, files, done, follows);
+          const remembered = this.remember(project, files, done, follows);
+          edited = remembered;
           try {
-            if (follows.move !== undefined) edited = { ...edited, told: this.tell(follows.move, done.held) };
-            if (follows.gone !== undefined) this.unbind(project, follows.gone, "leave");
+            eachStep([
+              () => {
+                if (follows.told !== undefined && follows.told.length > 0) edited = { ...remembered, told: this.tellAll(follows.told) };
+              },
+              () => this.unbindAll(project, follows.gone ?? [], "leave"),
+            ]);
           } catch (error) {
             if (untold === undefined) throw error;
             throw new Error(`${untold}; ${reasonOf(error)}`, { cause: error });
@@ -184,13 +196,17 @@ export class BoardMoves {
     this.forgetExpired();
     const entry = this.undoable.get(token);
     if (entry === undefined || entry.project !== project) throw new BoardChanged(`that edit of the board can no longer be undone (an undo lasts ${Math.round((this.options.undoMs ?? UNDO_MS) / 1000)} s, once): put the board back by hand`);
-    const back = entry.move === undefined ? undefined : { move: movedBack(entry.move, entry.board.before), held: entry.move.lock };
+    const back = (entry.told ?? []).map((t): Told => ({ move: movedBack(t.move, entry.board.before), held: t.move.lock }));
+    const [only] = back.length === 1 && entry.file === undefined ? back : [];
+    // Kept again before the board is written, never seen as back: the card leaves the board with this undo.
+    const relost = entry.lost ?? [];
+    const keep = (lost: readonly BoardLoss[], back: BoardBack) => this.store.keepBoardLosses([...lost, ...relost], { project: back.project, ids: new Set([...back.ids].filter((id) => !relost.some((l) => l.id === id))) });
     const put = asWritten(project, entry.board.before, entry.archive?.before);
     let wrote = false;
     try {
       changeBoard(boardsRoot(), project, (parsed, archive) => {
         if (boardSha(boardText(parsed)) !== entry.board.after) throw new BoardChanged("the board changed since that edit, so its undo would take the later change away: put the board back by hand");
-        const restored = restoreBoard(entry.board.before, entry.undoes, back === undefined ? {} : { card: back.move.card, from: back.move.from, to: back.move.to });
+        const restored = restoreBoard(entry.board.before, entry.undoes, only === undefined ? {} : { card: only.move.card, from: only.move.from, to: only.move.to });
         if (entry.archive === undefined) return restored;
         if (boardSha(boardText(archive())) !== entry.archive.after) throw new BoardChanged("the archive changed since that edit, so its undo would take the later change away: put the card back by hand");
         return { ...restored, archive: entry.archive.before };
@@ -198,12 +214,11 @@ export class BoardMoves {
         create: false,
         waitMs: this.waitMs,
         by: { desk: true },
-        lost: (lost, back) => this.store.keepBoardLosses(lost, back),
+        lost: keep,
         written: () => {
           wrote = true;
           this.undoable.delete(token); // undone once written, whatever fails after
-          if (back !== undefined) this.tell(back.move, back.held);
-          if (entry.gone !== undefined) this.unbind(project, entry.gone, "return");
+          eachStep([() => this.tellAll(back), () => this.unbindAll(project, entry.gone ?? [], "return")]);
         },
       });
     } catch (error) {
@@ -250,6 +265,32 @@ export class BoardMoves {
     }
   }
 
+  /** Tells the sessions of each move or change (`tell`), every one tried; what failed is said once all were. Returns those told. */
+  private tellAll(told: readonly Told[]): string[] {
+    const sessions: string[] = [];
+    eachStep(told.map((t) => () => sessions.push(...this.tell(t.move, t.held))));
+    return [...new Set(sessions)];
+  }
+
+  /** Takes the notices of each card gone away from its title, or back (`unbind`), every one tried; what failed is said once all were. */
+  private unbindAll(project: string, gone: readonly Gone[], way: "leave" | "return"): void {
+    eachStep(gone.map((g) => () => this.unbind(project, g, way)));
+  }
+
+  /**
+   * Answers that a card a hand edit took away (its id in the body) is deleted: its notice ends, never shown again for
+   * the same text (Store.settleBoardLoss); the board is not written. BoardChanged when none waits for an answer (put
+   * back or answered meanwhile), BoardMissing without a board.
+   */
+  settle(projectName: string, body: unknown): { settled: string } {
+    const project = boardProject(projectName, "project");
+    const id = cardIdOf(fields(body, "body").id, "id");
+    const loss = lossesShown(this.store, project).find((l) => l.id === id);
+    if (loss === undefined) throw new BoardChanged(`#${id} no longer waits for an answer on ${project}'s board: it was put back or answered already`);
+    this.store.settleBoardLoss(project, id, loss);
+    return { settled: id };
+  }
+
   /**
    * The notices kept under the title of a card this write gave an id (`adopted`) follow it to its id
    * (Store.adoptBoardNotices), before the sessions are told of the edit. One that cannot follow is reported and
@@ -272,7 +313,7 @@ export class BoardMoves {
    * when the undo puts the card back (`return`). One that cannot move is reported and stays where it was; a
    * failure that leaves the rest unknown fails, saying so, after the board was written, as `tell`'s does.
    */
-  private unbind(project: string, gone: NonNullable<Follows["gone"]>, way: "leave" | "return"): void {
+  private unbind(project: string, gone: Gone, way: "leave" | "return"): void {
     const problems: string[] = [];
     try {
       if (way === "leave") this.store.leaveBoardNotices(project, gone.card, gone.how, gone.key, problems);
@@ -308,7 +349,7 @@ function move(body: unknown, store: Store): BoardEdit {
   const seen = seenMove(body);
   let untold: string | undefined; // the keeper could not be read: the move goes on, giving the card back to nobody
   return {
-    change: (parsed, project, given) => {
+    change: (parsed, project, read) => {
       untold = undefined; // changeBoard runs this again when the board changed meanwhile: only the last run is written
       const problems: string[] = [];
       let keeper: string | undefined;
@@ -316,7 +357,7 @@ function move(body: unknown, store: Store): BoardEdit {
       const card = noticeCardOf(seenOn(parsed, seen).card);
       const title = noticeTitle(card);
       try {
-        keeper = store.boardKeeper(project, card, problems, given);
+        keeper = store.boardKeeper(project, card, problems, read.adopted);
       } catch (error) {
         if (!(error instanceof LockBusy)) throw error;
         untold = `the desk's move gave ${JSON.stringify(title)} back to no session, as its board notices could not be read (${reasonOf(error)}); a session the desk released it from earlier must lock it again from its terminal`;
@@ -327,7 +368,7 @@ function move(body: unknown, store: Store): BoardEdit {
     },
     follows: (project, written) => {
       const told = deskMove(project, written);
-      return { undoes: `undo the desk's move of ${JSON.stringify(told.card)} to ${told.to}`, move: told, ...(untold === undefined ? {} : { untold }) };
+      return { undoes: `undo the desk's move of ${JSON.stringify(told.card)} to ${told.to}`, told: [{ move: told, held: written.held }], ...(untold === undefined ? {} : { untold }) };
     },
   };
 }
@@ -357,7 +398,7 @@ function remove(body: unknown, store: Store): BoardEdit {
     change: (parsed) => removeSeen(parsed, seen, runningRules(store, seenName(seen), "delete")),
     follows: (_, written) => {
       const card = writtenCard(written);
-      return { undoes: `undo the desk's delete of ${JSON.stringify(noticeTitle(card))} from ${seen.from}`, gone: goneCard(card, "deleted") };
+      return { undoes: `undo the desk's delete of ${JSON.stringify(noticeTitle(card))} from ${seen.from}`, gone: [goneCard(card, "deleted")] };
     },
   };
 }
@@ -374,13 +415,13 @@ function archive(body: unknown, store: Store): BoardEdit {
     archives: (parsed, archived) => archiveSeen(parsed, archived, seen, runningRules(store, seenName(seen), "archive")),
     follows: (_, written) => {
       const card = writtenCard(written);
-      return { undoes: `undo the desk's archive of ${JSON.stringify(noticeTitle(card))} from ${seen.from}`, gone: goneCard(card, "archived") };
+      return { undoes: `undo the desk's archive of ${JSON.stringify(noticeTitle(card))} from ${seen.from}`, gone: [goneCard(card, "archived")] };
     },
   };
 }
 
 /** A card the desk takes off the board, with the key its pending notices leave its title for: this edit's own. */
-function goneCard(card: NoticeCard, how: CardGone): NonNullable<Follows["gone"]> {
+function goneCard(card: NoticeCard, how: CardGone): Gone {
   return { card, how, key: randomBytes(32).toString("hex") };
 }
 
@@ -418,7 +459,7 @@ function cardEdit(body: unknown, read: (f: Fields) => (parsed: ParsedBoard, at: 
     change: (parsed) => operation(parsed, seenOn(parsed, seen)),
     follows: (project, written, before) => {
       const move = cardEdited(project, before, written);
-      return { undoes: undoes(move.card), move };
+      return { undoes: undoes(move.card), told: [{ move, held: written.held }] };
     },
   };
 }
@@ -506,7 +547,86 @@ function cardEdited(project: string, before: ParsedBoard, written: Written): Des
   const was = cardsWithId(before, id)[0];
   const now = cardsWithId(parseBoard(written.text, BOARD_FILE), id)[0];
   if (was === undefined || now === undefined) throw new Error(`the desk's "${written.what}" did not keep its card's id ${JSON.stringify(id)}, so the session holding it cannot be told: a bug of its operation`);
-  return { project, card: now.card.title, id, from: was.column, to: now.column, lock: now.card.lock, ...(now.card.waits === undefined ? {} : { waits: now.card.waits }), edits: cardChanges(was.card, now.card) };
+  return deskChange(project, was, now);
+}
+
+/** A card as it was (`was`) and as written (`now`), as its notices see the change: where it went, who holds it, what changed on it. */
+function deskChange(project: string, was: ParsedBoard["cards"][number], now: ParsedBoard["cards"][number]): DeskMove {
+  const edits = cardChanges(was.card, now.card);
+  return { project, card: now.card.title, ...(now.card.id === undefined ? {} : { id: now.card.id }), from: was.column, to: now.column, lock: now.card.lock, ...(now.card.waits === undefined ? {} : { waits: now.card.waits }), ...(edits.length === 0 ? {} : { edits }) };
+}
+
+/**
+ * The whole text of the board the developer saves from «Edit file» after its review: refused (BoardChanged) unless
+ * board.md is still the text the editor read (`sha`), so a session's change meanwhile is never overwritten; every
+ * question the review asks answered by `choices` (fileText), and no card a session still running holds deleted
+ * (CardLocked), as the desk's delete refuses it. Each session holding a card it moved, changed, locked or unlocked is
+ * told, as of a change in the card's window; the notices of a card deleted leave it; a card a hand edit took away
+ * that it brings back ends its loss, which its undo keeps again. Its undo puts the whole file back. What it refuses,
+ * writes and tells is read from the one comparison the review shows (FileSave), never from the text again.
+ */
+function saveFile(body: unknown, store: Store): BoardEdit {
+  const f = fields(body, "body");
+  const sha = sha256(f.sha, "sha");
+  const after = parseEdited(boardTextIn(f.text, "text"));
+  const choices = fileChoices(f.choices, "choices");
+  let saved: { save: FileSave; lost: BoardLoss[] } | undefined;
+  return {
+    change: (_parsed, project, was, archive) => {
+      saved = undefined; // changeBoard runs this again when the board changed meanwhile: only the last run is written
+      if (boardSha(was.text) !== sha) throw new BoardChanged(`${BOARD_FILE} changed since you opened it, so nothing was saved: your text stays in the editor; open the file again and redo your change on it`);
+      const save = fileText(parseBoard(was.text, BOARD_FILE), after, { given: was.given, archived: idsOf(archive()) }, choices, was.give);
+      for (const at of save.gone) refuseLive(at, runningRules(store, JSON.stringify(at.card.title), "delete"));
+      if (save.text === was.text) return { changed: false, why: `nothing to save: the text is ${BOARD_FILE} as you opened it` };
+      saved = { save, lost: save.back.length === 0 ? [] : lossesShown(store, project).filter((l) => save.back.includes(l.id)) };
+      return { changed: true, text: save.text, what: `save ${BOARD_FILE}'s text from the desk` };
+    },
+    follows: (project, written) => {
+      if (saved === undefined) throw new Error(`the desk saved ${BOARD_FILE}'s text without what it read: a bug of saveFile`);
+      const { save, lost } = saved;
+      const cards = parseBoard(written.text, BOARD_FILE).cards;
+      if (cards.length !== save.cards) throw new Error(`the desk saved ${save.cards} cards of ${BOARD_FILE}'s text but wrote ${cards.length}: a bug of saveFile`);
+      const told = save.pairs.flatMap(({ was, at }): Told[] => {
+        const now = cards[at];
+        if (now === undefined) throw new Error(`the desk saved no card at place ${at} of ${BOARD_FILE}'s text: a bug of saveFile`);
+        const same = was.column === now.column && was.card.lock === now.card.lock && cardChanges(was.card, now.card).length === 0;
+        return same ? [] : [{ move: deskChange(project, was, now), held: was.card.lock }];
+      });
+      return { undoes: `undo the desk's save of ${BOARD_FILE}'s text`, told, gone: save.gone.map((at) => goneCard(noticeCardOf(at.card), "deleted")), file: true, ...(lost.length === 0 ? {} : { lost }) };
+    },
+  };
+}
+
+/**
+ * A card a hand edit took away put back as the developer asks on its notice: its lines as the desk last wrote them, at
+ * the end of the column it was in (putBack), the loss as the desk shows it read under the board's lock; refused
+ * (BoardChanged) once none waits for an answer, so a second put back never makes a twin. The write ends its loss; its
+ * undo keeps it again.
+ */
+function putBackLost(body: unknown, store: Store): BoardEdit {
+  const id = cardIdOf(fields(body, "body").id, "id");
+  let loss: BoardLoss | undefined;
+  return {
+    change: (parsed, project) => {
+      loss = lossesShown(store, project).find((l) => l.id === id);
+      if (loss === undefined) throw new BoardChanged(`#${id} no longer waits for an answer on ${project}'s board: it was put back or answered already`);
+      return putBack(parsed, loss);
+    },
+    follows: () => {
+      if (loss === undefined) throw new Error(`the desk put #${id} back without its loss: a bug of putBackLost`);
+      return { undoes: `undo the desk's put back of #${id} ${JSON.stringify(loss.title)}`, lost: [loss] };
+    },
+  };
+}
+
+/** The losses of `project`'s cards the desk shows (projectLosses), what the store could not read of them reported. */
+function lossesShown(store: Store, project: string): BoardLoss[] {
+  const problems: string[] = [];
+  try {
+    return projectLosses(project, store.boardLosses(problems));
+  } finally {
+    for (const p of problems) store.errors.report("server", p);
+  }
 }
 
 /**

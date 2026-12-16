@@ -44,6 +44,26 @@ export { describeError };
 /** Why an error happened, without its stack: what a person reads where the stack would bury it. */
 export const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : describeError(error));
 
+/** Runs every step, whatever the one before it did: what the steps that failed threw, in their order. */
+export function runEvery(steps: readonly (() => unknown)[]): unknown[] {
+  const failed: unknown[] = [];
+  for (const step of steps) {
+    try {
+      step();
+    } catch (error) {
+      failed.push(error);
+    }
+  }
+  return failed;
+}
+
+/** Runs every step (runEvery); one failure is raised as it is, several as one saying each. */
+export function eachStep(steps: readonly (() => unknown)[]): void {
+  const failed = runEvery(steps);
+  if (failed.length === 1) throw failed[0];
+  if (failed.length > 1) throw new Error(failed.map(reasonOf).join("; also, "), { cause: new AggregateError(failed) });
+}
+
 /** A line for whoever runs the process, in the one form every source uses: `agent-desk: <text>`. */
 export const sayOnStderr = (text: string): void => void process.stderr.write(`agent-desk: ${text}\n`);
 

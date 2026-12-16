@@ -535,9 +535,9 @@ function writeBoard(store: Store, flags: BoardFlags, operation: (parsed: ParsedB
   const rules = lockRules(sessions);
   const writer = caller === undefined ? undefined : { session: caller, ...rules };
   const { change } = onBoard(project, file, () =>
-    changeBoard(boardsRoot(), project, (parsed, _archive, given) => {
+    changeBoard(boardsRoot(), project, (parsed, _archive, { adopted }) => {
       // Under the board's lock, as the desk writes a move and its notice: none can slip in between.
-      if (caller !== undefined && card !== undefined) refuseUntold(store, caller, project, parsed, card, given);
+      if (caller !== undefined && card !== undefined) refuseUntold(store, caller, project, parsed, card, adopted);
       return hinted(() => operation(parsed, writer), takeOver);
     }, { by: caller === undefined ? { cli: true } : { session: caller }, written: (done, adopted) => noteWrite(store, project, done, adopted, rules.holder), lost: (lost, back) => store.keepBoardLosses(lost, back) }),
   );

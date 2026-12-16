@@ -26,9 +26,10 @@ import { NO_PIN, Push, subscription } from "./push.ts";
 import { whisperEngine, whisperHome } from "./whisper.ts";
 import { describeError, reasonOf, RecurringFailure } from "../store/error-log.ts";
 import { isCode, LockBusy } from "../store/fsx.ts";
-import { BoardChanged, CardIdTwice, CardLocked, heldBy, LineRefused, TitleTaken, UnknownName } from "../board/board.ts";
+import { BoardChanged, BoardLineError, CardIdTwice, CardLocked, heldBy, LineRefused, TitleTaken, UnknownName } from "../board/board.ts";
 import { BoardMissing, isBoardProject } from "../board/file.ts";
 import { type BoardEditKind, BoardMoves, BoardWritten, isBoardEdit } from "./board-moves.ts";
+import { BOARD_TEXT_BODY_LIMIT, boardFileOf, reviewOf } from "./board-file.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX, SHELL_LINE_MAX } from "../web/input-rules.js";
 import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
@@ -52,6 +53,7 @@ const STATIC: Record<string, string> = {
   "/image-rules.js": "text/javascript; charset=utf-8",
   "/input-rules.js": "text/javascript; charset=utf-8",
   "/mark-rules.js": "text/javascript; charset=utf-8",
+  "/runs.js": "text/javascript; charset=utf-8",
   "/error-rules.js": "text/javascript; charset=utf-8",
   "/errors.js": "text/javascript; charset=utf-8",
   "/headers.js": "text/javascript; charset=utf-8",
@@ -133,7 +135,7 @@ export const SEEN_BODY_LIMIT = SEEN_IDS_MAX * 132 + 64;
  * What a device may load before it is unlocked: the PIN page's assets, and the modules the service worker
  * imports, which Safari fetches without the unlock cookie (sw.js itself comes with it). Code, never data.
  */
-const UNLOCK_ASSETS = new Set(["/saved.js", "/headers.js", "/error-rules.js", "/review-rules.js", "/unlock.js", "/dom.js", "/input-rules.js", "/mark-rules.js", "/text.js", "/theme.js", "/style.css", "/favicon.svg", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"]);
+const UNLOCK_ASSETS = new Set(["/saved.js", "/headers.js", "/error-rules.js", "/review-rules.js", "/unlock.js", "/dom.js", "/input-rules.js", "/mark-rules.js", "/runs.js", "/text.js", "/theme.js", "/style.css", "/favicon.svg", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"]);
 /** Marks what a locked device gets: the device never keeps the PIN page as the desk, and drops the desk it kept (sw.js). */
 const LOCKED = { [LOCKED_HEADER]: "1" };
 const YEAR_S = 31_536_000;
@@ -478,7 +480,9 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
     const image = /^\/images\/([^/]+)$/.exec(route);
     if (image?.[1]) return imageFile(store, image[1], res, unlockEnds);
     const archive = /^\/api\/boards\/([^/]+)\/archive$/.exec(route);
-    if (archive?.[1]) return boardArchive(archive[1], res);
+    if (archive?.[1]) return boardRead(archive[1], res, () => ({ project: archive[1], cards: archivedCards(archive[1] ?? "") }));
+    const boardText = /^\/api\/boards\/([^/]+)\/file$/.exec(route);
+    if (boardText?.[1]) return boardRead(boardText[1], res, () => boardFileOf(boardText[1] ?? ""));
     return sendJson(res, 404, { error: "not found" });
   }
 
@@ -489,6 +493,16 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
   if (!writeAllowed(req, access, reach.from, secret)) return sendJson(res, 403, { error: "forbidden: this request lacks the page's secret or comes from another origin; reload the page" });
   // Kept apart from what the page shows: no other page needs telling.
   if (route === "/api/errors") return logPageErrors(failures.page, req, res);
+  // Only reads, at every pause in the developer's typing: no other page needs telling.
+  const review = /^\/api\/boards\/([^/]+)\/file-review$/.exec(route);
+  if (review?.[1]) {
+    const project = review[1];
+    const body = await readBody(req, BOARD_TEXT_BODY_LIMIT).catch((error: unknown) => error);
+    return boardRead(project, res, () => {
+      if (body instanceof Error) throw body;
+      return reviewOf(project, body);
+    });
+  }
   // What the desk itself writes is told to the other pages at once, without waiting for the watch.
   res.on("finish", () => feed.poke());
   if (route === "/api/results/seen") {
@@ -536,7 +550,7 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
     }
   }
   const b = /^\/api\/boards\/([^/]+)\/([^/]+)$/.exec(route);
-  if (b?.[1] && b[2] && (b[2] === "undo" || isBoardEdit(b[2]))) return boardAction(store, moves, b[1], b[2], req, res);
+  if (b?.[1] && b[2] && (b[2] === "undo" || b[2] === "settle" || isBoardEdit(b[2]))) return boardAction(store, moves, b[1], b[2], req, res);
   const p = /^\/api\/projects\/([^/]+)\/(close|reopen)$/.exec(route);
   if (p?.[1] && p[2]) return projectAction(store, p[1], p[2] === "close", req, res);
   const r = /^\/api\/reviews\/([^/]+)\/(state|send|late|send-late|opened|close)$/.exec(route);
@@ -559,16 +573,18 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
 }
 
 /**
- * The cards of a board's archive, for the page's list of them: `{ project, cards }` (ArchivedCard, in the
- * archive's order; none when the board has no archive). The project comes checked as a board's and no path from
- * the request: 404 no board, 400 naming the file and line of a board or an archive that does not read.
+ * What the page reads of a board, writing nothing: the cards of its archive, for the page's list of them (`{ project,
+ * cards }`, ArchivedCard in the archive's order); its board.md for «Edit file» (BoardFile); the review of the text
+ * typed there (FileReview). The project comes checked as a board's and no path from the request: 404 no board, 400
+ * naming what does not read (a text's line in `line`, with `why`).
  */
-function boardArchive(project: string, res: ServerResponse): void {
+function boardRead(project: string, res: ServerResponse, read: () => unknown): void {
   if (!isBoardProject(project)) return sendJson(res, 400, { error: `project: expected a board's project name, got ${JSON.stringify(project.slice(0, 200))}` });
   try {
-    return sendJson(res, 200, { project, cards: archivedCards(project) });
+    return sendJson(res, 200, read());
   } catch (error) {
     if (error instanceof BoardMissing) return sendJson(res, 404, { error: error.message });
+    if (error instanceof BoardLineError) return sendJson(res, 400, { error: error.message, line: error.line, why: error.why });
     if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
     throw error;
   }
@@ -582,21 +598,22 @@ function boardArchive(project: string, res: ServerResponse): void {
  * does not read, or two cards of one title: a redraw shows them still, the file must be changed); 500 for an
  * edit or its undo written whose follow-up failed, logged, with the board and an edit's undo token as each answers them.
  */
-async function boardAction(store: Store, moves: BoardMoves, project: string, action: BoardEditKind | "undo", req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function boardAction(store: Store, moves: BoardMoves, project: string, action: BoardEditKind | "undo" | "settle", req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!isBoardProject(project)) return sendJson(res, 400, { error: `project: expected a board's project name, got ${JSON.stringify(project.slice(0, 200))}` });
   try {
-    const body = await readBody(req);
-    return sendJson(res, 200, action === "undo" ? moves.undo(project, body) : moves.edit(action, project, body));
+    const body = await readBody(req, action === "file" ? BOARD_TEXT_BODY_LIMIT : BODY_LIMIT);
+    return sendJson(res, 200, action === "undo" ? moves.undo(project, body) : action === "settle" ? moves.settle(project, body) : moves.edit(action, project, body));
   } catch (error) {
     if (error instanceof UnknownName || error instanceof BoardMissing) return sendJson(res, 404, { error: error.message });
     // Only a card's lines written by hand make it this long: the desk sends them back to say what it saw.
-    if (error instanceof BodyTooLarge) return sendJson(res, 413, { error: `${error.message}, as the card's lines written by hand are too long to send back from the desk: change this card in board.md by hand` });
+    if (error instanceof BodyTooLarge) return sendJson(res, 413, { error: action === "file" ? `${error.message}: no board's text is that long` : `${error.message}, as the card's lines written by hand are too long to send back from the desk: change this card with «Edit file»` });
     if (error instanceof BoardChanged) return sendJson(res, 409, { error: error.message, redraw: true });
     if (error instanceof LockBusy) return sendJson(res, 503, { error: `the board is being written by another command; try again: ${error.message}` });
     if (error instanceof LineRefused) return sendJson(res, 422, { error: error.message, ...(error instanceof TitleTaken ? { taken: true } : {}) });
     if (error instanceof CardLocked) return sendJson(res, 423, { error: error.message });
     // Only what names that id waits for the developer's choice of the card that keeps it.
     if (error instanceof CardIdTwice) return sendJson(res, 409, { error: error.message, twin: { id: error.id, lines: error.lines } });
+    if (error instanceof BoardLineError) return sendJson(res, 400, { error: error.message, line: error.line, why: error.why });
     if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
     if (error instanceof BoardWritten) {
       store.errors.report("server", `${req.method} ${req.url}`, error);

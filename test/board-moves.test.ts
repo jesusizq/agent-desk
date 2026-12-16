@@ -136,6 +136,8 @@ describe("the developer's edits of a board on the desk", () => {
       "add-subtask": [{ card: "Search", from: "Todo", title: "x", waits: "x" }, 400, /^text: expected text, got undefined$/],
       "change-subtask": [{ card: "Search", from: "Todo", subtask: { at: 0, text: "x" }, title: "x", waits: "x", done: true }, 400, /^text: expected text, got undefined$/],
       "remove-subtask": [{ card: "Search", from: "Todo", subtask: { at: -1, text: "x" }, title: "x", waits: "x", text: "x", done: true }, 400, /^subtask\.at: expected an integer between 0 and \d+, got -1$/],
+      file: [{ card: "Search", from: "Todo", text: "## Todo\n- Search\n" }, 400, /^sha: expected/],
+      "put-back": [{ card: "Search", from: "Todo", sha: "0".repeat(64), text: "x" }, 400, /^id: expected text, got undefined$/],
     };
     assert.deepEqual(Object.keys(BOARD_EDITS).sort(), Object.keys(own).sort());
     for (const [kind, [body, status, error]] of Object.entries(own)) {

@@ -6,7 +6,7 @@ import { boardView, cardSha, heldToday, type ParsedBoard } from "../board/board.
 import { lockHolders } from "../core/continued.ts";
 import { archiveFile, BoardMissing, BOARDS_ROOT_MARK, boardFile, boardLabel, boardsRoot, cutMarks, isBoardProject, loadArchive, loadBoard, loadIds } from "../board/file.ts";
 import { type BoardLosses, shownLosses } from "../board/losses.ts";
-import type { ArchivedCard, BoardArchive, BoardIdsRead, DeskBoard, Session } from "../core/model.ts";
+import type { ArchivedCard, BoardArchive, BoardIdsRead, BoardLoss, DeskBoard, Session } from "../core/model.ts";
 import type { LoadedBoard } from "../board/file.ts";
 import { reasonOf } from "../store/error-log.ts";
 import { isCode } from "../store/fsx.ts";
@@ -127,6 +127,19 @@ function cutProblems(project: string, file: string, boardUnreadable: boolean): s
     // Shown, not thrown: marks that cannot be listed must not hide the board.
     return [`${board}: cannot list the marks of changes cut short beside it: ${reasonOf(error)}`];
   }
+}
+
+/**
+ * The losses of `project`'s cards as the desk's state shows them (`readIds`), each waiting for the developer's answer:
+ * kept by the store (`losses`), or found since the board's last write. BoardMissing without a board; ids that cannot
+ * be read throw, saying why.
+ */
+export function projectLosses(project: string, losses: BoardLosses): BoardLoss[] {
+  const file = boardFile(boardsRoot(), project);
+  const loaded = loadBoard(file, project);
+  if (!loaded.exists) throw new BoardMissing(`there is no board of ${project}, and so no card lost from it`);
+  const { found, present } = loadIds(file, project, loaded, readArchived(file).parsed);
+  return shownLosses(losses, project, found, present);
 }
 
 /**

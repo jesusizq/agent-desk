@@ -377,14 +377,29 @@ export type GivenId = { id: string; title: string };
 export function giveIds(parsed: ParsedBoard, draw: () => string, what: string): { parsed: ParsedBoard; given: GivenId[] } {
   const bare = parsed.cards.filter((c) => c.card.id === undefined);
   if (bare.length === 0) return { parsed, given: [] };
-  const rows = rowsOf(parsed);
-  const given = bare.map((at) => {
+  const drawn = bare.map((at) => {
     const id = draw();
     if (!CARD_ID.test(id)) throw operationBug(what, `drew ${JSON.stringify(id)}, which is not a card's id`);
-    rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", { title: at.card.title, id, lock: at.card.lock }) };
-    return { id, title: at.card.title };
+    return { at, id };
   });
-  return { parsed: reread(textOf(parsed, rows), what), given };
+  return { parsed: retitled(parsed, new Map(drawn.map(({ at, id }) => [at, { title: at.card.title, id }])), what), given: drawn.map(({ at, id }) => ({ id, title: at.card.title })) };
+}
+
+/** What a card's title line says once rewritten: its title, and its id (none: the line carries none). */
+export type Retitle = { title: string; id?: string | undefined };
+
+/**
+ * The board with the title line of each card of `cards` written as its Retitle says (its bullet and lock kept,
+ * `tailText`), every other line as it was, read back.
+ */
+export function retitled(parsed: ParsedBoard, cards: ReadonlyMap<CardAt, Retitle>, what: string): ParsedBoard {
+  if (cards.size === 0) return parsed;
+  const rows = rowsOf(parsed);
+  for (const [at, { title, id }] of cards) {
+    if (!parsed.cards.includes(at)) throw operationBug(what, "was given a card of another board than the one it changes");
+    rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", { title, id, lock: at.card.lock }) };
+  }
+  return reread(textOf(parsed, rows), what);
 }
 
 /** A card named as a command names it (findCard), or one of the board already found: the page's, by its exact title (seenCard). */
@@ -666,10 +681,28 @@ export function removeSeen(parsed: ParsedBoard, seen: SeenCard, rules: () => Loc
 }
 
 /** Refuses (CardLocked) taking off the board a card a session still running holds; `rules` are read only for a card that carries a lock. */
-function refuseLive(at: CardAt, rules: () => LockRules): void {
+export function refuseLive(at: CardAt, rules: () => LockRules): void {
   if (at.card.lock === undefined) return;
   const held = rules();
   if (held.live.has(held.holder(at.card.lock))) throw lockedBy(JSON.stringify(at.card.title), at.card.lock, held);
+}
+
+/**
+ * Puts back at the end of `lost.column` the lines a card had when the desk last wrote it (`lost.lines`: its title line
+ * and the lines under it, of every card that carried its id), as the developer asks of a card a hand edit took away.
+ * Refused (BoardChanged) while a card of the board carries its id, so a second put back never makes a twin, and
+ * (TitleTaken) while one carries its title in any case, as a card restored from the archive is.
+ */
+export function putBack(parsed: ParsedBoard, lost: { id: string; title: string; column: ColumnName; lines: string }): Change {
+  const what = `put back ${JSON.stringify(lost.title)} in ${lost.column}`;
+  const on = cardsWithId(parsed, lost.id)[0];
+  if (on !== undefined) throw new BoardChanged(`#${lost.id} ${JSON.stringify(on.card.title)} is on the board already, in ${on.column}: it was put back`);
+  const twin = parsed.cards.find((c) => lookKey(c.card.title) === lookKey(lost.title));
+  if (twin !== undefined) throw new TitleTaken(`a card titled ${JSON.stringify(twin.card.title)} is in ${twin.column}: if it is this card, written again by hand, answer that #${lost.id} is deleted; else rename it, then put #${lost.id} back`);
+  const lines = lost.lines.split(/\r?\n/);
+  const piece = parseBoard(`## ${lost.column}\n${lost.lines}`, "the lines kept of the card");
+  if (piece.cards[0]?.start !== 1 || !piece.cards.some((c) => c.card.id === lost.id)) throw new InputError(`the lines kept of #${lost.id} do not read as its card, so it was not put back: copy them from the text the board's outside/ keeps`);
+  return changed(insertCard(parsed, lost.column, lines.map(fresh), what), what, { card: lost.title, id: lost.id, to: lost.column });
 }
 
 /** The column a card is archived from, and restored to the end of. */
