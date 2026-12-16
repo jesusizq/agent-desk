@@ -9,6 +9,9 @@ import { storeHome } from "../../src/store/paths.ts";
 import { Store } from "../../src/store/store.ts";
 import { deliverWhileWorking, guardBoardWrite, handleHook, type HookOutput, readHookInput, recordHandoff, transcriptOf, waitForAnswer, waitForDialog, waitForPermission } from "./hooks.ts";
 import { freshCommand, metricsFromStatusLine, sessionNameFromStatusLine, settingsFile } from "./statusline.ts";
+import { InputError } from "../../src/core/check.ts";
+import { readStartCommandRequest } from "../../src/core/start.ts";
+import { startCommand, startOffer, toolPath } from "./start.ts";
 
 const WAIT_POLL_MS = 500;
 const WAIT_ARM_MS = 10_000;
@@ -89,6 +92,27 @@ async function main(argv: string[], store: Store, doing: Doing): Promise<void> {
     finish(await waitForAnswer(hook.sessionId, store, { pollMs: WAIT_POLL_MS, armWithinMs: WAIT_ARM_MS, deadline: Date.now() + WAIT_MAX_MS, signal: stop.signal }, end), store.errors);
   }
 
+  // Asked by the desk when the developer starts a session from the page: what it may start, then the command line.
+  if (command === "start-offer") {
+    const problems: string[] = [];
+    const offer = startOffer(settingsFile(process.env, os.homedir()), problems);
+    for (const p of problems) store.errors.report("adapter", p);
+    process.stdout.write(JSON.stringify(offer));
+    return;
+  }
+
+  if (command === "start-command") {
+    try {
+      const asked = readStartCommandRequest(JSON.parse(input) as unknown, "start request");
+      process.stdout.write(JSON.stringify({ argv: startCommand(asked, toolPath(process.env, os.homedir())) }));
+    } catch (error) {
+      // What this request cannot start goes back to the page in its own words; anything else is a failure.
+      if (!(error instanceof InputError)) throw error;
+      process.stdout.write(JSON.stringify({ refused: error.message }));
+    }
+    return;
+  }
+
   if (command === "statusline") {
     // `statusline -- <program> [args…]`: records the metrics, then hands the same input to the
     // program that draws the status line, so the terminal shows exactly what it showed before.
@@ -119,7 +143,7 @@ async function main(argv: string[], store: Store, doing: Doing): Promise<void> {
     return;
   }
 
-  process.stderr.write("usage: agent-desk-claude hook | wait | deliver | guard | statusline [-- <status-line command>]  (input on stdin)\n");
+  process.stderr.write("usage: agent-desk-claude hook | wait | deliver | guard | start-offer | start-command | statusline [-- <status-line command>]  (input on stdin)\n");
   process.exit(2);
 }
 
