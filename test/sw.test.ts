@@ -16,6 +16,27 @@ const PAGE = `<!doctype html><title>desk</title><script type="module">import { k
 keepSavedDesk(() => sessionStorage.setItem("said", String(Number(sessionStorage.getItem("said") ?? 0) + 1))).then(() => (window.settled = true));</script>`;
 /** What PAGE loads to register the worker, kept by it with the page. */
 const PAGE_MODULES = ["/saved.js"];
+/**
+ * The worker as the desk registers it, behind a probe: the work it hands the browser to finish after an answer
+ * (each `waitUntil`, as the copy it keeps of an answer already given) is tracked, and a `settled?` message is
+ * answered once all of it has ended, so a test reads what the device kept only after it was written.
+ */
+const PROBED_WORKER = `import "/sw.js?unprobed";
+const pending = new Set();
+const waitUntil = ExtendableEvent.prototype.waitUntil;
+ExtendableEvent.prototype.waitUntil = function (work) {
+  const ended = Promise.resolve(work).then(() => {}, () => {});
+  pending.add(ended);
+  ended.then(() => pending.delete(ended));
+  return waitUntil.call(this, work);
+};
+self.addEventListener("message", (e) => {
+  if (e.data !== "settled?") return;
+  waitUntil.call(e, (async () => {
+    while (pending.size) await Promise.all(pending);
+    e.ports[0].postMessage(true);
+  })());
+});`;
 /** The caches the classic workers of earlier desks kept the desk in: "agent-desk" until its copies said when their unlock ends. */
 const OLD_CACHES = ["agent-desk", "agent-desk-2"];
 /** A classic worker as an earlier desk registered: network first, keeping every answer in each cache an earlier worker used. */
@@ -178,6 +199,8 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
     server = http.createServer((req, res) => {
       if (req.url === "/old-sw.js") return res.writeHead(200, { "Content-Type": "text/javascript" }).end(OLD_WORKER);
       if (req.url === "/sw.js" && workerRefused) return res.writeHead(404).end();
+      if (req.url === "/sw.js") return res.writeHead(200, { "Content-Type": "text/javascript" }).end(PROBED_WORKER);
+      if (req.url === "/sw.js?unprobed") return res.writeHead(200, { "Content-Type": "text/javascript" }).end(fs.readFileSync(path.join(WEB, "sw.js")));
       // The worker and the modules it imports, as the desk serves them; the shim is this test's own.
       if (/^\/[\w-]+\.js$/.test(req.url ?? "") && req.url !== "/review-shim.js" && fs.existsSync(path.join(WEB, req.url ?? ""))) {
         return res.writeHead(200, { "Content-Type": "text/javascript" }).end(fs.readFileSync(path.join(WEB, req.url ?? "")));
@@ -235,11 +258,14 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
   async function openDesk() {
     mode = "up";
     const page = await browser.newPage(800, 600);
+    /** Once what the worker keeps of the answers given so far is written: an answer reaches the page before its copy is kept. */
+    const settled = () => page.eval(`new Promise((done) => { const c = new MessageChannel(); c.port1.onmessage = done; navigator.serviceWorker.controller.postMessage("settled?", [c.port2]); })`);
     /** Loads the desk again and waits for the new document, not the old one still complete. */
     const load = async () => {
       await page.eval("window.oldDocument = true");
       await page.send("Page.navigate", { url: `${base}/` });
       await page.waitFor("window.oldDocument === undefined && document.readyState === 'complete'", 10_000);
+      await settled();
       return page.eval<string>("document.title");
     };
     await page.goto(`${base}/`);
@@ -247,11 +273,15 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
     await page.eval("caches.keys().then((names) => Promise.all(names.map((n) => caches.delete(n))))");
     await load(); // this load goes through the worker, which saves it
     /** What the worker answers for `route` now: the page's title, the state's text, or "failed". */
-    const fetched = (route: string) => page.eval<string>(`fetch(${JSON.stringify(route)}).then((r) => r.text()).then((t) => /<title>(.*?)<\\/title>/.exec(t)?.[1] ?? t, () => "failed")`);
+    const fetched = async (route: string) => {
+      const answer = await page.eval<string>(`fetch(${JSON.stringify(route)}).then((r) => r.text()).then((t) => /<title>(.*?)<\\/title>/.exec(t)?.[1] ?? t, () => "failed")`);
+      await settled();
+      return answer;
+    };
     const savedCount = () => page.eval<number>("caches.keys().then((names) => Promise.all(names.map((n) => caches.open(n).then((c) => c.keys())))).then((all) => all.flat().length)");
     /** The paths of what the device keeps, in order. */
     const savedPaths = () => page.eval<string[]>("caches.keys().then((names) => Promise.all(names.map((n) => caches.open(n).then((c) => c.keys())))).then((all) => all.flat().map((r) => new URL(r.url).pathname).sort())");
-    return { page, load, fetched, savedCount, savedPaths };
+    return { page, load, fetched, settled, savedCount, savedPaths };
   }
 
   it("shows the saved desk when the computer hangs or the desk is down, and on this computer keeps it", async () => {
@@ -343,10 +373,13 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
   it("opens a review offline from what the device kept, with the changes made since, under the review's sandbox", async () => {
     unlockEnds = Date.now() + 3600_000;
     reviewSaved = { data: { a: "1" }, rev: 1 };
-    const { page, savedCount } = await openDesk();
+    const { page, settled, savedCount } = await openDesk();
     /** What the worker answers for a review route: its status, headers and text, or "failed". */
-    const get = (route: string, init = "{}") =>
-      page.eval<{ status: number; headers: Record<string, string>; text: string } | "failed">(`fetch(${JSON.stringify(route)}, ${init}).then(async (r) => ({ status: r.status, headers: Object.fromEntries(r.headers), text: await r.text() }), () => "failed")`);
+    const get = async (route: string, init = "{}") => {
+      const answer = await page.eval<{ status: number; headers: Record<string, string>; text: string } | "failed">(`fetch(${JSON.stringify(route)}, ${init}).then(async (r) => ({ status: r.status, headers: Object.fromEntries(r.headers), text: await r.text() }), () => "failed")`);
+      await settled();
+      return answer;
+    };
     const save = (key: string, value: string) => get(`/api/reviews/${REVIEW}/state`, `{ method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ ops: [{ op: "set", key, value }] }))} }`);
     // What the desk page fetches when it opens a review on a device with a worker (src/web/review.js).
     for (const route of [`/review/${REVIEW}/raw`, "/review-shim.js", `/api/reviews/${REVIEW}/state`]) assert.notEqual(await get(route), "failed");
