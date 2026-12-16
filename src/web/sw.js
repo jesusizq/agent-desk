@@ -161,6 +161,7 @@ async function saveReview(request, id) {
 /** @param {string} id @param {{ ops?: unknown, summary?: unknown }} sent @param {unknown} rev */
 async function keepChanges(id, sent, rev) {
   const key = `/api/reviews/${id}/state`;
+  const cache = await caches.open(CACHE); // before reading, as keep does: a lock meanwhile is not undone
   const kept = await savedCopy(key);
   if (!kept) return; // never opened on this device: nothing to keep up to date
   const state = await kept.json();
@@ -174,7 +175,7 @@ async function keepChanges(id, sent, rev) {
   if (Array.isArray(sent.ops) && sent.ops.length) delete state.options;
   if (typeof rev === "number") state.rev = rev;
   const headers = new Headers(kept.headers);
-  await (await caches.open(CACHE)).put(key, new Response(JSON.stringify(state), { status: 200, headers }));
+  await cache.put(key, new Response(JSON.stringify(state), { status: 200, headers }));
 }
 
 /**
@@ -214,7 +215,9 @@ async function forget() {
 /** Logged, not thrown: the page already has the desk's answer, only this device's copy of it is older. @param {string} key @param {Response} res */
 async function keep(key, res) {
   try {
-    await (await caches.open(CACHE)).put(key, await stamped(res));
+    // Opened before the body is read: a lock deleting the copies meanwhile takes this one too, never written back.
+    const cache = await caches.open(CACHE);
+    await cache.put(key, await stamped(res));
   } catch (error) {
     failed(`could not keep ${key} on this device`, error);
   }

@@ -347,6 +347,21 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
     assert.equal(await fetched("/"), "failed", "nor with no network at all");
   });
 
+  it("keeps nothing of an answer still arriving when the desk answers it is locked", async () => {
+    unlockEnds = Date.now() + 3600_000;
+    const { page, fetched, savedCount } = await openDesk();
+    mode = "slow";
+    await page.eval(`void (window.slow = fetch("/api/state").then((r) => ((window.begun = true), r.text())))`);
+    await page.waitFor("window.begun === true");
+    // The PIN page, not the state again: the browser would hold a second request for the state behind the first.
+    mode = "locked";
+    assert.equal(await fetched("/"), "pin");
+    assert.equal(await page.eval("window.slow"), '{"desk":"slow"}', "the answer begun before the lock arrives whole");
+    assert.equal(await savedCount(), 0, "its copy, still being written at the lock, is not kept after it");
+    mode = "dropped";
+    assert.equal(await fetched("/api/state"), "failed", "nor shown offline");
+  });
+
   it("never shows a device's saved desk once its unlock has ended, even offline, and deletes it", async () => {
     unlockEnds = Date.now() + 3600_000;
     const { page, fetched, savedCount, savedPaths } = await openDesk();
