@@ -115,7 +115,9 @@
   };
 
   addEventListener("message", (e) => {
-    if (e.source !== parent || typeof e.data !== "object" || e.data === null || e.data.type !== "collect") return;
+    if (e.source !== parent || typeof e.data !== "object" || e.data === null) return;
+    if (e.data.type === "next") return reveal();
+    if (e.data.type !== "collect") return;
     const button = document.querySelector("[data-agent-desk-answers]");
     if (button instanceof HTMLElement) button.click();
     else copy("");
@@ -461,22 +463,76 @@ button[aria-pressed="true"] .mark { color: inherit; }`;
   const wrap = document.createElement("style");
   wrap.textContent = "@media (max-width: 720px) { body { overflow-wrap: anywhere; } }";
 
-  let counted = "";
-  /** The page's own counter; without one, the groups of options decided of all of them. */
-  const progress = () => {
-    const counter = document.querySelector("[data-agent-desk-progress]");
-    let text = counter?.textContent?.trim() ?? "";
-    if (!counter) {
-      const page = shown();
-      const kept = marks();
-      const decided = page.filter((s) => {
-        const g = kept.find((x) => x.name === s.name);
-        if (!g) return false;
-        const picked = (/** @type {Pick} */ p) => g.options.filter((m) => m.pick === p && s.options.some((o) => o.label === m.label)).length;
-        return g.none !== undefined || picked("choose") + picked("iterate") > 0 || picked("discard") === s.options.length;
-      });
-      text = page.length ? `${decided.length}/${page.length}` : "";
+  /** The groups of options not decided yet, in the page's order. @param {Shown[]} page */
+  const undecided = (page) => {
+    const kept = marks();
+    return page.filter((s) => {
+      const g = kept.find((x) => x.name === s.name);
+      if (!g) return true;
+      const picked = (/** @type {Pick} */ p) => g.options.filter((m) => m.pick === p && s.options.some((o) => o.label === m.label)).length;
+      return !(g.none !== undefined || picked("choose") + picked("iterate") > 0 || picked("discard") === s.options.length);
+    });
+  };
+  // The group the desk's last "next" brought into view: the one after it, in the page's order, is the next.
+  /** @type {string | null} */
+  let walked = null;
+  /** @param {Shown[]} page @param {Shown[]} open @returns {Shown | undefined} */
+  const nextOf = (page, open) => {
+    const from = page.findIndex((s) => s.name === walked);
+    return open.find((s) => page.indexOf(s) > from) ?? open[0];
+  };
+  let told = JSON.stringify({ names: [], next: "", count: 0 });
+  /** Tells the desk which groups are not decided yet, which its bar names, and the one its next "next" goes to. @param {Shown[]} page @param {Shown[]} open */
+  const tellMissing = (page, open) => {
+    const missing = { names: open.slice(0, rules.missingMax).map((s) => s.name), next: nextOf(page, open)?.name ?? "", count: open.length };
+    const said = JSON.stringify(missing);
+    if (said === told) return;
+    told = said;
+    send({ type: "missing", ...missing });
+  };
+  /** Whether an element is drawn: not inside what the page hides (display: none, a closed <details>, visibility: hidden). @param {Element} e */
+  // Without checkVisibility: a closed <details> may still lay its content out (content-visibility), so it is asked apart.
+  const drawn = (e) =>
+    typeof e.checkVisibility === "function"
+      ? e.checkVisibility({ visibilityProperty: true })
+      : e.getClientRects().length > 0 && getComputedStyle(e).visibility === "visible" && !e.closest("details:not([open]) > :not(summary)");
+  /** Brings the next group not decided into view, or says it sits in a part of the page not shown; the next "next" goes on from it. */
+  const reveal = () => {
+    const page = shown();
+    const next = nextOf(page, undecided(page));
+    if (!next) return;
+    walked = next.name;
+    // On a phone the desk's switch shows one option of a row: the group is drawn when any of them is.
+    const anyDrawn = () => next.options.some((o) => drawn(o.el));
+    // A closed <details> is the one part a page hides that the browser lets its reader open: opened as a tap on its summary would.
+    /** @type {HTMLDetailsElement[]} */
+    const opened = [];
+    if (!anyDrawn())
+      for (const o of next.options)
+        for (let d = o.el.closest("details:not([open])"); d; d = d.closest("details:not([open])")) {
+          const fold = /** @type {HTMLDetailsElement} */ (d);
+          fold.open = true;
+          opened.push(fold);
+        }
+    const seen = anyDrawn();
+    // Still not drawn (a closed section inside a part the page hides): the page is left as it was.
+    if (!seen) for (const d of opened) d.open = false;
+    else {
+      const at = next.at ?? /** @type {Element} */ (next.options.find((o) => drawn(o.el))?.el);
+      at.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     }
+    send({ type: "revealed", name: next.name, shown: seen });
+    progress();
+  };
+
+  let counted = "";
+  /** The page's own counter; without one, the groups of options decided of all of them. And the groups not decided, named. */
+  const progress = () => {
+    const page = shown();
+    const open = undecided(page);
+    tellMissing(page, open);
+    const counter = document.querySelector("[data-agent-desk-progress]");
+    const text = counter ? (counter.textContent?.trim() ?? "") : page.length ? `${page.length - open.length}/${page.length}` : "";
     if (text === "" || text === counted) return;
     counted = text;
     send({ type: "progress", text: text.slice(0, rules.progressMax) });

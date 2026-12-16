@@ -12,7 +12,7 @@ import { bindDraft, draftKind, draftWent, textOf } from "./drafts.js";
 import { DeskError, getJson, OfflineError, post, postJson, refresh, run, statusLine, unlockEnded } from "./server.js";
 import { absent, data, ID, isLive, label, ON_THIS_MACHINE, page, S, takesMessages, ui } from "./state.js";
 import { LOCAL_URL, LOCAL_URL_MAX } from "./input-rules.js";
-import { inToReview, lateLine, lateUnseen, parseProgress, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, latestRoundAt, reviewLine, roundSent, roundUnopened } from "./review-rules.js";
+import { inToReview, lateLine, lateUnseen, OPTION_LABEL_MAX, parseProgress, REVIEW_KEY_MAX, REVIEW_MISSING_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, latestRoundAt, reviewLine, roundSent, roundUnopened } from "./review-rules.js";
 
 /** @typedef {import("../core/protocol.ts").Review} Review */
 /** @typedef {import("../core/protocol.ts").ReviewLate} ReviewLate */
@@ -390,12 +390,25 @@ export function sendKept() {
  * asked to open that the browser did not let open. `round`: the round its frame shows, the latest this page knew
  * when it made the frame (the frame loads that one or a later one: a send then is refused, never misrecorded).
  * `roundUnknown`: the frame's page said no round and this device kept none for it: Send is refused.
+ * `missing`: the questions the page marks that are not decided yet, as its frame says: the first `names` in its
+ * order, the one the bar's next tap brings into view, and how many in all.
+ * @typedef {{ names: string[], next: string, count: number }} Missing
  * @typedef {{ id: string, frame: HTMLIFrameElement, round: number, roundUnknown: boolean, known: boolean, seen: string | undefined, data: Map<string, string>, edits: number,
  *   summary: string, options: string, progress: { done: number, total: number } | undefined, sync: boolean, collecting: number, strayed: boolean,
- *   link: string | null }} Current
+ *   link: string | null, missing: Missing | undefined }} Current
  */
 /** @type {Current | null} */
 let current = null;
+/**
+ * The question the bar went to that is in a part of the page not shown, and the notice saying so: gone at the next
+ * tap, once that question is decided, or with its page (a new round, a page that strayed, the review closed).
+ * @type {{ name: string, untell: () => void } | null}
+ */
+let hidden = null;
+function untellHidden() {
+  hidden?.untell();
+  hidden = null;
+}
 
 /** Where this device was in a review, 0..1. @param {string} id */
 const scrolledTo = (id) => {
@@ -424,6 +437,7 @@ function strayed() {
   if (!current) return;
   current.frame.remove();
   current.strayed = true;
+  untellHidden();
   drawView();
 }
 
@@ -458,7 +472,7 @@ export function openReview(id, { fromRoute = false, restored = false } = {}) {
   if (fromRoute) history.replaceState(null, "", location.pathname + location.search);
   if (history.state?.review !== id) history.pushState({ review: id }, "", `#rv=${id}`);
   const frame = newFrame(id);
-  current = { id, frame, round: latestRound(r), roundUnknown: false, known: false, seen: r.updatedAt, data: new Map(), edits: 0, summary: "", options: "", progress: r.progress, sync: false, collecting: 0, strayed: false, link: null };
+  current = { id, frame, round: latestRound(r), roundUnknown: false, known: false, seen: r.updatedAt, data: new Map(), edits: 0, summary: "", options: "", progress: r.progress, sync: false, collecting: 0, strayed: false, link: null, missing: undefined };
   const shown = current;
   if (!restored) {
     // Even when this copy shows it opened: a newer round may be published but not fetched yet (the store keeps the first opening).
@@ -502,6 +516,7 @@ function closeFrame() {
   if (!current) return;
   const { id, frame } = current;
   current = null;
+  untellHidden();
   frame.remove();
   if (pending.has(id)) void flush(id);
 }
@@ -543,10 +558,10 @@ function drawView() {
           { class: "rv-sub" },
           name,
           h("span", { class: "rv-dot pdot" }, "·"),
-          h("span", { class: "rv-count num" }, countOf(current.progress ?? r.progress)),
+          missingCount(current, countOf(current.progress ?? r.progress)),
           sent ? [h("span", { class: "rv-dot" }, "·"), h("span", { class: "rv-sent-at" }, sent)] : null,
           h("span", { class: "rv-dot" }, "·"),
-          h("span", { class: `rv-saved${st === "saving" ? " saving" : failed ? " failed" : ""}`, title: saved, role: "status" }, failed ? icon("x") : icon("check"), h("span", {}, saved, everywhere)),
+          h("span", { class: `rv-saved${st === "saving" ? " saving" : failed ? " failed" : st === undefined || st === "saved" ? " ok" : ""}`, title: saved, role: "status" }, failed ? icon("x") : icon("check"), h("span", {}, saved, everywhere)),
         ),
       ),
       current.sync
@@ -573,6 +588,24 @@ function drawView() {
   );
 }
 
+/**
+ * The bar's counter: while questions are not decided, it names the next one and is the button that brings it into
+ * view in the page, each tap the one after. @param {Current} shown @param {string} count
+ */
+function missingCount(shown, count) {
+  const m = shown.missing;
+  const c = h("span", { class: "rv-count num" }, count);
+  if (!m || m.count === 0 || shown.strayed) return c;
+  const t = TEXT.review;
+  const more = m.count - 1;
+  return h(
+    "button",
+    { type: "button", class: "linkish rv-missing", title: t.missingTitle(m.names, m.count), "aria-label": t.missingLabel(count, m.next, more), onclick: () => shown.frame.contentWindow?.postMessage({ type: "next" }, "*") },
+    c,
+    h("span", { class: "rv-next" }, h("span", { class: "rv-next-word" }, t.missingWord(more)), t.missingName(m.next)),
+    more ? h("span", { class: "rv-more" }, t.missingMore(more)) : null,
+  );
+}
 /**
  * An earlier round's late answers the session has not seen, named calmly in the bar of the review open, and
  * sent on a confirming click under their own line (lateLine): to the session while it takes messages, else
@@ -624,6 +657,8 @@ function reloadPage() {
         shown.strayed = false;
         shown.round = latestRound(R(shown.id)) || shown.round;
         shown.roundUnknown = false;
+        shown.missing = undefined; // the new frame's page says its own
+        untellHidden();
         shown.frame = newFrame(shown.id);
         drawView();
         dialog("review").append(shown.frame);
@@ -748,6 +783,22 @@ addEventListener("message", (e) => {
       current.collecting = 0;
       return openSend();
     }
+    case "missing": {
+      const { names, next, count } = m;
+      if (!Array.isArray(names) || names.length > REVIEW_MISSING_MAX || !names.every((n) => text(n, OPTION_LABEL_MAX))) return bad("a list of questions not decided that is too long or not text");
+      if (!text(next, OPTION_LABEL_MAX) || !Number.isSafeInteger(count) || /** @type {number} */ (count) < names.length || /** @type {number} */ (count) > 1_000_000 || (names.length === 0) !== (count === 0)) return bad("a count of questions not decided that does not add up");
+      current.missing = { names: /** @type {string[]} */ (names), next: /** @type {string} */ (next), count: /** @type {number} */ (count) };
+      // Decided, it is gone from the list; past the list's first names it cannot be told, and its notice waits for the next tap.
+      if (hidden && (count === 0 || (names.length === count && !names.includes(hidden.name)))) untellHidden();
+      if (sheet?.open) drawSheet();
+      return paintBar();
+    }
+    case "revealed": {
+      if (!text(m.name, OPTION_LABEL_MAX) || typeof m.shown !== "boolean") return bad("a question brought into view that is not named");
+      untellHidden();
+      if (!m.shown) hidden = { name: /** @type {string} */ (m.name), untell: inform(TEXT.review.missingHidden(/** @type {string} */ (m.name))) };
+      return;
+    }
     case "shown":
       return; // the page loaded: its round, read above
     case "notice":
@@ -862,6 +913,7 @@ function drawSheet() {
   const p = r.progress;
   const choice = sheet;
   const lead = p ? (p.done >= p.total ? t.complete(p.total) : t.partial(countOf(p), otherDevice())) : t.none;
+  const missing = current.missing?.count ? t.missing(current.missing.names, current.missing.count) : null;
   const sessionHint = choice.refused ?? (s && data.listening.includes(s.id) ? t.sessionNow : t.sessionNext);
   /** @param {"session" | "other"} to @param {string} title @param {string} hint @param {boolean} off */
   const option = (to, title, hint, off) =>
@@ -876,7 +928,7 @@ function drawSheet() {
   const answers = [current.options, current.summary].filter(Boolean).join("\n\n");
   const provider = s?.provider ?? data.sessions.find((x) => x.project.name === r.project.name)?.provider ?? "";
   // Redrawn only when what it shows changed: the answers can be long, and a redraw at every fetch would be for nothing.
-  const shows = JSON.stringify([lead, sessionHint, s && label(s), choice, line, answers, current.data.size, provider]);
+  const shows = JSON.stringify([lead, missing, sessionHint, s && label(s), choice, line, answers, current.data.size, provider]);
   if (shows === sheetDrawn) return;
   sheetDrawn = shows;
   const box = h("textarea", { "data-key": "rv-note", rows: 3, maxlength: REVIEW_NOTE_MAX, placeholder: t.notePlaceholder, oninput: drawSheet });
@@ -888,6 +940,7 @@ function drawSheet() {
       { method: "dialog", class: "rv-form", onsubmit: (e) => (e.preventDefault(), submit(r, line)) },
       h("h2", { id: "rv-sheet-title", tabindex: "-1", autofocus: true }, t.title),
       h("p", { class: "lead" }, lead),
+      missing ? h("p", { class: "lead rv-missing-list" }, missing) : null,
       h("fieldset", { class: "rv-dest" }, option("session", t.session, [s ? `${label(s)} · ` : "", sessionHint].join(""), choice.refused !== null), option("other", t.other, t.otherHint(provider), false)),
       h(
         "label",

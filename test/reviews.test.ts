@@ -1107,7 +1107,7 @@ describe("the review document", () => {
 
   it("puts the state, the rules and the shim right after <head>, with < escaped", () => {
     // The shim can import nothing: it is handed the store's own option rules.
-    const rules = String.raw`window.__agentDeskRules={"optionsKey":"agent-desk:options","labelMax":200,"noteMax":2000,"progressMax":200,"control":"[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]","controlFlags":"g"};`;
+    const rules = String.raw`window.__agentDeskRules={"optionsKey":"agent-desk:options","labelMax":200,"noteMax":2000,"progressMax":200,"missingMax":20,"control":"[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]","controlFlags":"g"};`;
     const doc = reviewDocument('<!doctype html><html><HEAD lang="x"><title>t</title></HEAD><header>h</header></html>', { data: { k: "</script><b>" }, rev: 3 }, "SHIM", 4);
     assert.equal(doc, `<!doctype html><html><HEAD lang="x"><script>window.__agentDeskReview={"data":{"k":"\\u003c/script>\\u003cb>"},"rev":3};window.__agentDeskRound=4;${rules}</script><script>SHIM</script><title>t</title></HEAD><header>h</header></html>`);
     assert.equal(reviewDocument("<header>no head</header>", { data: {}, rev: 0 }, "S"), `<script>window.__agentDeskReview={"data":{},"rev":0};window.__agentDeskRound=null;${rules}</script><script>S</script><header>no head</header>`, "a copy that cannot tell its round says none");
@@ -1553,6 +1553,65 @@ describe("the shim in a browser", { skip: chrome ? false : "no Chrome found (set
       assert.deepEqual(page.errors, []);
     } finally {
       await page.close();
+    }
+  });
+
+  // A browser without checkVisibility tells what the page hides by its boxes and its computed visibility.
+  for (const native of [true, false])
+  it(`names the questions not decided to the desk, and at each 'next' brings the next one into view in the page's order, saying when it is in a part the page hides${native ? "" : " (without checkVisibility)"}`, async () => {
+    // Tabs are the page's own code: the shim never guesses at them. A closed <details> is the browser's, which a reader opens.
+    const question = (name: string) => `<div data-agent-desk-group="${name}"><h2>${name}</h2><div data-agent-desk-option="Yes">Yes</div><div data-agent-desk-option="No">No</div></div>`;
+    const html = `<!doctype html><html><head><title>missing</title><style>.panel { display: none; } .tall { height: 1500px; }</style></head><body>
+${question("First")}<p class="tall">Text to read.</p>${question("Far below")}
+<div class="panel"><details class="in-tab"><summary>Details</summary>${question("In a hidden tab")}</details></div>
+<div style="visibility: hidden">${question("Invisible")}</div>
+<details><summary>More</summary><p class="tall">More text.</p>${question("Folded")}</details><p class="tall">The end.</p>
+</body></html>`;
+    const review = store.publishReview({ sessionId: "demo-checkout", title: "Questions left", html, separate: true });
+    const page = await browser.newPage(1000, 700);
+    const group = (name: string) => `document.querySelector('[data-agent-desk-group=${JSON.stringify(name)}]')`;
+    const missing = () => page.eval<{ names: string[]; next: string; count: number }>("(({ names, next, count }) => ({ names, next, count }))(seen.filter((m) => m.type === 'missing').at(-1))");
+    /** Asks for the next one, as the desk's bar does, and waits for the page's answer. */
+    const next = async () => {
+      const n = await page.eval<number>("seen.filter((m) => m.type === 'revealed').length");
+      await page.eval(`postMessage({ type: "next" }, "*")`);
+      await page.waitFor(`seen.filter((m) => m.type === 'revealed').length === ${n + 1}`);
+      return page.eval<{ name: string; shown: boolean }>("(({ name, shown }) => ({ name, shown }))(seen.filter((m) => m.type === 'revealed').at(-1))");
+    };
+    const atTop = async (name: string) => assert.equal(await page.eval<boolean>(`Math.abs(${group(name)}.getBoundingClientRect().top) < 1`), true, `${name} at the top`);
+    try {
+      // Reduced motion scrolls at once: where the page stands is read without waiting out a smooth scroll.
+      await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+      if (!native) await page.send("Page.addScriptToEvaluateOnNewDocument", { source: "delete Element.prototype.checkVisibility;" });
+      await page.goto(`${server.base}/review/${review.id}`);
+      assert.equal(await page.eval<boolean>("typeof Element.prototype.checkVisibility === 'function'"), native);
+      await page.eval(`(window.seen = [], addEventListener("message", (e) => e.data?.agentDesk && seen.push(e.data)), true)`);
+      await page.waitFor("document.querySelectorAll('agent-desk-control').length === 15");
+      // The shim spoke before this listener was there: a pick has it say again.
+      await page.eval(`${group("First")}.querySelector('[data-agent-desk-option="Yes"] > agent-desk-control').shadowRoot.querySelector('button.choose').click()`);
+      await page.waitFor("seen.some((m) => m.type === 'progress' && m.text === '1/5')");
+      assert.deepEqual(await missing(), { names: ["Far below", "In a hidden tab", "Invisible", "Folded"], next: "Far below", count: 4 }, "in the page's order, the decided one gone");
+      assert.deepEqual(await next(), { name: "Far below", shown: true });
+      await atTop("Far below");
+      await page.waitFor("seen.filter((m) => m.type === 'missing').at(-1).next === 'In a hidden tab'");
+      const at = await page.eval<number>("scrollY");
+      assert.deepEqual(await next(), { name: "In a hidden tab", shown: false }, "a tab the page hides with its own script is said, not opened");
+      assert.equal(await page.eval<number>("scrollY"), at, "and the page does not move");
+      assert.equal(await page.eval<string>("document.querySelector('.panel').style.display"), "", "nor is the page's tab touched");
+      assert.equal(await page.eval<boolean>("document.querySelector('.in-tab').open"), false, "nor left open a closed section inside it, opened in vain");
+      await page.waitFor("seen.filter((m) => m.type === 'missing').at(-1).next === 'Invisible'");
+      assert.deepEqual(await next(), { name: "Invisible", shown: false }, "laid out but not seen is not shown");
+      assert.equal(await page.eval<number>("scrollY"), at);
+      await page.waitFor("seen.filter((m) => m.type === 'missing').at(-1).next === 'Folded'");
+      assert.deepEqual(await next(), { name: "Folded", shown: true });
+      assert.equal(await page.eval<boolean>("document.querySelector('details:not(.in-tab)').open"), true, "a closed <details> is opened, as its reader would");
+      await atTop("Folded");
+      assert.deepEqual(await next(), { name: "Far below", shown: true }, "after the last, the first again");
+      await atTop("Far below");
+      assert.deepEqual(page.errors, []);
+    } finally {
+      await page.close();
+      store.closeReview(review.id);
     }
   });
 

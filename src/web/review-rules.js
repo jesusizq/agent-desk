@@ -64,6 +64,8 @@ export const REVIEW_KEY_MAX = 200;
 export const REVIEW_SUMMARY_MAX = 200 * 1024;
 export const REVIEW_PROGRESS_MAX = 200;
 export const REVIEW_TITLE_MAX = 120;
+/** How many of the questions not decided yet the page names to the desk at once; it counts them all. */
+export const REVIEW_MISSING_MAX = 20;
 /** Why a review was closed, when it was said: one line. */
 export const REVIEW_REASON_MAX = 300;
 /** The developer's note sent with a review, after its line. */
@@ -75,6 +77,7 @@ const SHIM_RULES = {
   labelMax: OPTION_LABEL_MAX,
   noteMax: OPTION_NOTE_MAX,
   progressMax: REVIEW_PROGRESS_MAX,
+  missingMax: REVIEW_MISSING_MAX,
   control: CONTROL.source,
   /** With `g`: the shim replaces every run of control characters. */
   controlFlags: everyMatchFlags(CONTROL),

@@ -7,6 +7,10 @@ export const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const NOW = "now";
 /** How long ago, of a time said as `ago` says it: "3 min ago", and "just now" under a minute. @param {string} t */
 const past = (t) => (t === NOW ? "just now" : `${t} ago`);
+/** A question of a review page as the desk names it: the options outside any question have no name. @param {string} name */
+const questionName = (name) => (name ? `«${name}»` : "the options outside any question");
+/** Questions not decided, named, and how many more besides. @param {string[]} names the first ones, in the page's order @param {number} count all of them */
+const notDecided = (names, count) => `Not decided yet: ${names.map(questionName).join(", ")}${count > names.length ? ` and ${count - names.length} more` : ""}.`;
 /** @param {number} c */
 const contextAt = (c) => `Context ${Math.round(c)}%`;
 /** A cost in US dollars, to the cent; one under half a cent is not shown as nothing. @param {number} v */
@@ -1159,6 +1163,17 @@ export const TEXT = {
     mayContinue: (titles) => `may be the next round of ${titles.map((x) => `«${x}»`).join(", ")}: close the one it replaces`,
     /** @param {number} done @param {number} total */
     count: (done, total) => `${done} of ${total}`,
+    /** The bar's counter names the question its tap brings into view, and the others not decided besides (a phone has room for the name alone). @param {number} more */
+    missingWord: (more) => (more ? "next: " : "left: "),
+    missingName: questionName,
+    /** @param {number} more */
+    missingMore: (more) => `, ${more} more`,
+    /** @param {string[]} names the first ones, in the page's order @param {number} count all of them */
+    missingTitle: (names, count) => `${notDecided(names, count)} Click to go to the next one in the page`,
+    /** What the counter says and does, as read aloud. @param {string} count @param {string} next @param {number} more */
+    missingLabel: (count, next, more) => `${count}. Go to the next question not decided: ${questionName(next)}${more ? `, and ${more} more` : ""}`,
+    /** @param {string} name */
+    missingHidden: (name) => `${name ? `${questionName(name)} is` : "The options outside any question are"} in a part of the page not shown now, like another tab or a closed section: open that part to answer it`,
     notStarted: "Not started",
     open: "Open ›",
     continue: "Continue ›",
@@ -1234,6 +1249,7 @@ export const TEXT = {
       /** @param {string} count @param {"phone" | "computer"} other */
       partial: (count, other) => `${count} reviewed. Send what you have now and go on later, here or on your ${other}.`,
       none: "Nothing reviewed yet.",
+      missing: notDecided,
       session: "To the session that asked",
       sessionNow: "waiting: it gets it now",
       sessionNext: "working: it gets it at its next step",

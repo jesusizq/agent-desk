@@ -953,13 +953,20 @@ a round left unopened from before shows as New on its line alone.
   `{ agentDesk: 1, round, type }` messages (`round` when it knows it) to
   its parent: `shown` once at load, `set`/`remove`/`clear` on each change, `copy` with what the page copies (clipboard,
   `execCommand("copy")`, `prompt(msg, text)`), `progress` with the text of
-  `[data-agent-desk-progress]`, `scroll` (0..1), `notice` for an `alert` (one within 1.5 s of a copy
+  `[data-agent-desk-progress]`, `missing` with the groups of marked options not decided (Options):
+  `names`, the first 20 in the page's order (`REVIEW_MISSING_MAX`), `next`, the one its next `next`
+  brings into view, and `count`, all of them, said again whenever they change, `revealed` (`name`,
+  `shown`) after each `next`, `scroll` (0..1), `notice` for an `alert` (one within 1.5 s of a copy
   is dropped) or a `confirm` (which returns false), and `open` with the address of a link out of the
   page: a click of the developer's (trusted, any button or target) on an `<a href>` or `<area href>`
   resolving to `http:` or `https:`, other than one to a part of the page itself (`#…`), which it keeps
   from navigating the frame, or `window.open(url)` called while the frame has the click's user
   activation; `window.open` returns null. On `{ type: "collect" }` from its parent it clicks
-  `[data-agent-desk-answers]`, or posts an empty copy. It scrolls to `#at=<0..1>` of its URL once
+  `[data-agent-desk-answers]`, or posts an empty copy. On `{ type: "next" }` it brings the next group
+  not decided after the one it last brought into view (the first after the last) to the top of the
+  frame; when none of its options is drawn, it opens the closed `<details>` holding them, as their
+  reader would, and with them still not drawn (a tab the page hides with its own script, which the
+  shim never guesses at) it leaves the page where it is and says `shown: false`. It scrolls to `#at=<0..1>` of its URL once
   loaded.
 - **Links out.** The desk opens what `open` names only when it is a local preview (`http(s)://`
   `127.0.0.1`, `localhost` or `[::1]`, any port and a path without whitespace: `LOCAL_URL` in
@@ -1000,7 +1007,10 @@ a round left unopened from before shows as New on its line alone.
   of that key that does not read (100 groups and 100 options a group at most, a note 2000
   characters, 32 KB once read) and saves nothing of it. Without a `data-agent-desk-progress` counter,
   progress is the groups decided (an option chosen or to iterate, None of these, or every option
-  discarded) of all of them. The page shares its window with the shim and could write the key
+  discarded) of all of them. While a group is not decided, the review's bar names the next one after
+  its counter (and how many more, where the screen has room; every one in its title) as a button that
+  asks the shim for `next`, and says on its status line when the one reached is in a part of the page
+  not shown; the Send sheet names them under its lead. The page shares its window with the shim and could write the key
   itself, so the marks are the page's data: `GET /api/reviews/<id>/state` adds `options`, what they
   read as (`Options marked in the page:`, then one line per mark naming its group), the Send sheet
   shows it word for word with what the page copied, a send records both as the decision's answer

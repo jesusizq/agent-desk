@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { handleHook, readHookInput } from "../adapters/claude-code/hooks.ts";
 import { Store } from "../src/store/store.ts";
-import { arrived, base, browser, DRAWN, elsewhere, fetchNow, OFF_SCALE, open, pages, setupPage, SKIP, STILL, store, until } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, elsewhere, fetchNow, OFF_SCALE, open, openPhone, pages, setupPage, SKIP, STILL, store, until } from "./page-harness.ts";
 import { renderOptionsPage } from "../src/cli/review-options.ts";
 import { shownOf } from "./helpers.ts";
 import { type Page } from "./browser.ts";
@@ -457,6 +457,129 @@ paint();
       const shown = ['Options marked in the page:', '[Pay button] Chosen: "A"', '[Pay button] Discarded "B"', "[Copy] None of these"].join("\n");
       await page.waitFor(`${arrived("review-send")} && document.querySelector('.rv-answers pre')?.textContent === ${JSON.stringify(shown)}`);
       await page.click("#review-send button", "Cancel");
+      store.closeReview(r.id);
+    });
+
+    it("names in the bar's counter the questions not decided, and a tap brings the next into view in the page, on the computer and the phone, or says it is in a part not shown", async () => {
+      // As the page the developer missed a question in: one under a long text, one in a tab its own script hides; each its options side by side.
+      const question = (name: string) => `<div data-agent-desk-group="${name}"><h2>${name}</h2><div class="row"><div data-agent-desk-option="Approve">Approve</div><div data-agent-desk-option="Not yet">Not yet</div></div></div>`;
+      const html = `<!doctype html><html><head><title>left</title><style>.panel { display: none; } .tall { height: 1500px; } .row { display: flex; gap: 12px; }</style></head><body>
+<p class="tall">The plan, to read first.</p>${question("Text: the note, in the plan")}<div class="panel">${question("Which folder?")}</div><p class="tall">The end.</p></body></html>`;
+      const r = publish("rv-missing", "Questions left", {}, html);
+      const counter = "document.querySelector('.rv-missing')?.textContent";
+      const top = "Math.round(document.querySelector('[data-agent-desk-group]').getBoundingClientRect().top)";
+      const notice = "document.querySelector('#review .rv-status[data-key=said-notice] .status-text')?.textContent";
+      const scrolledToTop = `new Promise((r) => { const end = Date.now() + 3000; const check = () => (Math.abs(${top}) < 2 || Date.now() > end ? r(Math.abs(${top}) < 2) : setTimeout(check, 50)); check(); })`;
+      // On a phone, a finger's tap on the counter in the slim bar.
+      const phone = await openPhone();
+      await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await phone.eval(`import('/review.js').then((m) => m.openReview(${JSON.stringify(r.id)}))`);
+      await phone.waitFor(`${arrived("review")} && ${counter} === '0 of 2next: «Text: the note, in the plan», 1 more'`);
+      const shape = await phone.eval<{ right: number; width: number; bar: number }>("(() => { const b = document.querySelector('.rv-missing').getBoundingClientRect(); return { right: b.right, width: b.width, bar: document.querySelector('.rv-head').getBoundingClientRect().height }; })()");
+      assert.ok(shape.right <= 390 && shape.width > 40 && shape.bar <= 64, `the counter inside the screen, the bar still slim (${JSON.stringify(shape)})`);
+      assert.ok((await phone.inFrame<number>("/review/", top)) > 844, "the question under the text is out of sight");
+      // The phone's switch shows one option of the row at a time: the question is drawn while any of them is.
+      const drawnOptions = "[...document.querySelectorAll('[data-agent-desk-group] [data-agent-desk-option]')].slice(0, 2).map((o) => o.getClientRects().length > 0)";
+      await phone.inFrame("/review/", `new Promise((r) => { const ready = () => (JSON.stringify(${drawnOptions}) === '[true,false]' ? r(true) : setTimeout(ready, 50)); ready(); })`);
+      await phone.tap(".rv-missing");
+      assert.equal(await phone.inFrame<boolean>("/review/", scrolledToTop), true, "the tap brought it to the top of the frame");
+      assert.equal(await phone.eval<string | null>(`${notice} ?? null`), null, "said as shown, not as hidden");
+      await phone.waitFor(`${counter} === '0 of 2next: «Which folder?», 1 more'`);
+      await phone.tap(".rv-missing");
+      await phone.waitFor(`${notice} === '«Which folder?» is in a part of the page not shown now, like another tab or a closed section: open that part to answer it'`);
+      assert.equal(await phone.inFrame<number>("/review/", `Math.abs(${top}) < 2`), true, "the page stays where it was");
+      // The next tap brings one into view: the notice of the hidden one goes.
+      await phone.tap(".rv-missing");
+      await phone.waitFor(`${counter} === '0 of 2next: «Which folder?», 1 more' && ${notice} === undefined`);
+      // On the computer, a click, every one named in its title.
+      const page = await openReview("Questions left");
+      await page.waitFor(`${counter} === '0 of 2next: «Text: the note, in the plan», 1 more'`);
+      assert.deepEqual(
+        await page.eval<string[]>("['title', 'aria-label'].map((a) => document.querySelector('.rv-missing').getAttribute(a))"),
+        ["Not decided yet: «Text: the note, in the plan», «Which folder?». Click to go to the next one in the page", "0 of 2. Go to the next question not decided: «Text: the note, in the plan», and 1 more"],
+        "every one named in the page's order; read aloud, what the tap does",
+      );
+      await page.click(".rv-missing");
+      assert.equal(await page.inFrame<boolean>("/review/", scrolledToTop), true, "the click brought it to the top of the frame");
+      await page.waitFor(`${counter} === '0 of 2next: «Which folder?», 1 more'`);
+      await page.click(".rv-missing");
+      await page.waitFor(`${notice}?.startsWith('«Which folder?» is in a part of the page not shown now')`);
+      await page.waitFor(`${counter} === '0 of 2next: «Text: the note, in the plan», 1 more'`);
+      await page.inFrame("/review/", "document.querySelector('[data-agent-desk-option=\"Approve\"] agent-desk-control').shadowRoot.querySelector('button.choose').click(), true");
+      await page.waitFor(`${counter} === '1 of 2left: «Which folder?»'`);
+      assert.equal(await page.eval<string>(notice), "«Which folder?» is in a part of the page not shown now, like another tab or a closed section: open that part to answer it", "another one decided: the hidden one is still not");
+      await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Saved')");
+      await page.click(".rv-send");
+      await page.waitFor(`${arrived("review-send")} && document.querySelector('.rv-missing-list')?.textContent === 'Not decided yet: «Which folder?».'`);
+      await page.click("#review-send button", "Cancel");
+      // Decided where the page shows it (its tab, here a click of the page's own code): the counter is a counter again, and the notice goes.
+      await page.inFrame("/review/", "document.querySelector('.panel [data-agent-desk-option=\"Approve\"] agent-desk-control').shadowRoot.querySelector('button.choose').click(), true");
+      await page.waitFor(`!document.querySelector('.rv-missing') && document.querySelector('.rv-count').textContent === '2 of 2' && ${notice} === undefined`);
+      store.closeReview(r.id);
+    });
+
+    it("refuses from the page a list of questions not decided that is too long, does not add up or is not text, and a question brought into view with no yes or no, leaving the bar as it was; takes one that adds up", async () => {
+      const question = (name: string) => `<div data-agent-desk-group="${name}"><h2>${name}</h2><div data-agent-desk-option="Yes">Yes</div><div data-agent-desk-option="No">No</div></div>`;
+      const r = publish("rv-missing-bad", "Questions forged", {}, `<!doctype html><html><head><title>two</title></head><body>${question("First")}${question("Second")}</body></html>`);
+      const page = await openReview("Questions forged");
+      const counter = "document.querySelector('.rv-missing')?.textContent";
+      const bar = "0 of 2next: «First», 1 more";
+      await page.waitFor(`${counter} === ${JSON.stringify(bar)}`);
+      const failure = "document.querySelector('#review .rv-status[data-key=said] .status-text')?.textContent";
+      const notice = "document.querySelector('#review .rv-status[data-key=said-notice] .status-text')?.textContent";
+      // Each as a page's own script would send it, past the shim, saying the round it is.
+      const forged: [string, string][] = [
+        [`{ type: "missing", names: Array.from({ length: 21 }, (_, i) => "Q" + i), next: "Q0", count: 21 }`, "a list of questions not decided that is too long or not text"],
+        [`{ type: "missing", names: ["First", 7], next: "First", count: 2 }`, "a list of questions not decided that is too long or not text"],
+        [`{ type: "missing", names: ["A", "B", "C"], next: "A", count: 2 }`, "a count of questions not decided that does not add up"],
+        [`{ type: "revealed", name: "First", shown: "no" }`, "a question brought into view that is not named"],
+      ];
+      const post = (message: string) => page.inFrame("/review/", `parent.postMessage({ agentDesk: 1, ...(window.__agentDeskRound == null ? {} : { round: window.__agentDeskRound }), ...${message} }, "*"), true`);
+      for (const [message, what] of forged) {
+        await post(message);
+        await page.waitFor(`${failure} === ${JSON.stringify(`The review page sent something the desk does not take: ${what}`)}`);
+        assert.deepEqual(await page.eval<[string, string | null]>(`[${counter}, ${notice} ?? null]`), [bar, null], `${message}: the bar as it was`);
+        await page.click("#review .status-line[data-key=said] .status-x");
+        await page.waitFor(`!${failure}`);
+      }
+      // What adds up is taken, sent the same way: the options outside any question, named as such.
+      await post(`{ type: "missing", names: ["", "First"], next: "", count: 2 }`);
+      await page.waitFor(`${counter} === '0 of 2next: the options outside any question, 1 more'`);
+      await post(`{ type: "revealed", name: "", shown: false }`);
+      await page.waitFor(`${notice}?.startsWith('The options outside any question are in a part of the page not shown now')`);
+      store.closeReview(r.id);
+    });
+
+    it("on the phone, while questions are not decided, hides only the bar's plain Saved, never a save under way or kept on the device", async () => {
+      const question = (name: string) => `<div data-agent-desk-group="${name}"><h2>${name}</h2><div data-agent-desk-option="Yes">Yes</div><div data-agent-desk-option="No">No</div></div>`;
+      const r = publish("rv-saved-phone", "Saved on the phone", {}, `<!doctype html><html><head><title>two</title></head><body>${question("First")}${question("Second")}</body></html>`);
+      const phone = await openPhone();
+      await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await phone.eval(`import('/review.js').then((m) => m.openReview(${JSON.stringify(r.id)}))`);
+      await phone.waitFor(`${arrived("review")} && document.querySelector('.rv-missing')`);
+      /** The bar's save state: its words as rendered (read aloud), and how wide they are drawn. */
+      const saved = () => phone.eval<{ text: string; width: number }>("(() => { const s = document.querySelector('.rv-saved'); return { text: s.innerText.trim(), width: Math.round(s.querySelector(':scope > span').getBoundingClientRect().width) }; })()");
+      await phone.waitFor("document.querySelector('.rv-saved.ok')");
+      assert.deepEqual(await saved(), { text: "Saved", width: 1 }, "the plain Saved, its mark alone on the line, still read aloud");
+      // The desk does not answer the saves: the first one hangs, then fails as out of reach.
+      await phone.eval(`(() => {
+        ${HOLD_RETRIES}
+        window.realFetch = window.fetch;
+        window.fetch = (url, init) => String(url).endsWith("/state") && init?.method === "POST" ? new Promise((_, no) => { window.failSave = () => no(new TypeError("Failed to fetch")); }) : window.realFetch(url, init);
+      })()`);
+      await phone.inFrame("/review/", "document.querySelector('[data-agent-desk-option=\"Yes\"] agent-desk-control').shadowRoot.querySelector('button.choose').click(), true");
+      await phone.waitFor("document.querySelector('.rv-saved.saving') && window.failSave && document.querySelector('.rv-missing')");
+      const saving = await saved();
+      assert.ok(saving.text === "Saving…" && saving.width > 20, `saving says so (${JSON.stringify(saving)})`);
+      await phone.eval("window.failSave(), true");
+      await phone.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')");
+      const kept = await saved();
+      assert.ok(kept.width > 40 && (await phone.eval<boolean>("!!document.querySelector('.rv-missing')")), `kept on this device says so, never read as saved (${JSON.stringify(kept)})`);
+      // The desk answers again: saved, and the plain Saved goes back to its mark.
+      await phone.eval("window.fetch = window.realFetch");
+      assert.equal(await phone.eval<number>(RUN_HELD), 1, "one next try waited");
+      await phone.waitFor("document.querySelector('.rv-saved.ok')");
+      assert.deepEqual(await saved(), { text: "Saved", width: 1 });
       store.closeReview(r.id);
     });
 
