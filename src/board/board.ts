@@ -291,11 +291,19 @@ function addBody(at: CardAt, line: string, i: number, fail: (i: number, why: str
 }
 
 /**
- * The card `ref` names: its exact title in any case, else the one title it begins. None, or several,
- * is an error listing the candidates.
+ * The card `ref` names: its exact title in any case, else the one title that looks the same (lookKey: but for
+ * case and emoji variation selectors), else the one whose look begins so. None, or several, is an error listing the candidates.
  */
 export function findCard(parsed: ParsedBoard, ref: string): CardAt {
   return pick(parsed.cards, ref, (c) => c.card.title, "card", (c) => `${JSON.stringify(c.card.title)} (${c.column})`);
+}
+
+/** A card named as a command names it (findCard), or one of the board already found: the page's, by its exact title (seenCard). */
+export type CardRef = string | CardAt;
+function cardFor(parsed: ParsedBoard, ref: CardRef): CardAt {
+  if (typeof ref === "string") return findCard(parsed, ref);
+  if (!parsed.cards.includes(ref)) throw operationBug(`find ${JSON.stringify(ref.card.title)}`, "was given a card of another board than the one it changes");
+  return ref;
 }
 
 const LISTED = 30;
@@ -456,7 +464,7 @@ export function addSubtask(parsed: ParsedBoard, ref: string, subtask: string, wr
  * own column, only with `toEnd`: else it stays where it is); `waits`, its waits line; `leaveOpen`, a writer's
  * move to Done goes through with subtasks still open (dropped, or moved to another card).
  */
-export type MovePlace = { waits?: string; before?: string; toEnd?: boolean; leaveOpen?: boolean };
+export type MovePlace = { waits?: string; before?: CardRef; toEnd?: boolean; leaveOpen?: boolean };
 
 /**
  * Moves a card before the card `before` names in `column`, or to its end (MovePlace); `waits` sets its
@@ -466,15 +474,15 @@ export type MovePlace = { waits?: string; before?: string; toEnd?: boolean; leav
  * holds is refused (`refuseHeld`), and so is a writer's move to Done of a card with open subtasks, unless
  * `leaveOpen` (OpenSubtasks). Without a writer (the developer's own move) neither is refused.
  */
-export function moveCard(parsed: ParsedBoard, ref: string, column: ColumnName, { waits, before, toEnd = false, leaveOpen = false }: MovePlace = {}, writer?: BoardWriter): Change {
-  const at = findCard(parsed, ref);
+export function moveCard(parsed: ParsedBoard, ref: CardRef, column: ColumnName, { waits, before, toEnd = false, leaveOpen = false }: MovePlace = {}, writer?: BoardWriter): Change {
+  const at = cardFor(parsed, ref);
   refuseHeld(at, writer);
   const title = JSON.stringify(at.card.title);
   const open = column === "Done" && at.column !== "Done" ? at.card.subtasks.filter((s) => !s.done) : [];
   if (open.length > 0 && writer !== undefined && !leaveOpen) throw new OpenSubtasks(`${title} would go to Done with ${open.length} of its ${at.card.subtasks.length} subtasks open: ${listed(open, (s) => JSON.stringify(s.text))}`, open.map((s) => s.text));
   const why = waits === undefined ? undefined : boardLine(waits, "waits");
   if (column === "Waiting" && why === undefined && at.card.waits === undefined) throw new WaitsMissing(`${title} has no waits line, and a card in Waiting says what it waits for`);
-  const next = before === undefined ? undefined : findCard(parsed, before);
+  const next = before === undefined ? undefined : cardFor(parsed, before);
   if (next === at) throw new InputError(`${title} cannot go before itself; name another card of ${column}, or none to put it at the end`);
   if (next !== undefined && next.column !== column) throw new InputError(`${JSON.stringify(next.card.title)} is in ${next.column}, not ${column}, so ${title} cannot go before it there`);
   const lock = column === "Doing" && writer !== undefined && at.card.lock !== writer.session ? sessionId(writer.session) : undefined;
@@ -530,14 +538,16 @@ export type SeenMove = SeenCard & { to: ColumnName; before?: string; waits?: str
  */
 export function moveSeen(parsed: ParsedBoard, seen: SeenMove, keeper?: string): Change {
   const at = seenCard(parsed, seen);
-  if (seen.before !== undefined) {
-    const next = exactCard(parsed, seen.before);
-    if (next === undefined || next.column !== seen.to) throw new BoardChanged(`${JSON.stringify(seen.before)} is ${next === undefined ? "no longer on the board" : `in ${next.column} now, not ${seen.to}`}: the board changed; look at it again`);
-  }
-  const moved = moveCard(parsed, seen.card, seen.to, compact({ waits: seen.waits, before: seen.before, toEnd: true }));
+  const next = seen.before === undefined ? undefined : exactCard(parsed, seen.before);
+  if (seen.before !== undefined && (next === undefined || next.column !== seen.to)) throw new BoardChanged(`${JSON.stringify(seen.before)} is ${next === undefined ? "no longer on the board" : `in ${next.column} now, not ${seen.to}`}: the board changed; look at it again`);
+  // The cards found by their exact titles, not named again: a lookup would trim "Pay " to another card's "Pay".
+  const moved = moveCard(parsed, at, seen.to, compact({ waits: seen.waits, before: next, toEnd: true }));
   // A move to where the card already is changes nothing, the lock included.
   if (!moved.changed || keeper === undefined || at.card.lock !== undefined || (seen.to !== "Doing" && seen.to !== "Waiting")) return moved;
-  const relocked = lockCard(reread(moved.text, moved.what), at.card.title, keeper);
+  const after = reread(moved.text, moved.what);
+  const again = exactCard(after, at.card.title);
+  if (again === undefined) throw operationBug(moved.what, `lost the card ${JSON.stringify(at.card.title)} from the board it produced`);
+  const relocked = lockCard(after, again, keeper);
   if (!relocked.changed) throw operationBug(`lock ${JSON.stringify(at.card.title)} again for session ${keeper}`, `left it unlocked (${relocked.why})`);
   return changed(relocked.text, `${moved.what}, locked again for session ${keeper}, which held it before the desk's moves`, compact({ card: moved.card, from: moved.from, to: moved.to, held: moved.held, lock: keeper, waits: moved.waits }));
 }
@@ -675,9 +685,9 @@ export function tickSubtask(parsed: ParsedBoard, ref: string, subtaskRef: string
  * with CardLocked unless `force`, or unless `rules` say its holder has ended; one locked under an id
  * `session` continued from is its own, and is locked again under the id it has now.
  */
-export function lockCard(parsed: ParsedBoard, ref: string, session: string, { release = false, force = false, rules }: { release?: boolean; force?: boolean; rules?: LockRules } = {}): Change {
+export function lockCard(parsed: ParsedBoard, ref: CardRef, session: string, { release = false, force = false, rules }: { release?: boolean; force?: boolean; rules?: LockRules } = {}): Change {
   sessionId(session);
-  const at = findCard(parsed, ref);
+  const at = cardFor(parsed, ref);
   const holder = at.card.lock;
   const title = JSON.stringify(at.card.title);
   const held = holder === undefined ? undefined : rules === undefined ? (holder === session ? "own" : "other") : heldAs(holder, session, rules);

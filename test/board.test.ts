@@ -575,6 +575,14 @@ describe("board format", () => {
     assert.throws(() => moveSeen(p, { card: "Pay", from: "Doing", to: "Todo", before: "Gone" }), (e: unknown) => e instanceof BoardChanged && /"Gone" is no longer on the board/.test(e.message));
     assert.throws(() => moveSeen(p, { card: "Pay", from: "Doing", to: "Waiting" }), (e: unknown) => e instanceof WaitsMissing);
     assert.throws(() => moveSeen(parseBoard("## Todo\n- Twin\n- Twin\n"), { card: "Twin", from: "Todo", to: "Done" }), (e: unknown) => e instanceof AmbiguousName && /2 cards are titled "Twin"/.test(e.message));
+    // The very card seen, never one a lookup by its title finds: of "Pay" and "pay", or "Pay" and "Pay\u{00A0}", written by hand.
+    const twins = "## Doing\n\n## Todo\n- Pay\n- pay\n- Pay\u{00A0}\n\n## Done\n";
+    assert.equal(apply(twins, (q) => moveSeen(q, { card: "pay", from: "Todo", to: "Done" })), "## Doing\n\n## Todo\n- Pay\n- Pay\u{00A0}\n\n## Done\n- pay\n");
+    assert.equal(apply(twins, (q) => moveSeen(q, { card: "Pay\u{00A0}", from: "Todo", to: "Done" })), "## Doing\n\n## Todo\n- Pay\n- pay\n\n## Done\n- Pay\u{00A0}\n");
+    assert.equal(apply(twins, (q) => moveSeen(q, { card: "Pay\u{00A0}", from: "Todo", to: "Todo", before: "pay" })), "## Doing\n\n## Todo\n- Pay\n- Pay\u{00A0}\n- pay\n\n## Done\n");
+    assert.equal(apply(twins, (q) => moveSeen(q, { card: "pay", from: "Todo", to: "Doing" }, "s1")), "## Doing\n- pay [lock] s1\n\n## Todo\n- Pay\n- Pay\u{00A0}\n\n## Done\n");
+    // A card of another board is a bug of the caller, never a card of this one changed by its place.
+    assert.throws(() => moveCard(parseBoard(twins), parseBoard(twins).cards[0] ?? assert.fail(), "Done"), /internal error of agent-desk board: .* a card of another board/);
     // The developer's move keeps no lock rule: another session's card moves, and Doing locks for nobody.
     assert.match(apply("## Todo\n- Free\n\n## Doing\n", (q) => moveSeen(q, { card: "Free", from: "Todo", to: "Doing" })), /^- Free$/m);
   });
