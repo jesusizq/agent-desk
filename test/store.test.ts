@@ -11,7 +11,7 @@ import { readConversationEntry, readSession } from "../src/core/model.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { appendRotating, claimFile, isCode, LockBusy, rotatedFile, treeBytes, withLock } from "../src/store/fsx.ts";
 import { LOCAL_ORIGIN } from "../src/web/input-rules.js";
-import { AlreadyDelivered, AlreadySent, fixedReason, HeldElsewhere, MissingError, StaleReplies, Store } from "../src/store/store.ts";
+import { AlreadyDelivered, AlreadySent, fixedReason, HeldElsewhere, MissingError, NoticesUntold, StaleReplies, Store } from "../src/store/store.ts";
 import { addSession, PNG, tempHome, testStore, withFsMock } from "./helpers.ts";
 import { type DeskMove, noticeKey, noticeText, readBoardNotice } from "../src/board/notice.ts";
 import type { BoardNotice } from "../src/core/protocol.ts";
@@ -3006,6 +3006,103 @@ describe("board notices", () => {
     const later: string[] = [];
     assert.deepEqual(store.takeNotices("s1", undefined, later).map((n) => [n.from, n.to, n.yours]), [["Doing", "Done", false]], "the whole move, from where the session knew the card");
     assert.deepEqual([later, fs.readdirSync(dir)], [[], []]);
+  });
+
+  it("writes, passes, moves and recovers nothing onto a notice whose join with one left claimed is still to finish: the join would overwrite it", () => {
+    const DEAD = 2 ** 30;
+    const eio = () => Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+    const noticeAt = (file: string, sessionId: string, from: DeskMove["from"], to: DeskMove["to"], yours: boolean, at: string) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ sessionId, project: "shop", card: "Pay", from, to, yours, at }));
+    };
+    const claimDead = (file: string, at: number) => {
+      const claim = path.join(path.dirname(file), `.${path.basename(file)}.${DEAD}.${at}.c0ffee00.taken`);
+      fs.renameSync(file, claim);
+      return claim;
+    };
+    /** s1's notice of Pay left claimed by a dead taker, and one written over it at its file since. */
+    const setup = (newerTo: DeskMove["to"], yours: boolean, before?: (store: Store) => void) => {
+      let t = Date.parse("2026-10-28T08:00:00.000Z");
+      const store = new Store(tempHome(), () => new Date(t));
+      for (const id of ["s1", "s2", "r1"]) addSession(store, id);
+      const file = store.paths.notice("s1", noticeKey("shop", "Pay"));
+      before?.(store);
+      store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+      t += 1000;
+      claimDead(file, Date.now() - 1000);
+      noticeAt(file, "s1", "Todo", newerTo, yours, new Date(t).toISOString());
+      return { store, file, tick: () => (t += 1000) };
+    };
+    const told = (store: Store, sid: string) => store.takeNotices(sid, undefined, []).map((n) => [n.card, n.from, n.to]);
+
+    // The join's rename fails: the newer notice stays at the file, its join with the claimed one decided.
+    {
+      const { store, file } = setup("Done", false, (store) => store.noteBoardMove(move("Search", "Doing", "Todo"), "s1"));
+      const said: string[] = [];
+      withFsMock("renameSync", (real) => (a, b) => (String(a).endsWith(".joined") ? (() => { throw eio(); })() : real(a, b)), () => {
+        assert.deepEqual(store.takeNotices("s1", { project: "shop", card: "Other" }, []), []);
+        assert.throws(() => store.noteBoardMove(move("Pay", "Done", "Waiting", "the designer"), "s1", said), (e: unknown) => e instanceof NoticesUntold && e.sessions.join() === "s1" && /^session\(s\) s1 not told of the desk's move of "Pay" from Done to Waiting, as the notice of it each keeps waits for its join with one a dead process left claimed: tell them in their terminals$/.test(e.message));
+        store.noteBoardLock("shop", "Pay", "s2", said);
+        store.renameBoardNotices("shop", "Search", "Pay", said);
+      });
+      const at = said.join("\n");
+      assert.match(at, new RegExp(`board notice ${file} was left as it is: it waits for its join .* though session s2 locked it since`));
+      assert.match(at, /could not follow its card renamed from "Search" to "Pay", so it stays under the old title, as the one under the new key, \S+, waits for its join/);
+      assert.deepEqual(told(store, "s1").sort(), [["Pay", "Doing", "Done"], ["Search", "Doing", "Todo"]], "the join as decided, the renamed card's notice kept under its old title");
+    }
+    // The join tells nothing and its record cannot be removed: the file is gone, the record still there.
+    {
+      const { store, tick } = setup("Doing", true);
+      const retired = store.paths.notice("r1", noticeKey("shop", "Pay"));
+      noticeAt(retired, "r1", "Doing", "Waiting", false, new Date(tick()).toISOString());
+      store.updateSession("r1", (s) => ({ ...s, state: "ended", continuedAs: "s1" }));
+      const said: string[] = [];
+      withFsMock("rmSync", (real) => (p, o) => (String(p).endsWith(".joined") ? (() => { throw eio(); })() : real(p, o)), () => {
+        assert.equal(store.passNotices("r1", said), true, "the retired id's notice waits for the join");
+      });
+      assert.match(said.join("\n"), /board notice \S+ stays with r1 until the next pass .*: the one session s1 keeps of that card, \S+, waits for its join/);
+      assert.equal(store.passNotices("r1", []), false);
+      assert.deepEqual(told(store, "s1"), [["Pay", "Doing", "Waiting"]], "the retired id's notice reaches s1, never removed by the join");
+    }
+    // Two notices left claimed of one file: the second is not joined while the first one's join is to finish.
+    {
+      const outcome = (failing: boolean) => {
+        const { store, file, tick } = setup("Waiting", false); // claimed Doing→Todo; at the file Todo→Waiting
+        const second = claimDead(file, Date.now());
+        noticeAt(file, "s1", "Waiting", "Done", false, new Date(tick()).toISOString());
+        const first = fs.readdirSync(path.dirname(file)).find((n) => n.endsWith(".taken") && path.join(path.dirname(file), n) !== second) ?? "";
+        if (failing) {
+          withFsMock("renameSync", (real) => (a, b) => (String(a).endsWith(`${first}.joined`) ? (() => { throw eio(); })() : real(a, b)), () =>
+            assert.deepEqual(store.takeNotices("s1", { project: "shop", card: "Other" }, []), []));
+        }
+        const problems: string[] = [];
+        const taken = store.takeNotices("s1", undefined, problems).map((n) => [n.from, n.to]);
+        assert.deepEqual([problems, fs.readdirSync(path.dirname(file))], [[], []]);
+        return taken;
+      };
+      assert.deepEqual(outcome(true), outcome(false), "as a recovery never stopped");
+    }
+  });
+
+  it("writes a move and a lock onto a notice whose dead claim could not be recovered yet: its recovery joins it as the newer", () => {
+    const store = testStore();
+    for (const id of ["s1", "s2"]) addSession(store, id);
+    store.noteBoardMove(move("Pay", "Doing", "Todo"), "s1");
+    const file = store.paths.notice("s1", noticeKey("shop", "Pay"));
+    fs.renameSync(file, path.join(path.dirname(file), `.${path.basename(file)}.${2 ** 30}.${Date.now()}.c0ffee00.taken`));
+    writtenOver(file, "Todo", "Done", true, new Date().toISOString());
+    const said: string[] = [];
+    // The join's record cannot be written: the claim stays, no join decided.
+    withFsMock("openSync", (real) => ((p: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode | null) => {
+      if (flags === "wx" && String(p).includes(".joined")) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+      return real(p, flags ?? "r", mode);
+    }) as typeof fs.openSync, () => {
+      store.noteBoardMove(move("Pay", "Done", "Waiting", "the designer"), "s1", said);
+      store.noteBoardLock("shop", "Pay", "s2", said);
+    });
+    assert.doesNotMatch(said.join("\n"), /waits for its join/);
+    const taken = store.takeNotices("s1", undefined, said);
+    assert.deepEqual(taken.map((n) => [n.from, n.to, n.yours]), [["Doing", "Waiting", false]], "the move told, from where the session knew the card");
   });
 
   it("finishes a recovery stopped at any step, and one stopped again as it is finished, as one never stopped, whatever order the folder is read in", () => {

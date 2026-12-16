@@ -9,7 +9,7 @@ import { lockRules } from "../core/proc.ts";
 import { ARCHIVE_FILE, BOARD_FILE, boardProject, boardsRoot, changeBoard } from "../board/file.ts";
 import type { DeskMove } from "../board/notice.ts";
 import { reasonOf } from "../store/error-log.ts";
-import type { Store } from "../store/store.ts";
+import { NoticesUntold, type Store } from "../store/store.ts";
 
 /** How long an edit can be undone: the page's "Undo" lasts as long, then the edit stays. */
 export const UNDO_MS = 30_000;
@@ -192,13 +192,15 @@ export class BoardMoves {
 
   /**
    * Tells the sessions of a move; a notice it cannot read is reported and replaced. A notice it cannot write
-   * fails, saying so, after the board was written: changeBoard raises it once its bookkeeping is done.
+   * fails, saying so, after the board was written: changeBoard raises it once its bookkeeping is done; so does
+   * one waiting for its join (NoticesUntold), naming the sessions not told, once the others are.
    */
   private tell(move: DeskMove, held: string | undefined): void {
     const problems: string[] = [];
     try {
       this.store.noteBoardMove(move, held, problems);
     } catch (error) {
+      if (error instanceof NoticesUntold) throw error; // the others told; it names who was not
       throw new Error(`the session holding ${JSON.stringify(move.card)} was not told of the move (${reasonOf(error)}); tell it in its terminal`, { cause: error });
     } finally {
       for (const p of problems) this.store.errors.report("server", p);

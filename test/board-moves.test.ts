@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { addCard, BoardChanged, heldBy, lockCard, moveCard } from "../src/board/board.ts";
-import { noticeText } from "../src/board/notice.ts";
+import { noticeKey, noticeText } from "../src/board/notice.ts";
 import { type HistoryEntry, changeBoard, projectBoard } from "../src/board/file.ts";
 import type { DeskBoard } from "../src/core/protocol.ts";
 import { BOARD_EDITS, type BoardEditKind, BoardMoves, EditWritten } from "../src/server/board-moves.ts";
@@ -288,6 +288,23 @@ describe("the developer's edits of a board on the desk", () => {
     fs.writeFileSync(store.paths.session("s1"), "{ not json");
     assert.throws(() => new BoardMoves(store).edit("move", "shop", { card: "Pay button", from: "Doing", to: "Todo" }), (e: unknown) => e instanceof EditWritten && /the session holding "Pay button" was not told of the move \(.+\); tell it in its terminal$/.test(String(e)));
     assert.match(board(), /## Todo\n- Search\n- Refunds\n- Pay button\n/);
+  });
+
+  it("says on the page which sessions a move was not told to, as their notice waits for its join, the move standing with its undo", () => {
+    const moves = new BoardMoves(store);
+    moves.edit("move", "shop", { card: "Pay button", from: "Doing", to: "Todo" });
+    const file = store.paths.notice("s1", noticeKey("shop", "Pay button"));
+    fs.renameSync(file, path.join(path.dirname(file), `.${path.basename(file)}.${2 ** 30}.${Date.now()}.c0ffee00.taken`)); // an older desk's taker died
+    fs.writeFileSync(file, JSON.stringify({ sessionId: "s1", project: "shop", card: "Pay button", from: "Todo", to: "Done", yours: false, at: new Date().toISOString() }));
+    let written: EditWritten | undefined;
+    // The join of the two is decided, but its rename fails at every run of this edit.
+    withFsMock("renameSync", (real) => (a, b) => (String(a).endsWith(".joined") ? (() => { throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" }); })() : real(a, b)), () =>
+      assert.throws(() => moves.edit("move", "shop", { card: "Pay button", from: "Todo", to: "Waiting", waits: "the designer" }), (e: unknown) => {
+        written = e instanceof EditWritten ? e : undefined;
+        return /but what follows the write failed: session\(s\) s1 not told of the desk's move of "Pay button" from Todo to Waiting, .* tell them in their terminals$/.test(String(e));
+      }));
+    assert.match(board(), /## Waiting\n- Pay button\n {2}waits: the designer\n/, "the move stands");
+    assert.match(written?.edited.token ?? "", /^[0-9a-f]{32}$/, "with its undo");
   });
 
   it("says the board was written but the session not told when its notice cannot be written, keeping the history and the undo", async () => {

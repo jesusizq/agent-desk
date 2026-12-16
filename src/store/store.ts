@@ -163,6 +163,19 @@ export class StaleReplies extends InputError {
   }
 }
 
+/**
+ * A desk move written to every session it tells but `sessions`, whose notice of the card waits for its join with
+ * one a dead process left claimed: written now, the join would overwrite it. Raised once the others are told.
+ */
+export class NoticesUntold extends Error {
+  override name = "NoticesUntold";
+  readonly sessions: readonly string[];
+  constructor(move: DeskMove, sessions: readonly string[]) {
+    super(`session(s) ${sessions.join(", ")} not told of the desk's move of ${JSON.stringify(move.card)} from ${move.from} to ${move.to}, as the notice of it each keeps waits for its join with one a dead process left claimed: tell them in their terminals`);
+    this.sessions = sessions;
+  }
+}
+
 /** A review was sent from a view of it older than its saved state: what the developer saw is not what would be recorded. */
 export class StaleReview extends InputError {
   override name = "StaleReview";
@@ -928,7 +941,8 @@ export class Store {
    * each as its lock names it today (lockHolder), while they run; and any session with a notice of that card
    * still pending (a move after a release, an undo), one an older desk's taker still holds claimed included.
    * Called under the board's lock, so the moves of one card reach its notices in order; raises LockBusy when
-   * the notices' lock stays taken (the move is then told to nobody, and its caller says so).
+   * the notices' lock stays taken (the move is then told to nobody, and its caller says so), and NoticesUntold,
+   * once the others are told, naming the sessions whose notice waits for its join (`joining`).
    */
   noteBoardMove(move: DeskMove, holder: string | undefined, problems?: string[]): void {
     this.underNotices(NOTICES_WAIT_MS, problems, (run) => {
@@ -947,8 +961,13 @@ export class Store {
       }
       if (told.size === 0) return;
       const at = this.stamp();
+      const untold: string[] = [];
       for (const sessionId of told) {
         const file = this.paths.notice(sessionId, key);
+        if (run.joining.has(file)) {
+          untold.push(sessionId); // written now, it would be overwritten by the join that finishes later
+          continue;
+        }
         let existing: BoardNotice | undefined;
         try {
           const raw = readJson(file);
@@ -965,6 +984,7 @@ export class Store {
         }
       }
       for (const sid of told) this.passIn(run, sid);
+      if (untold.length > 0) throw new NoticesUntold(move, untold);
     });
   }
 
@@ -1032,6 +1052,10 @@ export class Store {
         for (const sid of this.noticeSessions()) {
           if (sid === session) continue;
           const file = this.paths.notice(sid, key);
+          if (run.joining.has(file)) {
+            run.said.push(`board notice ${file} was left as it is: it waits for its join with one a dead process left claimed, so a desk move may still give ${card} back to session ${sid}, though session ${session} locked it since`);
+            continue;
+          }
           try {
             if (lockHolder(sid, read) === session) continue;
           } catch (error) {
@@ -1119,18 +1143,23 @@ export class Store {
   private moveNotices(was: string, now: string, change: (n: BoardNotice) => BoardNotice, words: NoticeMoveWords, problems: string[]): void {
     if (was === now) return;
     try {
-      this.underNotices(NOTICES_WAIT_MS, problems, ({ said, stuck }) => {
+      this.underNotices(NOTICES_WAIT_MS, problems, ({ said, stuck, joining }) => {
         for (const sid of this.noticeSessions()) {
           const file = this.paths.notice(sid, was);
           if (stuck.has(file)) {
             said.push(`board notice ${file} ${words.failed}, as it waits for its join with one a dead process left claimed: ${words.stays(sid)}`);
             continue;
           }
+          const target = this.paths.notice(sid, now);
+          if (joining.has(target) && noticeStands(file)) {
+            said.push(`board notice ${file} ${words.failed}, as the one under the new key, ${target}, waits for its join with one a dead process left claimed: ${words.stays(sid)}`);
+            continue;
+          }
           const dir = path.dirname(file);
           for (const c of claimsIn(dir, listNames(dir), CLAIMS).filter((c) => c.file === file)) {
             said.push(`board notice ${file}, claimed by process ${c.pid} of an older desk, ${words.failed}: if that process puts it back, ${words.stays(sid)}`);
           }
-          this.moveNotice(file, this.paths.notice(sid, now), sid, change, words, said);
+          this.moveNotice(file, target, sid, change, words, said);
         }
       });
     } catch (error) {
@@ -1225,12 +1254,12 @@ export class Store {
 
   /**
    * Runs `fn` holding the notices' lock, waiting `waitMs` for another process's (LockBusy past it), once what a
-   * process that died holding it, or an older desk's taker, left is settled (settleNoticeClaims): `stuck`, the
-   * files whose dead claim is still there. What `fn` says goes to `problems`, raised at the end without them.
+   * process that died holding it, or an older desk's taker, left is settled (settleNoticeClaims): `stuck` and
+   * `joining` (NoticeRun). What `fn` says goes to `problems`, raised at the end without them.
    */
   private underNotices<T>(waitMs: number, problems: string[] | undefined, fn: (run: NoticeRun) => T): T {
     const said = problems ?? [];
-    const result = withLock(this.paths.noticesDir, () => fn({ said, stuck: this.settleNoticeClaims(said) }), { waitMs });
+    const result = withLock(this.paths.noticesDir, () => fn({ said, ...this.settleNoticeClaims(said) }), { waitMs });
     if (!problems && said.length > 0) throw new Error(said.join("; "));
     return result;
   }
@@ -1239,10 +1268,11 @@ export class Store {
    * Under the notices' lock: finishes each join a process stopped part way left decided (applyJoin), then
    * recovers each claim a dead process left (recoverNotice), oldest first, so the order a folder lists them in
    * changes nothing. A claim of a live process (an older desk's taker) stays its. Returns the files still
-   * claimed by a dead process, or with a join left to finish: what is kept there waits for it.
+   * claimed by a dead process, or with a join left to finish (`stuck`), and those of the latter (`joining`).
    */
-  private settleNoticeClaims(said: string[]): ReadonlySet<string> {
+  private settleNoticeClaims(said: string[]): Pick<NoticeRun, "stuck" | "joining"> {
     const stuck = new Set<string>();
+    const joining = new Set<string>();
     for (const sid of this.noticeSessions()) {
       const dir = this.paths.sessionNotices(sid);
       for (const name of listNames(dir).filter((n) => n.endsWith(JOINED)).sort()) {
@@ -1254,6 +1284,8 @@ export class Store {
       }
       const claims = claimsIn(dir, listNames(dir), CLAIMS).sort((a, b) => (a.at ?? 0) - (b.at ?? 0) || a.path.localeCompare(b.path));
       this.recoverClaims(claims, said, (c) => {
+        // Joined now, it would be overwritten by the join already decided for that file when it finishes.
+        if (joinsPending(dir, listNames(dir)).has(c.file)) return false;
         this.recoverNotice(c, said);
         return true;
       });
@@ -1267,12 +1299,12 @@ export class Store {
           said.push(`board notice ${c.file}, claimed as ${c.path}, could not be told live or left behind: ${reasonOf(error)}`);
         }
       }
-      for (const n of names.filter((n) => n.endsWith(JOINED))) {
-        const [c] = claimsIn(dir, [n.slice(0, -JOINED.length)], CLAIMS);
-        if (c !== undefined) stuck.add(c.file);
+      for (const file of joinsPending(dir, names)) {
+        stuck.add(file);
+        joining.add(file);
       }
     }
-    return stuck;
+    return { stuck, joining };
   }
 
   /**
@@ -1397,7 +1429,7 @@ export class Store {
    * does `from`'s folder while an older desk's taker holds one claimed. False when nothing stays, also when
    * no such session runs (nothing passes then).
    */
-  private passIn({ said, stuck }: NoticeRun, from: string): boolean {
+  private passIn({ said, stuck, joining }: NoticeRun, from: string): boolean {
     const session = this.readOnce();
     let to: string;
     let receiver: Session | undefined;
@@ -1415,9 +1447,10 @@ export class Store {
       const file = path.join(dir, name);
       const target = path.join(this.paths.sessionNotices(to), name);
       const next = `the next pass (a desk move, or the tidy pass)`;
-      if (stuck.has(file)) {
+      if (stuck.has(file) || joining.has(target)) {
         stays = true;
-        said.push(`board notice ${file} stays with ${from} until ${next}: it waits for its join with one a dead process left claimed`);
+        const whose = stuck.has(file) ? "it waits" : `the one session ${to} keeps of that card, ${target}, waits`;
+        said.push(`board notice ${file} stays with ${from} until ${next}: ${whose} for its join with one a dead process left claimed`);
         continue;
       }
       let notice: BoardNotice | undefined;
@@ -3747,8 +3780,18 @@ function putBackClaim(claim: string, file: string): void {
  */
 type NoticeMoveWords = { failed: string; stays: (sid: string) => string; rewritten: string; replaced: (sid: string, target: string, said: string) => string };
 
-/** A run under the notices' lock (underNotices): what it says, and the files still waiting for a join (settleNoticeClaims). */
-type NoticeRun = { said: string[]; stuck: ReadonlySet<string> };
+/**
+ * A run under the notices' lock (underNotices): what it says; `stuck`, the files still waiting for a dead claim's
+ * recovery or its join, neither taken, passed nor moved (settleNoticeClaims); `joining`, those whose join is decided
+ * (`<claim>.joined`), which nothing writes either: the join would overwrite it. A file with only a dead claim left
+ * can be written: its recovery joins it as the newer.
+ */
+type NoticeRun = { said: string[]; stuck: ReadonlySet<string>; joining: ReadonlySet<string> };
+
+/** The notice files among `names` (the listing of `dir`) with a join decided and not yet finished (`<claim>.joined`). */
+function joinsPending(dir: string, names: readonly string[]): Set<string> {
+  return new Set(claimsIn(dir, names.filter((n) => n.endsWith(JOINED)).map((n) => n.slice(0, -JOINED.length)), CLAIMS).map((c) => c.file));
+}
 
 /** Whether a board notice is kept at `file`, or claimed by an older desk's taker, which tells it. */
 function noticeStands(file: string): boolean {
