@@ -24,7 +24,10 @@ Part of `security.md` (always loaded), moved here word for word; it loads when y
     `shellSuggestionLine`: no control or invisible characters, at most 400), which the provider runs
     in a shell outside its permission checks, so the page shows it whole before the confirming
     click, and it is typed only while the session waits, only when it equals what the page showed,
-    and once; all only to the pane of a registered,
+    and once; the lines it types (/compact with its instructions, the fresh command, the shell
+    command) only while the session's input line is empty (read with `tmux capture-pane`, its text
+    used for nothing else), else refused saying so; no key at all while the pane is in tmux copy
+    mode; all only to the pane of a registered,
     live session, after checking that the pane's process is that session's process or one of its
     ancestors;
   - the developer's answer or message to a session, pasted into that session's pane as one
