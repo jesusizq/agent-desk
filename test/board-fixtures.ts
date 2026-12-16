@@ -2,7 +2,7 @@
 // desk, invoices-api with one, docs-site with none, and infra's board that cannot be read.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { BOARDS_ROOT_MARK } from "../src/board/file.ts";
+import { BOARD_IDENTITY, BOARDS_ROOT_MARK } from "../src/board/file.ts";
 
 /** The web shop's board: this session's card, another running session's, one of a session the desk does not know (so ended, as the lock rules count it), and the rest. */
 export const SHOP_BOARD = `# web-shop
@@ -95,4 +95,16 @@ export function writeBoards(root: string, boards: Record<string, string>): void 
     fs.mkdirSync(path.join(root, project), { mode: 0o700 });
     fs.writeFileSync(path.join(root, project, "board.md"), text, { mode: 0o600 });
   }
+}
+
+/**
+ * Gives cards of `project`'s board under `root` the ids `ids` names by title, as the board's own writes would have
+ * (each after its title, before its lock, and listed in board.json as given): ids a test draws the same on every run.
+ */
+export function giveIds(root: string, project: string, ids: Record<string, string>): void {
+  const dir = path.join(root, project);
+  const file = path.join(dir, "board.md");
+  const text = fs.readFileSync(file, "utf8").replace(/^- (.+?)( \[lock\] \S+)?$/gm, (line, title: string, lock = "") => (ids[title] === undefined ? line : `- ${title} #${ids[title]}${lock}`));
+  fs.writeFileSync(file, text, { mode: 0o600 });
+  fs.writeFileSync(path.join(dir, BOARD_IDENTITY), `${JSON.stringify({ id: "0123456789abcdef", given: Object.values(ids) })}\n`, { mode: 0o600 });
 }

@@ -112,7 +112,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
     assert.equal(await page.eval<string>("document.querySelector('#session .win-card .cw-name').textContent"), "landing headlines");
     assert.match(await page.eval<string>("document.querySelector('#session .dhead .meta').textContent"), /^web-shop·Waiting·Ended$/);
     assert.ok(await page.eval<boolean>("!!document.querySelector('#session .session-body .chat')"), "its conversation, to read");
-    assert.deepEqual(await page.eval<string[]>(heads), ["Waits for", "Session"], "what the board says it waits for");
+    assert.deepEqual(await page.eval<string[]>(heads), ["Waits for", "Subtasks", "Session"], "what the board says it waits for, and where to add a subtask");
     // On a card of the board's Waiting it is the usual case, not said (review rv-mxng2fx1-0005778654c).
     assert.equal(await page.eval<number>(`${card("Credit notes rounding")}.querySelectorAll('.chip.ended').length`), 0);
   });
@@ -178,7 +178,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
       assert.deepEqual(await page.eval<string[]>(heads), ["Subtasks", "Session"]);
       assert.deepEqual(await page.eval<string[]>(texts("#session .cw-part p")), ["This card has no subtasks", "No session holds this card"]);
       assert.equal(await page.eval<string>("document.querySelector('#session .dhead .meta').textContent"), "web-shop·To do");
-      assert.deepEqual(await page.eval<(string | null)[]>("[...document.querySelectorAll('#session button')].map((b) => b.getAttribute('aria-label') ?? b.textContent)"), ["Delete", "Close"], "nothing to do but delete it or close it");
+      assert.deepEqual(await page.eval<(string | null)[]>("[...document.querySelectorAll('#session button')].map((b) => b.getAttribute('aria-label') ?? b.textContent)"), ["Delete", "Close", "+ Add a subtask…"], "nothing to do but delete it, close it, or change it (its title a click away)");
       assert.equal(await page.eval<boolean>("!!document.querySelector('#session :is(.win-conv, .ptabs, textarea)')"), false, "no conversation");
       const [left, top, width, height] = await page.eval<[number, number, number, number]>("(() => { const r = document.querySelector('#session').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()");
       assert.equal(width, 760);

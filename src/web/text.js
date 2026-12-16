@@ -771,6 +771,67 @@ export const TEXT = {
     where: (title, column) => `"${title}" is where it was in ${column}.`,
     rename: "Rename one in the board file to delete it.",
   },
+  /**
+   * A card changed in its window (card-edits.js): its title, what it waits for and its subtasks, each edited where
+   * it is; what the bar says of each change, of its undo, and whether the session holding the card is told.
+   */
+  cardEdits: {
+    rename: "Rename",
+    remove: "Remove",
+    save: "Save",
+    /** @param {string} text */
+    editSubtask: (text) => `Edit the subtask "${text}"`,
+    /** @param {string} text */
+    removeSubtask: (text) => `Remove the subtask "${text}"`,
+    editWaits: "Change what it waits for",
+    add: "+ Add a subtask…",
+    newSubtask: "New subtask",
+    title: "Card title",
+    waits: "What it waits for",
+    subtask: "Subtask",
+    enter: "Enter",
+    esc: "Esc",
+    /** What Enter does in each field, before "· Esc leaves it as it was". */
+    saves: "saves",
+    renames: "renames",
+    adds: "adds",
+    leaves: "leaves it as it was",
+    taken: "A card with this title is already on the board",
+    /** @param {string} title */
+    renamed: (title) => `Renamed to "${title}".`,
+    /** @param {string} title */
+    renameUndone: (title) => `Back to "${title}".`,
+    /** @param {string} why */
+    waitsNow: (why) => `Now waits for: ${why}`,
+    /** @param {string} why */
+    waitsUndone: (why) => `Back to waiting for: ${why}`,
+    waitsNone: "It no longer says what it waits for.",
+    addWaits: "+ What it waits for…",
+    /** @param {string} text */
+    ticked: (text) => `Ticked "${text}".`,
+    /** @param {string} text */
+    unticked: (text) => `Unticked "${text}".`,
+    /** @param {string} text */
+    openAgain: (text) => `"${text}" is open again.`,
+    /** @param {string} text */
+    tickedAgain: (text) => `"${text}" is ticked again.`,
+    /** @param {string} text */
+    changed: (text) => `Changed the subtask "${text}".`,
+    /** @param {string} text */
+    changeUndone: (text) => `The subtask is "${text}" again.`,
+    /** @param {string} text */
+    added: (text) => `Added the subtask "${text}".`,
+    /** @param {string} text */
+    addUndone: (text) => `"${text}" is off the card again.`,
+    /** @param {string} text */
+    removed: (text) => `Removed the subtask "${text}".`,
+    /** @param {string} text */
+    removeUndone: (text) => `"${text}" is back on the card.`,
+    told: "Its session reads it at its next step.",
+    renameOne: "Rename one in the board file to change it.",
+    /** Under a field refused as the card changed: what the card has now (null: no waits line), which Enter replaces. @param {string | null} now */
+    meanwhile: (now) => (now === null ? "Removed meanwhile; Enter puts yours in." : `Changed meanwhile to "${now}"; Enter replaces it.`),
+  },
   /** A Done card archived from its window, the archive's list in its window and Restore there (archive.js), and what the bar says of each. */
   archive: {
     archive: "Archive",
@@ -857,6 +918,16 @@ export const TEXT = {
         byHand: (title) => `Restore "${title}" from the archive.`,
         failed: (title) => `Couldn't archive "${title}".`,
         failedBack: (title) => `Couldn't undo the archive of "${title}".`,
+      },
+      change: {
+        changed: (project, title) => `${project}'s board changed while you changed "${title}".`,
+        shownNow: "Shown as it is now; nothing was changed.",
+        notDone: (title) => `"${title}" was not changed.`,
+        notUndone: (title) => `"${title}" was not changed back.`,
+        undoRefused: (project) => `Can't undo: ${project}'s board changed since that change.`,
+        byHand: (title) => `Change "${title}" back in its window.`,
+        failed: (title) => `Couldn't change "${title}".`,
+        failedBack: (title) => `Couldn't undo the change of "${title}".`,
       },
       restore: {
         changed: (project, title) => `${project}'s archive changed while you restored "${title}".`,

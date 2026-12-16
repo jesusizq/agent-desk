@@ -129,6 +129,7 @@ const PLACES: ({
 const GOING = PLACES.flatMap((p) => ("close" in p ? [p] : []));
 /** The fields whose text is no draft of the page's, and why. */
 const NO_DRAFT: Record<string, string> = {
+  "card-edits.js textarea": "a card's title, what it waits for or a subtask, changed where it is in the card's window: one line typed in a moment over what the card already holds; Escape or a click outside leaves it as it was, as the developer asked, and so does the window closing",
   "adds.js input": "a card's title in quick add, one line typed in a moment: Escape or a press outside closes the line and drops it, as the developer asked, and so does its project leaving those a card can be added to (the filter changed, its board no longer readable)",
   "find.js input": "words to find in the conversation, worth nothing once the bar closes",
   "archive.js input": "words to find among the archived cards' titles, worth nothing once the archive's window closes",

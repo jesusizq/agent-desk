@@ -164,7 +164,7 @@ describe("page: the window of a card and its session", SKIP, () => {
     await page.click(card);
     await page.waitFor(arrived("session"));
     const { nodes } = (await page.send("Accessibility.getFullAXTree")) as { nodes: { role?: { value: string }; name?: { value: string }; ignored: boolean }[] };
-    assert.deepEqual(nodes.filter((n) => n.role?.value === "dialog" && !n.ignored).map((n) => n.name?.value), ["Order summary beside the cart2/3"]);
+    assert.deepEqual(nodes.filter((n) => n.role?.value === "dialog" && !n.ignored).map((n) => n.name?.value), ["Order summary beside the cart 2/3"], "its title, a control that renames it, then its subtasks' count");
     assert.equal(await page.eval<boolean>("document.activeElement === document.querySelector('#session h3')"), true);
     await page.click("#session .dclose");
     await page.waitFor(`${closed} && document.activeElement?.dataset.title === 'Order summary beside the cart'`);

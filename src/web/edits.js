@@ -2,7 +2,7 @@
 // The developer's edits of a board, whatever their kind (a move's is made by moves.js, an add's by adds.js, a
 // delete's by deletes.js, an archive's and a restore's by archive.js): each is sent to the desk, which answers with the board as written, drawn at once,
 // and the bar says what it did, with its Undo.
-import { byId, codePointMarks, h, icon, patch } from "./dom.js";
+import { byId, codePointMarks, dialog, h, icon, patch, topDialog } from "./dom.js";
 import { TEXT } from "./text.js";
 import { COLUMN_ORDER, isCard, UNDO_MS } from "./board-status.js";
 import { CARD_ID } from "./board-rules.js";
@@ -22,16 +22,21 @@ import { page, putBoard, readBoard } from "./state.js";
  * @property {object} body what the desk takes
  * @property {string} card the title the bar names its card by (the body names it by its reference: board-status.js named)
  * @property {import("./text.js").EditText} text its kind's words
- * @property {() => (board: BoardView, unsaid: boolean) => Said} says run as the edit leaves, while the page has
- *   the board as it was; what it returns says the edit written, of the board the desk answered (`unsaid`: what
- *   follows its write failed, a session not told or its record not finished), and so its undo
+ * @property {() => (board: BoardView, unsaid: boolean, told: readonly string[]) => Said} says run as the edit leaves,
+ *   while the page has the board as it was; what it returns says the edit written, of the board the desk answered
+ *   (`unsaid`: what follows its write failed, a session not told or its record not finished; `told`, the sessions
+ *   the desk says it left a notice of it to read, none when it says none), and so its undo
  * @property {() => (() => void) | void} lands run before the board the desk answered is drawn; what it returns,
  *   once it is drawn
  * @property {(status: number, why: string, answered: object) => (Line & { key: string }) | "there" | undefined} [refused]
  *   a refusal only its kind meets (`why`, the desk's reason; `answered`, the rest of its answer): what the bar says
  *   of it, or "there" once its kind said it where the developer acted, the bar left as it is
  */
-/** What the desk answers an edit: the token of its undo, the board as written and, when it wrote the archive, how many cards that holds. @typedef {{ token: string, board: BoardView, archived?: number }} Written */
+/**
+ * What the desk answers an edit: the token of its undo, the board as written and, when it wrote the archive, how
+ * many cards that holds; `told`, the sessions left with a notice of it to read (none said: none).
+ * @typedef {{ token: string, board: BoardView, archived?: number, told: string[] }} Written
+ */
 /**
  * The bar at the bottom: the latest edit, with its Undo (`undo`, while `ends`), its undo, or what stopped
  * one, then `notice` (a quiet dot, never red) and maybe `again`, what Try again repeats; it leaves at `ends`.
@@ -48,9 +53,21 @@ const TOKEN = /^[0-9a-f]{32}$/;
 /** The refusals the page says in place, so not kept in the desk's error log: a title refused (422), a card held (423), written but not followed (500), busy (503). */
 const SHOWN = [422, 423, 500, 503];
 
-/** The bar's place: under the board, and its seconds left to undo. */
+/**
+ * The bar's place: under the board, or in a card's window while it is on top, which makes everything outside it inert:
+ * an edit made there is undone there. The window draws itself with patch, which leaves the bar where it is (a visitor).
+ * And its seconds left to undo. Drawn with the page, and when a window opens or closes (onWindowChange).
+ */
 export function renderMoveBar() {
-  patch(byId("move-bar"), bar ? barView(bar) : null);
+  const host = byId("move-bar");
+  const top = topDialog();
+  const over = top !== undefined && top === dialog("session") ? top : document.body;
+  if (host.parentElement !== over) {
+    const focused = host.contains(document.activeElement) ? document.activeElement : null;
+    over.append(host);
+    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+  }
+  patch(host, bar ? barView(bar) : null);
 }
 
 /** @param {Bar} b */
@@ -99,7 +116,8 @@ export function showBar(next) {
 function writtenOf(v) {
   if (typeof v !== "object" || v === null || !("token" in v) || typeof v.token !== "string" || !TOKEN.test(v.token)) return undefined;
   const put = putOf(v);
-  return put && { token: v.token, ...put };
+  const told = !("told" in v) ? [] : Array.isArray(v.told) && v.told.every((sid) => typeof sid === "string") ? v.told : undefined;
+  return put && told && { token: v.token, ...put, told };
 }
 /** The board an edit or its undo answered, and the archive's count when it wrote that too; undefined when either does not read. @param {object} v @returns {{ board: BoardView, archived?: number } | undefined} */
 function putOf(v) {
@@ -145,13 +163,16 @@ function land(edit, { board, archived }) {
   drawn?.();
 }
 
-/** Sends an edit; `settled` runs once the desk answered and the bar says so. @param {Edit} edit @param {() => void} [settled] */
+/**
+ * Sends an edit; `settled` runs once the desk answered and the bar says so, `redrawn` when it refused the edit as
+ * the board changed and the board is drawn as it is now. @param {Edit} edit @param {(redrawn: boolean) => void} [settled]
+ */
 export function sendEdit(edit, settled) {
-  run(posted(edit), settled);
+  run(posted(edit, settled));
 }
 
-/** @param {Edit} edit */
-async function posted(edit) {
+/** @param {Edit} edit @param {(redrawn: boolean) => void} [settled] */
+async function posted(edit, settled) {
   const { kind, project, body, card } = edit;
   // Read here: a state fetched while the desk answers may draw the board as written before its answer does.
   const say = edit.says();
@@ -173,6 +194,9 @@ async function posted(edit) {
     }
     if (next) showBar(next);
   } finally {
+    // Before the board is read again, which a loaded desk can hold for seconds: what waits for the answer (a field's
+    // Enter, held from sending one value twice) goes on as soon as the bar says it.
+    settled?.(fresh);
     if (!fresh) await refresh();
   }
 }
@@ -183,7 +207,7 @@ async function posted(edit) {
  * @param {Edit} edit @param {Written} written @param {ReturnType<Edit["says"]>} say @param {boolean} unsaid @param {number} started @returns {Bar}
  */
 function writtenBar(edit, written, say, unsaid, started) {
-  const { head, detail, undone } = say(written.board, unsaid);
+  const { head, detail, undone } = say(written.board, unsaid, written.told);
   return { key: "written", head, detail, notice: unsaid, undo: { edit, token: written.token, undone }, ends: started + UNDO_MS };
 }
 

@@ -12,6 +12,7 @@ import { tempHome, withoutIds } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 import { arrived, browser, DRAWN, fetchNow, loggedErrors, openCard, pages, RECORD, setupPage, SKIP, STILL, store, base, takeErrors } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
+import { BoardMoves } from "../src/server/board-moves.ts";
 
 const KEY = "agent-desk:projects";
 /** The project last added to, kept beside the projects chosen. */
@@ -256,6 +257,22 @@ describe("page: the developer's edits of a board", SKIP, () => {
     assert.ok(await page.eval("document.querySelector('#board-waits button[type=submit]').disabled"));
     await page.click("#board-waits button", "Cancel");
     assert.equal((await moves(page)).length, 2, "the move and its undo");
+  });
+
+  it("says the session the desk told of a move: one it released the card from, which has not read it yet", async () => {
+    new BoardMoves(store).edit("move", "web-shop", { card: "Stripe webhooks", from: "Doing", to: "Todo" });
+    try {
+      const page = await openBoard();
+      await page.eval(`${card("web-shop", "Stripe webhooks")}.focus()`);
+      await page.press("Enter");
+      await page.waitFor(arrived("board-move"));
+      await page.click("#board-move .mv-row", "Done");
+      await page.waitFor(`${barText}.includes('Moved')`);
+      assert.deepEqual((await moves(page)).map((m) => m.body), [{ id: idOf("Stripe webhooks"), from: "Todo", to: "Done" }]);
+      assert.match(await page.eval<string>(barText), /^Moved "Stripe webhooks" to Done\. payment webhooks is told it is finished and released\.( It reads it after your answer\.)?Undo\d+ s$/);
+    } finally {
+      store.takeNotices("demo-pagos", undefined, []);
+    }
   });
 
   it("moves a focused card from the keyboard: Enter opens «Move to…» by the card", async () => {

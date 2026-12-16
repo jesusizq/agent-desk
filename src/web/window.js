@@ -6,7 +6,8 @@ import { closeWindows, codePointMarks, dialog, h, icon, patch } from "./dom.js";
 import { arrive } from "./motion.js";
 import { TEXT } from "./text.js";
 import { standWord } from "./agents.js";
-import { cardAt, cardCarrying, countOf, refKey, refOf } from "./board-status.js";
+import { cardAt, cardCarrying, countOf, isCard, refKey, refOf } from "./board-status.js";
+import { editShows, titleEdit } from "./card-edits.js";
 import { cardPart } from "./card-part.js";
 import { cardActs } from "./deletes.js";
 import { chat } from "./chat.js";
@@ -153,22 +154,29 @@ function focusNextBox() {
 
 // ---------- Its head and its tabs ----------
 
-/** Where the card is and how its session stands (since when it left a card In progress, as the board says it), and how full the session's context is. @param {Now} w */
+/**
+ * Where the card is and its id, how its session stands (since when it left a card In progress, as the board says
+ * it), and how full the session's context is. @param {Now} w
+ */
 function where({ project, s, at, unreadable }) {
   const t = TEXT.window;
   const left = s !== undefined && at?.column === "Doing" && at.card.lock === s.id ? leftSince(s) : null;
   const stands = s === undefined ? null : !isLive(s) ? (left ? TEXT.work.left(ago(left)) : s.state === "ended" ? TEXT.projects.stands.ended : TEXT.gone) : asksOf(s.id).length ? h("span", { class: "win-asks" }, t.waitsAnswer) : standWord(s);
-  const says = [projectMark(project), at ? TEXT.projects.columns[at.column] : unreadable !== null ? t.boardUnread : t.noCard, stands, s ? contextGauge(s, metricsOf(s.id)) : null].filter((x) => x !== null);
+  const id = at?.card.id;
+  const says = [projectMark(project), at ? TEXT.projects.columns[at.column] : unreadable !== null ? t.boardUnread : t.noCard, id === undefined ? null : h("span", { class: "win-id num" }, `#${id}`), stands, s ? contextGauge(s, metricsOf(s.id)) : null].filter((x) => x !== null);
   // Each with the dot after it, so a line that wraps starts with words.
   return says.map((x, i) => h("span", { class: "win-fact" }, x, i < says.length - 1 ? h("span", { class: "sep" }, "·") : null));
 }
 
-/** Its head: where the card is, its title, and what acts on its session and on its card («Archive», «Delete»: deletes.js). @param {Now} w */
+/**
+ * Its head: where the card is, its title (a card's, a click away from renaming it: card-edits.js), and what acts
+ * on its session and on its card («Archive», «Delete»: deletes.js). @param {Now} w
+ */
 function head(w) {
-  const { s, at } = w;
+  const { project, s, at } = w;
   const name = w.title ?? (s ? sessionName(s) : "");
   // Whole in its tooltip: a phone cuts a long one.
-  const title = [h("span", { title: name }, codePointMarks(name)), at ? count(countOf(at.card)) : null];
+  const title = at ? titleEdit({ project, at, redraw: draw, renamed: (to) => renamed(project, at, to) }, count(countOf(at.card))) : h("span", { title: name }, codePointMarks(name));
   const acts =
     s || at
       ? h(
@@ -234,6 +242,15 @@ function tabs({ s, title, at }) {
 const asPart = (tab, tabbed, name) => ({ id: partId(tab), hidden: tabbed && ui.panelTab !== tab, ...(tabbed ? { role: "tabpanel", "aria-labelledby": tabId(tab) } : { "aria-label": name }) });
 
 // ---------- Drawing ----------
+
+/**
+ * A card renamed in the window, which names it by its title (it had no id yet), is named by its new one: the window
+ * stays on it. @param {string} project @param {Placed} at as the page had it before the rename @param {string} title
+ */
+function renamed(project, at, title) {
+  const card = ui.shown?.card;
+  if (ui.shown && card && card.project === project && "title" in card.ref && isCard(card.ref, at.card)) ui.shown = { ...ui.shown, card: { project, ref: { title }, title } };
+}
 
 /** Draws the window: its head, then its parts, side by side or the one its tabs show. With nothing left to show it closes, and false. */
 function draw() {
@@ -409,7 +426,7 @@ function hear(s) {
 
 /** Everything the window shows, to redraw it only when some of it changed. @param {Now} w */
 function shows({ project, s, title, at, unreadable }) {
-  const always = [project, title, at, unreadable, ui.panelTab, TABBED.matches, Math.floor(Date.now() / 60_000)]; // the minute: times shown as "for 5 min"
+  const always = [project, title, at, unreadable, ui.panelTab, TABBED.matches, editShows(), Math.floor(Date.now() / 60_000)]; // the minute: times shown as "for 5 min"
   if (!s) return JSON.stringify(always);
   const mine = (/** @type {{ sessionId: string }} */ x) => x.sessionId === s.id;
   return JSON.stringify([

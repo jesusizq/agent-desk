@@ -279,6 +279,37 @@ dialog.sess .dhead > .said-note { order: 3; }
 .cw-lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .win-card .cw-lines > :is(.pv-need, .rv-sline) { margin: 0; }
 .cw-lines .rv-sl-t { white-space: normal; }
+/* A card changed in its window (card-edits.js): its title, what it waits for and a subtask open a field in place,
+   as quick add's line looks; a pencil says so on hover, and where a finger points, which has no hover and no Escape,
+   the field brings «Save» (and «Remove») instead of its keys. */
+.cw-ed { overflow-wrap: anywhere; cursor: text; }
+.cw-pen { margin-left: 6px; color: var(--muted); opacity: 0; transition: opacity var(--dur-2); }
+.cw-pen svg.i { display: inline; width: 13px; height: 13px; vertical-align: -1px; }
+/* Not on the heading's own focus, which it takes as the window opens. */
+.cw-ed:is(:hover, :focus-visible) > .cw-pen, .dhead h3:is(:hover, :has(> .cw-ed:focus-visible)) > .cw-pen { opacity: 1; }
+h3 > .cw-pen { cursor: pointer; }
+.cw-subs li { align-items: flex-start; gap: 8px; }
+.cw-subs .cw-tick { flex: none; width: 14px; height: 14px; margin: 3px 0 0; accent-color: var(--done); }
+.cw-subs .cw-ed, .cw-subs .cw-field { flex: 1; min-width: 0; }
+.cw-act { flex: none; min-height: 0; padding: 2px; }
+.cw-act svg.i { width: 14px; height: 14px; }
+.cw-st:not(:hover, :focus-within) > .cw-act { opacity: 0; }
+.cw-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; justify-self: stretch; font-weight: 400; }
+.cw-field textarea { resize: none; line-height: 1.4; }
+.cw-keys { margin: 0; font-size: var(--fs-1); color: var(--muted); }
+.cw-do { display: none; gap: 8px; }
+.cw-add { justify-self: start; }
+dialog.sess .dhead h3:has(> .cw-field) { display: block; white-space: normal; overflow: visible; }
+@media (pointer: coarse) {
+  .cw-pen, .cw-act, .cw-keys { display: none; }
+  .cw-do { display: flex; }
+}
+/* The bar of an edit made in the window: beside a conversation, over the card's column, clear of the box to write
+   to the session; the card's part keeps room under its end to be read above it. */
+dialog.sess:has(> .mv-host .mv-bar) .win-card { padding-bottom: 96px; }
+@media (min-width: 900px) and (min-height: 501px) {
+  dialog.sess:not([data-solo]) > .mv-host { left: auto; right: calc(var(--gap-out) / 2 + 12px); transform: none; max-width: calc(clamp(340px, 28vw, 520px) - 24px); }
+}
 .cw-part .rsec { margin-top: 0; }
 .cw-part .rsec + .rsec { margin-top: 8px; }
 .cw-facts { display: grid; gap: 4px; justify-items: start; color: var(--muted); font-size: var(--fs-1); overflow-wrap: anywhere; }
@@ -431,9 +462,9 @@ dialog.zoom { width: 100vw; height: 100vh; max-width: none; max-height: none; bo
 .pv-add-f:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
 .pv-add-f.bad { border-color: var(--danger); }
 .pv-add-f.bad:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 16%, transparent); }
-.pv-add-f input { flex: 1; min-width: 0; padding: 4px 0; border: 0; background: none; color: var(--text); font: inherit; }
-.pv-add-f input:is(:focus, :focus-visible) { outline: 0; }
-.pv-add-f input::placeholder { color: var(--muted); }
+.pv-add-f :is(input, textarea) { flex: 1; min-width: 0; padding: 4px 0; border: 0; background: none; color: var(--text); font: inherit; }
+.pv-add-f :is(input, textarea):is(:focus, :focus-visible) { outline: 0; }
+.pv-add-f :is(input, textarea)::placeholder { color: var(--muted); }
 button.pv-add-p { flex: 0 1 auto; max-width: 50%; color: var(--text); font-weight: 600; cursor: pointer; }
 .pv-add-p .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Done's foot: its fold, and the way to its archive. */

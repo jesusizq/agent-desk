@@ -5,7 +5,7 @@ import { TEXT } from "./text.js";
 import { cardAt, isCard, named, namedBefore, refKey, refOf } from "./board-status.js";
 import { draftKind, draftOf, draftWent } from "./drafts.js";
 import { sendEdit, twins } from "./edits.js";
-import { asksOf as asking, data, readBoard, S, sessionName } from "./state.js";
+import { asksOf as asking, data, readBoard, runs, S, sessionName } from "./state.js";
 import { holdsLock } from "./board-rules.js";
 import { lineTrim } from "./input-rules.js";
 
@@ -46,6 +46,8 @@ export const holderName = (lock, start = false) => {
 };
 /** "It reads it after your answer", for a session that asks the developer something now. @param {string} lock */
 export const later = (lock) => (asking(lock).length ? ` ${TEXT.moves.later}` : "");
+/** Of the sessions the desk left a notice of an edit to read (its `told`), the running one, which reads it at its next step. @param {readonly string[]} told */
+export const readerOf = (told) => told.find((sid) => runs(sid));
 
 /**
  * A card as the board draws it now, by its project and the card `ref` names there (cardAt: by title, also once given
@@ -122,8 +124,8 @@ function waitsCard(rest) {
 
 /**
  * A move as the sender and the bar take an edit: the card glows where it lands and, moved from the keyboard,
- * keeps the focus there; the bar says what moved where and who is told what (the session holding it before,
- * or the one the desk gave it back to, as the board written says), and names two cards of one title.
+ * keeps the focus there; the bar says what moved where and who is told what (the one the desk gave it back to, as
+ * the board written says, else the session the desk says it told), and names two cards of one title.
  * @param {Move} move @returns {import("./edits.js").Edit}
  */
 function moveEdit({ project, card, from, to, before, waits, focus }) {
@@ -139,24 +141,27 @@ function moveEdit({ project, card, from, to, before, waits, focus }) {
     text: TEXT.edits.kinds.move,
     says: () => {
       const lock = lockOf(project, ref);
-      return (board, unsaid) => {
+      return (board, unsaid, told) => {
         const after = board.columns.find((c) => c.name === to)?.cards.find((c) => isCard(ref, c))?.lock;
         const back = lock === undefined && after !== undefined && holdsLock(to) ? { to, lock: after } : undefined;
-        // The session told of the move, which hears of the undo.
-        const told = from === to ? undefined : (lock ?? back?.lock);
-        // With no session told, what failed after the write is its record (history.jsonl).
-        const notTold = told === undefined ? TEXT.edits.unrecorded : t.unsaid(holderName(told));
+        // The session told of the move, which hears of the undo: one the desk released the card from and has not
+        // read that yet is told too, which the card's lock does not say.
+        const reader = from === to ? undefined : (back?.lock ?? readerOf(told));
+        // Not followed (500), the desk told nobody: the session that held the card, to be told by hand; none, what
+        // failed after the write is its record (history.jsonl).
+        const holder = from === to ? undefined : (lock ?? back?.lock);
+        const notTold = holder === undefined ? TEXT.edits.unrecorded : t.unsaid(holderName(holder));
         /** @returns {string} */
         const said = () => {
           if (unsaid) return notTold;
           if (from === to) return t.reordered;
-          if (lock !== undefined) return t.told[to](holderName(lock, true)) + later(lock);
-          return back ? t.back[back.to](holderName(back.lock)) : t.nobody;
+          if (back) return t.back[back.to](holderName(back.lock));
+          return reader === undefined ? t.nobody : t.told[to](holderName(reader, true)) + later(reader);
         };
         return {
           head: t.moved(title, columnLabel(to)),
           detail: said(),
-          undone: (undoUnsaid) => ({ head: t.undone(title, columnLabel(from)), detail: undoUnsaid ? notTold : told === undefined ? t.nobodyWasTold : t.hearsIfRead(holderName(told, true)) }),
+          undone: (undoUnsaid) => ({ head: t.undone(title, columnLabel(from)), detail: undoUnsaid ? notTold : reader === undefined ? t.nobodyWasTold : t.hearsIfRead(holderName(reader, true)) }),
         };
       };
     },

@@ -113,6 +113,7 @@ watchCuts();
 watchDrags();
 watchAdds();
 onWindowChange(renderStatusOver);
+onWindowChange(renderMoveBar);
 // A page error is shown, never left in the console only.
 // Browsers inject scripts of their own (Firefox and Brave for iOS: reader mode), and WebKit reports
 // their errors against the page's address; only errors from the page's own script files are its own.

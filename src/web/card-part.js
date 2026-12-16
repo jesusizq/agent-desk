@@ -5,6 +5,7 @@ import { codePointMarks, h, icon } from "./dom.js";
 import { TEXT } from "./text.js";
 import { agentAtWork, agentRows, agentsCost, agentsLeft, agentsPart, sessionAgents } from "./agents.js";
 import { countOf } from "./board-status.js";
+import { subtasksEdit, waitsEdit } from "./card-edits.js";
 import { otherNeeds } from "./cards.js";
 import { attachLine, cannotType, dialogKeys, endButton, forgetButton } from "./control.js";
 import { ago, duration, gb } from "./format.js";
@@ -36,16 +37,18 @@ const part = (title, body, key) => h("section", { class: "cw-part", "data-key": 
 export function cardPart({ project, s, title, at, unreadable }, redraw) {
   const t = TEXT.window;
   const card = at?.card ?? null;
+  /** @type {import("./card-edits.js").Editing | null} */
+  const editing = at ? { project, at, redraw } : null;
   const services = s ? data.services.filter((v) => v.sessionId === s.id) : [];
   // A failure not looked at yet is a line of its own (needs).
   const results = s ? data.results.filter((r) => r.sessionId === s.id && !(r.status === "failed" && isNew(r))) : [];
   return [
     unreadable === null ? null : h("div", { class: "cw-why", "data-key": "unread" }, `${t.boardUnread}: ${unreadable}`),
     card && (card.notes.length || card.links.length) ? h("div", { class: "cw-note", "data-key": "note" }, card.notes.length ? h("p", {}, card.notes.join(" ")) : null, card.links.map((l) => h("span", { class: "chip link" }, l))) : null,
-    card?.waits !== undefined ? part(t.waitsFor, h("p", {}, codePointMarks(card.waits)), "waits") : null,
+    // Only a card in Waiting has a waits line to change, or to write when it was written without one.
+    editing && editing.at.column === "Waiting" ? part(t.waitsFor, waitsEdit(editing, editing.at.card.waits), "waits") : card?.waits !== undefined ? part(t.waitsFor, h("p", {}, codePointMarks(card.waits)), "waits") : null,
     s ? needs(s) : null,
-    // Beside a conversation, a card without subtasks has nothing to say of them.
-    card && (card.subtasks.length || !s) ? subtasks(card) : null,
+    editing ? subtasks(editing, s !== undefined) : null,
     s ? agents(s, redraw) : null,
     s && services.length ? part(t.previews, liveServices(s.id, services, redraw), "services") : null,
     results.length ? part(t.results(results.length), h("div", { class: "rtiles" }, results.map(resultTile)), "results") : null,
@@ -55,12 +58,14 @@ export function cardPart({ project, s, title, at, unreadable }, redraw) {
   ];
 }
 
-/** @param {Card} card */
-function subtasks(card) {
-  const n = countOf(card);
+/**
+ * The card's subtasks, to tick, change, remove and add to; beside a conversation, a card without subtasks says
+ * nothing of them but how to add one. @param {import("./card-edits.js").Editing} editing @param {boolean} beside
+ */
+function subtasks(editing, beside) {
+  const n = countOf(editing.at.card);
   const t = TEXT.window;
-  if (!n) return part(t.subtasks, h("p", { class: "muted" }, t.noSubtasks), "subtasks");
-  return part(t.subtasksDone(n.done, n.total), subtaskList(card), "subtasks");
+  return part(n ? t.subtasksDone(n.done, n.total) : t.subtasks, [!n && !beside ? h("p", { class: "muted" }, t.noSubtasks) : null, subtasksEdit(editing)], "subtasks");
 }
 
 /** A card's subtasks, each with its mark: in its window, and an archived card's in the archive's list. @param {Pick<Card, "subtasks">} card */

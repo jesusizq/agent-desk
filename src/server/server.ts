@@ -85,6 +85,7 @@ const STATIC: Record<string, string> = {
   "/board-status.js": "text/javascript; charset=utf-8",
   "/projects-tab.js": "text/javascript; charset=utf-8",
   "/cards.js": "text/javascript; charset=utf-8",
+  "/card-edits.js": "text/javascript; charset=utf-8",
   "/card-part.js": "text/javascript; charset=utf-8",
   "/edits.js": "text/javascript; charset=utf-8",
   "/adds.js": "text/javascript; charset=utf-8",

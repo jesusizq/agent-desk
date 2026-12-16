@@ -11,10 +11,12 @@ import { Store } from "../src/store/store.ts";
 import { Browser, findChrome, type Page } from "./browser.ts";
 import { LONG_ASK, serve, tempHome } from "./helpers.ts";
 import { allAgents, arrived, DRAWN, sickMachine, STILL, toCard, toConversation } from "./page-harness.ts";
-import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
+import { DOCS_BOARD, giveIds, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 import { sessionStarter } from "../src/server/start.ts";
 import { fakeStart } from "./fake-start.ts";
 
+/** The box of the field open in a card's window (card-edits.js). */
+const EDIT_BOX = "document.querySelector('#session .cw-field textarea')";
 /** The demo's now and the page's, frozen: every time the page shows is the same on every run. */
 const NOW = "2026-11-10T10:30:00.000Z";
 const BASELINES = path.join(import.meta.dirname, "visual", process.platform);
@@ -233,10 +235,15 @@ describe("what the page looks like", { skip: skipped() }, () => {
     }
   });
 
-  /** The Projects mock's boards in a folder of their own, changed three minutes before the frozen now. */
-  function mockBoards(): string {
+  /**
+   * The Projects mock's boards in a folder of their own, changed three minutes before the frozen now; `ids`, the web
+   * shop's cards a window shows as they are written given ids of their own, the same on every run (the first write
+   * draws the others').
+   */
+  function mockBoards(ids = false): string {
     const root = path.join(tempHome(), "boards");
     writeBoards(root, { "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD, infra: INFRA_BOARD });
+    if (ids) giveIds(root, "web-shop", { "Order summary beside the cart": "a3f9c1", "Coupon field": "b7e2d4" });
     const changed = new Date(Date.parse(NOW) - 3 * 60_000);
     for (const project of ["web-shop", "invoices-api", "docs-site", "infra"]) fs.utimesSync(path.join(root, project, "board.md"), changed, changed);
     return root;
@@ -535,6 +542,69 @@ describe("what the page looks like", { skip: skipped() }, () => {
         await page.waitFor(STILL);
       },
     },
+    // A card changed in its window (card-edits.js): beside its session's conversation, a subtask ticked (the bar's
+    // Undo over the card's column), another's field open and the pencil and × of a row reached from the keyboard
+    // (capture moves the pointer away: hover is the page tests'); alone, its title's field; on a phone, a subtask's
+    // field with Save and Remove under the bar of a tick, and a title the board refused, said under its field.
+    {
+      name: "window-edit-light",
+      device: "desktop",
+      theme: "light",
+      boards: true,
+      desk: "moving",
+      show: async (page) => {
+        await openWindow(page, "Order summary beside the cart");
+        await tickIn(page, "Checkout e2e suite green");
+        await page.click("#session .cw-st .cw-ed", "Pay button variants");
+        await page.waitFor(`document.activeElement === ${EDIT_BOX}`);
+        await page.eval(`[...document.querySelectorAll('#session .cw-st')].find((li) => li.textContent.includes('Summary column')).querySelector('.cw-act').focus()`);
+        await page.waitFor(STILL);
+      },
+    },
+    {
+      name: "window-edit-title-dark",
+      device: "desktop",
+      theme: "dark",
+      boards: true,
+      desk: "moving",
+      show: async (page) => {
+        await openWindow(page, "Try the new checkout on staging");
+        await page.click("#session h3 .cw-ed");
+        await page.waitFor(`document.activeElement === ${EDIT_BOX}`);
+        await page.type(", with the client's own test cards");
+        await page.waitFor(STILL);
+      },
+    },
+    {
+      name: "phone-window-edit",
+      device: "phone",
+      theme: "light",
+      boards: true,
+      desk: "moving",
+      show: async (page) => {
+        await openWindow(page, "Coupon field");
+        await tickIn(page, "Validation", true);
+        await page.tap("#session .cw-st .cw-ed", "Field");
+        await page.waitFor(`${EDIT_BOX}?.value === 'Field' && ${STILL}`);
+      },
+    },
+    {
+      name: "phone-window-rename-taken",
+      device: "phone",
+      theme: "dark",
+      boards: true,
+      desk: "moving",
+      show: async (page) => {
+        await openWindow(page, "Coupon field");
+        await page.eval(`(() => { const real = window.fetch; window.fetch = (url, init) => (String(url).endsWith("/rename") ? Promise.resolve(new Response('{"error":"a card has this title","taken":true}', { status: 422 })) : real(url, init)); })()`);
+        await page.tap("#session h3 .cw-ed");
+        await page.waitFor(EDIT_BOX);
+        await page.eval(`${EDIT_BOX}.focus(); ${EDIT_BOX}.select()`);
+        await page.type("Saved cards");
+        await page.tap("#session .cw-field .cw-do button", "Save");
+        await page.waitFor(`document.querySelector('#session .cw-field .pv-add-why') && !document.querySelector('#session .cw-field[aria-busy]') && ${STILL}`);
+      },
+    },
     {
       name: "phone-session-branches",
       device: "phone",
@@ -628,6 +698,14 @@ describe("what the page looks like", { skip: skipped() }, () => {
     await page.waitFor(at);
     await page.eval(`${at}.click()`);
     await page.waitFor(`${arrived("session")} && (!document.querySelector('#session .session-body') || document.querySelector('#session .session-body').dataset.fetched === 'yes') && ${STILL}`);
+  }
+
+  /** Ticks or unticks a subtask in the open window, by a click or a tap on its box, and waits for the bar to say so. */
+  async function tickIn(page: Page, text: string, touch = false): Promise<void> {
+    const box = `[...document.querySelectorAll('#session .cw-st')].find((li) => li.textContent.includes(${JSON.stringify(text)})).querySelector('.cw-tick')`;
+    if (touch) await page.tapAt(...(await page.centre(box)));
+    else await page.clickAt(...(await page.centre(box)));
+    await page.waitFor(`/ticked/i.test(document.querySelector('#move-bar .mv-bar')?.textContent ?? '') && !${box}.disabled`);
   }
 
   /** The checkout session's window, opened from its chip in the line of projects off the board, by a tap or a click. */
@@ -825,7 +903,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
     it(screen.name, async (t) => {
       if (mismatch) return t.skip(mismatch);
       // Only these screens read boards: the board of every other one shows its projects off the board.
-      if (screen.boards) process.env.AGENT_DESK_BOARDS = screen.desk === "moving" ? mockBoards() : boards;
+      if (screen.boards) process.env.AGENT_DESK_BOARDS = screen.desk === "moving" ? mockBoards(true) : boards;
       t.after(() => {
         if (noBoards === undefined) delete process.env.AGENT_DESK_BOARDS;
         else process.env.AGENT_DESK_BOARDS = noBoards;
