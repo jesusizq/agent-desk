@@ -7,10 +7,12 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { isAlive, procInfo } from "../src/core/proc.ts";
 import { adaptersIn, type StartSetup } from "../src/server/start.ts";
+import { isCode } from "../src/store/fsx.ts";
 
 export type Run = { argv: string[]; cwd: string };
-export type FakeStart = { dir: string; tool: string; socket: string; projects: string; setup: StartSetup; runs: () => Run[]; tmux: (...args: string[]) => string; close: () => void };
+export type FakeStart = { dir: string; tool: string; socket: string; projects: string; setup: StartSetup; runs: () => Run[]; tmux: (...args: string[]) => string; close: () => Promise<void> };
 
 export const FAKE_OFFER = {
   tool: "Test",
@@ -72,15 +74,37 @@ else if (command === "start-command") {
     setup: { starters: adaptersIn(bin), projects, tmux: { socket } },
     runs: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as Run) : []),
     tmux,
-    close: () => {
+    close: async () => {
+      // kill-server returns before the server and its windows' tools have ended, and a tool still starting writes
+      // runs.jsonl into the folder being removed: each is ended here, and waited for.
+      const running = (args: string[]) => tmuxPids(tmux, args).flatMap((pid) => procInfo(pid) ?? []);
+      const tools = running(["list-panes", "-a", "-F", "#{pane_pid}"]);
+      const server = running(["display-message", "-p", "#{pid}"]);
+      for (const { pid, start } of tools) {
+        try {
+          if (isAlive(pid, start)) process.kill(pid, "SIGKILL");
+        } catch (error) {
+          if (!isCode(error, "ESRCH")) throw error; // ended by itself since the look: nothing to stop
+        }
+      }
       try {
         tmux("kill-server");
       } catch {
         // no server left on this private socket: nothing to stop
       }
+      await until(() => [...tools, ...server].every(({ pid, start }) => !isAlive(pid, start)));
       fs.rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+/** The pids a tmux command prints, one a line; none when no server runs on the socket. */
+function tmuxPids(tmux: (...args: string[]) => string, args: string[]): number[] {
+  try {
+    return tmux(...args).trim().split("\n").filter(Boolean).map(Number);
+  } catch {
+    return []; // no server on this private socket: no process of its own left
+  }
 }
 
 /** Waits until `check` holds, polling every 50 ms, for at most `ms`. */

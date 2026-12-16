@@ -31,7 +31,7 @@ describe("start: the endpoint", () => {
   });
   afterEach(async () => {
     await close();
-    f.close();
+    await f.close();
   });
 
   it("finds the adapters among the bin folder's agent-desk-<name> programs", () => {
