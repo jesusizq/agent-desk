@@ -7,27 +7,13 @@ import { id } from "../core/ids.ts";
 import { readCheckoutState } from "../core/model.ts";
 import type { CheckoutState } from "../core/protocol.ts";
 import { codePointOf, hiddenIn } from "../web/input-rules.js";
+import { CARD_NOTE as CARD_SECTIONS, PROJECT_NOTE as PROJECT_SECTIONS } from "../web/note-rules.js";
 
 /** A section of a note: its heading in the file, and whether it is one text or a list of items. */
 type Section = { readonly key: string; readonly heading: string; readonly kind: "text" | "list"; readonly about: string };
 
-export const CARD_NOTE = [
-  { key: "next", heading: "Next step", kind: "text", about: "where to start, and how to know it is right" },
-  { key: "state", heading: "State", kind: "text", about: "what is done and verified, and what is not" },
-  { key: "decisions", heading: "Decisions", kind: "list", about: "what was decided, and why" },
-  { key: "discarded", heading: "Discarded", kind: "list", about: "an approach dropped, and why" },
-  { key: "keyFiles", heading: "Key files", kind: "list", about: "the files the work turns on" },
-  { key: "verify", heading: "Verify", kind: "list", about: "how to check it works" },
-  { key: "pitfalls", heading: "Pitfalls", kind: "list", about: "what goes wrong easily" },
-  { key: "fromYou", heading: "From you", kind: "list", about: "the developer's own words that steer the work" },
-] as const satisfies readonly Section[];
-
-export const PROJECT_NOTE = [
-  { key: "verify", heading: "Verify", kind: "list", about: "how to check the project works" },
-  { key: "standing", heading: "Standing instructions", kind: "list", about: "what the developer asks of every task" },
-  { key: "pitfalls", heading: "Pitfalls", kind: "list", about: "what goes wrong easily in this project" },
-  { key: "keep", heading: "Do not delete", kind: "list", about: "what must survive a clean-up" },
-] as const satisfies readonly Section[];
+export const CARD_NOTE = CARD_SECTIONS satisfies readonly Section[];
+export const PROJECT_NOTE = PROJECT_SECTIONS satisfies readonly Section[];
 
 export type NoteKind = "card" | "project";
 export const SECTIONS: Readonly<Record<NoteKind, readonly Section[]>> = { card: CARD_NOTE, project: PROJECT_NOTE };

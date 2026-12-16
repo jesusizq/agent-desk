@@ -12,7 +12,7 @@ import { ID_PATTERN, id, sendId } from "../core/ids.ts";
 import { closedNow } from "../core/closed.ts";
 import { planForecasts } from "../core/limits.ts";
 import { sessionBranches } from "../core/branches.ts";
-import { archivedCards, deskBoards } from "./boards.ts";
+import { archivedCards, cardNoteOf, deskBoards, projectNoteOf } from "./boards.ts";
 import { closedProjectsNow, closeProject, ProjectRunning, recordReopened, reopenProject } from "./closed-projects.ts";
 import { type Agent, type BranchRow, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskBoard, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, projectName, type Question, readSavedReplies, reviewNote, type Session, type SessionBranches, type TypedInput } from "../core/model.ts";
 import { MACHINE, type MachineSources, machineWarnings } from "../core/machine.ts";
@@ -28,7 +28,7 @@ import { describeError, reasonOf, RecurringFailure } from "../store/error-log.ts
 import { isCode, LockBusy } from "../store/fsx.ts";
 import { BoardChanged, BoardLineError, CardIdTwice, CardLocked, heldBy, LineRefused, TitleTaken, UnknownName } from "../board/board.ts";
 import { BoardMissing, isBoardProject } from "../board/file.ts";
-import { type BoardEditKind, BoardMoves, BoardWritten, isBoardEdit } from "./board-moves.ts";
+import { type BoardEditKind, BoardMoves, BoardWritten, isBoardEdit, removeProjectNoteLine } from "./board-moves.ts";
 import { BOARD_TEXT_BODY_LIMIT, boardFileOf, reviewOf } from "./board-file.ts";
 import { agentProcess, aliveOnce, shownUnder } from "../web/agent-rules.js";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
@@ -89,6 +89,8 @@ const STATIC: Record<string, string> = {
   "/cards.js": "text/javascript; charset=utf-8",
   "/card-edits.js": "text/javascript; charset=utf-8",
   "/card-part.js": "text/javascript; charset=utf-8",
+  "/notes.js": "text/javascript; charset=utf-8",
+  "/note-rules.js": "text/javascript; charset=utf-8",
   "/edits.js": "text/javascript; charset=utf-8",
   "/adds.js": "text/javascript; charset=utf-8",
   "/deletes.js": "text/javascript; charset=utf-8",
@@ -492,6 +494,10 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
     if (image?.[1]) return imageFile(store, image[1], res, unlockEnds);
     const archive = /^\/api\/boards\/([^/]+)\/archive$/.exec(route);
     if (archive?.[1]) return boardRead(archive[1], res, () => ({ project: archive[1], cards: archivedCards(archive[1] ?? "") }));
+    const cardNote = /^\/api\/boards\/([^/]+)\/cards\/([^/]+)\/note$/.exec(route);
+    if (cardNote?.[1] && cardNote[2]) return boardRead(cardNote[1], res, () => cardNoteOf(cardNote[1] ?? "", cardNote[2] ?? ""));
+    const projectNote = /^\/api\/boards\/([^/]+)\/note$/.exec(route);
+    if (projectNote?.[1]) return boardRead(projectNote[1], res, () => projectNoteOf(projectNote[1] ?? ""));
     const boardText = /^\/api\/boards\/([^/]+)\/file$/.exec(route);
     if (boardText?.[1]) return boardRead(boardText[1], res, () => boardFileOf(boardText[1] ?? ""));
     return sendJson(res, 404, { error: "not found" });
@@ -560,6 +566,8 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
       throw error;
     }
   }
+  const noteItem = /^\/api\/boards\/([^/]+)\/note\/remove$/.exec(route);
+  if (noteItem?.[1]) return removeNoteItem(noteItem[1], req, res);
   const b = /^\/api\/boards\/([^/]+)\/([^/]+)$/.exec(route);
   if (b?.[1] && b[2] && (b[2] === "undo" || b[2] === "settle" || isBoardEdit(b[2]))) return boardAction(store, moves, b[1], b[2], req, res);
   const p = /^\/api\/projects\/([^/]+)\/(close|reopen)$/.exec(route);
@@ -596,6 +604,22 @@ function boardRead(project: string, res: ServerResponse, read: () => unknown): v
   } catch (error) {
     if (error instanceof BoardMissing) return sendJson(res, 404, { error: error.message });
     if (error instanceof BoardLineError) return sendJson(res, 400, { error: error.message, line: error.line, why: error.why });
+    if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
+    throw error;
+  }
+}
+
+/**
+ * Removes the item of the project's note the page showed (its section, text and time), at the developer's action:
+ * the one write the desk makes beside a board that is no edit of it (removeProjectNoteLine).
+ */
+async function removeNoteItem(project: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!isBoardProject(project)) return sendJson(res, 400, { error: `project: expected a board's project name, got ${JSON.stringify(project.slice(0, 200))}` });
+  try {
+    return sendJson(res, 200, { project, note: removeProjectNoteLine(project, await readBody(req)) });
+  } catch (error) {
+    if (error instanceof BoardMissing) return sendJson(res, 404, { error: error.message });
+    if (error instanceof LockBusy) return sendJson(res, 503, { error: `the board is being written by another command; try again: ${error.message}` });
     if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
     throw error;
   }

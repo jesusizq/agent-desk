@@ -18,6 +18,7 @@ import { draftsOf } from "./drafts.js";
 import { closeFind, find, findBar, openFind, paintFind } from "./find.js";
 import { fromEnd as distanceToEnd, followPanel, NEAR_END, toEndButton } from "./follow.js";
 import { fitNewBoxes, onCardPart, onConversation, TABBED } from "./layout.js";
+import { noteVersion } from "./notes.js";
 import { dialogHead, goLink, projectMark } from "./pieces.js";
 import { projectOf } from "./projects.js";
 import { shownReplies } from "./replies.js";
@@ -426,7 +427,9 @@ function hear(s) {
 
 /** Everything the window shows, to redraw it only when some of it changed. @param {Now} w */
 function shows({ project, s, title, at, unreadable }) {
-  const always = [project, title, at, unreadable, ui.panelTab, TABBED.matches, editShows(), Math.floor(Date.now() / 60_000)]; // the minute: times shown as "for 5 min"
+  // The card's note: a write from a file changes no board, only the version the note is read at.
+  const note = at?.card.id === undefined ? null : noteVersion(project, at.card.id, s?.turnEndedAt);
+  const always = [project, title, at, unreadable, note, ui.panelTab, TABBED.matches, editShows(), Math.floor(Date.now() / 60_000)]; // the minute: times shown as "for 5 min"
   if (!s) return JSON.stringify(always);
   const mine = (/** @type {{ sessionId: string }} */ x) => x.sessionId === s.id;
   return JSON.stringify([

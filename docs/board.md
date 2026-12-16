@@ -157,7 +157,7 @@ tip, the lines not committed, and whether the checkout stands exactly as then).
 
 The **project's note**, `note.json` beside `board.md`, holds what is true of every task of the project:
 Verify, Standing instructions, Pitfalls, Do not delete, lists whose items each name their writer. It
-travels only inside a card's brief.
+travels only inside a card's brief; the developer sees it, and deletes its items, from the project's menu on the desk (Project note).
 
 A card's **brief** (`src/board/brief.ts`) is what a session taking the card needs to go on without
 reading the work again: the card; its note with each section's age and author and the work since it;

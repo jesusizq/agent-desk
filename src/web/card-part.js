@@ -17,6 +17,7 @@ import { markUnread } from "./seen.js";
 import { liveServices } from "./services.js";
 import { mark, pushState } from "./status.js";
 import { continueButton } from "./start.js";
+import { cardNote, noteVersion } from "./notes.js";
 import { coldResume } from "./suggest.js";
 import { data, heldFor, isLive, isNew, metricsOf, sessionName, ui } from "./state.js";
 
@@ -44,6 +45,8 @@ export function cardPart({ project, s, title, at, unreadable }, redraw) {
   const results = s ? data.results.filter((r) => r.sessionId === s.id && !(r.status === "failed" && isNew(r))) : [];
   return [
     unreadable === null ? null : h("div", { class: "cw-why", "data-key": "unread" }, `${t.boardUnread}: ${unreadable}`),
+    // What its sessions left for the next one, on top: folded to its next step while a live session holds it.
+    card?.id !== undefined ? cardNote(project, card.id, s !== undefined && isLive(s), noteVersion(project, card.id, s?.turnEndedAt), redraw) : null,
     card && (card.notes.length || card.links.length) ? h("div", { class: "cw-note", "data-key": "note" }, card.notes.length ? h("p", {}, card.notes.join(" ")) : null, card.links.map((l) => h("span", { class: "chip link" }, l))) : null,
     // Only a card in Waiting has a waits line to change, or to write when it was written without one.
     editing && editing.at.column === "Waiting" ? part(t.waitsFor, waitsEdit(editing, editing.at.card.waits), "waits") : card?.waits !== undefined ? part(t.waitsFor, h("p", {}, codePointMarks(card.waits)), "waits") : null,

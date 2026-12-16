@@ -1,7 +1,9 @@
 // The developer's edits of a board on the desk, each of a kind of BOARD_EDITS, and their undo: the one place the
 // server writes a board, only through the board writer (changeBoard), never making a root, folder or board, and running no process.
 import { randomBytes } from "node:crypto";
-import { bool, type Fields, fields, InputError, int, nonEmpty, oneOf, optional, sha256, text } from "../core/check.ts";
+import { removeProjectNoteItem } from "../board/card-files.ts";
+import { type Note, NOTE_ITEM_MAX, PROJECT_NOTE } from "../board/note.ts";
+import { bool, type Fields, fields, InputError, int, isoTime, nonEmpty, oneOf, optional, sha256, text } from "../core/check.ts";
 import { BOARD_COLUMNS, type BoardLoss, type BoardView, type CardGone } from "../core/protocol.ts";
 import { addCard, addSubtask, ARCHIVED_FROM, type ArchiveChange, archiveSeen, BoardChanged, boardLine, boardSha, boardText, boardView, cardIdOf, cardsWithId, type Change, changeSubtask, editCard, type GivenId, heldToday, type LockRules, moveSeen, type ParsedBoard, parseBoard, putBack, refuseLive, removeSeen, removeSubtask, restoreBoard, restoreSeen, type SeenCard, seenCard as seenOn, type SeenMove, seenName, type SeenSubtask, tickSubtask, TitleRefused, type Written, WRITTEN_LINE_MAX } from "../board/board.ts";
 import { cardChanges, inverseChange } from "../board/diff.ts";
@@ -700,4 +702,15 @@ function movedBack(move: DeskMove, before: string): DeskMove {
   else delete back.waits;
   if (move.edits !== undefined) back.edits = [...move.edits].reverse().map(inverseChange);
   return back;
+}
+
+/**
+ * Removes the item of `project`'s note the page showed (`body`: its section, text and time), at the developer's
+ * action: the one write the desk makes beside a board that is no edit of board.md (removeProjectNoteItem, under
+ * the board's lock). Refused when the item is no longer there.
+ */
+export function removeProjectNoteLine(project: string, body: unknown): Note {
+  const f = fields(body, "body");
+  const section = oneOf(PROJECT_NOTE.map((n) => n.key))(f.section, "section");
+  return removeProjectNoteItem(boardsRoot(), boardProject(project, "project"), section, { text: text(f.text, "text", NOTE_ITEM_MAX), at: isoTime(f.at, "at") });
 }

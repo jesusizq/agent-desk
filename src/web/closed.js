@@ -2,6 +2,7 @@
 // Closing a project and reopening it: the last item of a chosen project's menu, and the filter's last entry
 // with the list of the projects closed.
 import { archivedButton } from "./archive.js";
+import { projectNoteButton } from "./notes.js";
 import { openBoardFile } from "./board-file.js";
 import { armedButton } from "./control.js";
 import { byId, h, patch } from "./dom.js";
@@ -39,10 +40,11 @@ export function projectMenu(name) {
     const archived = archivedButton([name], "menu-item", close);
     const here = startHereButton(name, close);
     const file = readBoard(name) === undefined ? null : h("button", { class: "menu-item", "data-key": "edit-file", "aria-haspopup": "dialog", onclick: () => (close(), openBoardFile(name)) }, TEXT.boardFile.entry);
-    if (running) return [here, archived, file, h("button", { class: "menu-item", "data-key": "close", disabled: true }, t.close, h("small", {}, t.closeRunning(running)))];
+    const note = readBoard(name) === undefined ? null : projectNoteButton(name, close);
+    if (running) return [here, archived, note, file, h("button", { class: "menu-item", "data-key": "close", disabled: true }, t.close, h("small", {}, t.closeRunning(running)))];
     // Confirmed, its menu closes at once: the project leaves with its header, or why not is said under it.
     const act = () => (close(), send(name, "close").then(() => focusOn(filterChoice())));
-    return [here, archived, file, armedButton({ key: `${key} close`, id: "close", text: t.close, ask: t.closeConfirm, act, redraw: () => page.render(), cls: "menu-item danger" })];
+    return [here, archived, note, file, armedButton({ key: `${key} close`, id: "close", text: t.close, ask: t.closeConfirm, act, redraw: () => page.render(), cls: "menu-item danger" })];
   });
 }
 

@@ -80,7 +80,7 @@ export function setData(next) {
 export let boardWrites = 0;
 /**
  * A project's readable board as a write answered it, in place of the one fetched, with `archived`, how many cards its
- * archive holds, when the write took a card there or back; else what the page had of the archive, and of its ids, stays until the next state.
+ * archive holds, when the write took a card there or back; else what the page had of the archive, its ids and its notes' times stays until the next state.
  * @param {string} project @param {import("../core/protocol.ts").BoardView} board @param {number} [archived]
  */
 export function putBoard(project, board, archived) {
@@ -88,7 +88,9 @@ export function putBoard(project, board, archived) {
   const archive = had === undefined ? undefined : archived !== undefined ? { archived } : "archived" in had ? { archived: had.archived } : { archiveUnreadable: had.archiveUnreadable };
   // What its ids say (BoardIds) stays as the state said it until the next one.
   const ids = had === undefined ? undefined : "idsUnreadable" in had ? { idsUnreadable: had.idsUnreadable } : { lost: had.lost, twins: had.twins, foreign: had.foreign, ...(had.boardId === undefined ? {} : { boardId: had.boardId }) };
-  data.boards = data.boards.map((b) => (b === had && archive !== undefined && ids !== undefined ? { ...board, project, exists: true, updatedAt: new Date().toISOString(), ...archive, ...ids } : b));
+  // When each card's note was written stays too: a board's write writes no note.
+  const notes = had === undefined ? undefined : "notesUnreadable" in had ? { notesUnreadable: had.notesUnreadable } : { notes: had.notes };
+  data.boards = data.boards.map((b) => (b === had && archive !== undefined && ids !== undefined && notes !== undefined ? { ...board, project, exists: true, updatedAt: new Date().toISOString(), ...archive, ...ids, ...notes } : b));
   boardWrites++;
 }
 /** A project's board as the page has it, while it exists and can be read: the one the developer edits. @param {string} project */

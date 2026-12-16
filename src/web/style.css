@@ -313,6 +313,19 @@ dialog.sess .dhead > .said-note { order: 3; }
 .cw-part > p, .cw-note > p { margin: 0; overflow-wrap: anywhere; }
 .cw-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); }
 .cw-note > p { flex-basis: 100%; }
+/* A card's note (notes.js): its next step on top, then its sections, folded to one line while a session works it. */
+.nt { justify-items: stretch; }
+.nt-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.nt-next { display: grid; gap: 4px; }
+.nt-next .nt-text { font-weight: 600; }
+.nt-fold { justify-self: start; }
+.nt-sec { display: grid; gap: 4px; }
+.nt-sec h5 { margin: 0; font-size: var(--fs-1); }
+.nt-sec h5 .muted { font-weight: 400; }
+.nt-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.nt-list li { overflow-wrap: anywhere; white-space: pre-wrap; }
+.nt-project .nt-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.nt-project .nt-item { flex: 1 1 200px; }
 .cw-lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .win-card .cw-lines > :is(.pv-need, .rv-sline) { margin: 0; }
 .cw-lines .rv-sl-t { white-space: normal; }

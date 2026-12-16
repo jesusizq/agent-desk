@@ -842,12 +842,15 @@ export type BoardIds = { boardId?: string; lost: LostCard[]; twins: TwinId[]; fo
 /** What a board's ids say (BoardIds), or why they could not be read (`idsUnreadable`: board.json, board.last or history.jsonl refused; also in `problems`), its cards shown all the same. */
 export type BoardIdsRead = BoardIds | { idsUnreadable: string };
 
+/** When each card's note was last written (ms, by card id; a card with no note left out), or why that could not be read (`notesUnreadable`, also in `problems`). */
+export type BoardNotesRead = { notes: Record<string, number> } | { notesUnreadable: string };
+
 /**
  * A project's board (docs/board.md) as `agent-desk board show --json` gives it, without its file:
  * `updatedAt`, the file's mtime, with its archive (BoardArchive) and what its ids say (BoardIds); or `unreadable`, why it could not be read
  * (also in `problems`).
  */
-export type DeskBoard = (BoardView & { exists: true; updatedAt: string } & BoardArchive & BoardIdsRead) | (BoardView & { exists: false }) | { project: string; unreadable: string };
+export type DeskBoard = (BoardView & { exists: true; updatedAt: string } & BoardArchive & BoardIdsRead & BoardNotesRead) | (BoardView & { exists: false }) | { project: string; unreadable: string };
 
 /** A project the developer closed on the desk, by the name its sessions and its board give it, and when. */
 export type ClosedProject = { name: string; closedAt: string };

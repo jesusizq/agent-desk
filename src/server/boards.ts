@@ -1,18 +1,21 @@
 // The project boards (docs/board.md) in the desk's state: only read, never written, and no git run.
 // Read whole at every state, so any change is seen at the next; an unchanged outcome keeps its object.
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { boardView, cardSha, heldToday, type ParsedBoard } from "../board/board.ts";
 import { lockHolders } from "../core/continued.ts";
 import { archiveFile, BoardMissing, BOARDS_ROOT_MARK, boardFile, boardLabel, boardsRoot, cutMarks, isBoardProject, loadArchive, loadBoard, loadIds } from "../board/file.ts";
 import { type BoardLosses, shownLosses } from "../board/losses.ts";
-import type { ArchivedCard, BoardArchive, BoardIdsRead, BoardLoss, DeskBoard, Session } from "../core/model.ts";
+import { type Holder, loadFacts, loadNote, noteStamps, type NoteWork } from "../board/card-folder.ts";
+import type { Note } from "../board/note.ts";
+import type { ArchivedCard, BoardArchive, BoardIdsRead, BoardLoss, BoardNotesRead, DeskBoard, Session } from "../core/model.ts";
 import type { LoadedBoard } from "../board/file.ts";
 import { reasonOf } from "../store/error-log.ts";
 import { isCode } from "../store/fsx.ts";
 
 /** What a read of a board came to: what decides its `DeskBoard`, which is the same object while this is the same. */
-type Outcome = { kind: "unreadable"; why: string } | { kind: "absent" } | { kind: "read"; text: string; mtimeMs: number; archive: BoardArchive; ids: BoardIdsRead };
+type Outcome = { kind: "unreadable"; why: string } | { kind: "absent" } | { kind: "read"; text: string; mtimeMs: number; archive: BoardArchive; ids: BoardIdsRead; notes: BoardNotesRead };
 type Shown = { outcome: Outcome; board: DeskBoard };
 /** The last board shown for each file, kept while it is in the state. */
 const shown = new Map<string, Shown>();
@@ -43,6 +46,7 @@ export function deskBoards(sessions: readonly Session[], problems: string[], los
     if (read.outcome.kind === "unreadable") problems.push(`${boardLabel(project, file)}: ${read.outcome.why}`);
     if (read.outcome.kind === "read" && "archiveUnreadable" in read.outcome.archive) problems.push(`archive of ${project} (${archiveFile(file)}): ${read.outcome.archive.archiveUnreadable}`);
     if (read.outcome.kind === "read" && "idsUnreadable" in read.outcome.ids) problems.push(`card ids of ${project}'s board (${file}): ${read.outcome.ids.idsUnreadable}`);
+    if (read.outcome.kind === "read" && "notesUnreadable" in read.outcome.notes) problems.push(`cards' notes of ${project}'s board (${file}): ${read.outcome.notes.notesUnreadable}`);
     problems.push(...cutProblems(project, file, read.outcome.kind === "unreadable"));
     const last = shown.get(file);
     if (last !== undefined && sameOutcome(last.outcome, read.outcome)) return last.board;
@@ -80,7 +84,8 @@ function readDeskBoard(project: string, file: string, losses: BoardLosses): Show
     if (!loaded.exists) return { outcome: { kind: "absent" }, board: { ...view, exists: false } };
     const { archive, parsed } = readArchived(file);
     const ids = readIds(file, project, loaded, parsed, losses);
-    return { outcome: { kind: "read", text: loaded.text, mtimeMs: loaded.mtime.getTime(), archive, ids }, board: { ...view, exists: true, updatedAt: loaded.mtime.toISOString(), ...archive, ...ids } };
+    const notes = readNoteStamps(file, loaded.parsed);
+    return { outcome: { kind: "read", text: loaded.text, mtimeMs: loaded.mtime.getTime(), archive, ids, notes }, board: { ...view, exists: true, updatedAt: loaded.mtime.toISOString(), ...archive, ...ids, ...notes } };
   } catch (error) {
     // Shown, not thrown: one unreadable board must not take the desk's state down with it.
     const why = reasonOf(error);
@@ -99,6 +104,16 @@ function readIds(file: string, project: string, loaded: LoadedBoard, archive: Pa
   } catch (error) {
     // Shown, not thrown: ids that cannot be read must not hide the board's cards, as an unreadable archive does not.
     return { idsUnreadable: reasonOf(error) };
+  }
+}
+
+/** When each card's note on the board `file` was last written (noteStamps), so the page reads a note again once written; or why not. */
+function readNoteStamps(file: string, parsed: ParsedBoard): BoardNotesRead {
+  try {
+    return { notes: noteStamps(path.dirname(file), parsed.cards.flatMap((c) => (c.card.id === undefined ? [] : [c.card.id]))) };
+  } catch (error) {
+    // Shown, not thrown: a card's folder refused must not hide the board's cards, as unreadable ids do not.
+    return { notesUnreadable: reasonOf(error) };
   }
 }
 
@@ -142,6 +157,29 @@ export function projectLosses(project: string, losses: BoardLosses): BoardLoss[]
   return shownLosses(losses, project, found, present);
 }
 
+/** A card's note as the page reads it: the note (null: none yet), the work since it when measured for it, and its holding spells. */
+export type CardNoteRead = { project: string; id: string; note: Note | null; since: NoteWork | null; holders: Holder[] };
+
+/**
+ * The note and facts of card `cardId` of `project`'s board, read behind the guards of a board's read and writing
+ * nothing; the id refused unless a card id (cardFolder), BoardMissing without a board.
+ */
+export function cardNoteOf(project: string, cardId: string): CardNoteRead {
+  const file = boardFile(boardsRoot(), project);
+  if (!loadBoard(file, project).exists) throw new BoardMissing(`there is no board of ${project}, and so no card's note`);
+  const dir = path.dirname(file);
+  const facts = loadFacts(dir, cardId);
+  const note = loadNote(dir, cardId);
+  return { project, id: cardId, note: note ?? null, since: note !== undefined && facts.since?.of === note.at ? facts.since : null, holders: facts.holders };
+}
+
+/** The note of `project` (true of all its tasks), read as a card's is; null when none was written. */
+export function projectNoteOf(project: string): { project: string; note: Note | null } {
+  const file = boardFile(boardsRoot(), project);
+  if (!loadBoard(file, project).exists) throw new BoardMissing(`there is no board of ${project}, and so no project note`);
+  return { project, note: loadNote(path.dirname(file), undefined) ?? null };
+}
+
 /**
  * The cards of the archive of `project`'s board, in the archive's order, read behind the guards of a board's
  * read and writing nothing; BoardMissing when the project has no board, and so no archive the desk shows.
@@ -163,6 +201,6 @@ function sameOutcome(a: Outcome, b: Outcome): boolean {
     case "absent":
       return b.kind === "absent";
     case "read":
-      return b.kind === "read" && a.text === b.text && a.mtimeMs === b.mtimeMs && isDeepStrictEqual(a.archive, b.archive) && isDeepStrictEqual(a.ids, b.ids);
+      return b.kind === "read" && a.text === b.text && a.mtimeMs === b.mtimeMs && isDeepStrictEqual(a.archive, b.archive) && isDeepStrictEqual(a.ids, b.ids) && isDeepStrictEqual(a.notes, b.notes);
   }
 }

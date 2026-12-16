@@ -646,6 +646,30 @@ export const TEXT = {
     draft: "A new session's first message",
   },
   /** The window: a session's conversation beside its card (in two tabs where they do not fit), or a card alone. */
+  /** A card's note and a project's (notes.js): what sessions wrote, drawn as written. */
+  notes: {
+    title: "Note",
+    reading: "Reading the note…",
+    /** @param {string} why */
+    failed: (why) => `The note could not be read: ${why}`,
+    none: "No note yet: the session that takes the card writes it.",
+    /** @param {string} t how long ago, as `ago` says it */
+    written: (t) => `note written ${past(t)}`,
+    nothingSince: "nothing changed since",
+    /** The work since the note. @param {number} turns @param {number | undefined} commits @param {number} lines */
+    workSince: (turns, commits, lines) => `since: ${plural(turns, "turn", "turns")}, ${commits === undefined ? "history rewritten" : plural(commits, "commit", "commits")}, ${plural(lines, "line", "lines")} not committed`,
+    /** The note folded while a session works the card. @param {number} n sections @param {string} t */
+    folded: (n, t) => `Note · ${plural(n, "section", "sections")} · updated ${past(t)}`,
+    /** @param {number} n */
+    whole: (n) => `Note · ${plural(n, "section", "sections")}`,
+    /** Who wrote it, and when. @param {string} t @param {string | undefined} session */
+    by: (t, session) => ` · ${past(t)}${session === undefined ? "" : ` · session ${session}`}`,
+    project: "Project note",
+    projectTitle: "Project note",
+    projectNone: "No project note yet: a session writes what holds for every task here.",
+    remove: "Delete",
+    removeAsk: "Delete line?",
+  },
   window: {
     tabs: "The conversation and the card",
     conversation: "Conversation",

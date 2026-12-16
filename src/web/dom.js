@@ -442,7 +442,7 @@ export function forgetDevice() {
 }
 
 /** The page's windows (index.html): a backdrop click and going back to the board treat them alike. */
-export const WINDOWS = /** @type {const} */ (["result", "session", "zoom", "review", "review-send", "replies-edit", "msg-focus", "board-move", "board-waits", "board-archive", "start-session", "switcher", "board-file"]);
+export const WINDOWS = /** @type {const} */ (["result", "session", "zoom", "review", "review-send", "replies-edit", "msg-focus", "board-move", "board-waits", "board-archive", "project-note", "start-session", "switcher", "board-file"]);
 
 /** Closes every window, but for `except`: what opens next has none over it. @param {HTMLDialogElement} [except] */
 export function closeWindows(except) {

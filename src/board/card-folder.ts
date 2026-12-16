@@ -2,6 +2,7 @@
 // its note (note.json) and the facts code records of it (facts.json: who held it and when, which note revision
 // each session last read, the work done since the note). The project's own note is `note.json` beside board.md.
 // Plain files, 0600 in folders 0700, written atomically by the board's writers under the board's lock.
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { compact, fields, InputError, int, isoTime, list, optional } from "../core/check.ts";
 import { id, ID_PATTERN } from "../core/ids.ts";
@@ -91,6 +92,19 @@ const factsFile = (dir: string, cardId: string): string => path.join(plainCardFo
 export function loadNote(dir: string, cardId: string | undefined): Note | undefined {
   const kind: NoteKind = cardId === undefined ? "project" : "card";
   return readJsonFile(cardId === undefined ? projectNoteFile(dir) : cardNoteFile(dir, cardId), (v, w) => readNote(v, kind, w));
+}
+
+/**
+ * When the note of each card of `cardIds` was last written (its file's mtime, ms), for a reader to see it changed
+ * without reading it; a card with no note is left out. Refused as a card's files are (plainCardFolder).
+ */
+export function noteStamps(dir: string, cardIds: readonly string[]): Record<string, number> {
+  const stamps: Record<string, number> = {};
+  for (const cardId of cardIds) {
+    const stat = fs.lstatSync(cardNoteFile(dir, cardId), { throwIfNoEntry: false });
+    if (stat !== undefined) stamps[cardId] = stat.mtimeMs;
+  }
+  return stamps;
 }
 
 /** Writes a note: the board's writer's own call, under the board's lock. */

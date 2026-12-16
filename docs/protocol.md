@@ -275,6 +275,7 @@ it; a root that cannot be listed is a problem, a missing one lists nothing. Each
 | --- | --- |
 | `{ project, exists: true, title?, columns, updatedAt, archived, boardId?, lost, twins, foreign }` | the board was read; `updatedAt`, its file's mtime; `archived`, how many cards its archive (`archive.md` beside it, docs/board.md) holds, 0 with none; what its ids say (`BoardIds`, docs/board.md › Ids and hand edits): `boardId`, its own id once `board.json` exists; `lost`, the cards hand edits took away waiting for the developer's answer (`{ id, title, column, at }`); `twins`, each id two cards carry with their lines (`{ id, lines }`); `foreign`, ids written on it by hand that the board never gave, the developer's to choose; or, instead of those four, `idsUnreadable`, why `board.json`, `board.last` or `history.jsonl` could not be read, also in `problems`. Each card carries its `id` once a write gave it one |
 | `{ project, exists: true, title?, columns, updatedAt, archiveUnreadable }` | the board was read, its archive refused or did not parse (`loadArchive`'s reason): never counted as empty; `problems` names it with its file |
+| `notes` or `notesUnreadable`, beside either of the two above | `notes`: when each card's note was last written (`cards/<id>/note.json`'s mtime in ms, by card id; a card with no note left out), so the page reads a note again once a write from a file changed it; `notesUnreadable`: a card's folder refused (a link, not a folder), named in `problems` |
 | `{ project, exists: false, title, columns }` | no board yet (nor, maybe, a boards root): the four columns empty, no problem |
 | `{ project, unreadable }` | the board or its root was refused or did not parse (`loadBoard`'s reason); `problems` names it with its file |
 
@@ -447,6 +448,16 @@ state shows it.
   writing nothing; none when there is no archive.md. 404 when the project has no board, 400 naming the
   file and line of a board or an archive that does not read, or a name `isBoardProject` refuses. It
   takes the guards of every read (the PIN from the tailnet), and a device does not keep it.
+- `GET /api/boards/<project>/cards/<id>/note`: `{ project, id, note, since, holders }`, the card's note
+  (null: none yet; docs/board.md, Notes), the work since it as a turn's end last measured it for that
+  note (null otherwise), and its holding spells; read from its folder and writing nothing. 400 for an id
+  that is no card id, 404 without a board. The card's window reads it when it shows the card, and again
+  when the board was written or its holder's turn ended.
+- `GET /api/boards/<project>/note`: `{ project, note }`, the project's note (null: none yet).
+- `POST /api/boards/<project>/note/remove` `{ section, text, at }`: removes the item of the project's note
+  the page showed (its section key, `verify`, `standing`, `pitfalls` or `keep`, its text and its time), at the
+  developer's second click in the project-note window; 400 when it is no longer there, 503 while the
+  board's lock is busy.
 
 The posts take the guards of every write (the secret, the exact `Origin`, the PIN from the tailnet)
 and a project that `isBoardProject` accepts. No `agent-desk board` command deletes, archives or

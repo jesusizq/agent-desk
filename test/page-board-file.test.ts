@@ -71,7 +71,7 @@ describe("page: «Edit file» and a hand change's notice", SKIP, () => {
     if (phone) await page.tap(".pv-ph .more");
     else await page.click(".pv-ph .more");
     await page.waitFor(`document.querySelector('.pv-ph .menu [data-key="edit-file"]')`);
-    assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.pv-ph .menu > *')].map((e) => e.innerText.trim().split('\\n')[0])"), ["Start a session here", "Edit file", "Close project"], "between «Archived» (none here) and Close project");
+    assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.pv-ph .menu > *')].map((e) => e.innerText.trim().split('\\n')[0])"), ["Start a session here", "Project note", "Edit file", "Close project"], "between «Archived» (none here) and Close project, after the project note");
     if (phone) await page.tap('.pv-ph .menu [data-key="edit-file"]');
     else await page.click('.pv-ph .menu [data-key="edit-file"]');
     await page.waitFor(`${win}.open && ${area} && ${area}.value.length > 0 && ${win}.querySelector('.bf-side p, .bf-side ul')`);
