@@ -60,17 +60,28 @@ type Undoable = { project: string; expires: number } & KeptFiles & Follows;
 
 /** What an edit answers the page: the token its undo takes, the board as written and, when it wrote the archive, how many cards that holds. */
 export type Edited = { token: string; board: BoardView; archived?: number };
+/** What an undo answers the page: the board as written and, when it wrote the archive, how many cards that holds. */
+export type Undone = Omit<Edited, "token">;
 
 /**
- * An edit written whose follow-up failed (its sessions not told, its history line not written): it stands, and
- * `edited` carries its undo as an edit's answer does, registered before anything that may fail after the write.
+ * An edit or its undo written whose follow-up failed (its sessions not told, its history line not written): it
+ * stands, and `edited` is what it answers the page as written.
  */
-export class EditWritten extends Error {
-  override name = "EditWritten";
-  readonly edited: Edited;
-  constructor(cause: unknown, edited: Edited) {
+export class BoardWritten extends Error {
+  override name = "BoardWritten";
+  readonly edited: Undone;
+  constructor(cause: unknown, edited: Undone) {
     super(reasonOf(cause), { cause });
     this.edited = edited;
+  }
+}
+
+/** An edit written whose follow-up failed: `edited` carries its undo, registered before anything that may fail after the write. */
+export class EditWritten extends BoardWritten {
+  override name = "EditWritten";
+  declare readonly edited: Edited;
+  constructor(cause: unknown, edited: Edited) {
+    super(cause, edited);
   }
 }
 
@@ -145,9 +156,9 @@ export class BoardMoves {
    * it, only while each is still what that edit wrote (else BoardChanged), and reverses the notice of a move
    * (its undo before it was told leaves none), told as a move from the session holding the card after the move
    * to the lock the text puts back. A token past its time, used, or of another project is BoardChanged too: the
-   * edit stays, to be put back by hand.
+   * edit stays, to be put back by hand. A failure after the write is BoardWritten: the undo is done, its token spent.
    */
-  undo(projectName: string, body: unknown): Omit<Edited, "token"> {
+  undo(projectName: string, body: unknown): Undone {
     const project = boardProject(projectName, "project");
     const token = text(fields(body, "body").token, "token", 64);
     if (!TOKEN.test(token)) throw new InputError("token: expected the 32 hex characters an edit of the board answered with");
@@ -155,6 +166,8 @@ export class BoardMoves {
     const entry = this.undoable.get(token);
     if (entry === undefined || entry.project !== project) throw new BoardChanged(`that edit of the board can no longer be undone (an undo lasts ${Math.round((this.options.undoMs ?? UNDO_MS) / 1000)} s, once): put the board back by hand`);
     const back = entry.move === undefined ? undefined : { move: movedBack(entry.move, entry.board.before), held: entry.move.lock };
+    const put = asWritten(project, entry.board.before, entry.archive?.before);
+    let wrote = false;
     try {
       changeBoard(boardsRoot(), project, (parsed, archive) => {
         if (boardSha(boardText(parsed)) !== entry.board.after) throw new BoardChanged("the board changed since that edit, so its undo would take the later change away: put the board back by hand");
@@ -167,16 +180,17 @@ export class BoardMoves {
         waitMs: this.waitMs,
         by: { desk: true },
         written: () => {
+          wrote = true;
           this.undoable.delete(token); // undone once written, whatever fails after
           if (back !== undefined) this.tell(back.move, back.held);
           if (entry.gone !== undefined) this.unbind(project, entry.gone, "return");
         },
       });
     } catch (error) {
+      if (wrote) throw new BoardWritten(error, put);
       if (error instanceof BoardChanged) this.undoable.delete(token); // it can never apply now; a busy board may be tried again
       throw error;
     }
-    const put = asWritten(project, entry.board.before, entry.archive?.before);
     return { ...put, board: this.heldToday(put.board) };
   }
 
@@ -359,7 +373,7 @@ function keptFiles(before: { board: string; archive?: string }, done: Written | 
 }
 
 /** The board as written, as an edit or its undo answers it, with how many cards its archive holds when that was written too. */
-function asWritten(project: string, board: string, archive: string | undefined): Omit<Edited, "token"> {
+function asWritten(project: string, board: string, archive: string | undefined): Undone {
   return { board: boardView(project, true, parseBoard(board, BOARD_FILE).board), ...(archive === undefined ? {} : { archived: parseBoard(archive, ARCHIVE_FILE).cards.length }) };
 }
 

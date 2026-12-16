@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { addCard, BoardChanged, heldBy, lockCard, moveCard } from "../src/board/board.ts";
 import { noticeKey, noticeText } from "../src/board/notice.ts";
 import { type HistoryEntry, changeBoard, projectBoard } from "../src/board/file.ts";
-import type { DeskBoard } from "../src/core/protocol.ts";
-import { BOARD_EDITS, type BoardEditKind, BoardMoves, EditWritten } from "../src/server/board-moves.ts";
+import type { BoardView, DeskBoard } from "../src/core/protocol.ts";
+import { BOARD_EDITS, type BoardEditKind, BoardMoves, BoardWritten, EditWritten } from "../src/server/board-moves.ts";
 import type { Store } from "../src/store/store.ts";
 import { LockBusy } from "../src/store/fsx.ts";
 import { addSession, running, serve, tempHome, testStore, tree, withFsMock } from "./helpers.ts";
@@ -371,6 +371,76 @@ describe("the developer's edits of a board on the desk", () => {
     assert.equal((await post("/api/boards/shop/undo", { token: body.token })).status, 200);
     assert.match(board(), /## Doing\n- Pay button \[lock\] s1\n/);
     assert.match(store.errors.last(5).join("\n"), /POST \/api\/boards\/shop\/move.*board\.md was written/);
+  });
+
+  it("says an undo written whose session was not told is done, with the board as undone, its token spent", async () => {
+    const notices = store.paths.sessionNotices("s1");
+    const moves = new BoardMoves(store);
+    const { token } = moves.edit("move", "shop", { card: "Pay button", from: "Doing", to: "Todo" }); // released from s1, told so
+    fs.chmodSync(notices, 0o500);
+    let written: BoardWritten | undefined;
+    try {
+      assert.throws(() => moves.undo("shop", { token }), (e: unknown) => {
+        written = e instanceof BoardWritten ? e : undefined;
+        return !(e instanceof EditWritten) && /^BoardWritten: board\.md was written \(undo the desk's move of "Pay button" to Todo\), but what follows the write failed: the session holding "Pay button" was not told of the move \(.+\); tell it in its terminal$/.test(String(e));
+      });
+    } finally {
+      fs.chmodSync(notices, 0o700);
+    }
+    assert.match(board(), /## Doing\n- Pay button \[lock\] s1\n/, "the undo stands");
+    assert.deepEqual([written?.edited.board.columns.find((c) => c.name === "Doing")?.cards.map((c) => c.title), "token" in (written?.edited ?? {})], [["Pay button"], false]);
+    assert.throws(() => moves.undo("shop", { token }), BoardChanged, "undone once");
+    // Through the server: a 500 with the board as undone and no token, and the failure in the log.
+    const moved = (await (await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Todo" })).json()) as { token: string };
+    fs.chmodSync(notices, 0o500);
+    let res: Response;
+    try {
+      res = await post("/api/boards/shop/undo", { token: moved.token });
+    } finally {
+      fs.chmodSync(notices, 0o700);
+    }
+    assert.equal(res.status, 500);
+    const body = (await res.json()) as { error: string; token?: string; board: BoardView };
+    assert.match(body.error, /^board\.md was written \(undo the desk's move of "Pay button" to Todo\), but what follows the write failed: .+ was not told of the move/);
+    assert.deepEqual([body.token, body.board.columns.find((c) => c.name === "Doing")?.cards.map((c) => c.title)], [undefined, ["Pay button"]]);
+    assert.match(board(), /## Doing\n- Pay button \[lock\] s1\n/);
+    assert.equal((await post("/api/boards/shop/undo", { token: moved.token })).status, 409, "its token spent");
+    assert.match(store.errors.last(5).join("\n"), /POST \/api\/boards\/shop\/undo.*board\.md was written/);
+  });
+
+  it("says an undo of an archive written is done when the notices cannot follow the card back, with the archive's count", async () => {
+    assert.equal((await post("/api/boards/shop/move", { card: "Refunds", from: "Todo", to: "Done" })).status, 200);
+    const before = board();
+    const moves = new BoardMoves(store);
+    const notices = store.paths.noticesDir;
+    fs.mkdirSync(notices, { recursive: true });
+    // The notices cannot be listed: those told of the card are not given it back, after both files are written.
+    const unlisted = async <T>(run: () => T | Promise<T>): Promise<T> => {
+      fs.chmodSync(notices, 0o000);
+      try {
+        return await run();
+      } finally {
+        fs.chmodSync(notices, 0o700);
+      }
+    };
+    const { token } = moves.edit("archive", "shop", { card: "Refunds", from: "Done" });
+    let written: BoardWritten | undefined;
+    await unlisted(() =>
+      assert.throws(() => moves.undo("shop", { token }), (e: unknown) => {
+        written = e instanceof BoardWritten ? e : undefined;
+        return !(e instanceof EditWritten) && /^BoardWritten: board\.md and archive\.md were written \(undo the desk's archive of "Refunds" from Done\), but what follows the write failed: the sessions told of "Refunds" may still be told .+; tell them in their terminals$/.test(String(e));
+      }),
+    );
+    assert.deepEqual([board(), archived()], [before, ""], "both files undone");
+    assert.deepEqual([written?.edited.archived, "token" in (written?.edited ?? {})], [0, false]);
+    // Through the server: a 500 with the board and the archive's count, and the failure in the log.
+    const again = (await (await post("/api/boards/shop/archive", { card: "Refunds", from: "Done" })).json()) as { token: string };
+    const res = await unlisted(() => post("/api/boards/shop/undo", { token: again.token }));
+    assert.equal(res.status, 500);
+    const body = (await res.json()) as { error: string; token?: string; board: BoardView; archived?: number };
+    assert.deepEqual([body.token, body.archived, body.board.columns.find((c) => c.name === "Done")?.cards.map((c) => c.title)], [undefined, 0, ["Refunds"]]);
+    assert.deepEqual([board(), archived()], [before, ""]);
+    assert.match(store.errors.last(5).join("\n"), /POST \/api\/boards\/shop\/undo.*the sessions told of "Refunds" may still be told/);
   });
 
   it("tells the session even when the board's history line cannot be written", () => {

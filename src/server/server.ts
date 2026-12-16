@@ -26,7 +26,7 @@ import { describeError, reasonOf, RecurringFailure } from "../store/error-log.ts
 import { isCode, LockBusy } from "../store/fsx.ts";
 import { BoardChanged, CardLocked, heldBy, TitleRefused, TitleTaken, UnknownName } from "../board/board.ts";
 import { BoardMissing, isBoardProject } from "../board/file.ts";
-import { type BoardEditKind, BoardMoves, EditWritten, isBoardEdit } from "./board-moves.ts";
+import { type BoardEditKind, BoardMoves, BoardWritten, isBoardEdit } from "./board-moves.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX, SHELL_LINE_MAX } from "../web/input-rules.js";
 import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
@@ -530,7 +530,7 @@ function boardArchive(project: string, res: ServerResponse): void {
  * added under a title refused, or restored under one (`taken`: a card of the board has it), 423 a card deleted
  * or archived that a session still running holds, 503 the board is busy, 400 naming what failed (a body that
  * does not read, or two cards of one title: a redraw shows them still, the file must be changed); 500 for an
- * edit written whose follow-up failed, logged, with its undo token and board as an edit answers them.
+ * edit or its undo written whose follow-up failed, logged, with the board and an edit's undo token as each answers them.
  */
 async function boardAction(store: Store, moves: BoardMoves, project: string, action: BoardEditKind | "undo", req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!isBoardProject(project)) return sendJson(res, 400, { error: `project: expected a board's project name, got ${JSON.stringify(project.slice(0, 200))}` });
@@ -544,7 +544,7 @@ async function boardAction(store: Store, moves: BoardMoves, project: string, act
     if (error instanceof TitleRefused) return sendJson(res, 422, { error: error.message, ...(error instanceof TitleTaken ? { taken: true } : {}) });
     if (error instanceof CardLocked) return sendJson(res, 423, { error: error.message });
     if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
-    if (error instanceof EditWritten) {
+    if (error instanceof BoardWritten) {
       store.errors.report("server", `${req.method} ${req.url}`, error);
       return sendJson(res, 500, { error: error.message, ...error.edited });
     }

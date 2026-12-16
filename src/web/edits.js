@@ -11,7 +11,7 @@ import { page, putBoard, readBoard } from "./state.js";
 /** @typedef {import("../core/protocol.ts").BoardView} BoardView */
 
 /** What the bar says in one line. @typedef {{ head: string, detail: string }} Line */
-/** What the bar says of an edit written, and `undone`, of its undo, read once it is undone. @typedef {Line & { undone: () => Line }} Said */
+/** What the bar says of an edit written, and `undone`, of its undo, read once it is undone (`unsaid` as the edit's). @typedef {Line & { undone: (unsaid: boolean) => Line }} Said */
 /**
  * An edit of a project's board, as the page sends it and the bar says it; each kind makes its own.
  * @typedef {object} Edit
@@ -22,7 +22,7 @@ import { page, putBoard, readBoard } from "./state.js";
  * @property {import("./text.js").EditText} text its kind's words
  * @property {() => (board: BoardView, unsaid: boolean) => Said} says run as the edit leaves, while the page has
  *   the board as it was; what it returns says the edit written, of the board the desk answered (`unsaid`: what
- *   follows its write failed, a session not told or its record not finished)
+ *   follows its write failed, a session not told or its record not finished), and so its undo
  * @property {() => (() => void) | void} lands run before the board the desk answered is drawn; what it returns,
  *   once it is drawn
  * @property {(status: number, why: string, answered: object) => (Line & { key: string }) | "there" | undefined} [refused]
@@ -126,6 +126,9 @@ export function twins(status, project, titles, how) {
   return twin === undefined ? undefined : { key: "twins", head: TEXT.edits.twoCards(project, twin), detail: how };
 }
 
+/** What the bar says of an edit or its undo written: `detail`, or, `unsaid`, that what follows its write failed. @param {boolean} unsaid @param {string} detail */
+export const unrecordedOr = (unsaid, detail) => (unsaid ? TEXT.edits.unrecorded : detail);
+
 /** Draws a board as the desk wrote it, at once; the bar that says so is drawn in the same task. @param {Edit} edit @param {{ board: BoardView, archived?: number }} put */
 function land(edit, { board, archived }) {
   const drawn = edit.lands();
@@ -198,20 +201,30 @@ function refusedBar(edit, error, say, started) {
   return { key: "failed", head: t.failed(card), detail: error.message, notice: true };
 }
 
-/** Undoes the edit the bar names. @param {NonNullable<Bar["undo"]>} undo */
+/**
+ * Undoes the edit the bar names; one written whose session was not told (500 with the board) is undone all the
+ * same, its Undo spent. @param {NonNullable<Bar["undo"]>} undo
+ */
 async function undone(undo) {
   const { edit, token } = undo;
   const { project, card, text: t } = edit;
+  /** @param {{ board: BoardView, archived?: number }} put @param {boolean} unsaid */
+  const back = (put, unsaid) => {
+    land(edit, put);
+    // Who must be told stays said until dismissed, as a failure does.
+    showBar({ key: "undone", ...undo.undone(unsaid), notice: unsaid, ends: unsaid ? undefined : Date.now() + UNDONE_MS });
+  };
   try {
-    const answer = await postShown(`/api/boards/${encodeURIComponent(project)}/undo`, { token }, [503]);
+    const answer = await postShown(`/api/boards/${encodeURIComponent(project)}/undo`, { token }, [500, 503]);
     const put = typeof answer === "object" && answer !== null ? putOf(answer) : undefined;
     if (!put) throw new Error(`the desk answered the undo of ${JSON.stringify(card)} without the board`);
-    land(edit, put);
-    showBar({ key: "undone", ...undo.undone(), ends: Date.now() + UNDONE_MS });
+    back(put, false);
   } catch (error) {
     if (!(error instanceof DeskError || error instanceof OfflineError)) throw error;
     const status = error instanceof DeskError ? error.status : 0;
-    if (status === 409) showBar({ key: "undo-refused", head: t.undoRefused(project), detail: t.byHand(card), notice: true });
+    const put = status === 500 && error instanceof DeskError ? putOf(error.body) : undefined;
+    if (put) back(put, true);
+    else if (status === 409) showBar({ key: "undo-refused", head: t.undoRefused(project), detail: t.byHand(card), notice: true });
     else if (status === 503) showBar({ key: "busy", head: TEXT.edits.busy(project), detail: t.notUndone(card), notice: true, again: () => run(undone(undo)) });
     else showBar({ key: "failed", head: t.failedBack(card), detail: error.message, notice: true });
   } finally {

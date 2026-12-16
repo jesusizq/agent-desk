@@ -402,7 +402,31 @@ describe("page: the developer's edits of a board", SKIP, () => {
     assert.equal(inFile("Doing").at(-1), "Saved cards");
   });
 
-  it("names two cards of one title, and keeps the Undo of a move written whose session was not told", async () => {
+  it("an undo written whose session was not told is drawn undone, saying who to tell, with no Undo left", async () => {
+    const page = await openBoard();
+    await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("done", "web-shop"), -3));
+    await page.waitFor(`${barText}.includes('Undo')`);
+    // The holder's notice of the move cannot be taken back: the undo is written, its session not told.
+    const folders = fs.readdirSync(store.paths.noticesDir).map((d) => path.join(store.paths.noticesDir, d));
+    for (const f of folders) fs.chmodSync(f, 0o500);
+    try {
+      await page.click("#move-bar .mv-act", "Undo");
+      await page.waitFor(`${barText}.includes('back in')`);
+    } finally {
+      for (const f of folders) fs.chmodSync(f, 0o700);
+    }
+    assert.equal(await page.eval(barText), '"Stripe webhooks" is back in In progress. It stands, but payment webhooks was not told: tell it in its terminal.');
+    assert.ok(await page.eval("document.querySelector('#move-bar .mv-dot') && !document.querySelector('#move-bar .mv-act')"), "calm, nothing to click but dismiss");
+    await page.eval("window.skew = 7000; new Promise((r) => setTimeout(r, 1500))");
+    assert.match(await page.eval<string>(barText), /payment webhooks was not told/, "past an undo's 6 s, who to tell is still said");
+    assert.deepEqual(inFile("Doing"), ["Order summary beside the cart", "Stripe webhooks", "Cart rebase on the new summary"]);
+    await page.waitFor(`${titles("doing", "web-shop")}.includes('Stripe webhooks')`);
+    assert.deepEqual((await moves(page)).map((m) => m.route.split("/").at(-1)), ["move", "undo"]);
+    assert.equal((await takeErrors(page, "500", 1)).length, 1, "the browser's line of the request the desk failed");
+    assert.match(store.errors.last(5).join("\n"), /POST \/api\/boards\/web-shop\/undo.*board\.md was written/, "kept in the desk's errors by the desk, not the page");
+  });
+
+  it("names two cards of one title, and keeps the Undo of a move written whose session was not told, or whose record was not finished", async () => {
     fs.writeFileSync(path.join(root, "web-shop", "board.md"), SHOP_BOARD.replace("- Coupon field\n", "- Saved cards\n"));
     const page = await openBoard();
     // As the desk refuses it: answered here, so the browser logs no failed request.
@@ -416,11 +440,18 @@ describe("page: the developer's edits of a board", SKIP, () => {
     assert.equal(await page.eval(barText), `Couldn't move "Stripe webhooks". card: must not be empty`);
     await page.click("#move-bar .mv-close");
     const board = { project: "web-shop", exists: true, title: "web-shop", columns: [{ name: "Doing", cards: [{ title: "Coupon field", subtasks: [], links: [], notes: [] }] }, { name: "Waiting", cards: [] }, { name: "Todo", cards: [] }, { name: "Done", cards: [] }] };
-    await stub(page, { status: 500, body: { error: "the session holding it was not told of the move", token: "a".repeat(32), board } });
+    const todo = (...titles: string[]) => board.columns.map((c) => (c.name === "Todo" ? { ...c, cards: titles.map((title) => ({ title, subtasks: [], links: [], notes: [] })) } : c));
+    await stub(page, { status: 500, body: { error: "the session holding it was not told of the move", token: "a".repeat(32), board: { ...board, columns: todo("Stripe webhooks", "Saved cards") } } });
+    await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("todo", "web-shop"), -3));
+    await page.waitFor(`${barText}.includes('Moved')`);
+    assert.equal(await page.eval(barText), 'Moved "Stripe webhooks" to To do. It stands, but payment webhooks was not told: tell it in its terminal.Undo30 s');
+    assert.ok(await page.eval("document.querySelector('#move-bar .mv-dot')"));
+    await page.click("#move-bar .mv-close");
+    // A card no session holds: nobody to tell, so what failed after the write is its record.
+    await stub(page, { status: 500, body: { error: "board.md was written, but its line in history.jsonl could not be", token: "b".repeat(32), board } });
     await drag(page, card("web-shop", "Saved cards"), inside(page, group("doing", "web-shop"), -3));
     await page.waitFor(`${barText}.includes('Moved')`);
-    assert.equal(await page.eval(barText), 'Moved "Saved cards" to In progress. It stands, but the session holding it was not told: tell it in its terminal.Undo30 s');
-    assert.ok(await page.eval("document.querySelector('#move-bar .mv-dot')"));
+    assert.equal(await page.eval(barText), 'Moved "Saved cards" to In progress. It stands, but the desk could not finish recording it: see its errors.Undo30 s');
   });
 
   it("shows a session at work without a card as a dotted row in its project's In progress, the way to it", async () => {
@@ -1046,6 +1077,31 @@ describe("page: the developer's edits of a board", SKIP, () => {
     assert.deepEqual([shopFile(), archived()], [before, ""], "the board byte for byte, the archive empty again");
     assert.deepEqual(await page.eval(titles("done", "web-shop")), ["Price formatting per locale", "Remove the old cart drawer (4f2a9c1)"]);
     assert.equal(await page.eval(doneFoot), "", "nothing archived: no «Archived»");
+  });
+
+  it("an undo of an archive written whose notices could not follow the card is drawn undone, saying so, its count from the desk", async () => {
+    const page = await openBoard();
+    const before = shopFile();
+    await openCard(page, "Price formatting per locale");
+    await page.click("#session .win-acts .win-arch");
+    await page.waitFor(`${barText}.includes('Archived "')`);
+    // The notices cannot be listed: those told of the card are not given it back, after the files are written.
+    const notices = store.paths.noticesDir;
+    fs.mkdirSync(notices, { recursive: true });
+    fs.chmodSync(notices, 0o000);
+    try {
+      await page.click("#move-bar .mv-act", "Undo");
+      await page.waitFor(`${barText}.includes('Back in Done')`);
+    } finally {
+      fs.chmodSync(notices, 0o700);
+    }
+    assert.equal(await page.eval(barText), "Back in Done. It stands, but the desk could not finish recording it: see its errors.");
+    assert.ok(await page.eval("document.querySelector('#move-bar .mv-dot') && !document.querySelector('#move-bar .mv-act')"), "calm, nothing to click but dismiss");
+    assert.deepEqual([shopFile(), archived()], [before, ""], "both files undone");
+    assert.deepEqual(await page.eval(titles("done", "web-shop")), ["Price formatting per locale", "Remove the old cart drawer (4f2a9c1)"]);
+    assert.equal(await page.eval(doneFoot), "", "the desk's count: nothing archived");
+    assert.equal((await takeErrors(page, "500", 1)).length, 1, "the browser's line of the request the desk failed");
+    assert.match(store.errors.last(5).join("\n"), /POST \/api\/boards\/web-shop\/undo.*the sessions told of "Price formatting per locale" may still be told/);
   });
 
   it("«Archived · N» opens the archives' list in the large window, the latest first, a line opening on its subtasks, a filter; «Restore» puts the card at the top of Done, with the bar's Undo", async () => {

@@ -5,7 +5,7 @@
 import { h } from "./dom.js";
 import { TEXT } from "./text.js";
 import { archiveCard } from "./archive.js";
-import { sendEdit, twins } from "./edits.js";
+import { sendEdit, twins, unrecordedOr } from "./edits.js";
 import { columnLabel, landsBeside } from "./moves.js";
 import { deskSessions } from "./status.js";
 
@@ -48,7 +48,7 @@ function deleteCard(project, { card: { title }, column }) {
     body: { card: title, from: column },
     card: title,
     text: kind,
-    says: () => (_board, unsaid) => ({ head: t.deleted(title), detail: unsaid ? TEXT.edits.unrecorded : t.nobody, undone: () => ({ head: t.undone, detail: t.where(title, columnLabel(column)) }) }),
+    says: () => (_board, unsaid) => ({ head: t.deleted(title), detail: unrecordedOr(unsaid, t.nobody), undone: (undoUnsaid) => ({ head: t.undone, detail: unrecordedOr(undoUnsaid, t.where(title, columnLabel(column))) }) }),
     lands: landsBeside(project, column, title),
     refused: (status) => (status === 423 ? { key: "held", head: kind.notDone(title), detail: `${t.held}.` } : twins(status, project, [title], t.rename)),
   });

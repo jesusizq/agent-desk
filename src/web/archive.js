@@ -8,7 +8,7 @@ import { closeWindows, codePointMarks, dialog, h, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
 import { countOf } from "./board-status.js";
 import { subtaskList } from "./card-part.js";
-import { sendEdit, twins } from "./edits.js";
+import { sendEdit, twins, unrecordedOr } from "./edits.js";
 import { columnLabel, landsBeside } from "./moves.js";
 import { dialogHead, projectMark } from "./pieces.js";
 import { DeskError, getJson, OfflineError, run } from "./server.js";
@@ -200,7 +200,7 @@ export function archiveCard(project, title) {
     body: { card: title, from: "Done" },
     card: title,
     text: kind,
-    says: () => (_board, unsaid) => ({ head: t.archived(title), detail: unsaid ? TEXT.edits.unrecorded : t.findIt(archivedIn(shownProjects()).n), undone: () => ({ head: t.undone, detail: TEXT.deletes.where(title, columnLabel("Done")) }) }),
+    says: () => (_board, unsaid) => ({ head: t.archived(title), detail: unrecordedOr(unsaid, t.findIt(archivedIn(shownProjects()).n)), undone: (undoUnsaid) => ({ head: t.undone, detail: unrecordedOr(undoUnsaid, TEXT.deletes.where(title, columnLabel("Done"))) }) }),
     lands: landsBeside(project, "Done", title),
     refused: (status) => (status === 423 ? { key: "held", head: kind.notDone(title), detail: `${TEXT.deletes.held}.` } : twins(status, project, [title], t.rename)),
   });
@@ -222,7 +222,7 @@ function restoreCard(project, { title, at, sha }) {
     body: { card: title, at, sha },
     card: title,
     text: kind,
-    says: () => (_board, unsaid) => ({ head: t.restored(title), detail: unsaid ? TEXT.edits.unrecorded : "", undone: () => ({ head: t.backIn, detail: t.again(title) }) }),
+    says: () => (_board, unsaid) => ({ head: t.restored(title), detail: unrecordedOr(unsaid, ""), undone: (undoUnsaid) => ({ head: t.backIn, detail: unrecordedOr(undoUnsaid, t.again(title)) }) }),
     lands: landsBeside(project, "Done", title),
     refused: (status, _why, answered) => (status === 422 && "taken" in answered && answered.taken === true ? { key: "taken", head: kind.notDone(title), detail: t.taken(title) } : undefined),
   });

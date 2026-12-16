@@ -105,9 +105,11 @@ function moveEdit({ project, body, focus }) {
         const back = lock === undefined && after !== undefined && (to === "Doing" || to === "Waiting") ? { to, lock: after } : undefined;
         // The session told of the move, which hears of the undo.
         const told = from === to ? undefined : (lock ?? back?.lock);
+        // With no session told, what failed after the write is its record (history.jsonl).
+        const notTold = told === undefined ? TEXT.edits.unrecorded : t.unsaid(holderName(told));
         /** @returns {string} */
         const said = () => {
-          if (unsaid) return t.unsaid(told === undefined ? t.holder : holderName(told));
+          if (unsaid) return notTold;
           if (from === to) return t.reordered;
           if (lock !== undefined) return t.told[to](holderName(lock, true)) + later(lock);
           return back ? t.back[back.to](holderName(back.lock)) : t.nobody;
@@ -115,7 +117,7 @@ function moveEdit({ project, body, focus }) {
         return {
           head: t.moved(title, columnLabel(to)),
           detail: said(),
-          undone: () => ({ head: t.undone(title, columnLabel(from)), detail: told === undefined ? t.nobodyWasTold : t.hearsIfRead(holderName(told, true)) }),
+          undone: (undoUnsaid) => ({ head: t.undone(title, columnLabel(from)), detail: undoUnsaid ? notTold : told === undefined ? t.nobodyWasTold : t.hearsIfRead(holderName(told, true)) }),
         };
       };
     },

@@ -5,7 +5,7 @@
 import { h, PROJECTS_KEY } from "./dom.js";
 import { lineTrim } from "./input-rules.js";
 import { TEXT } from "./text.js";
-import { sendEdit } from "./edits.js";
+import { sendEdit, unrecordedOr } from "./edits.js";
 import { composing } from "./layout.js";
 import { columnLabel, glow } from "./moves.js";
 import { projectMark } from "./pieces.js";
@@ -122,7 +122,7 @@ function add(project, title) {
       body: { title },
       card: title,
       text: TEXT.edits.kinds.add,
-      says: () => (_board, unsaid) => ({ head: t.added(title, columnLabel("Todo")), detail: unsaid ? TEXT.edits.unrecorded : "", undone: () => ({ head: t.undone(title), detail: "" }) }),
+      says: () => (_board, unsaid) => ({ head: t.added(title, columnLabel("Todo")), detail: unrecordedOr(unsaid, ""), undone: (undoUnsaid) => ({ head: t.undone(title), detail: unrecordedOr(undoUnsaid, "") }) }),
       lands: () => {
         glow(project, title);
         localStorage.setItem(LAST_KEY, project);
