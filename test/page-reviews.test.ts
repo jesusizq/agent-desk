@@ -594,15 +594,20 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       store.closeReview(r.id);
     });
 
-    it("keeps what is marked while the desk does not answer, and saves it once it does", async () => {
+    it("keeps what is marked while the desk does not answer, and saves it once it does, not at every drawing", async () => {
       const r = publish("rv-offline", "Offline marks");
       const page = await openReview("Offline marks");
       await page.eval(`(() => {
         window.realFetch = window.fetch;
-        window.fetch = (url, init) => String(url).startsWith("/api/reviews/") && init?.method === "POST" ? Promise.reject(new TypeError("Failed to fetch")) : window.realFetch(url, init);
+        window.stateTries = 0;
+        window.fetch = (url, init) => String(url).startsWith("/api/reviews/") && init?.method === "POST" ? (String(url).endsWith("/state") && window.stateTries++, Promise.reject(new TypeError("Failed to fetch"))) : window.realFetch(url, init);
       })()`);
       await keepInFrame(page, 2);
       await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')");
+      // Only the saves fail: the page still reaches the desk, so it is not offline, and each drawing must not try again.
+      const tries = await page.eval<number>("window.stateTries");
+      for (let i = 0; i < 5; i++) await fetchNow(page).then(() => new Promise((done) => setTimeout(done, 100)));
+      assert.ok((await page.eval<number>("window.stateTries")) - tries <= 1, "at most the one try its backoff allows");
       assert.match(await page.eval<string>(`JSON.stringify(JSON.parse(localStorage.getItem('agent-desk:reviews'))[${JSON.stringify(r.id)}].ops)`), /"op":"set","key":"answers"/);
       assert.deepEqual(store.reviewState(r.id).data, {}, "nothing reached the desk");
       // Opened again meanwhile: its opening is tried, and as this copy shows it opened already, its failure is no news.

@@ -172,15 +172,21 @@ const RETRY_MAX_MS = 60_000;
  * state (flush) and its earlier rounds' late answers (handOver). @typedef {"state" | "late"} Save
  */
 /**
- * Saves the desk failed, by review and Save (out of reach is not counted: sendKept waits for it to answer): the
- * failures in a row and the timer of the next try, 0 once it is due. @type {Map<string, { failures: number, timer: number }>}
+ * Saves the desk failed or did not answer, by review and Save: the failures in a row, the timer of the next try (0
+ * once it is due), and whether the latest was out of reach, which the desk answering again makes due at once.
+ * @type {Map<string, { failures: number, timer: number, away: boolean }>}
  */
 const retries = new Map();
-/** The desk failed save `what` of review `id`: sendKept leaves it alone until its next try, set once a try. @param {string} id @param {Save} what */
-function retryLater(id, what) {
+/** Whether sendKept last ran with the desk out of reach: the next one that finds it back sends what waited for it. */
+let wasAway = false;
+/**
+ * The desk failed save `what` of review `id`, or did not answer it (`away`) while the page still reached it:
+ * sendKept leaves it alone until its next try, set once a try. @param {string} id @param {Save} what @param {boolean} [away]
+ */
+function retryLater(id, what, away = false) {
   const was = retries.get(`${id} ${what}`);
   if (was?.timer) return; // tried again before its time (flushNow, a change made) and failed again: the next try stands
-  const next = { failures: (was?.failures ?? 0) + 1, timer: 0 };
+  const next = { failures: (was?.failures ?? 0) + 1, timer: 0, away };
   next.timer = window.setTimeout(() => ((next.timer = 0), sendKept()), Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (next.failures - 1)));
   retries.set(`${id} ${what}`, next);
 }
@@ -259,12 +265,14 @@ function tellFailed(id, text, error = new Error(text)) {
   else report(text, error);
 }
 /**
- * A save of review `id` kept on this device to go again: out of reach, once the desk answers (the status bar says
- * it is offline); the desk failing, at its next try (retryLater), and said. @param {string} id @param {Save} what @param {unknown} error
+ * A save of review `id` kept on this device to go again at its next try (retryLater): out of reach, also once the
+ * desk answers again (the status bar says it is offline; a lone failure while the page reaches it is no reason to
+ * try at every drawing); the desk failing, said. @param {string} id @param {Save} what @param {unknown} error
  */
 function keptForLater(id, what, error) {
-  if (error instanceof OfflineError) return void status.set(id, "kept");
-  retryLater(id, what);
+  const away = error instanceof OfflineError;
+  retryLater(id, what, away);
+  if (away) return void status.set(id, "kept");
   tellNotSaved(id, TEXT.review.failedKept(/** @type {Error} */ (error).message), error);
 }
 /**
@@ -363,7 +371,9 @@ async function savedFirst(id) {
 }
 /** Changes kept offline go once the desk answers again (those the desk failed, at their next try), and those of rounds a newer one replaced as their late answers. */
 export function sendKept() {
-  if (ui.offline || !ui.loaded) return;
+  if (ui.offline || !ui.loaded) return void (wasAway = true);
+  if (wasAway) for (const r of retries.values()) if (r.away) (clearTimeout(r.timer), (r.timer = 0));
+  wasAway = false;
   for (const id of [...pending.keys()]) {
     if (flying.has(id) || timers.has(id) || !due(id, "state")) continue;
     if (R(id)) void flush(id);
