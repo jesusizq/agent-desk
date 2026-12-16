@@ -213,8 +213,14 @@ export class Page {
     }
   }
 
-  resize(width: number, height: number): Promise<unknown> {
-    return this.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  /**
+   * Resizes the viewport and returns once the page has handled it: CSS follows the new size at once, but the
+   * page's `resize` listeners run only at the next frame's rendering update, before its animation frame callbacks.
+   */
+  async resize(width: number, height: number): Promise<void> {
+    await this.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await this.waitFor(`innerWidth === ${width} && innerHeight === ${height}`);
+    await this.eval(`new Promise((r) => (document.hidden ? setTimeout(r, 100) : requestAnimationFrame(() => r(true))))`);
   }
 
   async goto(url: string): Promise<void> {
