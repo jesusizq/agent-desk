@@ -70,7 +70,7 @@ import {
 } from "../core/model.ts";
 import { optionsText, readOptionMarks } from "../core/options.ts";
 import { latestRoundAt, OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, lateLine, reviewLine, roundSent, roundUnopened } from "../web/review-rules.js";
-import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, LockBusy, moveInto, readJson, sleep, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
+import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, LockBusy, moveInto, readJson, readPlainText, sleep, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import { StorePaths } from "./paths.ts";
 import { changedOnly, type DeskMove, joinNotices, movedCard, nextNotice, type NoticeCard, noticeKey, noticeKeysOf, noticeTitle, readBoardNotice } from "../board/notice.ts";
 import type { BoardBack } from "../board/file.ts";
@@ -2228,6 +2228,20 @@ export class Store {
 
   // ── Agents ──────────────────────────────────────────────────────────────
 
+  /** Keeps the whole brief a sub-agent was launched with (`launch`, its launch id), cut to AGENT_BRIEF_MAX characters. */
+  keepAgentBrief(sessionId: string, launch: string, brief: string): void {
+    const file = this.paths.agentBrief(sessionId, launch);
+    ensureDir(path.dirname(file));
+    writeAtomic(file, brief.length > AGENT_BRIEF_MAX ? `${brief.slice(0, AGENT_BRIEF_MAX - 1)}…` : brief);
+  }
+
+  /** The brief kept for the sub-agent launched as `launch`; undefined when none was. */
+  agentBrief(sessionId: string, launch: string): string | undefined {
+    const file = this.paths.agentBrief(sessionId, launch);
+    // UTF-8 takes at most 3 bytes for each of the UTF-16 units keepAgentBrief counts.
+    return readPlainText(file, AGENT_BRIEF_MAX * 3, (size) => new Error(`${file}: ${size} bytes, more than a sub-agent's brief of ${AGENT_BRIEF_MAX} characters is ever kept as; the desk writes it whole, so something else wrote it: remove it`));
+  }
+
   getAgent(sessionId: string, name: string): Agent | undefined {
     const file = this.paths.agent(sessionId, name);
     const raw = readJson(file);
@@ -3766,7 +3780,7 @@ export class Store {
   /** What is a session's own besides its record and its services: archived, and deleted from the archive, with it. */
   private sessionParts(sessionId: string): string[] {
     const p = this.paths;
-    return [p.agentDir(sessionId), p.metrics(sessionId), p.handoff(sessionId), p.messageDir(sessionId), p.notesOf(sessionId)];
+    return [p.agentDir(sessionId), p.metrics(sessionId), p.handoff(sessionId), p.messageDir(sessionId), p.notesOf(sessionId), p.agentBriefsOf(sessionId)];
   }
 
   /**
@@ -4269,6 +4283,8 @@ const reportedOf = (a: Agent) => ({
 
 const ANSWER_MAX = 20_000;
 const MESSAGES_KEPT = 500;
+/** The longest brief of a sub-agent kept whole. */
+export const AGENT_BRIEF_MAX = 32_000;
 /** A prompt can be a pasted log; the history keeps a bounded copy of it. */
 /** A question's first line, at most 200 characters, to name it in a message. */
 function headline(value: string): string {

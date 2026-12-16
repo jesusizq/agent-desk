@@ -1366,6 +1366,8 @@ function launchAgent(input: Common, ctx: HookContext): void {
     summary: plainSummary(prompt, description),
     state: "working" as const,
   }));
+  // The whole brief, for whoever takes the card over if the agent is cut off (the card's brief).
+  if (toolUseId !== "" && prompt.trim() !== "") ctx.store.keepAgentBrief(input.sessionId, toolUseId, prompt);
 }
 
 const ROLE = /^(?:you are|you're|act as|eres|actúa como|actua como)\b/i;

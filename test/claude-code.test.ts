@@ -13,7 +13,7 @@ import { procInfo } from "../src/core/proc.ts";
 import { reviewStatus } from "../src/core/model.ts";
 import { inToReview } from "../src/web/review-rules.js";
 import { shownUnder } from "../src/web/agent-rules.js";
-import type { Store } from "../src/store/store.ts";
+import { AGENT_BRIEF_MAX, type Store } from "../src/store/store.ts";
 import { boldSpans } from "../src/web/mark-rules.js";
 import { gitIn, landedRepo, LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, running, tempHome, testStore, toShow } from "./helpers.ts";
 import { addCard, lockCard } from "../src/board/board.ts";
@@ -628,6 +628,17 @@ describe("Claude Code hooks", () => {
     assert.deepEqual(agents.map((a) => [a.name, a.ref, a.state]), [["fix-pay-button", "a-1", "done"], ["fix-pay-button-2", "a-2", "working"]]);
     assert.equal(agents[0]?.goal, "Fix pay button");
     assert.equal(agents[0]?.activity, "Fixed: the button is fixed at the bottom.");
+    assert.equal(store.agentBrief("cc-1", "toolu_1"), "Fix the pay button\nin checkout", "its whole brief kept by its launch id");
+    assert.equal(agents[0]?.launch, "toolu_1");
+    assert.equal(fs.statSync(store.paths.agentBrief("cc-1", "toolu_1")).mode & 0o777, 0o600);
+    // Read as a plain file only, and no larger than one kept.
+    const linked = store.paths.agentBrief("cc-1", "toolu_2");
+    fs.rmSync(linked);
+    fs.symlinkSync(store.paths.agentBrief("cc-1", "toolu_1"), linked);
+    assert.throws(() => store.agentBrief("cc-1", "toolu_2"), /symbolic link/);
+    fs.rmSync(linked);
+    fs.writeFileSync(linked, "x".repeat(AGENT_BRIEF_MAX * 3 + 1));
+    assert.throws(() => store.agentBrief("cc-1", "toolu_2"), /bytes, more than a sub-agent's brief/);
   });
 
   it("names an agent launched outside the Agent tool (a workflow) after the label Claude Code noted for it", () => {

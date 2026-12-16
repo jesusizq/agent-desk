@@ -55,6 +55,10 @@ export class StorePaths {
   get notesDir() { return path.join(this.home, "notes"); }
   notesOf(sessionId: string) { return this.inside(this.notesDir, id(sessionId, "session id")); }
   note(sessionId: string, key: string) { return this.inside(this.notesOf(sessionId), `${id(key, "note key")}.json`); }
+  /** The whole brief each sub-agent was launched with, by its launch id, one folder per session (the agent records keep only its title). */
+  get agentBriefsDir() { return path.join(this.home, "agent-briefs"); }
+  agentBriefsOf(sessionId: string) { return this.inside(this.agentBriefsDir, id(sessionId, "session id")); }
+  agentBrief(sessionId: string, launch: string) { return this.inside(this.agentBriefsOf(sessionId), `${id(launch, "agent launch id")}.md`); }
   get messagesDir() { return path.join(this.home, "messages"); }
   messageDir(sessionId: string) { return this.inside(this.messagesDir, id(sessionId, "session id")); }
   message(sessionId: string, messageId: string) { return this.inside(this.messageDir(sessionId), `${id(messageId, "message id")}.json`); }

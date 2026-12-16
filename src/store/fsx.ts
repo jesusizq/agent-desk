@@ -158,6 +158,26 @@ export function openPlainFile(file: string, flags: number): { fd: number; stat: 
   }
 }
 
+/**
+ * The text of the plain file `file` (openPlainFile: NotPlainFile for a link, a folder or a FIFO), refused past
+ * `maxBytes` with the error `tooBig` makes of its size; undefined when it does not exist.
+ */
+export function readPlainText(file: string, maxBytes: number, tooBig: (size: bigint) => Error): string | undefined {
+  let opened: { fd: number; stat: fs.BigIntStats };
+  try {
+    opened = openPlainFile(file, fs.constants.O_RDONLY);
+  } catch (error) {
+    if (isCode(error, "ENOENT")) return undefined;
+    throw error;
+  }
+  try {
+    if (opened.stat.size > BigInt(maxBytes)) throw tooBig(opened.stat.size);
+    return fs.readFileSync(opened.fd, "utf8");
+  } finally {
+    fs.closeSync(opened.fd);
+  }
+}
+
 export function writeJson(file: string, value: unknown): void {
   writeAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
 }
