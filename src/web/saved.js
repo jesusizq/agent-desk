@@ -8,6 +8,8 @@ export const SAVED_CACHE = "agent-desk-2";
 
 /** Why the worker last failed to register on this device: said once, not at every load. */
 const FAILED_KEY = "agent-desk:no-saved-desk";
+/** Why the worker last failed to register on this device, if it did. */
+export const registerFailure = () => localStorage.getItem(FAILED_KEY) ?? undefined;
 
 /**
  * Registers the worker as the module it is. A browser that cannot run it as one keeps the classic

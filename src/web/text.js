@@ -838,6 +838,8 @@ export const TEXT = {
     pushHint: "On this phone, even when it is locked, while the desk's PIN is in: how many questions and new reviews wait, never what they say",
     pushInstall: "Add the desk to the Home Screen first (Share → Add to Home Screen), then open it from there",
     pushDenied: "Notifications are not allowed for the desk: allow them in Settings → Notifications",
+    /** @param {string} why */
+    pushNoWorker: (why) => `Cannot be set: the desk's background part did not start on this phone (${why})`,
   },
   newLabel: "New",
   copy: "Copy",
