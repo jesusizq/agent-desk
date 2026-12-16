@@ -1666,6 +1666,7 @@ dialog.review:not([open]) { transform: translateY(10px) scale(.995); }
 .rv-sub .pname { overflow: hidden; text-overflow: ellipsis; }
 .rv-dot { color: var(--muted); }
 .rv-count { color: var(--text); font-weight: 600; flex: none; }
+.rv-sent-at { flex: none; }
 .rv-saved { display: inline-flex; align-items: center; gap: 4px; min-width: 0; transition: color var(--dur-2) var(--ease-out); }
 .rv-saved > span { overflow: hidden; text-overflow: ellipsis; }
 .rv-saved svg.i { width: 13px; height: 13px; color: var(--done); transition: opacity var(--dur-2) var(--ease-out); }

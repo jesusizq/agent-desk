@@ -8,6 +8,7 @@ import { handleHook, readHookInput } from "../adapters/claude-code/hooks.ts";
 import { Store } from "../src/store/store.ts";
 import { arrived, base, browser, DRAWN, elsewhere, fetchNow, OFF_SCALE, open, pages, setupPage, SKIP, STILL, store, until } from "./page-harness.ts";
 import { renderOptionsPage } from "../src/cli/review-options.ts";
+import { shownOf } from "./helpers.ts";
 import { type Page } from "./browser.ts";
 
 /**
@@ -283,8 +284,17 @@ paint();
       assert.deepEqual(store.takeInbox("rv-send").map((e) => e.answer), [line], "delivered word for word");
       assert.equal(store.getReview(r.id)?.sends.length, 1);
       assert.equal(await page.eval<boolean>("document.getElementById('review').open"), true, "kept: the review stays open to go on");
+      // Sent with 1 of 3 and kept open, it reads as sent, never as a review untouched since: in its bar and on its line.
+      const at = store.getReview(r.id)?.sends[0]?.at ?? "";
+      const sentAt = await page.eval<string>(`new Date(${JSON.stringify(at)}).toTimeString().slice(0, 5)`);
+      await page.waitFor(`document.querySelector('.rv-sent-at')?.textContent === ${JSON.stringify(`Sent ${sentAt}`)}`);
       await page.click(".rv-back");
       await page.waitFor(`!document.getElementById('review').open && ${cardLine("Error messages")}`);
+      assert.match(await page.eval<string>(`${cardLine("Error messages")}.textContent`), new RegExp(`^Review\\s*Error messages · 1 of 3 · Sent ${sentAt}Continue ›$`));
+      // Copied for another conversation afterwards: its line says so.
+      store.sendReview(r.id, "other", shownOf(store, r.id));
+      const copied = await page.eval<string>(`new Date(${JSON.stringify(store.getReview(r.id)?.sends[1]?.at ?? "")}).toTimeString().slice(0, 5)`);
+      await page.waitFor(`${cardLine("Error messages")}?.textContent.includes(${JSON.stringify(`· 1 of 3 · Copied ${copied}`)})`);
       // Kept as a decision, never as a question open to answer.
       assert.equal(await page.eval<boolean>("[...document.querySelectorAll('.pv-need, .next')].some((n) => n.textContent.includes('Error messages'))"), false);
       const kept = store.listQuestions().find((q) => q.review?.id === r.id);

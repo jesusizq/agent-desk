@@ -809,8 +809,10 @@ A session publishes an HTML page it made for the developer to review or choose f
 (`agent-desk review "<title>" --page <file.html>`) and ends its turn. The review is then
 open on the desk (`inToReview`, `src/web/review-rules.js`): a line in the card its
 session holds, in Waiting on you (`reviewCardLine`, `src/web/review.js`), with its title, its round, New
-while its latest round is not opened, the page's progress, and "Open ›" or, once opened, "Continue ›",
-which opens the review's window. Until its latest round is opened on the desk (`openedAt`, on any
+while its latest round is not opened, the page's progress, "Sent <time>" (or "Copied <time>") once its
+latest round was sent, and "Open ›" or, once opened, "Continue ›", which opens the review's window; the
+window's bar carries the same mark. A send with "Keep it open on its card" checked, the sheet's default
+unless the page counts every answer in, leaves the review open: the mark tells it from one never sent. Until its latest round is opened on the desk (`openedAt`, on any
 device), it also calls the developer as a question does, whoever published it (a page opened in the
 browser too): counted in the page's title and the app badge, the page's chime and notification, and
 the phone's push; each new round calls again. Opened, it waits in its card at the developer's pace. Only a round published at or after `review-alerts.json`'s `since`

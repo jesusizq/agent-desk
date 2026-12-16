@@ -1181,6 +1181,10 @@ export const TEXT = {
     sentSession: (t, read) => `Sent to the session ${t} · ${read ? `read ${read}` : "not read yet"} · you can go on and send again`,
     /** @param {string} t @param {string | null} read */
     sentOther: (t, read) => `Copied for another conversation ${t} · ${read ? `read ${read}` : "not read yet"}`,
+    /** @param {string} when */
+    sentAt: (when) => `Sent ${when}`,
+    /** @param {string} when */
+    copiedAt: (when) => `Copied ${when}`,
     back: "Board",
     backTitle: "Back to the board (Esc)",
     frameTitle: "The review page",

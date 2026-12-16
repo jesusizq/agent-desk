@@ -5,14 +5,14 @@
 import { dialog, h, icon, patch, REVIEWS_KEY } from "./dom.js";
 import { logError } from "./errors.js";
 import { TEXT } from "./text.js";
-import { ago, dayLabel } from "./format.js";
+import { ago, dayLabel, stamp } from "./format.js";
 import { armedButton } from "./control.js";
 import { badge, inform, localLink, projectMark, report, sayIn, sheetError, shortUrl } from "./pieces.js";
 import { bindDraft, draftKind, draftWent, textOf } from "./drafts.js";
 import { DeskError, getJson, OfflineError, post, postJson, refresh, run, statusLine, unlockEnded } from "./server.js";
 import { absent, data, ID, isLive, label, ON_THIS_MACHINE, page, S, takesMessages, ui } from "./state.js";
 import { LOCAL_URL, LOCAL_URL_MAX } from "./input-rules.js";
-import { inToReview, lateLine, lateUnseen, parseProgress, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, latestRoundAt, reviewLine, roundUnopened } from "./review-rules.js";
+import { inToReview, lateLine, lateUnseen, parseProgress, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, latestRoundAt, reviewLine, roundSent, roundUnopened } from "./review-rules.js";
 
 /** @typedef {import("../core/protocol.ts").Review} Review */
 /** @typedef {import("../core/protocol.ts").ReviewLate} ReviewLate */
@@ -519,6 +519,7 @@ function drawView() {
   const saved = st === "saving" ? t.saving : st === "kept" ? t.offlineSaved : typeof st === "object" ? ("error" in st ? st.error : st.note) : t.saved;
   const everywhere = st === undefined || st === "saved" ? (ON_THIS_MACHINE ? h("span", { class: "lbl-long" }, t.savedEverywhere) : null) : null;
   const name = projectMark(r.project.name)[1];
+  const sent = sentMark(r);
   const line = h("i", {});
   line.style.width = `${percentOf(current.progress ?? r.progress)}%`;
   // The bar is redrawn; the frame is only ever placed, as moving it would load the page again.
@@ -543,6 +544,7 @@ function drawView() {
           name,
           h("span", { class: "rv-dot pdot" }, "·"),
           h("span", { class: "rv-count num" }, countOf(current.progress ?? r.progress)),
+          sent ? [h("span", { class: "rv-dot" }, "·"), h("span", { class: "rv-sent-at" }, sent)] : null,
           h("span", { class: "rv-dot" }, "·"),
           h("span", { class: `rv-saved${st === "saving" ? " saving" : failed ? " failed" : ""}`, title: saved, role: "status" }, failed ? icon("x") : icon("check"), h("span", {}, saved, everywhere)),
         ),
@@ -1028,6 +1030,16 @@ export function reviewFacts(r) {
 }
 
 /**
+ * Its latest round's last send, said on its line and in its window's bar so a review kept open after it reads
+ * apart from one never sent; null while that round is unsent. @param {Review} r @returns {string | null}
+ */
+function sentMark(r) {
+  const last = roundSent(r) ? r.sends.at(-1) : undefined;
+  if (!last) return null;
+  return last.to ? TEXT.review.sentAt(stamp(last.at)) : TEXT.review.copiedAt(stamp(last.at));
+}
+
+/**
  * A review's line on the card of its session: what it is, its round, how far along, and the way into it;
  * one click opens it. @param {Review} r
  */
@@ -1040,7 +1052,7 @@ export function reviewCardLine(r) {
   // Published from a page opened in the browser while several reviews of its session were open: those still open are named.
   const earlier = (r.mayContinue ?? []).map(R).filter((x) => x !== undefined && !x.closedAt).map((x) => x?.title ?? "");
   const late = r.closedAt ? [] : lateUnseen(r).map((x) => x.round);
-  const after = [countOf(r.progress), earlier.length > 0 ? t.mayContinue(earlier) : "", late.length > 0 ? t.lateOn(late) : ""].filter(Boolean).join(" · ");
+  const after = [countOf(r.progress), sentMark(r) ?? "", earlier.length > 0 ? t.mayContinue(earlier) : "", late.length > 0 ? t.lateOn(late) : ""].filter(Boolean).join(" · ");
   const line = h(
     "div",
     {
