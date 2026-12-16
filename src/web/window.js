@@ -6,7 +6,7 @@ import { closeWindows, codePointMarks, dialog, h, icon, patch } from "./dom.js";
 import { arrive } from "./motion.js";
 import { TEXT } from "./text.js";
 import { standWord } from "./agents.js";
-import { cardCarrying, cardTitled, countOf } from "./board-status.js";
+import { cardAt, cardCarrying, countOf, refKey, refOf } from "./board-status.js";
 import { cardPart } from "./card-part.js";
 import { cardActs } from "./deletes.js";
 import { chat } from "./chat.js";
@@ -30,6 +30,7 @@ import { asksOf, data, heldFor, isLive, leftSince, metricsOf, needsYou, page, S,
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("./board-status.js").Placed} Placed */
+/** @typedef {import("./board-status.js").CardRef} CardRef */
 /** @typedef {import("./state.js").PanelTab} PanelTab */
 /** @typedef {import("./state.js").Shown} Shown */
 /** @typedef {import("./dom.js").Child} Child */
@@ -37,9 +38,9 @@ import { asksOf, data, heldFor, isLive, leftSince, metricsOf, needsYou, page, S,
 const d = dialog("session");
 
 /**
- * What the window draws, as the desk has it now: the session, and the card by its `title` and where it is (`at`), which
- * a board that cannot be read (`unreadable`, why) does not say.
- * @typedef {{ project: string, s: Session | undefined, title: string | null, at: Placed | null, unreadable: string | null }} Now
+ * What the window draws, as the desk has it now: the session, and the card by its reference (`ref`), its `title` and
+ * where it is (`at`), which a board that cannot be read (`unreadable`, why) does not say.
+ * @typedef {{ project: string, s: Session | undefined, ref: CardRef | null, title: string | null, at: Placed | null, unreadable: string | null }} Now
  */
 
 /** @param {string} project */
@@ -51,10 +52,14 @@ function whyUnread(project) {
   return board && "unreadable" in board ? board.unreadable : null;
 }
 
-/** Opens a board card, which the window stays on: beside the conversation of the session holding it, ended too, while the desk has one. @param {string} project @param {string} title */
-export function openCard(project, title) {
-  const lock = cardTitled(boardOf(project), title)?.card.lock;
-  show({ sid: lock !== undefined && S(lock) ? lock : null, card: { project, title } });
+/**
+ * Opens a board card, which the window stays on, renamed too: beside the conversation of the session holding it, ended
+ * too, while the desk has one. @param {string} project @param {import("./board-status.js").Named} card
+ */
+export function openCard(project, card) {
+  const ref = refOf(card);
+  const lock = cardAt(boardOf(project), ref)?.card.lock;
+  show({ sid: lock !== undefined && S(lock) ? lock : null, card: { project, ref, title: card.title } });
 }
 
 /** Opens a session: its conversation, beside the card that carries it at each moment, when it holds one. @param {string} sid */
@@ -89,21 +94,22 @@ function show(next) {
 /**
  * The window's session and card, as the desk has them now; null once it has neither. The session stays the one it
  * opened on, whoever holds the card later: its conversation is never taken away while it is read. The card is the one
- * the developer opened, until its board, read, no longer has it; else the one that carries the session now. A card a
- * session takes gets its conversation.
+ * the developer opened, renamed or given an id since too, until its board, read, no longer has it; else the one that
+ * carries the session now. A card a session takes gets its conversation.
  * @returns {Now | null}
  */
 function settle() {
   if (!ui.shown) return null;
   const { sid, card } = ui.shown;
-  const titled = card ? cardTitled(boardOf(card.project), card.title) : undefined;
-  const s = S(sid ?? titled?.card.lock ?? "");
-  const asked = card && (titled || whyUnread(card.project) !== null) ? card : null;
+  const found = card ? cardAt(boardOf(card.project), card.ref) : undefined;
+  const s = S(sid ?? found?.card.lock ?? "");
+  // Kept as the board has it now: by its id once it has one, so a later rename does not lose it.
+  const asked = card && found ? { project: card.project, ref: refOf(found.card), title: found.card.title } : card && whyUnread(card.project) !== null ? card : null;
   const project = asked?.project ?? s?.project.name;
   if (project === undefined) return null;
   ui.shown = { sid: s?.id ?? null, card: asked };
-  const at = titled ?? (s ? cardCarrying(boardOf(project), s.id) : undefined) ?? null;
-  return { project, s, title: at?.card.title ?? asked?.title ?? null, at, unreadable: whyUnread(project) };
+  const at = found ?? (s ? cardCarrying(boardOf(project), s.id) : undefined) ?? null;
+  return { project, s, ref: at ? refOf(at.card) : (asked?.ref ?? null), title: at?.card.title ?? asked?.title ?? null, at, unreadable: whyUnread(project) };
 }
 
 // ---------- The focus, back where it was ----------
@@ -113,10 +119,10 @@ const boardCards = () => [...document.querySelectorAll(".pv-board .pv-card:not([
 const cardId = (c) => `${c.dataset.project ?? ""} ${c.dataset.key}`;
 /** The board cards (cardId) that take the focus as the window closes: its own, else the ones after it, else those before it, as the board was. @type {string[]} */
 let nearby = [];
-/** Finds its card on the board behind the window, where it still is. @param {Shown} at */
-function rememberCard({ sid, card }) {
+/** Finds its card on the board behind the window, where it still is: of `project`, by its reference; else the session's dotted card. @param {string} project @param {string | null} sid @param {CardRef | null} ref */
+function rememberCard(project, sid, ref) {
   const was = boardCards();
-  const i = was.findIndex((c) => (card ? c.dataset.project === card.project && c.dataset.title === card.title : c.dataset.key === `nc-${sid}`));
+  const i = was.findIndex((c) => (ref ? c.dataset.project === project && c.dataset.card === refKey(ref) : c.dataset.key === `nc-${sid}`));
   if (i >= 0) nearby = [...was.slice(i), ...was.slice(0, i).reverse()].map(cardId);
 }
 // The browser gives the focus back to what opened the window; gone from the page since (a dotted card whose results
@@ -237,8 +243,8 @@ function draw() {
     d.close();
     return false;
   }
-  const { project, s, title } = w;
-  rememberCard({ sid: s?.id ?? null, card: title === null ? null : { project, title } });
+  const { project, s, ref } = w;
+  rememberCard(project, s?.id ?? null, ref);
   const tabbed = s !== undefined && TABBED.matches;
   // With no tabs to say it, the card's tab is not kept: narrowed later, the window would hide the box being typed in.
   if (!tabbed) ui.panelTab = "conversation";
@@ -266,7 +272,7 @@ function draw() {
             toEndButton(),
           )
         : null,
-      h("section", { class: "win-card", "data-key": `card-${project}-${title ?? s?.id}`, ...asPart("card", tabbed, title === null ? t.session : t.card) }, cardPart(w, draw)),
+      h("section", { class: "win-card", "data-key": `card-${project}-${ref === null ? s?.id : refKey(ref)}`, ...asPart("card", tabbed, ref === null ? t.session : t.card) }, cardPart(w, draw)),
     ),
   );
   ui.panelDrawn = shows(w);

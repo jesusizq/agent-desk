@@ -79,7 +79,7 @@ const PLACES: ({
   {
     name: "what a card moved to Waiting waits for",
     source: "move-waits.js input",
-    open: (page) => page.eval(`import("/move-waits.js").then((m) => m.moveCard({ project: "web-shop", body: { card: "Stripe webhooks", from: "Doing", to: "Waiting" } }))`),
+    open: (page) => page.eval(`import("/move-waits.js").then((m) => m.moveCard({ project: "web-shop", card: { title: "Stripe webhooks" }, from: "Doing", to: "Waiting" }))`),
     field: "#board-waits input",
     cancel: "#board-waits button.secondary",
     close: () => fs.writeFileSync(board(), fs.readFileSync(board(), "utf8").replace("Stripe webhooks", "Stripe hooks")),

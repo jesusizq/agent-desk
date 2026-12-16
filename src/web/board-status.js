@@ -1,6 +1,7 @@
 // @ts-check
-// How the work stands: a project board's columns as the desk draws them, one to one (docs/board.md), and where
-// a card is on its board. The one owner of that mapping; no page state, so it runs and is tested anywhere.
+// How the work stands: a project board's columns as the desk draws them, one to one (docs/board.md), how the page
+// names a card (CardRef) and where it is on its board. The one owner of that mapping; no page state, so it runs and
+// is tested anywhere.
 
 /** @typedef {import("../core/protocol.ts").DeskBoard} DeskBoard */
 /** @typedef {import("../core/protocol.ts").Card} Card */
@@ -51,8 +52,30 @@ function findCard(board, is) {
   }
   return undefined;
 }
-/** @param {DeskBoard | undefined} board @param {string} title */
-export const cardTitled = (board, title) => findCard(board, (c) => c.title === title);
+/**
+ * How the page names a card: by its id or, written by hand and given none yet, by its exact title. The one owner of
+ * that naming: request bodies (named), keys and DOM attributes (refKey) and lookups (isCard, cardAt) go through it.
+ * @typedef {{ id: string } | { title: string }} CardRef
+ */
+/** A card as the page names it (refOf) and says it, by its title as the board had it. @typedef {Pick<Card, "id" | "title">} Named */
+/** A card's reference: its id when it has one. @param {Named} card @returns {CardRef} */
+export const refOf = (card) => (card.id !== undefined ? { id: card.id } : { title: card.title });
+// A title can be anything, one that reads as an id too: the prefix keeps an id's key and a title's apart.
+/** The one string a reference is known by: in keys, DOM attributes (`data-card`) and the page's own state. @param {CardRef} ref */
+export const refKey = (ref) => ("id" in ref ? `id:${ref.id}` : `title:${ref.title}`);
+/** The reference a key (refKey) stands for; undefined for any other text. @param {string} key @returns {CardRef | undefined} */
+export const keyRef = (key) => (key.startsWith("id:") ? { id: key.slice(3) } : key.startsWith("title:") ? { title: key.slice(6) } : undefined);
+/**
+ * Whether `card` is the one `ref` names: of that id; by title, of that title, given an id since or not.
+ * @param {CardRef} ref @param {Named} card
+ */
+export const isCard = (ref, card) => ("id" in ref ? card.id === ref.id : card.title === ref.title);
+/** The card `ref` names on a board, and its column: the first, In progress first. @param {DeskBoard | undefined} board @param {CardRef} ref */
+export const cardAt = (board, ref) => findCard(board, (c) => isCard(ref, c));
+/** How a request body names the card: `id`, else `card`, its exact title. @param {CardRef} ref @returns {{ id: string } | { card: string }} */
+export const named = (ref) => ("id" in ref ? { id: ref.id } : { card: ref.title });
+/** How a move's body names the card it goes before: `beforeId`, else `before`, its exact title. @param {CardRef} ref @returns {{ beforeId: string } | { before: string }} */
+export const namedBefore = (ref) => ("id" in ref ? { beforeId: ref.id } : { before: ref.title });
 /** The card that carries session `id`, of those it holds: the first, In progress first; the desk shows the session in it. @param {DeskBoard | undefined} board @param {string} id */
 export const cardCarrying = (board, id) => findCard(board, (c) => c.lock === id);
 
@@ -174,40 +197,40 @@ export const drawnAs = (column, whole) => (column !== "Done" ? "file" : whole ? 
 const inDrawnOrder = (cards, drawn) => (drawn === "file" ? cards : drawn === "reversed" ? [...cards].reverse() : cards.slice(-DONE_LATEST).reverse());
 
 /**
- * A move's `before`: the title of the card that follows the moved one in the file once it lands at `at`,
- * its place among the cards drawn; undefined, the column's end.
- * @param {string[]} titles the column's cards in the file's order, the moved one left out @param {number} at @param {Drawn} drawn
+ * A move's `before`: the card that follows the moved one in the file once it lands at `at`, its place among the
+ * cards drawn; undefined, the column's end.
+ * @template T @param {T[]} cards the column's cards in the file's order, the moved one left out @param {number} at @param {Drawn} drawn
  */
-export function beforeAt(titles, at, drawn) {
+export function beforeAt(cards, at, drawn) {
   if (drawn === "latest") return undefined;
-  return titles[drawn === "reversed" ? titles.length - at : at];
+  return cards[drawn === "reversed" ? cards.length - at : at];
 }
 
-/** Whether a card put before `before` in its own column stays where it is. @param {string[]} titles the column's cards in the file's order @param {string} card @param {string | undefined} before */
-export function staysPut(titles, card, before) {
-  const i = titles.indexOf(card);
-  return i !== -1 && titles[i + 1] === before;
+/** Whether a card put before `before` in its own column stays where it is. @template T @param {T[]} cards the column's cards in the file's order @param {T} card @param {T | undefined} before */
+export function staysPut(cards, card, before) {
+  const i = cards.indexOf(card);
+  return i !== -1 && cards[i + 1] === before;
 }
 
 /**
  * The `before` of one step up (-1) or down (1) of a card in its column, in the order drawn; null when it
  * cannot take that step (the first going up, the last going down, Done folded).
- * @param {string[]} titles the column's cards in the file's order @param {string} card @param {-1 | 1} step @param {Drawn} drawn
- * @returns {{ before: string | undefined } | null}
+ * @template T @param {T[]} cards the column's cards in the file's order @param {T} card @param {-1 | 1} step @param {Drawn} drawn
+ * @returns {{ before: T | undefined } | null}
  */
-export function stepped(titles, card, step, drawn) {
+export function stepped(cards, card, step, drawn) {
   if (drawn === "latest") return null;
-  const shown = drawn === "reversed" ? [...titles].reverse() : titles;
+  const shown = drawn === "reversed" ? [...cards].reverse() : cards;
   const i = shown.indexOf(card);
   const at = i + step;
   if (i === -1 || at < 0 || at >= shown.length) return null;
-  return { before: beforeAt(without(titles, card), at, drawn) };
+  return { before: beforeAt(without(cards, card), at, drawn) };
 }
 
-/** A column's titles without the card moved (its first of that title). @param {string[]} titles @param {string} card */
-export function without(titles, card) {
-  const i = titles.indexOf(card);
-  return i === -1 ? titles : [...titles.slice(0, i), ...titles.slice(i + 1)];
+/** A column's cards without the card moved (its first occurrence). @template T @param {T[]} cards @param {T} card */
+export function without(cards, card) {
+  const i = cards.indexOf(card);
+  return i === -1 ? cards : [...cards.slice(0, i), ...cards.slice(i + 1)];
 }
 
 /** The session running that holds a card, by its id; null without one. @param {TaskRow | undefined} r */

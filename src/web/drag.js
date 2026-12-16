@@ -2,10 +2,10 @@
 // The pointer's drag: a press on a board card that moves past DRAG_PX lifts it, a copy follows the pointer
 // and the drop moves it. A finger never drags (it scrolls; the card's ⋯ moves it).
 import { h } from "./dom.js";
-import { beforeAt, COLUMN_ORDER, drawnAs, staysPut, without } from "./board-status.js";
+import { beforeAt, cardAt, COLUMN_ORDER, drawnAs, isCard, keyRef, refKey, refOf, staysPut, without } from "./board-status.js";
 import { ONE_COLUMN } from "./layout.js";
-import { page, ui } from "./state.js";
-import { moving, titlesIn } from "./moves.js";
+import { page, readBoard, ui } from "./state.js";
+import { cardsIn, moving } from "./moves.js";
 import { moveCard } from "./move-waits.js";
 
 /** @typedef {import("./moves.js").Held} Held */
@@ -34,7 +34,7 @@ function pressed(e) {
   if (e.button !== 0 || e.pointerType === "touch" || moving.held !== null) return;
   const target = e.target instanceof Element ? e.target : null;
   // A card open to answer is read and typed in, not dragged: its ⋯ moves it.
-  const card = target?.closest(".pv-board .pv-card[data-title]:not(.next)");
+  const card = target?.closest(".pv-board .pv-card[data-card]:not(.next)");
   // The line of what its session does folds with a click and is the card's to drag (the click after a drag is eaten).
   if (!(card instanceof HTMLElement) || target?.closest("button:not(.st-fold), a, input, textarea")) return;
   press = { id: e.pointerId, x: e.clientX, y: e.clientY, card };
@@ -58,9 +58,11 @@ function dragged(e) {
 
 /** Takes the pressed card up: its copy follows the pointer, its place stays dotted. @param {NonNullable<typeof press>} p */
 function lift(p) {
-  const { project, column, title } = p.card.dataset;
+  const { project, column, card: key } = p.card.dataset;
   const from = COLUMN_ORDER.find((c) => c === column);
-  if (project === undefined || title === undefined || from === undefined) return false;
+  const ref = key === undefined ? undefined : keyRef(key);
+  const card = project === undefined || ref === undefined ? undefined : cardAt(readBoard(project), ref)?.card;
+  if (project === undefined || card === undefined || from === undefined) return false;
   const r = p.card.getBoundingClientRect();
   const el = h("div", { class: "mv-ghost", "aria-hidden": "true" }, p.card.cloneNode(true));
   el.style.width = `${r.width}px`;
@@ -68,7 +70,7 @@ function lift(p) {
   document.body.append(el);
   document.body.classList.add("mv-dragging");
   getSelection()?.removeAllRanges();
-  moving.held = { project, from, title, dragging: true, over: null };
+  moving.held = { project, from, card, dragging: true, over: null };
   page.renderView({ instant: true });
   return true;
 }
@@ -88,7 +90,7 @@ function overAt(x, y, project) {
   const column = COLUMN_ORDER.find((c) => c === (col instanceof HTMLElement ? col.dataset.column : undefined));
   if (!col || !column) return null;
   const group = [...col.querySelectorAll(":scope > .pv-g")].find((g) => g instanceof HTMLElement && g.dataset.key === `g-${project}`);
-  const cards = group ? [...group.querySelectorAll(":scope > .pv-card[data-title]:not(.mv-lifted)")] : [];
+  const cards = group ? [...group.querySelectorAll(":scope > .pv-card[data-card]:not(.mv-lifted)")] : [];
   return { column, at: cards.filter((c) => c.getBoundingClientRect().top + c.getBoundingClientRect().height / 2 < y).length };
 }
 
@@ -106,19 +108,23 @@ function dropped(e) {
   letGo();
   const over = was?.over;
   if (!was || !over) return;
-  const before = beforeAt(without(drawnTitles(was.project, over.column), was.title), over.at, drawnAs(over.column, ui.doneWhole));
-  if (over.column === was.from && staysPut(titlesIn(was.project, was.from), was.title, before)) return;
-  moveCard({ project: was.project, body: { card: was.title, from: was.from, to: over.column, ...(before === undefined ? {} : { before }) } });
+  const ref = refOf(was.card);
+  const from = cardsIn(was.project, was.from);
+  // The card as the board has it now: the same object in every column's list, so the lists leave it out by identity.
+  const held = from.find((c) => isCard(ref, c));
+  const before = beforeAt(held === undefined ? drawnCards(was.project, over.column) : without(drawnCards(was.project, over.column), held), over.at, drawnAs(over.column, ui.doneWhole));
+  if (over.column === was.from && held !== undefined && staysPut(from, held, before)) return;
+  moveCard({ project: was.project, card: held ?? was.card, from: was.from, to: over.column, ...(before === undefined ? {} : { before }) });
 }
 
 /**
- * A column's titles in the file's order, but the cards drawn elsewhere (risen to Waiting on you, where the
+ * A column's cards in the file's order, but the cards drawn elsewhere (risen to Waiting on you, where the
  * line never goes): the place the line shows is among the cards drawn with it. @param {string} project @param {import("./board-status.js").ColumnName} column
  */
-function drawnTitles(project, column) {
+function drawnCards(project, column) {
   const home = (/** @type {Element} */ c) => c.closest(".pv-g")?.getAttribute("data-key") === `g-${project}` && c.closest(".pv-col")?.getAttribute("data-column") === column;
-  const away = new Set([...document.querySelectorAll(".pv-board .pv-card[data-title]")].filter((c) => c instanceof HTMLElement && c.dataset.project === project && c.dataset.column === column && !home(c)).map((c) => c.getAttribute("data-title")));
-  return titlesIn(project, column).filter((t) => !away.has(t));
+  const away = new Set([...document.querySelectorAll(".pv-board .pv-card[data-card]")].filter((c) => c instanceof HTMLElement && c.dataset.project === project && c.dataset.column === column && !home(c)).map((c) => c.getAttribute("data-card")));
+  return cardsIn(project, column).filter((c) => !away.has(refKey(refOf(c))));
 }
 
 /** Ends a drag, the card back in its place until a move says otherwise. */

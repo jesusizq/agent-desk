@@ -6,6 +6,7 @@ import { h } from "./dom.js";
 import { TEXT } from "./text.js";
 import { archiveCard } from "./archive.js";
 import { sendEdit, twins, unrecordedOr } from "./edits.js";
+import { named, refOf } from "./board-status.js";
 import { columnLabel, landsBeside } from "./moves.js";
 import { deskSessions } from "./status.js";
 
@@ -21,7 +22,7 @@ import { deskSessions } from "./status.js";
 export function cardActs(project, at, closes) {
   const t = TEXT.deletes;
   const acts = [
-    ...(at.column === "Done" ? [{ key: "archive", text: TEXT.archive.archive, cls: "secondary win-arch", act: () => archiveCard(project, at.card.title) }] : []),
+    ...(at.column === "Done" ? [{ key: "archive", text: TEXT.archive.archive, cls: "secondary win-arch", act: () => archiveCard(project, at.card) }] : []),
     { key: "delete", text: t.delete, cls: "secondary danger win-del", act: () => deleteCard(project, at) },
   ];
   if (at.card.lock !== undefined && deskSessions.live(at.card.lock))
@@ -39,17 +40,19 @@ export function cardActs(project, at, closes) {
  * undone, the card glows where it is back (landsBeside). The desk refuses one a session took meanwhile (423), and
  * two cards of its title. @param {string} project @param {Placed} at
  */
-function deleteCard(project, { card: { title }, column }) {
+function deleteCard(project, { card, column }) {
   const t = TEXT.deletes;
   const kind = TEXT.edits.kinds.delete;
+  const { title } = card;
+  const ref = refOf(card);
   sendEdit({
     kind: "delete",
     project,
-    body: { card: title, from: column },
+    body: { ...named(ref), from: column },
     card: title,
     text: kind,
     says: () => (_board, unsaid) => ({ head: t.deleted(title), detail: unrecordedOr(unsaid, t.nobody), undone: (undoUnsaid) => ({ head: t.undone, detail: unrecordedOr(undoUnsaid, t.where(title, columnLabel(column))) }) }),
-    lands: landsBeside(project, column, title),
-    refused: (status) => (status === 423 ? { key: "held", head: kind.notDone(title), detail: `${t.held}.` } : twins(status, project, [title], t.rename)),
+    lands: landsBeside(project, column, ref),
+    refused: (status) => (status === 423 ? { key: "held", head: kind.notDone(title), detail: `${t.held}.` } : twins(status, project, [ref], t.rename)),
   });
 }

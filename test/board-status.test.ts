@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { boardView, parseBoard } from "../src/board/board.ts";
 import type { DeskBoard } from "../src/core/protocol.ts";
 import { UNDO_MS as SERVER_UNDO_MS } from "../src/server/board-moves.ts";
-import { beforeAt, cardCarrying, cardTitled, COLUMN_ORDER, DONE_LATEST, drawnAs, markOf, needsNow, projectStatusOf, stoppedAt, staysPut, stepped, UNDO_MS, without } from "../src/web/board-status.js";
+import { beforeAt, cardAt, cardCarrying, COLUMN_ORDER, DONE_LATEST, drawnAs, markOf, isCard, keyRef, named, namedBefore, needsNow, projectStatusOf, refKey, refOf, stoppedAt, staysPut, stepped, UNDO_MS, without } from "../src/web/board-status.js";
 
 /** A board as the desk's state gives it, read from `text` by the board's own parser. */
 const board = (text: string): DeskBoard => ({ ...boardView("shop", true, parseBoard(text).board), exists: true, updatedAt: "2026-12-04T10:00:00.000Z", archived: 0, lost: [], twins: [], foreign: [] });
@@ -50,13 +50,39 @@ const row = (st: Groups, group: string, title: string) => {
 describe("a card found on its board", () => {
   it("is the one of that title and its column, or the first a session holds, In progress first", () => {
     const b = board(SHOP.replace("- Logo", "- Logo [lock] s1").replace("- Saved cards", "- Saved cards [lock] s4"));
-    assert.deepEqual([cardTitled(b, "Logo")?.column, cardTitled(b, "Logo")?.card.title], ["Waiting", "Logo"]);
+    assert.deepEqual([cardAt(b, { title: "Logo" })?.column, cardAt(b, { title: "Logo" })?.card.title], ["Waiting", "Logo"]);
     assert.deepEqual([cardCarrying(b, "s1")?.column, cardCarrying(b, "s1")?.card.title], ["Doing", "Pay button"], "of the two it holds, the one it works on");
     assert.deepEqual([cardCarrying(b, "s4")?.column, cardCarrying(b, "s4")?.card.title], ["Todo", "Saved cards"]);
-    assert.equal(cardTitled(b, "Moved away"), undefined);
+    assert.equal(cardAt(b, { title: "Moved away" }), undefined);
     assert.equal(cardCarrying(b, "s9"), undefined);
     assert.equal(cardCarrying(undefined, "s1"), undefined, "a project with no board");
-    assert.equal(cardTitled({ project: "shop", unreadable: "board.md is not a file" }, "Logo"), undefined, "a board that cannot be read");
+    assert.equal(cardAt({ project: "shop", unreadable: "board.md is not a file" }, { title: "Logo" }), undefined, "a board that cannot be read");
+  });
+
+  it("is named by its id, or by its exact title while it has none, which still finds it once given one", () => {
+    const b = board(SHOP.replace("- Logo", "- Logo #a3f9c1").replace("- Saved cards", "- #b4e0d2 saved cards"));
+    const logo = cardAt(b, { id: "a3f9c1" });
+    assert.deepEqual([logo?.column, logo?.card.title], ["Waiting", "Logo"]);
+    assert.deepEqual(refOf(logo!.card), { id: "a3f9c1" }, "by its id once it has one");
+    assert.equal(cardAt(b, { title: "Logo" })?.card, logo?.card, "a title written before it had its id still names it");
+    const renamed = board(SHOP.replace("- Logo", "- Logo, renamed #a3f9c1"));
+    assert.equal(cardAt(renamed, { id: "a3f9c1" })?.card.title, "Logo, renamed", "renamed, its id still names it");
+    assert.equal(cardAt(renamed, { title: "Logo" }), undefined);
+    assert.equal(cardAt(b, { id: "ffff00" }), undefined);
+    const titled = cardAt(b, { title: "#b4e0d2 saved cards" })?.card;
+    assert.deepEqual(titled && refOf(titled), { title: "#b4e0d2 saved cards" }, "a title that starts as an id is a title");
+    assert.equal(cardAt(b, { id: "b4e0d2" }), undefined, "and names no card by id");
+    assert.ok(isCard({ title: "Logo" }, { id: "a3f9c1", title: "Logo" }) && !isCard({ id: "a3f9c1" }, { title: "Logo" }));
+  });
+
+  it("has one key per reference, an id's never a title's, and its request fields", () => {
+    const refs = [{ id: "a3f9c1" }, { title: "a3f9c1" }, { title: "#a3f9c1" }, { title: "id:a3f9c1" }, { title: "" }];
+    const keys = refs.map(refKey);
+    assert.equal(new Set(keys).size, refs.length, `distinct: ${keys.join(" | ")}`);
+    assert.deepEqual(keys.map(keyRef), refs, "each key stands for its reference");
+    assert.equal(keyRef("a3f9c1"), undefined, "a text that is no key");
+    assert.deepEqual([named({ id: "a3f9c1" }), named({ title: "Logo" })], [{ id: "a3f9c1" }, { card: "Logo" }]);
+    assert.deepEqual([namedBefore({ id: "a3f9c1" }), namedBefore({ title: "Logo" })], [{ beforeId: "a3f9c1" }, { before: "Logo" }]);
   });
 });
 

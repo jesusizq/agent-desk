@@ -10,7 +10,7 @@ import { TEXT } from "./text.js";
 import { addButton, addButtonOf, addLine } from "./adds.js";
 import { standDot, standWord } from "./agents.js";
 import { askKind, openAsk, waitAge } from "./answer.js";
-import { COLUMN_ORDER, drawnAs, holderOf, markOf, needsNow, projectStatusOf } from "./board-status.js";
+import { COLUMN_ORDER, drawnAs, holderOf, isCard, markOf, needsNow, projectStatusOf, refKey, refOf } from "./board-status.js";
 import { NOTHING_HELD, needLines, newMessage, newResults, onControl, otherNeeds, questionLine, sessionWords } from "./cards.js";
 import { archivedButton } from "./archive.js";
 import { projectMenu } from "./closed.js";
@@ -285,11 +285,11 @@ function group(p, name, whole, lead, part) {
   const tasks = /** @type {TaskRow[]} */ (rows.filter((r) => r.kind === "task"));
   const cards = rows.map((r) => (r.kind === "task" ? taskCard(p.name, name, r, tasks.indexOf(r), cardKey(tasks, tasks.indexOf(r)), lead) : looseCard(r, name, lead))).filter((c) => c !== null);
   if (drag) {
-    const left = cards.filter((c) => c.matches("[data-title]:not(.mv-lifted)"));
+    const left = cards.filter((c) => c.matches("[data-card]:not(.mv-lifted)"));
     const line = h("div", { class: "mv-ins", "data-key": "mv-ins", "aria-hidden": "true" });
     const at = drag.over?.column !== name ? null : drawnAs(name, whole) === "latest" ? left.length : drag.over.at;
     const next = at === null ? undefined : left[at];
-    if (at !== null) cards.splice(next ? cards.indexOf(next) : cards.filter((c) => c.matches("[data-title]")).length, 0, line);
+    if (at !== null) cards.splice(next ? cards.indexOf(next) : cards.filter((c) => c.matches("[data-card]")).length, 0, line);
   }
   const slot = drag ? ` mv-slot${drag.over?.column === name ? " mv-over" : ""}` : "";
   return h(
@@ -302,10 +302,14 @@ function group(p, name, whole, lead, part) {
   );
 }
 
-/** A card's key: its title, and which card of that title it is, so a redraw keeps each card's element (and its focus) as cards move. @param {TaskRow[]} tasks @param {number} i */
+/**
+ * A card's key: its reference (refKey), and which card of that reference it is, so a redraw keeps each card's element
+ * (and its focus) as cards move and as a card with an id is renamed. @param {TaskRow[]} tasks @param {number} i
+ */
 function cardKey(tasks, i) {
-  const title = tasks[i]?.card.title ?? "";
-  return `card-${tasks.slice(0, i).filter((t) => t.card.title === title).length}-${title}`;
+  const at = tasks[i];
+  const key = at === undefined ? "" : refKey(refOf(at.card));
+  return `card-${tasks.slice(0, i).filter((t) => refKey(refOf(t.card)) === key).length}-${key}`;
 }
 
 /** On a folded project's line of what needs the developer, how many cards: small, there only when some do. @param {number} n */
@@ -345,8 +349,8 @@ const ownLead = (lead, sid) => (lead !== undefined && sid !== undefined && lead.
  * is its priority: the title is whole in its tooltip and its window. In To do and Done it says who holds it: a
  * session that ended, which leads to what it did, or the session it carries. Each card carrying a session
  * shows the session's new message as its New mark alone, the message in its tooltip, and its results not seen.
- * It carries its project, its board column and exact title, which say
- * which card it is; a click (or Space) opens the window on it, and it moves: dragged, from its ⋯ (a phone) or
+ * It carries its project, its board column, its reference (`data-card`, refKey), which says which card it is, and
+ * its exact title; a click (or Space) opens the window on it, and it moves: dragged, from its ⋯ (a phone) or
  * from Enter or the context-menu key.
  * @param {string} project @param {ColumnName} drawnIn @param {TaskRow} r @param {number} at its place among its project's cards drawn there, from 0
  * @param {string} key @param {Item | undefined} lead
@@ -364,20 +368,21 @@ function taskCard(project, drawnIn, r, at, key, lead) {
   const s = holder === undefined ? undefined : S(holder);
   const held = holder === undefined ? NOTHING_HELD : heldFor(holder);
   const since = r.rose !== null && holder !== undefined ? waitsSince(holder) : null;
-  const lifted = moving.held?.project === project && moving.held.from === column && moving.held.title === title ? " mv-lifted" : "";
-  const glow = moving.landed?.project === project && moving.landed.title === title && moving.landed.until > Date.now() ? " mv-flash" : "";
+  const lifted = moving.held?.project === project && moving.held.from === column && isCard(refOf(moving.held.card), r.card) ? " mv-lifted" : "";
+  const glow = moving.landed?.project === project && isCard(moving.landed.ref, r.card) && moving.landed.until > Date.now() ? " mv-flash" : "";
   const marks = `${lifted}${glow}`;
-  const open = () => openCard(project, title);
+  const open = () => openCard(project, r.card);
   const attrs = {
     "data-key": key,
     "data-project": project,
     "data-column": column,
+    "data-card": refKey(refOf(r.card)),
     "data-title": title,
     "aria-keyshortcuts": "Enter Space",
     ...opens(open, (e) => {
       if (!(e.key === "Enter" || e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) return;
       e.preventDefault();
-      openMoves(project, column, title, /** @type {Element} */ (e.currentTarget), true);
+      openMoves(project, column, r.card, /** @type {Element} */ (e.currentTarget), true);
     }),
   };
   const lock = r.lock;
@@ -398,7 +403,7 @@ function taskCard(project, drawnIn, r, at, key, lead) {
     stands.length ? h("div", { class: "pv-meta" }, stands) : null,
     since ? waitAge(since) : null,
     // A click with no presses counted (detail 0) came from Enter or Space on the ⋯: the keyboard's.
-    h("button", { class: "secondary mv-more", title: TEXT.moves.more(title), "aria-label": TEXT.moves.more(title), "aria-haspopup": "dialog", onclick: (/** @type {Event} */ e) => (e.stopPropagation(), openMoves(project, column, title, /** @type {Element} */ (e.currentTarget).closest(".pv-card"), e instanceof MouseEvent && e.detail === 0)) }),
+    h("button", { class: "secondary mv-more", title: TEXT.moves.more(title), "aria-label": TEXT.moves.more(title), "aria-haspopup": "dialog", onclick: (/** @type {Event} */ e) => (e.stopPropagation(), openMoves(project, column, r.card, /** @type {Element} */ (e.currentTarget).closest(".pv-card"), e instanceof MouseEvent && e.detail === 0)) }),
   );
   if (r.rose !== null && holder !== undefined) {
     const foot = h("div", { class: "pv-foot" }, sessionWords(holder), r.lock?.kind === "ended" ? lockTag(r.lock, open) : null, h("span", { class: "chip col" }, TEXT.projects.columns[column]));

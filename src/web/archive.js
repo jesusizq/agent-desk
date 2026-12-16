@@ -6,9 +6,9 @@
 // so the bar that says it is in view.
 import { closeWindows, codePointMarks, dialog, h, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
-import { countOf } from "./board-status.js";
+import { countOf, named, refOf } from "./board-status.js";
 import { subtaskList } from "./card-part.js";
-import { sendEdit, twins, unrecordedOr } from "./edits.js";
+import { idRead, sendEdit, twins, unrecordedOr } from "./edits.js";
 import { columnLabel, landsBeside } from "./moves.js";
 import { dialogHead, projectMark } from "./pieces.js";
 import { DeskError, getJson, OfflineError, run } from "./server.js";
@@ -100,6 +100,7 @@ function cardsOf(v, project) {
     c !== null &&
     "title" in c &&
     typeof c.title === "string" &&
+    idRead(c) &&
     "at" in c &&
     Number.isInteger(c.at) &&
     "sha" in c &&
@@ -189,20 +190,23 @@ const shownProjects = () => projectNames().filter(inSelected);
 
 /**
  * Archives a Done card as the page sees it: the bar says so and where to find it; undone, the card glows where it
- * is back. The desk refuses one a session took meanwhile (423), and two cards of its title. @param {string} project @param {string} title
+ * is back. The desk refuses one a session took meanwhile (423), and two cards of its title. @param {string} project
+ * @param {import("./board-status.js").Named} card
  */
-export function archiveCard(project, title) {
+export function archiveCard(project, card) {
   const t = TEXT.archive;
   const kind = TEXT.edits.kinds.archive;
+  const { title } = card;
+  const ref = refOf(card);
   sendEdit({
     kind: "archive",
     project,
-    body: { card: title, from: "Done" },
+    body: { ...named(ref), from: "Done" },
     card: title,
     text: kind,
     says: () => (_board, unsaid) => ({ head: t.archived(title), detail: unrecordedOr(unsaid, t.findIt(archivedIn(shownProjects()).n)), undone: (undoUnsaid) => ({ head: t.undone, detail: unrecordedOr(undoUnsaid, TEXT.deletes.where(title, columnLabel("Done"))) }) }),
-    lands: landsBeside(project, "Done", title),
-    refused: (status) => (status === 423 ? { key: "held", head: kind.notDone(title), detail: `${TEXT.deletes.held}.` } : twins(status, project, [title], t.rename)),
+    lands: landsBeside(project, "Done", ref),
+    refused: (status) => (status === 423 ? { key: "held", head: kind.notDone(title), detail: `${TEXT.deletes.held}.` } : twins(status, project, [ref], t.rename)),
   });
 }
 
@@ -212,7 +216,8 @@ export function archiveCard(project, title) {
  * the card glows at the top of its project's Done (the end of its list) and the bar says so. The desk refuses it
  * while a card of the board carries its title (422, `taken`). @param {string} project @param {ArchivedCard} card
  */
-function restoreCard(project, { title, at, sha }) {
+function restoreCard(project, card) {
+  const { title, at, sha } = card;
   const t = TEXT.archive;
   const kind = TEXT.edits.kinds.restore;
   d.close();
@@ -223,7 +228,8 @@ function restoreCard(project, { title, at, sha }) {
     card: title,
     text: kind,
     says: () => (_board, unsaid) => ({ head: t.restored(title), detail: unrecordedOr(unsaid, ""), undone: (undoUnsaid) => ({ head: t.backIn, detail: unrecordedOr(undoUnsaid, t.again(title)) }) }),
-    lands: landsBeside(project, "Done", title),
+    // Back with the id it was archived with, or, given none yet, by its title.
+    lands: landsBeside(project, "Done", refOf(card)),
     refused: (status, _why, answered) => (status === 422 && "taken" in answered && answered.taken === true ? { key: "taken", head: kind.notDone(title), detail: t.taken(title) } : undefined),
   });
 }

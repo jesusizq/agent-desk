@@ -4,11 +4,13 @@
 // and the bar says what it did, with its Undo.
 import { byId, codePointMarks, h, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
-import { COLUMN_ORDER, UNDO_MS } from "./board-status.js";
+import { COLUMN_ORDER, isCard, UNDO_MS } from "./board-status.js";
+import { CARD_ID } from "./board-rules.js";
 import { DeskError, OfflineError, postShown, refresh, run } from "./server.js";
 import { page, putBoard, readBoard } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").BoardView} BoardView */
+/** @typedef {import("./board-status.js").CardRef} CardRef */
 
 /** What the bar says in one line. @typedef {{ head: string, detail: string }} Line */
 /** What the bar says of an edit written, and `undone`, of its undo, read once it is undone (`unsaid` as the edit's). @typedef {Line & { undone: (unsaid: boolean) => Line }} Said */
@@ -18,7 +20,7 @@ import { page, putBoard, readBoard } from "./state.js";
  * @property {string} kind the end of its route: POST /api/boards/<project>/<kind>
  * @property {string} project
  * @property {object} body what the desk takes
- * @property {string} card the title the bar names its card by
+ * @property {string} card the title the bar names its card by (the body names it by its reference: board-status.js named)
  * @property {import("./text.js").EditText} text its kind's words
  * @property {() => (board: BoardView, unsaid: boolean) => Said} says run as the edit leaves, while the page has
  *   the board as it was; what it returns says the edit written, of the board the desk answered (`unsaid`: what
@@ -110,23 +112,27 @@ function putOf(v) {
 function boardIn(v) {
   if (typeof v !== "object" || v === null || !("columns" in v) || !Array.isArray(v.columns)) return undefined;
   /** @param {unknown} k */
-  const isCard = (k) => typeof k === "object" && k !== null && "title" in k && typeof k.title === "string";
+  const isCardIn = (k) => typeof k === "object" && k !== null && "title" in k && typeof k.title === "string" && idRead(k);
   /** @param {unknown} c */
-  const isColumn = (c) => typeof c === "object" && c !== null && "name" in c && COLUMN_ORDER.some((n) => n === c.name) && "cards" in c && Array.isArray(c.cards) && /** @type {unknown[]} */ (c.cards).every(isCard);
+  const isColumn = (c) => typeof c === "object" && c !== null && "name" in c && COLUMN_ORDER.some((n) => n === c.name) && "cards" in c && Array.isArray(c.cards) && /** @type {unknown[]} */ (c.cards).every(isCardIn);
   return /** @type {unknown[]} */ (v.columns).every(isColumn) ? /** @type {BoardView} */ (v) : undefined;
 }
 
 /**
- * What the bar says of an edit the desk refused (400) because two cards of the board carry one of `titles`,
- * which it cannot tell apart; undefined when none does. `how`: what to do about it, in the kind's words.
- * @param {number} status @param {string} project @param {(string | undefined)[]} titles @param {string} how @returns {(Line & { key: string }) | undefined}
+ * What the bar says of an edit the desk refused (400) because two cards of the board carry the title one of `refs`
+ * names a card by (one with no id yet), which it cannot tell apart; undefined when none does. `how`: what to do
+ * about it, in the kind's words.
+ * @param {number} status @param {string} project @param {(CardRef | undefined)[]} refs @param {string} how @returns {(Line & { key: string }) | undefined}
  */
-export function twins(status, project, titles, how) {
+export function twins(status, project, refs, how) {
   if (status !== 400) return undefined;
   const cards = readBoard(project)?.columns.flatMap((c) => c.cards) ?? [];
-  const twin = titles.find((x) => x !== undefined && cards.filter((c) => c.title === x).length > 1);
-  return twin === undefined ? undefined : { key: "twins", head: TEXT.edits.twoCards(project, twin), detail: how };
+  const twin = refs.find((r) => r !== undefined && "title" in r && cards.filter((c) => isCard(r, c)).length > 1);
+  return twin === undefined || !("title" in twin) ? undefined : { key: "twins", head: TEXT.edits.twoCards(project, twin.title), detail: how };
 }
+
+/** Whether a card the desk answered has no id, or one that reads as a card's (CARD_ID): the page names cards by it. @param {object} card */
+export const idRead = (card) => !("id" in card) || (typeof card.id === "string" && CARD_ID.test(card.id));
 
 /** What the bar says of an edit or its undo written: `detail`, or, `unsaid`, that what follows its write failed. @param {boolean} unsaid @param {string} detail */
 export const unrecordedOr = (unsaid, detail) => (unsaid ? TEXT.edits.unrecorded : detail);

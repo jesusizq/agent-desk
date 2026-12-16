@@ -51,7 +51,8 @@ export const secret = document.querySelector('meta[name="agent-desk-secret"]')?.
 
 /**
  * What the window shows (window.js): a board card, the conversation of a session, or both side by side. Never neither.
- * @typedef {{ sid: string | null, card: { project: string, title: string } | null }} Shown
+ * The card by its reference, and its title as last read, said while its board cannot be read.
+ * @typedef {{ sid: string | null, card: { project: string, ref: import("./board-status.js").CardRef, title: string } | null }} Shown
  */
 /** The window's two parts, one at a time where they do not fit side by side (layout.js TABBED). @typedef {"conversation" | "card"} PanelTab */
 

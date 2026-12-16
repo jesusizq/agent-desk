@@ -124,7 +124,8 @@ function add(project, title) {
       text: TEXT.edits.kinds.add,
       says: () => (_board, unsaid) => ({ head: t.added(title, columnLabel("Todo")), detail: unrecordedOr(unsaid, ""), undone: (undoUnsaid) => ({ head: t.undone(title), detail: unrecordedOr(undoUnsaid, "") }) }),
       lands: () => {
-        glow(project, title);
+        // Written, it has an id the page does not know yet: named by its title, which still names it then (isCard).
+        glow(project, { title });
         localStorage.setItem(LAST_KEY, project);
         const typed = box();
         if (typed && lineTrim(typed.value) === title) typed.value = "";

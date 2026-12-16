@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { tempHome, withoutIds } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { arrived, browser, DRAWN, loggedErrors, openCard, pages, setupPage, SKIP, STILL, store, base, takeErrors } from "./page-harness.ts";
+import { arrived, browser, DRAWN, fetchNow, loggedErrors, openCard, pages, setupPage, SKIP, STILL, store, base, takeErrors } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const KEY = "agent-desk:projects";
@@ -84,6 +84,13 @@ describe("page: the developer's edits of a board", SKIP, () => {
   const shopFile = () => fs.readFileSync(path.join(root, "web-shop", "board.md"), "utf8");
   /** Every card line of a board text ends in the id the first write gave it (before its lock). */
   const everyCardHasId = (text: string) => text.split("\n").filter((l) => l.startsWith("- ")).every((l) => / #[0-9a-f]{6}(?: \[lock\] \S+)?$/.test(l));
+  /** The id the board's first write gave the card titled `title` (none before: the fixtures are written by hand). */
+  const idOf = (title: string) => {
+    const line = shopFile().split("\n").find((l) => l.startsWith(`- ${title} #`));
+    const id = line?.slice(title.length + 4, title.length + 10);
+    assert.ok(id !== undefined && /^[0-9a-f]{6}$/.test(id), `${title} has an id on the board: ${line}`);
+    return id;
+  };
   /** The cards of a column of the web shop's file, in order. */
   const inFile = (column: string) => (withoutIds(shopFile()).split(`## ${column}\n`)[1] ?? "").split("\n## ")[0]!.split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2).replace(/ \[lock\].*/, ""));
 
@@ -322,7 +329,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     assert.ok(await page.eval("[...document.querySelectorAll('#board-move .mv-ud button')].find((b) => b.textContent === 'Up').disabled"), "the first goes no higher");
     await page.tap("#board-move .mv-row", "To do");
     await page.waitFor(`${barText}.includes('To do')`);
-    assert.deepEqual((await moves(page)).at(-1)?.body, { card: "Stripe webhooks", from: "Doing", to: "Todo" });
+    assert.deepEqual((await moves(page)).at(-1)?.body, { id: idOf("Stripe webhooks"), from: "Doing", to: "Todo" }, "by the id the first move's write gave it");
     // At the page's end, the credit right under the board and above the bar, never under it.
     await page.eval("scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })");
     const [gap, credit, bar] = await page.eval<[number, number, number]>(
@@ -469,6 +476,134 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await unpinClock(page);
   });
 
+  /** The web shop's board as a hand left it: some cards with an id, the others without one yet. */
+  const MIXED = SHOP_BOARD.replace("- Saved cards\n", "- Saved cards #5a7e0c\n")
+    .replace("<b>bold</b>\n", "<b>bold</b> #c0de42\n")
+    .replace("- Price formatting per locale\n", "- Price formatting per locale #9d0c3e\n")
+    .replace("- Stripe webhooks [lock]", "- Stripe webhooks #5e1f0a [lock]");
+  const writeShop = (text: string) => fs.writeFileSync(path.join(root, "web-shop", "board.md"), text);
+  /** Steps a card Up or Down in its column from «Move to…», opened from the keyboard. */
+  const step = async (page: Page, title: string, way: "Up" | "Down") => {
+    await page.eval(`${card("web-shop", title)}.focus()`);
+    await page.press("Enter");
+    await page.waitFor(arrived("board-move"));
+    await page.click("#board-move .mv-ud button", way);
+  };
+
+  it("names a card by its id once it has one, by its exact title while it has none: a move and its place, a delete, an archive", async () => {
+    writeShop(MIXED);
+    const page = await openBoard();
+    // Busy, every one: nothing written, so no card is given an id meanwhile.
+    const busy = { status: 503, body: { error: "the board is being written by another command; try again" } };
+    const sent = async (n: number) => {
+      await page.waitFor(`window.moves.length === ${n} && ${barText}.includes('busy')`);
+      await page.click("#move-bar .mv-close");
+    };
+    await stub(page, busy, busy, busy, busy);
+    const img = '<img src=x onerror="window.pwned=1"> & <b>bold</b>';
+    await step(page, "Saved cards", "Up");
+    await sent(1);
+    await step(page, img, "Up");
+    await sent(2);
+    await step(page, "Coupon field", "Down");
+    await sent(3);
+    await drag(page, card("web-shop", "Saved cards"), inside(page, group("doing", "web-shop"), -3));
+    await sent(4);
+    assert.deepEqual((await moves(page)).map((m) => m.body), [
+      { id: "5a7e0c", from: "Todo", to: "Todo", before: "Coupon field" },
+      { id: "c0de42", from: "Todo", to: "Todo", beforeId: "5a7e0c" },
+      { card: "Coupon field", from: "Todo", to: "Todo", beforeId: "c0de42" },
+      { id: "5a7e0c", from: "Todo", to: "Doing" },
+    ]);
+    assert.equal(await page.eval(`${card("web-shop", img)}.dataset.card`), "id:c0de42");
+    assert.equal(await page.eval(`${card("web-shop", "Coupon field")}.dataset.card`), "title:Coupon field");
+    await stub(page, busy, busy, busy, busy);
+    for (const [i, [title, del]] of ([["Saved cards", true], ["Coupon field", true], ["Price formatting per locale", false], ["Remove the old cart drawer (4f2a9c1)", false]] as const).entries()) {
+      await openCard(page, title);
+      await page.click(`#session .win-acts ${del ? ".win-del" : ".win-arch"}`);
+      await sent(5 + i);
+    }
+    assert.deepEqual((await moves(page)).slice(4), [
+      { route: "/api/boards/web-shop/delete", body: { id: "5a7e0c", from: "Todo" } },
+      { route: "/api/boards/web-shop/delete", body: { card: "Coupon field", from: "Todo" } },
+      { route: "/api/boards/web-shop/archive", body: { id: "9d0c3e", from: "Done" } },
+      { route: "/api/boards/web-shop/archive", body: { card: "Remove the old cart drawer (4f2a9c1)", from: "Done" } },
+    ]);
+    assert.equal(withoutIds(shopFile()), SHOP_BOARD, "nothing written");
+    // Two cards of one title: one with an id is named by it, so a refusal of its move never blames its twin.
+    writeShop(MIXED.replace("- Coupon field\n", "- Saved cards\n"));
+    await fetchNow(page);
+    await page.waitFor(`document.querySelectorAll('.pv-card[data-title="Saved cards"]').length === 2`);
+    await stub(page, { status: 400, body: { error: "card: must not be empty" } });
+    await page.eval(`document.querySelector('.pv-card[data-card="id:5a7e0c"]').focus()`);
+    await page.press("Enter");
+    await page.waitFor(arrived("board-move"));
+    await page.click("#board-move .mv-row", "Done");
+    await page.waitFor(`${barText}.includes("Couldn't")`);
+    assert.equal(await page.eval(barText), `Couldn't move "Saved cards". card: must not be empty`);
+    assert.deepEqual((await moves(page)).at(-1)?.body, { id: "5a7e0c", from: "Todo", to: "Done" });
+  });
+
+  it("keeps a card renamed by its id: its window stays open on it, its element on the board, and a drag holding it drops it", async () => {
+    writeShop(MIXED);
+    const page = await openBoard();
+    const renamed = (title: string) => MIXED.replace("- Saved cards #5a7e0c", `- ${title} #5a7e0c`);
+    const onBoard = `document.querySelector('.pv-card[data-card="id:5a7e0c"]')`;
+    await openCard(page, "Saved cards");
+    await page.eval(`document.querySelector('#session .win-card').kept = true; ${onBoard}.kept = true`);
+    writeShop(renamed("Saved payment cards"));
+    await fetchNow(page);
+    await page.waitFor(`document.querySelector('#session h3')?.textContent.startsWith('Saved payment cards') && ${onBoard}.dataset.title === 'Saved payment cards'`);
+    assert.ok(await page.eval("document.getElementById('session').open"), "the window still open");
+    assert.ok(await page.eval("document.querySelector('#session .win-card').kept === true"), "on the same card's part");
+    assert.ok(await page.eval(`${onBoard}.kept === true`), "the board kept the card's element");
+    await page.eval("document.querySelector('#session .dclose').click()");
+    // Renamed again while it is dragged: still held, and dropped by its id.
+    const end = await drag(page, card("web-shop", "Saved payment cards"), inside(page, group("doing", "web-shop"), -3), true);
+    await page.waitFor("document.querySelector('.mv-ins')");
+    writeShop(renamed("Saved cards, renamed"));
+    await fetchNow(page);
+    await page.waitFor(`${onBoard}?.dataset.title === 'Saved cards, renamed'`);
+    assert.ok(await page.eval(`${onBoard}.classList.contains('mv-lifted')`), "still lifted under its new title");
+    await page.release(end);
+    await page.waitFor(`${barText}.includes('Moved')`);
+    assert.deepEqual((await moves(page)).map((m) => m.body), [{ id: "5a7e0c", from: "Todo", to: "Doing" }]);
+    assert.match(await page.eval<string>(barText), /^Moved "Saved cards, renamed" to In progress\./);
+    assert.equal(inFile("Doing").at(-1), "Saved cards, renamed");
+  });
+
+  it("still finds what a card waits for, written before it had an id: a new draft then goes under its id", async () => {
+    const page = await openBoard();
+    const draftKey = "document.querySelector('#board-waits input').dataset.draft";
+    const textOf = (key: string) => page.eval<string>(`import("/drafts.js").then((m) => m.textOf(${JSON.stringify(key)}))`);
+    await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("waiting", "web-shop"), -3));
+    await page.waitFor(arrived("board-waits"));
+    assert.equal(await page.eval(draftKey), "waits-web-shop/Stripe webhooks", "a card with no id yet: by its title");
+    await page.type("the client's test keys");
+    await page.press("Escape");
+    await page.waitFor("!document.getElementById('board-waits').open && !document.querySelector('.mv-lifted')");
+    // Another card's move: the write gives every card its id.
+    await drag(page, card("web-shop", "Saved cards"), inside(page, group("doing", "web-shop"), -3));
+    await page.waitFor(`${barText}.includes('Moved') && ${card("web-shop", "Stripe webhooks")}?.dataset.card.startsWith('id:')`);
+    const id = idOf("Stripe webhooks");
+    await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("waiting", "web-shop"), -3));
+    await page.waitFor(arrived("board-waits"));
+    assert.equal(await page.eval(draftKey), "waits-web-shop/Stripe webhooks", "its draft written before, kept where it is");
+    assert.equal(await page.eval("document.querySelector('#board-waits input').value"), "the client's test keys");
+    await enter(page);
+    await page.waitFor(`${barText}.includes('to Waiting')`);
+    assert.deepEqual((await moves(page)).at(-1)?.body, { id, from: "Doing", to: "Waiting", waits: "the client's test keys" });
+    assert.equal(await textOf("waits-web-shop/Stripe webhooks"), "", "on the board now: no longer a draft");
+    await page.click("#move-bar .mv-act", "Undo");
+    await page.waitFor(`${barText}.includes('back in') && ${titles("doing", "web-shop")}.includes('Stripe webhooks')`);
+    await drag(page, card("web-shop", "Stripe webhooks"), inside(page, group("waiting", "web-shop"), -3));
+    await page.waitFor(arrived("board-waits"));
+    assert.equal(await page.eval(draftKey), `waits-web-shop#${id}`, "a new draft by its id");
+    await page.type("staging keys");
+    assert.equal(await textOf(`waits-web-shop#${id}`), "staging keys");
+    await page.click("#board-waits button", "Cancel");
+  });
+
   it("shows a session at work without a card as a dotted row in its project's In progress, the way to it", async () => {
     const page = await openBoard();
     const row = `${group("doing", "web-shop")}.querySelector('.pv-card.nocard')`;
@@ -491,7 +626,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.waitFor(`${barText}.includes('to Done')`);
     assert.deepEqual((await moves(page)).map((m) => m.body), [
       { card: "Stripe webhooks", from: "Doing", to: "Todo" },
-      { card: "Stripe webhooks", from: "Todo", to: "Done" },
+      { id: idOf("Stripe webhooks"), from: "Todo", to: "Done" },
     ]);
     await page.click("#move-bar .mv-act", "Undo");
     await page.waitFor(`${barText}.includes('back in')`);
@@ -599,8 +734,8 @@ describe("page: the developer's edits of a board", SKIP, () => {
     assert.deepEqual(await focused(page), ["Doing", "Coupon field"]);
     assert.deepEqual((await moves(page)).map((m) => m.body), [
       { card: "Coupon field", from: "Todo", to: "Todo", before: img },
-      { card: "Coupon field", from: "Todo", to: "Todo" },
-      { card: "Coupon field", from: "Todo", to: "Doing" },
+      { id: idOf("Coupon field"), from: "Todo", to: "Todo" },
+      { id: idOf("Coupon field"), from: "Todo", to: "Doing" },
     ]);
   });
 
