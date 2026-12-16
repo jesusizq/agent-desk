@@ -768,7 +768,8 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await page.waitFor("document.querySelector('.rv-late')?.textContent.startsWith('Round 1 has late answers, changed after the next round was published: the session has not seen them')");
       assert.deepEqual(store.earlierRoundAnswers(r.id)[0]?.late?.changes, { answers: '{"2":"yes"}' });
       assert.deepEqual([store.reviewState(r.id).data, store.getReview(r.id)?.sends, store.getReview(r.id)?.openedAt !== undefined], [{}, [], true], "round 2 untouched, and the review where it was");
-      assert.match(await page.eval<string>(`${cardLine("Late marks")}.textContent`), /late answers to round 1/, "said on its card too, quietly");
+      // The card is drawn in the board's own redraw, which may follow the bar's.
+      await page.waitFor(`${cardLine("Late marks")}?.textContent.includes('late answers to round 1')`);
       const line = await page.eval<string>("document.querySelector('.rv-late button').title");
       assert.equal(line, `Review «Late marks»: late answers to round 1, changed in its page after round 2 was published (round 1's, not round 2's), sent from agent-desk. Read them with: agent-desk review ${r.id}`);
       await page.click(".rv-late button");
