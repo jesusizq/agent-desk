@@ -510,13 +510,18 @@ describe("typing into a real tmux pane", { skip: !hasTmux() && "tmux is not inst
   it("sends no Enter, nor the rest of a typed line, once the session left its terminal's foreground part way", async () => {
     const t = await privateTmux("typing-leaves");
     const pids: number[] = [];
+    const stopped = path.join(t.dir, "stopped.sh");
+    fs.writeFileSync(stopped, "for i in $(seq 1000); do grep -q ') T ' /proc/$1/stat && exit; sleep 0.01; done; exit 1\n", { mode: 0o700 });
     const opened = async (id: string, extra: Partial<Session> = {}) => {
       const out = path.join(t.dir, id);
       // Under a shell, as the developer starts it: tmux would at once continue a pane's own process that stopped.
       const pane = t.tmux("new-window", "-P", "-F", "#{pane_id}", "exec env PS1='$ ' bash --norc --noprofile -i").trim();
       t.tmux("send-keys", "-t", pane, "-l", t.fake(out, ">", "", "stops"));
       t.tmux("send-keys", "-t", pane, "Enter");
-      pids.push(await t.session(id, pane, out, extra));
+      const pid = await t.session(id, pane, out, extra);
+      pids.push(pid);
+      // tmux answers the desk's paste or keys only once the program stopped on reading them: its next look finds it stopped at any load.
+      for (const hook of ["after-paste-buffer", "after-send-keys"]) t.tmux("set-hook", "-p", "-t", pane, hook, `run-shell "${stopped} ${pid}"`);
       return out;
     };
     try {
