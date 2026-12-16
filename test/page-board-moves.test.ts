@@ -1128,7 +1128,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     assert.deepEqual(await page.eval(titles("done", "web-shop")), ["Price formatting per locale", "Remove the old cart drawer (4f2a9c1)"]);
     assert.equal(await page.eval(doneFoot), "", "the desk's count: nothing archived");
     assert.equal((await takeErrors(page, "500", 1)).length, 1, "the browser's line of the request the desk failed");
-    assert.match(store.errors.last(5).join("\n"), /POST \/api\/boards\/web-shop\/undo.*the sessions told of "Price formatting per locale" may still be told/);
+    assert.match(store.errors.last(5).join("\n"), /POST \/api\/boards\/web-shop\/undo.*the sessions told of "Price formatting per locale" may still be told it was archived/);
   });
 
   it("«Archived · N» opens the archives' list in the large window, the latest first, a line opening on its subtasks, a filter; «Restore» puts the card at the top of Done, with the bar's Undo", async () => {

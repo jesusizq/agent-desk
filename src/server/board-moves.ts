@@ -241,7 +241,9 @@ export class BoardMoves {
       if (way === "leave") this.store.leaveBoardNotices(project, gone.card, gone.how, gone.key, problems);
       else this.store.returnBoardNotices(project, gone.card, gone.how, gone.key, problems);
     } catch (error) {
-      throw new Error(`the sessions told of ${JSON.stringify(gone.card)} may still be told it is on the board (${reasonOf(error)}); tell them in their terminals`, { cause: error });
+      // Leaving, they may still hear the card is on the board; returning, that it is gone.
+      const stale = way === "leave" ? "it is on the board" : `it was ${gone.how}`;
+      throw new Error(`the sessions told of ${JSON.stringify(gone.card)} may still be told ${stale} (${reasonOf(error)}); tell them in their terminals`, { cause: error });
     } finally {
       for (const p of problems) this.store.errors.report("server", p);
     }

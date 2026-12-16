@@ -428,7 +428,7 @@ describe("the developer's edits of a board on the desk", () => {
     await unlisted(() =>
       assert.throws(() => moves.undo("shop", { token }), (e: unknown) => {
         written = e instanceof BoardWritten ? e : undefined;
-        return !(e instanceof EditWritten) && /^BoardWritten: board\.md and archive\.md were written \(undo the desk's archive of "Refunds" from Done\), but what follows the write failed: the sessions told of "Refunds" may still be told .+; tell them in their terminals$/.test(String(e));
+        return !(e instanceof EditWritten) && /^BoardWritten: board\.md and archive\.md were written \(undo the desk's archive of "Refunds" from Done\), but what follows the write failed: the sessions told of "Refunds" may still be told it was archived \(.+\); tell them in their terminals$/.test(String(e));
       }),
     );
     assert.deepEqual([board(), archived()], [before, ""], "both files undone");
@@ -440,7 +440,7 @@ describe("the developer's edits of a board on the desk", () => {
     const body = (await res.json()) as { error: string; token?: string; board: BoardView; archived?: number };
     assert.deepEqual([body.token, body.archived, body.board.columns.find((c) => c.name === "Done")?.cards.map((c) => c.title)], [undefined, 0, ["Refunds"]]);
     assert.deepEqual([board(), archived()], [before, ""]);
-    assert.match(store.errors.last(5).join("\n"), /POST \/api\/boards\/shop\/undo.*the sessions told of "Refunds" may still be told/);
+    assert.match(store.errors.last(5).join("\n"), /POST \/api\/boards\/shop\/undo.*the sessions told of "Refunds" may still be told it was archived/);
   });
 
   it("tells the session even when the board's history line cannot be written", () => {
