@@ -71,3 +71,10 @@ export const SEEN_IDS_MAX = 5000;
  * once however often it is posted: a random UUID (crypto.randomUUID), unique across devices and reloads.
  */
 export const SEND_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * The most bytes (UTF-8) of a first message a session is started with: it travels as one argument of the
+ * tmux command that starts it, which takes 16 364 bytes in all (TMUX_COMMAND_MAX), the folder and the
+ * tool's own arguments included.
+ */
+export const START_MESSAGE_MAX_BYTES = 12_000;

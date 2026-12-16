@@ -135,3 +135,97 @@ export function sendTmuxAction(where: { socket: string; pane: string }, sessionP
     }
   }
 }
+
+/**
+ * The most bytes tmux 3.2 takes in one command's arguments, each counted with its NUL: past it the client
+ * refuses with "command too long" (16 384, less its message headers; measured on 3.2a).
+ */
+export const TMUX_COMMAND_MAX = 16_364;
+
+/**
+ * An argument as tmux must be handed it to pass it on unchanged: tmux reads a last `;` as the end of its
+ * command and drops it, and gives back a `\;` there as `;`, so only that last `;` is escaped.
+ */
+export const tmuxArgument = (arg: string): string => (arg.endsWith(";") ? `${arg.slice(0, -1)}\\;` : arg);
+
+/** A value tmux expands as a format (new-window's `-c`): `#` doubled, so `#(…)` runs nothing and `#{…}` stays text. */
+export const formatLiteral = (value: string): string => value.replaceAll("#", "##");
+
+/** A tmux server: the one at `socket`, or tmux's default one when none is named. */
+export type TmuxServer = { socket?: string };
+
+/** The tmux session the desk opens windows in when the project has none to open them beside. */
+export const DESK_TMUX_SESSION = "agent-desk";
+
+/** `args` run by `tmux` on `server`, each passed on as it is (tmuxArgument), refused past what tmux takes. */
+function tmuxOn(server: TmuxServer, args: readonly string[]): string {
+  const passed = args.map(tmuxArgument);
+  const bytes = passed.reduce((sum, a) => sum + Buffer.byteLength(a) + 1, 0);
+  if (bytes > TMUX_COMMAND_MAX) throw new TmuxTooLong(bytes);
+  return execFileSync("tmux", [...(server.socket ? ["-S", server.socket] : []), ...passed], { timeout: TIMEOUT_MS, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
+
+/** A command longer than tmux takes: nothing was started. */
+export class TmuxTooLong extends Error {
+  override name = "TmuxTooLong";
+  readonly bytes: number;
+  constructor(bytes: number) {
+    super(`the command is ${bytes} bytes and tmux takes at most ${TMUX_COMMAND_MAX}; nothing was started`);
+    this.bytes = bytes;
+  }
+}
+
+/** What a failed tmux run wrote on its stderr ("" when it ran none: tmux missing, a timeout). */
+export const stderrOf = (error: unknown): string => String((error as { stderr?: unknown }).stderr ?? "").trim();
+
+/** The tmux session (`$3`) holding `pane` on `socket`; undefined when that pane or its server is gone. */
+export function tmuxSessionOf(socket: string, pane: string): string | undefined {
+  if (!TMUX_PANE.test(pane)) return undefined;
+  try {
+    const id = tmuxOn({ socket }, ["display-message", "-p", "-t", pane, "#{session_id}"]).trim();
+    return /^\$\d+$/.test(id) ? id : undefined;
+  } catch {
+    return undefined; // the pane or its server ended: the caller opens the window elsewhere
+  }
+}
+
+/** Where a window was opened: its pane (`%12`) and its name as tmux shows it (`web-shop:4`). */
+export type OpenedWindow = { pane: string; window: string };
+const OPENED = "#{pane_id}\t#{session_name}:#{window_index}";
+
+/**
+ * Runs `argv` in a new tmux window whose folder is `folder`, without making it the current one: in tmux
+ * session `session` (an id, `$3`) on `server`, or else in the DESK_TMUX_SESSION, made detached when it does
+ * not exist (also when no tmux server runs). `argv` is at least two arguments: tmux runs a lone one through
+ * `sh -c`, several straight away, so no shell ever reads them. The window closes when the command ends.
+ */
+export function openTmuxWindow(server: TmuxServer, session: string | undefined, folder: string, argv: readonly string[]): OpenedWindow {
+  if (argv.length < 2) throw new Error(`a command of ${argv.length} argument would run through a shell; nothing was started`);
+  if (session !== undefined && !/^\$\d+$/.test(session)) throw new Error(`not a tmux session id: ${JSON.stringify(session)}`);
+  const at = ["-c", formatLiteral(folder), "-P", "-F", OPENED, "--", ...argv];
+  const inSession = (target: string) => tmuxOn(server, ["new-window", "-d", "-t", `${target}:`, ...at]);
+  let printed: string;
+  if (session !== undefined) printed = inSession(session);
+  else if (hasDeskSession(server)) printed = inSession(`=${DESK_TMUX_SESSION}`);
+  else {
+    try {
+      printed = tmuxOn(server, ["new-session", "-d", "-s", DESK_TMUX_SESSION, ...at]);
+    } catch (error) {
+      // Made by another start between the look and this one: the window goes in it all the same.
+      if (!/duplicate session/.test(stderrOf(error))) throw error;
+      printed = inSession(`=${DESK_TMUX_SESSION}`);
+    }
+  }
+  const [pane = "", window = ""] = printed.trim().split("\t");
+  if (!TMUX_PANE.test(pane)) throw new Error(`tmux started the window but named no pane (${JSON.stringify(printed.slice(0, 200))})`);
+  return { pane, window };
+}
+
+function hasDeskSession(server: TmuxServer): boolean {
+  try {
+    tmuxOn(server, ["has-session", "-t", `=${DESK_TMUX_SESSION}`]);
+    return true;
+  } catch {
+    return false; // no such session, or no server at all: new-session makes both
+  }
+}

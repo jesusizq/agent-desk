@@ -1,6 +1,7 @@
 // The desk's HTTP server: the page, a read-only view of the store, and the few actions the page takes.
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -33,6 +34,7 @@ import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
 import { pushedKeys, REVIEW_ROUND_HEADER, reviewDocument, reviewHeaders } from "../web/review-rules.js";
 import { AlreadyDelivered, AlreadySent, type ArchiveLimits, type DeskSend, HeldElsewhere, heldOf, MissingError, readReviewChange, ReviewClosed, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
 import { type FeedOptions, StateFeed } from "./feed.ts";
+import { adaptersIn, NO_START, type SessionStarter, sessionStarter } from "./start.ts";
 import { PAGE_ERRORS_BODY_LIMIT, PageErrors, readPageErrors } from "./page-errors.ts";
 import { PinRefused, RemoteUnlock } from "./remote-unlock.ts";
 import { type Access, deskOrigin, IMAGE_HEADERS, originAllowed, reachOf, remoteFromEnv, send, sendJson, writeAllowed } from "./security.ts";
@@ -353,7 +355,7 @@ const ACTIONS: Record<string, Action> = {
   "sessions/forget": (store, target) => reported(store, (problems) => store.forgetSession(target, problems)),
 };
 
-export function createDeskServer(store: Store, port: number, remote: Access["remote"] = remoteFromEnv(process.env), feedOptions: Partial<FeedOptions> = {}, machine: MachineSources = MACHINE, speech: SpeechEngine = NO_SPEECH): Server {
+export function createDeskServer(store: Store, port: number, remote: Access["remote"] = remoteFromEnv(process.env), feedOptions: Partial<FeedOptions> = {}, machine: MachineSources = MACHINE, speech: SpeechEngine = NO_SPEECH, start: SessionStarter = NO_START): Server {
   const secret = store.secret();
   // The desk's start: rounds published before a desk first counted reviews stay quiet. A file it cannot read is named at every state (deskState).
   store.reviewAlertsSince([]);
@@ -369,7 +371,7 @@ export function createDeskServer(store: Store, port: number, remote: Access["rem
   const failures: Failures = { page: new PageErrors(store.errors), replies: new RecurringFailure() };
   const moves = new BoardMoves(store);
   return createServer((req, res) => {
-    handle(store, access, secret, unlock, feed, version, speech, failures, moves, req, res).catch((error: unknown) => {
+    handle(store, access, secret, unlock, feed, version, speech, start, failures, moves, req, res).catch((error: unknown) => {
       store.errors.report("server", `${req.method} ${req.url}`, error);
       if (!res.headersSent) sendJson(res, 500, { error: reasonOf(error) });
       else res.destroy();
@@ -380,7 +382,7 @@ export function createDeskServer(store: Store, port: number, remote: Access["rem
 /** What the desk keeps of failures across requests: the page's errors and their limits, and the saved replies' unreadable file, logged once while it lasts. */
 type Failures = { page: PageErrors; replies: RecurringFailure };
 
-async function handle(store: Store, access: Access, secret: string, unlock: RemoteUnlock, feed: StateFeed, version: () => StateVersion, speech: SpeechEngine, failures: Failures, moves: BoardMoves, req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function handle(store: Store, access: Access, secret: string, unlock: RemoteUnlock, feed: StateFeed, version: () => StateVersion, speech: SpeechEngine, start: SessionStarter, failures: Failures, moves: BoardMoves, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const reach = reachOf(req, access);
   if ("refused" in reach) {
     // Opened directly, a sentence for the person; the page's own requests read the status.
@@ -464,6 +466,16 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
   }
   if (route === "/api/images") return attachImage(store, req, res);
   if (route === "/api/dictation/warm" || route === "/api/dictation/transcribe") return dictation(speech, route === "/api/dictation/warm", req, res);
+  // Starting a session: what can be started (the adapters read their tool's defaults), then the start itself.
+  if (route === "/api/start/options") return sendJson(res, 200, await start.options());
+  if (route === "/api/start") {
+    try {
+      return sendJson(res, 200, await start.start(store, await readBody(req)));
+    } catch (error) {
+      if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
+      throw error;
+    }
+  }
   if (route === "/api/replies") {
     try {
       const f = fields(await readBody(req), "body");
@@ -904,7 +916,9 @@ export async function pushEndedUnlocks(store: Store, push: Push, post: typeof fe
 export function startServer(store: Store, port: number): Promise<Server> {
   const speech = whisperEngine(whisperHome(process.env), store.paths.runDir, ON_DEMAND, (problem) => store.errors.report("server", problem));
   stopWithTheDesk(speech);
-  const server = createDeskServer(store, port, undefined, undefined, undefined, speech);
+  // The adapters that start sessions, found in the desk's own bin folder once, now: never from the store or a request.
+  const start = sessionStarter({ starters: adaptersIn(path.join(import.meta.dirname, "..", "..", "bin")), projects: path.join(os.homedir(), "Projects"), tmux: {} });
+  const server = createDeskServer(store, port, undefined, undefined, undefined, speech, start);
   const push = new Push(store.paths.push);
   const checkPush = pushWhatNeedsYou(store, push);
   const failed = (what: string) => (error: unknown) => store.errors.report("server", `${what} failed`, error);
