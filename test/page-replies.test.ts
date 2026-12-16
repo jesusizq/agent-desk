@@ -79,6 +79,8 @@ describe("page: saved replies", SKIP, () => {
           await page.waitFor(`document.querySelector('.next')?.textContent.includes(${JSON.stringify(q.text)}) && ${STILL}`);
           assert.equal(await page.eval<number>("document.querySelectorAll('.next .answer .replies').length"), 0, `${q.text}: no chips`);
           own.dismiss(q.id);
+          // Drawn before the next click: re-sorted later, the sessions' rows would move under its press, and no click follows.
+          await page.waitFor(`!document.querySelector('.next')?.textContent.includes(${JSON.stringify(q.text)}) && ${STILL}`);
         }
         await openPanel(page);
         assert.equal(await page.eval<number>(`${chips}.length`), REPLIES.length, "the panel's own box shows them");
