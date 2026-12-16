@@ -12,8 +12,8 @@ Part of `security.md` (always loaded), moved here word for word; it loads when y
 
 ## Server
 
-- No endpoint executes commands, spawns processes or reads arbitrary paths, with three exceptions,
-  each only at the developer's own action on the page (the first two after a confirming click):
+- No endpoint executes commands, spawns processes or reads arbitrary paths, with four exceptions,
+  each only at the developer's own action on the page (all but dictation after a confirming click):
   - the keys endpoint runs `tmux send-keys` (argument list, no shell) with keys from a fixed
     allow-list (`src/core/tmux.ts`: /compact, Escape, Enter, 1–5), /compact optionally followed by
     the session's own stored suggestion as one literal line (`compactInstructionsLine`, typed in

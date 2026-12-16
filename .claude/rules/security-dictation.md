@@ -13,8 +13,8 @@ Part of `security.md` (always loaded), moved here word for word; it loads when y
 
 ## Server
 
-- No endpoint executes commands, spawns processes or reads arbitrary paths, with three exceptions,
-  each only at the developer's own action on the page (the first two after a confirming click):
+- No endpoint executes commands, spawns processes or reads arbitrary paths, with four exceptions,
+  each only at the developer's own action on the page (all but dictation after a confirming click):
   - the dictation endpoints, at a tap on a reply box's mic, run the installed speech engine
     (whisper.cpp's `whisper-server`, `src/server/whisper.ts`) as the desk's own child: the fixed
     binary and model under `AGENT_DESK_WHISPER_HOME` (an absolute path), an argument list, no shell,

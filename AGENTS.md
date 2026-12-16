@@ -35,6 +35,11 @@ agent updates, and answering means finding the right terminal and scrolling back
   the developer, as a question does, until it is opened; then it waits at their pace.
 - **Work in progress.** Per session: the agents running, what each one does, its branch and commit,
   how long it has run, what it waits for, and when it stopped or failed.
+- **Starting a session.** A session is started from the desk, on the computer or the phone: in a
+  project, in a folder inside `~/Projects` or in a scratch folder, to go on with a card whose session
+  ended, or to resume a past conversation. The desk opens it in a new tmux window with the provider's
+  own command and the developer's first message, delivered verbatim, and it shows like any other
+  session.
 - **Past decisions and results** stay in the conversation of the session they belong to, searchable there.
 - **Every project in one place,** with the session that needs the user most at the top.
 

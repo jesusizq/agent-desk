@@ -6,9 +6,9 @@ command.
 
 - Bind 127.0.0.1 only; the developer's other devices only through Tailscale Serve, behind the PIN.
   No outbound network calls but the opt-in Web Push, never carrying a session's text.
-- No endpoint executes commands, spawns processes or reads arbitrary paths, with three exceptions,
-  each only at the developer's own action on the page (the first two after a confirming click):
-  tmux keys, ending a session, dictation.
+- No endpoint executes commands, spawns processes or reads arbitrary paths, with four exceptions,
+  each only at the developer's own action on the page (all but dictation after a confirming click):
+  tmux keys, ending a session, dictation, starting a session.
 - Store files 0600, directories 0700, under `~/.cache/agent-desk/` only; writes atomic; ids used in
   paths validated, resolved paths inside the store.
 - Session text renders as plain text or sanitised Markdown under a strict CSP; an answer is
@@ -17,5 +17,5 @@ command.
   the desk writes with the card's own text quoted, never as the developer's words, and never wakes it.
 
 The full rules are in `security-*.md` beside this file, each loaded when you open a file it
-governs (server, push, keys, end, dictation, proc-reads, data, error-log, ui, editor-extension,
+governs (server, push, keys, end, dictation, start, proc-reads, data, error-log, ui, editor-extension,
 supply-chain); before changing one of those areas from a file outside its paths, read its file.
