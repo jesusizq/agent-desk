@@ -37,6 +37,23 @@ const IDLE = captured(styled("claude-code-idle-empty.txt"));
 const SUGGESTION = captured(styled("claude-code-idle-suggestion.txt"));
 const LABELLED = captured(styled("claude-code-idle-suggestion-labelled.txt"));
 
+type PrivateTmux = Awaited<ReturnType<typeof privateTmux>>;
+
+/** A fake session in a new window of the private tmux, under a shell as the developer starts it: tmux would at once continue a pane's own process that stopped. */
+async function sessionUnderShell(t: PrivateTmux, id: string, extra: Partial<Session> = {}) {
+  const out = path.join(t.dir, id);
+  const pane = t.tmux("new-window", "-P", "-F", "#{pane_id}", "exec env PS1='$ ' bash --norc --noprofile -i").trim();
+  t.tmux("send-keys", "-t", pane, "-l", t.fake(out, ">", "", "stops"));
+  t.tmux("send-keys", "-t", pane, "Enter");
+  const pid = await t.session(id, pane, out, extra);
+  return { out, pane, pid };
+}
+
+/** Runs a shell command in tmux's server after each paste or keys sent to the pane, before tmux answers the desk's command. */
+function afterKeys(t: PrivateTmux, pane: string, command: string): void {
+  for (const hook of ["after-paste-buffer", "after-send-keys"]) t.tmux("set-hook", "-p", "-t", pane, hook, `run-shell "${command}"`);
+}
+
 describe("the input line read from a captured screen", () => {
   it("is empty only when the one line between the last rules is a mark and blanks", () => {
     assert.equal(inputLine(screen(">"), INPUT), "empty");
@@ -513,15 +530,10 @@ describe("typing into a real tmux pane", { skip: !hasTmux() && "tmux is not inst
     const stopped = path.join(t.dir, "stopped.sh");
     fs.writeFileSync(stopped, "for i in $(seq 1000); do grep -q ') T ' /proc/$1/stat && exit; sleep 0.01; done; exit 1\n", { mode: 0o700 });
     const opened = async (id: string, extra: Partial<Session> = {}) => {
-      const out = path.join(t.dir, id);
-      // Under a shell, as the developer starts it: tmux would at once continue a pane's own process that stopped.
-      const pane = t.tmux("new-window", "-P", "-F", "#{pane_id}", "exec env PS1='$ ' bash --norc --noprofile -i").trim();
-      t.tmux("send-keys", "-t", pane, "-l", t.fake(out, ">", "", "stops"));
-      t.tmux("send-keys", "-t", pane, "Enter");
-      const pid = await t.session(id, pane, out, extra);
+      const { out, pane, pid } = await sessionUnderShell(t, id, extra);
       pids.push(pid);
       // tmux answers the desk's paste or keys only once the program stopped on reading them: its next look finds it stopped at any load.
-      for (const hook of ["after-paste-buffer", "after-send-keys"]) t.tmux("set-hook", "-p", "-t", pane, hook, `run-shell "${stopped} ${pid}"`);
+      afterKeys(t, pane, `${stopped} ${pid}`);
       return out;
     };
     try {
@@ -541,6 +553,24 @@ describe("typing into a real tmux pane", { skip: !hasTmux() && "tmux is not inst
       assert.ok(got.startsWith("/compact keep") && got.length <= 400 && !got.includes("\r"), `its first piece at most, and no Enter: ${JSON.stringify(got)}`);
     } finally {
       for (const pid of pids) process.kill(pid, "SIGKILL"); // stopped, they would outlive the server's hang-up
+      await t.close();
+    }
+  });
+
+  it("sends no Enter, nor the rest of a typed line, once the pane went into copy mode part way", async () => {
+    const t = await privateTmux("typing-copy-mode");
+    try {
+      const long = compactInstructionsLine("keep the plan and the open questions ".repeat(20));
+      const { out, pane } = await sessionUnderShell(t, "typed", { compactInstructions: { text: long, at: new Date().toISOString() } });
+      // tmux answers the desk's keys only once the hook ran: the desk's next look at the pane finds it in copy mode at any load.
+      afterKeys(t, pane, `tmux copy-mode -t ${pane}`);
+      const keys = await t.post("/api/sessions/typed/keys", { action: "compact", instructions: long });
+      assert.equal(keys.status, 500, "a key may have gone: no request error");
+      assert.match(((await keys.json()) as { error: string }).error, /the rest not sent: its pane went into a mode of tmux; no Enter was sent/);
+      const got = t.received(out);
+      assert.ok(got.startsWith("/compact keep") && got.length <= 400 && !got.includes("\r"), `its first piece at most, and no Enter: ${JSON.stringify(got)}`);
+      assert.equal(t.tmux("display-message", "-p", "-t", pane, "#{pane_in_mode}").trim(), "1", "the pane stays in copy mode, as the developer finds it");
+    } finally {
       await t.close();
     }
   });
