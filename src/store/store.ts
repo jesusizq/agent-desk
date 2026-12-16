@@ -1389,12 +1389,14 @@ export class Store {
    * hook's short wait (SessionEnd's hook has 2 s); the server's tidy pass settles them (dropEndedNotices).
    * `onlyIfEnded`: nothing is done unless the session is still ended (or unknown) when read under the lock, for
    * a caller that judged it ended before taking it: it may run again since, with notices written for it.
-   * True when it was settled: not when it runs again, nor when the notices' lock stayed taken.
+   * True when it was settled: not when it runs again, when some notices stay with it, nor when the notices' lock
+   * stayed taken.
    */
   settleNotices(sessionId: string, problems?: string[], { onlyIfEnded = false } = {}): boolean {
     return this.passing(sessionId, problems, (run) => {
       if (onlyIfEnded && !this.hasEnded(sessionId)) return false;
-      if (!this.passIn(run, sessionId)) fs.rmSync(this.paths.sessionNotices(sessionId), { recursive: true, force: true });
+      if (this.passIn(run, sessionId)) return false; // some stay with it for the next pass
+      fs.rmSync(this.paths.sessionNotices(sessionId), { recursive: true, force: true });
       return true;
     }) ?? false;
   }

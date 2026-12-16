@@ -3557,7 +3557,7 @@ describe("board notices", () => {
     fs.chmodSync(to, 0o500);
     const problems: string[] = [];
     try {
-      assert.equal(store.dropEndedNotices(problems), 1);
+      assert.equal(store.dropEndedNotices(problems), 0, "not settled: two stay with s1");
     } finally {
       fs.chmodSync(to, 0o700);
     }
@@ -3631,7 +3631,8 @@ describe("board notices", () => {
     store.updateSession("s1", (s) => ({ ...s, state: "ended", continuedAs: "s2" }));
     const problems: string[] = [];
     assert.equal(store.passNotices("s1", problems), true, "what is claimed may still pass");
-    assert.equal(store.dropEndedNotices(problems), 1);
+    assert.equal(store.dropEndedNotices(problems), 0, "not settled: the claimed one stays");
+    assert.equal(store.settleNotices("s1", problems), false);
     assert.deepEqual([fs.existsSync(claim), problems], [true, []], "the folder is not removed under a claim");
     // A session with a notice of the card whose record cannot be read: said, its notices kept, and the holder told.
     store.noteBoardMove(move("Logo", "Doing", "Todo"), "s9");
