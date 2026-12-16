@@ -17,7 +17,8 @@ Part of `security.md` (always loaded), moved here word for word; it loads when y
 - Store files 0600, directories 0700, under `~/.cache/agent-desk/` only.
 - The boards (`~/boards/`: its mark `.agent-desk-boards`, each project's folder and its lock beside
   it, directories 0700, files 0600) are the only data outside the store: `board.md`, its history, its
-  archive (`archive.md`: the cards archived, in the board's format), its last write (`board.last`),
+  archive (`archive.md`: the cards archived, in the board's format), its identity (`board.json`: the
+  board's own id and every card id it has given), its last write (`board.last`),
   the note of a two-file change under way (`archive.intent`), the texts a change from outside
   replaced (`outside/`, the latest 50 kept) and the marks of a two-file change a hand edit cut short
   (`outside/cut-*.md`: the card's lines and the note, never pruned, kept until the developer removes
@@ -25,7 +26,9 @@ Part of `security.md` (always loaded), moved here word for word; it loads when y
   under the board's lock by one board writer, in its own process: no git, no other process.
 - The desk server reads the boards for the desk state through the same guards as a write, and
   writes one only through the board writer, only at the developer's own action on the page (moving
-  a card, adding one, deleting, archiving or restoring one, undoing the last of those), for a
+  a card, adding one, renaming one, setting what it waits for, adding, changing, ticking or removing
+  one of its subtasks, deleting, archiving or restoring one, saving the board's whole text from «Edit
+  file» after its review, undoing the last of those), for a
   validated project whose board exists: it never makes a root, a project's folder or a board.
 - A device that reached the desk through the tailnet keeps what it saved of the desk (the service
   worker's copy, images in its browser cache, review pages and their progress, drafts and unsent
