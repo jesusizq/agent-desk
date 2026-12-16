@@ -12,6 +12,8 @@ import { Browser, findChrome, type Page } from "./browser.ts";
 import { LONG_ASK, serve, tempHome } from "./helpers.ts";
 import { allAgents, arrived, DRAWN, sickMachine, STILL, toCard, toConversation } from "./page-harness.ts";
 import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
+import { sessionStarter } from "../src/server/start.ts";
+import { fakeStart } from "./fake-start.ts";
 
 /** The demo's now and the page's, frozen: every time the page shows is the same on every run. */
 const NOW = "2026-11-10T10:30:00.000Z";
@@ -38,7 +40,7 @@ type Renderer = { chrome: string; fonts: string[] };
 type Device = "desktop" | "phone";
 type Theme = "light" | "dark";
 /** The demo desk a screen opens, as `before` prepares each: `busy` unless it says otherwise. */
-type Desk = "busy" | "marked" | "sent" | "activity" | "servers" | "moving" | "sick" | "asking" | "left" | "closed" | "alone";
+type Desk = "busy" | "marked" | "sent" | "activity" | "servers" | "moving" | "sick" | "asking" | "left" | "closed" | "alone" | "start";
 /** `moving`: on boards of its own, which its show moves cards of. */
 type Screen = { name: string; device: Device; theme: Theme; desk?: Desk; boards?: boolean; show?: (page: Page) => Promise<void> };
 const SIZES: Record<Device, { width: number; height: number; deviceScaleFactor: number; mobile: boolean }> = {
@@ -190,12 +192,16 @@ describe("what the page looks like", { skip: skipped() }, () => {
     const alone = demoStore();
     alone.updateSession("demo-iva", (s) => ({ ...s, state: "ended", endedAt: new Date(Date.parse(NOW) - 120_000).toISOString() }));
     alone.changeClosedProjects(() => [{ name: "invoices-api", closedAt: new Date(Date.parse(NOW) - 60_000).toISOString() }]);
-    const desk = async (store: Store, machine?: Parameters<typeof serve>[3]) => {
-      const served = await serve(store, undefined, undefined, machine);
+    // The busy desk that starts sessions: a fake adapter and tool on a private tmux server, and a projects folder of its own.
+    const starts = fakeStart("Claude Code");
+    for (const d of ["personal/miniaturz", "personal/recipes", "work/client-portal", "solo"]) fs.mkdirSync(path.join(starts.projects, d), { recursive: true });
+    closers.push(async () => starts.close());
+    const desk = async (store: Store, machine?: Parameters<typeof serve>[3], start?: Parameters<typeof serve>[5]) => {
+      const served = await serve(store, undefined, undefined, machine, undefined, start);
       closers.push(served.close);
       return { store, base: served.base };
     };
-    desks = { busy: await desk(busy), marked: await desk(marked), sent: await desk(sent), activity: await desk(activity), servers: await desk(withServers), moving: await desk(moving), sick: await desk(sick, sickMachine()), asking: await desk(asking), left: await desk(left), closed: await desk(closed), alone: await desk(alone) };
+    desks = { busy: await desk(busy), marked: await desk(marked), sent: await desk(sent), activity: await desk(activity), servers: await desk(withServers), moving: await desk(moving), sick: await desk(sick, sickMachine()), asking: await desk(asking), left: await desk(left), closed: await desk(closed), alone: await desk(alone), start: await desk(demoStore(), undefined, sessionStarter(starts.setup)) };
     boards = mockBoards();
     // A desktop screen is drawn as a computer with a mouse draws it: what a hover tells is in its tooltip, not written out.
     browser = await Browser.launch(chrome ?? "", { mouse: true });
@@ -339,6 +345,11 @@ describe("what the page looks like", { skip: skipped() }, () => {
     { name: "phone-projects-close-ask", device: "phone", theme: "light", boards: true, show: (page) => askToClose(page, true) },
     ...desktop("projects-closed-list", { boards: true, desk: "closed", show: (page) => openClosedList(page, false) }),
     { name: "phone-projects-closed-list", device: "phone", theme: "light", boards: true, desk: "closed", show: (page) => openClosedList(page, true) },
+    // Starting a session: the window from the top bar, its list of where open; then from the web shop's menu, a message typed.
+    ...desktop("start-list", { desk: "start", show: (page) => openStart(page, false) }),
+    { name: "phone-start-list", device: "phone", theme: "light", desk: "start", show: (page) => openStart(page, true) },
+    ...desktop("start-ready", { desk: "start", boards: true, show: (page) => startHere(page, false) }),
+    { name: "phone-start-ready", device: "phone", theme: "light", desk: "start", boards: true, show: (page) => startHere(page, true) },
     // One project open and no filter: its header with the way to close it, and Closed on the header's first row.
     { name: "phone-projects-one-open", device: "phone", theme: "light", desk: "alone" },
     // As it opens: the cards that need the developer unfolded, the oldest question open in its session's; the rest folded.
@@ -712,6 +723,20 @@ describe("what the page looks like", { skip: skipped() }, () => {
     await showProjects(page, ["docs-site"]);
     for (const selector of [".pv-ph .more", ".pv-ph .menu-item"]) await (phone ? page.tap(selector) : page.click(selector));
     await page.waitFor(`document.querySelector('.pv-ph .menu-item.armed') && ${STILL}`);
+  }
+  /** «New session» from the top bar: the window with its list of where to start, read from the desk. */
+  async function openStart(page: Page, phone: boolean): Promise<void> {
+    await showProjects(page, []);
+    await (phone ? page.tap("#new-session") : page.click("#new-session"));
+    await page.waitFor(`${arrived("start-session")} && document.querySelectorAll('#start-session .st-row').length > 4 && ${STILL}`);
+  }
+  /** «Start a session here» from the web shop's menu, its past conversations listed, and a first message typed. */
+  async function startHere(page: Page, phone: boolean): Promise<void> {
+    await showProjects(page, ["web-shop"]);
+    for (const selector of [".pv-ph .more", ".pv-ph [data-key=start-here]"]) await (phone ? page.tap(selector) : page.click(selector));
+    await page.waitFor(`${arrived("start-session")} && document.querySelector('#start-session select') && ${STILL}`);
+    await page.eval("(() => { const box = document.querySelector('#start-session .st-msg textarea'); box.value = 'Add Apple Pay to the checkout, behind the same pay button; start with a plan and wait for me.'; box.dispatchEvent(new Event('input', { bubbles: true })); box.blur(); })()");
+    await page.waitFor(`!document.querySelector('#start-session [data-key=start]').disabled && ${STILL}`);
   }
   /** The list of the projects closed, opened from the filter's last entry. */
   async function openClosedList(page: Page, phone: boolean): Promise<void> {

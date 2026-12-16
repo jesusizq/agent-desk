@@ -27,9 +27,9 @@ const LIST_OPEN = `!document.getElementById('closed-menu').hidden`;
 const COUNTED = "Number(/^\\((\\d+)\\) /.exec(document.title)?.[1] ?? 0)";
 const MENU = "document.querySelector('.pv-ph .menu')";
 /** Close project in the open menu, the rows of that menu as they read, and whether the item waits for its confirming click. */
-const ITEM = "document.querySelector('.pv-ph .menu-item')";
+const ITEM = "document.querySelector('.pv-ph .menu-item[data-key=close]')";
 const ROWS = "[...document.querySelectorAll('.pv-ph .menu > *')].map((e) => e.innerText.trim())";
-const ARMED = "!!document.querySelector('.pv-ph .menu-item.armed')";
+const ARMED = "!!document.querySelector('.pv-ph .menu-item[data-key=close].armed')";
 /** What holds the focus, as its class and the words it shows say. */
 const FOCUSED = "document.activeElement.className + ' | ' + (document.activeElement.innerText.trim() || document.activeElement.getAttribute('aria-label'))";
 /** A project name as a session could give it: shown as text, never as markup. */
@@ -53,7 +53,7 @@ async function openMenu(page: Page): Promise<void> {
 }
 /** Close project of the open menu, and the click that confirms it. */
 async function closeFromMenu(page: Page): Promise<void> {
-  await page.click(".pv-ph .menu-item");
+  await page.click(".pv-ph .menu-item[data-key=close]");
   await page.waitFor(ARMED);
   // Within the 3 s it asks: page.click would first wait for its countdown bar to stop moving.
   await page.eval(`${ITEM}.click()`);
@@ -133,22 +133,22 @@ describe("page: closing a project", SKIP, () => {
       assert.deepEqual(await page.eval<string[]>(OFFERED), ["docs-site", "infra", "invoices-api", "web-shop"]);
       await choose(page, "invoices-api");
       await openMenu(page);
-      await page.click(".pv-ph .menu-item");
+      await page.click(".pv-ph .menu-item[data-key=close]");
       await page.waitFor(ARMED);
-      assert.deepEqual(await page.eval<[string[], string | null, string]>(`[${ROWS}, ${ITEM}.getAttribute('aria-label'), ${FOCUSED}]`), [["Close project?"], "Close project?", "menu-item danger arm armed | Close project?"], "the first click only asks, in the item's place, the focus kept on it");
+      assert.deepEqual(await page.eval<[string[], string | null, string]>(`[${ROWS}, ${ITEM}.getAttribute('aria-label'), ${FOCUSED}]`), [["Start a session here", "Close project?"], "Close project?", "menu-item danger arm armed | Close project?"], "the first click only asks, in the item's place, the focus kept on it");
       assert.deepEqual(own.closedProjects([]), [], "the first click closes nothing");
       // Left alone, it lapses as every control that asks for a second click: the menu stays, its item itself again.
       await page.waitFor(`${ITEM} && !${ARMED}`);
-      assert.deepEqual(await page.eval<[string[], string]>(`[${ROWS}, ${FOCUSED}]`), [["Close project"], "menu-item danger arm | Close project"]);
+      assert.deepEqual(await page.eval<[string[], string]>(`[${ROWS}, ${FOCUSED}]`), [["Start a session here", "Close project"], "menu-item danger arm | Close project"]);
       assert.deepEqual(own.closedProjects([]), [], "nor does letting it lapse");
       // A click elsewhere closes the menu and takes the question back: opened again within its 3 s, the item asks afresh.
       const armedAt = Date.now();
-      await page.click(".pv-ph .menu-item");
+      await page.click(".pv-ph .menu-item[data-key=close]");
       await page.waitFor(ARMED);
       await page.click(".pv-ch");
       await page.waitFor(`!${MENU}`);
       await openMenu(page);
-      assert.deepEqual(await page.eval<[string[], boolean]>(`[${ROWS}, ${ARMED}]`), [["Close project"], false], "one click on it would not close the project");
+      assert.deepEqual(await page.eval<[string[], boolean]>(`[${ROWS}, ${ARMED}]`), [["Start a session here", "Close project"], false], "one click on it would not close the project");
       assert.ok(Date.now() - armedAt < 3000, "taken back by the click elsewhere, before its 3 s ran out");
       assert.deepEqual(own.closedProjects([]), []);
       await closeFromMenu(page);
@@ -170,9 +170,9 @@ describe("page: closing a project", SKIP, () => {
       for (const [project, why] of [["invoices-api", "1 session is running"], ["web-shop", "2 sessions are running"]] as const) {
         await choose(page, project);
         await openMenu(page);
-        assert.deepEqual(await page.eval<[string[], boolean, string]>(`[${texts(".pv-ph .menu-item > *")}, ${MENU}.querySelector('.menu-item').disabled, ${MENU}.querySelector('.menu-item').firstChild.textContent]`), [[why], true, "Close project"], project);
-        await page.click(".pv-ph .menu-item");
-        await page.click(".pv-ph .menu-item small");
+        assert.deepEqual(await page.eval<[string[], boolean, string]>(`[${texts(".pv-ph .menu-item > *")}, ${MENU}.querySelector('.menu-item[data-key=close]').disabled, ${MENU}.querySelector('.menu-item[data-key=close]').firstChild.textContent]`), [[why], true, "Close project"], project);
+        await page.click(".pv-ph .menu-item[data-key=close]");
+        await page.click(".pv-ph .menu-item[data-key=close] small");
         assert.equal(await page.eval<boolean>(`!!${MENU} && !${ARMED}`), true, "a click on it asks nothing");
         await page.eval(`document.querySelector('#projects button[data-key="${project}"]').click()`);
         await page.waitFor("document.querySelectorAll('.pv-ph').length === 0");
@@ -182,8 +182,8 @@ describe("page: closing a project", SKIP, () => {
       await choose(page, "invoices-api");
       await openMenu(page);
       endInvoices(own);
-      await page.waitFor(`${MENU}.querySelector('.menu-item:not([disabled])')`);
-      assert.deepEqual(await page.eval<string[]>(ROWS), ["Close project"]);
+      await page.waitFor(`${MENU}.querySelector('.menu-item[data-key=close]:not([disabled])')`);
+      assert.deepEqual(await page.eval<string[]>(ROWS), ["Start a session here", "Close project"]);
     }));
 
   it("says under the project's header why the desk refused to close it, and keeps it on the board", () =>
@@ -227,13 +227,8 @@ describe("page: closing a project", SKIP, () => {
       await page.press("Escape");
       await page.waitFor(`!${LIST_OPEN}`);
       assert.equal(await page.eval<boolean>("document.activeElement === document.getElementById('closed-button')"), true, "Escape gives the focus back to the entry");
-      // In a window that ends before the list would, it opens to its entry's left (no session runs: no Sessions button
-      // in the header, so the entry sits far enough right for that at the narrowest computer width).
-      assert.equal(await page.eval<boolean>("document.getElementById('sessions').hidden"), true);
-      await page.resize(720, 900);
       await page.click("#closed-button");
       await page.waitFor(`${LIST_OPEN} && ${STILL}`);
-      assert.equal(await page.eval<boolean>(`(() => { const m = document.getElementById('closed-menu').getBoundingClientRect(), b = document.getElementById('closed-button').getBoundingClientRect(); return m.left >= 0 && m.right <= innerWidth && Math.round(m.right) === Math.round(b.right) && b.left + m.width > innerWidth; })()`), true, "inside the window, its right edge under its entry's");
       for (const left of ["Closed · 1", null]) {
         await page.click("#closed-menu .closed-row button", "Reopen");
         await page.waitFor(`${CLOSED_ENTRY} === ${JSON.stringify(left)}`);
@@ -243,7 +238,6 @@ describe("page: closing a project", SKIP, () => {
       assert.deepEqual(own.closedProjects([]), []);
     }, (own) => {
       own.upsertSession({ id: "demo-hostile", provider: "Test", project: { name: HOSTILE, dir: "/home/demo/Projects/hostile" }, title: "left long ago", state: "ended" });
-      for (const s of own.listSessions()) own.updateSession(s.id, (x) => ({ ...x, state: "ended", endedAt: x.endedAt ?? new Date().toISOString() }));
       // Closed three days ago, after its board's last change; the other two now.
       own.changeClosedProjects(() => [{ name: "docs-site", closedAt: new Date(Date.now() - (3 * 24 + 2) * 3_600_000 - 60_000).toISOString() }]);
       closeProject(own, "infra");
@@ -419,6 +413,33 @@ describe("page: closing a project", SKIP, () => {
       assert.deepEqual(own.closedProjects([]), []);
     }));
 
+  it("opens the closed projects' list to its entry's left in a window that ends before the list would", async () => {
+    // Boards of its own, every one readable: a warning's words on the bell would leave the list room on its right.
+    const shared = process.env.AGENT_DESK_BOARDS;
+    process.env.AGENT_DESK_BOARDS = path.join(tempHome(), "boards");
+    writeBoards(process.env.AGENT_DESK_BOARDS, { "web-shop": SHOP_BOARD, "docs-site": DOCS_BOARD });
+    try {
+      await ownDesk(
+        async (page) => {
+          await page.resize(720, 900);
+          await page.waitFor(`document.getElementById('alerts').dataset.warnings === undefined && ${CLOSED_ENTRY} === 'Closed · 1'`);
+          // No session runs: no Sessions button in the header, so the entry sits far enough right for that at the narrowest
+          // computer width.
+          assert.equal(await page.eval<boolean>("document.getElementById('sessions').hidden"), true);
+          await page.click("#closed-button");
+          await page.waitFor(`${LIST_OPEN} && ${STILL}`);
+          assert.equal(await page.eval<boolean>(`(() => { const m = document.getElementById('closed-menu').getBoundingClientRect(), b = document.getElementById('closed-button').getBoundingClientRect(); return m.left >= 0 && m.right <= innerWidth && Math.round(m.right) === Math.round(b.right) && b.left + m.width > innerWidth; })()`), true, "inside the window, its right edge under its entry's");
+        },
+        (own) => {
+          endAll(own);
+          closeProject(own, "invoices-api");
+        },
+      );
+    } finally {
+      process.env.AGENT_DESK_BOARDS = shared;
+    }
+  });
+
   it("keeps Closed on the header's first row on a phone with one project open, which has no filter", async () => {
     // Boards of its own, every one readable: a warning widens the alerts' button past what the first row holds.
     const shared = process.env.AGENT_DESK_BOARDS;
@@ -451,11 +472,11 @@ describe("page: closing a project", SKIP, () => {
       await page.waitFor(`${MENU} && ${STILL}`);
       assert.equal(await page.eval<boolean>(`(() => { const m = ${MENU}.getBoundingClientRect(); return m.left >= 0 && m.right <= innerWidth; })()`), true, "inside the screen");
       assert.equal(await page.eval<boolean>(`${ITEM}.getBoundingClientRect().height >= 44`), true, "its item too, which both taps land on");
-      await page.tap(".pv-ph .menu-item");
+      await page.tap(".pv-ph .menu-item[data-key=close]");
       await page.waitFor(ARMED);
       assert.deepEqual(await page.eval<string[]>(OFF_SCALE), [], "in the identity's sizes and weights");
       assert.deepEqual(own.closedProjects([]), [], "one tap only asks");
-      await page.tap(".pv-ph .menu-item");
+      await page.tap(".pv-ph .menu-item[data-key=close]");
       await page.waitFor(`${CLOSED_ENTRY} === 'Closed · 1' && ${STILL}`);
       assert.deepEqual(own.closedProjects([]).map((p) => p.name), ["docs-site"]);
       assert.equal(await page.eval<boolean>(`(() => { const p = document.getElementById('projects').getBoundingClientRect(), c = document.getElementById('closed-button').getBoundingClientRect(); return c.left >= p.right && c.right <= innerWidth && Math.abs(c.top - p.top) < 4 && c.height >= 44; })()`), true, "after the projects, on their row, whole on the screen");

@@ -174,6 +174,36 @@ describe("start: the endpoint", () => {
     assert.equal((await fetch(`${base}/api/start`)).status, 404, "never a GET");
   });
 
+  it("starts from the tailnet only behind the PIN, from its https origin", async () => {
+    const remote = { host: "laptop.tail1234.ts.net:8443", user: "dev@example.com" };
+    const far = await serve(store, remote, undefined, undefined, undefined, sessionStarter(f.setup));
+    const http = await import("node:http");
+    const call = (headers: Record<string, string>) =>
+      new Promise<number>((resolve, reject) => {
+        const req = http.request({ host: "127.0.0.1", port: far.port, method: "POST", path: "/api/start", headers }, (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        });
+        req.on("error", reject);
+        req.end(JSON.stringify({ adapter: "test", folder: shop, model: "big", effort: "high", message: "from the phone", startId: crypto.randomUUID() }));
+      });
+    try {
+      const { RemoteUnlock, setPin } = await import("../src/server/remote-unlock.ts");
+      setPin(store.paths.pin, "424242");
+      const cookie = new RemoteUnlock(store.paths.pin, secret).unlock("424242").split(";")[0] ?? "";
+      const locked = { Host: remote.host, "Tailscale-User-Login": remote.user, "Content-Type": "application/json", "X-Agent-Desk-Secret": secret, Origin: `https://${remote.host}` };
+      assert.equal(await call(locked), 401, "locked until the PIN");
+      assert.equal(await call({ ...locked, Cookie: cookie, Origin: `http://${remote.host}` }), 403, "from its https origin only");
+      assert.equal(await call({ ...locked, Cookie: cookie, "Tailscale-User-Login": "someone@else.com" }), 421, "another Tailscale account");
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(f.runs().length, 0, "nothing started so far");
+      assert.equal(await call({ ...locked, Cookie: cookie }), 200);
+      await until(() => f.runs().some((r) => r.argv.at(-1) === "from the phone"));
+    } finally {
+      await far.close();
+    }
+  });
+
   it("offers nothing and refuses a start on a desk with no adapter", async () => {
     assert.deepEqual((await NO_START.options()).tools, []);
     await assert.rejects(NO_START.start(store, {}), /no adapter/);

@@ -25,7 +25,8 @@ export const FAKE_OFFER = {
   defaults: { model: "big", effort: "high" },
 };
 
-export function fakeStart(): FakeStart {
+/** `tool`: the name the fake adapter gives its tool (the provider the sessions it may resume were recorded from). */
+export function fakeStart(tool_ = FAKE_OFFER.tool): FakeStart {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-desk-start-"));
   const bin = path.join(dir, "bin");
   const projects = path.join(dir, "Projects");
@@ -46,7 +47,7 @@ if (String(process.argv.at(-1)).includes("[stay]")) setTimeout(() => {}, 60000);
     path.join(bin, "agent-desk-test"),
     `#!${process.execPath}
 const [command] = process.argv.slice(2);
-if (command === "start-offer") process.stdout.write(${JSON.stringify(JSON.stringify(FAKE_OFFER))});
+if (command === "start-offer") process.stdout.write(${JSON.stringify(JSON.stringify({ ...FAKE_OFFER, tool: tool_ }))});
 else if (command === "start-command") {
   let input = "";
   process.stdin.on("data", (b) => (input += b));

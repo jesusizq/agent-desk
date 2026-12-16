@@ -15,6 +15,7 @@ import { reviewCardLine, reviewFacts } from "./review.js";
 import { markUnread } from "./seen.js";
 import { liveServices } from "./services.js";
 import { mark, pushState } from "./status.js";
+import { continueButton } from "./start.js";
 import { coldResume } from "./suggest.js";
 import { data, heldFor, isLive, isNew, metricsOf, sessionName, ui } from "./state.js";
 
@@ -32,7 +33,7 @@ const part = (title, body, key) => h("section", { class: "cw-part", "data-key": 
  * The card's part of the window; of the card and the session, what there is: a session may hold no card, and a
  * card no session. @param {Now} w @param {() => void} redraw draws the window again
  */
-export function cardPart({ s, title, at, unreadable }, redraw) {
+export function cardPart({ project, s, title, at, unreadable }, redraw) {
   const t = TEXT.window;
   const card = at?.card ?? null;
   const services = s ? data.services.filter((v) => v.sessionId === s.id) : [];
@@ -49,6 +50,8 @@ export function cardPart({ s, title, at, unreadable }, redraw) {
     s && services.length ? part(t.previews, liveServices(s.id, services, redraw), "services") : null,
     results.length ? part(t.results(results.length), h("div", { class: "rtiles" }, results.map(resultTile)), "results") : null,
     s ? part(t.session, sessionPart(s, title !== null, redraw), "session") : card ? part(t.session, h("p", { class: "muted" }, card.lock === undefined ? t.noSession : TEXT.work.sessionEnded), "session") : null,
+    // A card at work that no live session holds: a new session can take it.
+    card && at && (at.column === "Doing" || at.column === "Waiting") && !(s && isLive(s)) ? continueButton(project, card.title) : null,
   ];
 }
 

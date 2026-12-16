@@ -1217,7 +1217,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     const page = await openBoard();
     await chooseProject(page, "web-shop");
     await page.click('.pv-ph[data-key="ph-web-shop"] .more');
-    assert.deepEqual(await page.eval("[...document.querySelectorAll('.pv-ph .menu button')].map((b) => b.textContent)"), ["Close project3 sessions are running"], "an empty archive: nothing to open, only Close");
+    assert.deepEqual(await page.eval("[...document.querySelectorAll('.pv-ph .menu button')].map((b) => b.textContent)"), ["Start a session here", "Close project3 sessions are running"], "an empty archive: nothing to open, only starting a session and Close");
     await page.press("Escape");
     await chooseProject(page, "invoices-api");
     await page.click('.pv-ph[data-key="ph-invoices-api"] .more');

@@ -46,20 +46,44 @@ export function renderHeader() {
 // Same query as style.css: a portrait phone, whose header takes two rows.
 const PORTRAIT = matchMedia("(max-width: 700px) and (min-height: 501px)");
 let projectsTried = "";
-/** On a portrait phone, the projects (and Closed, their last entry) go up beside the mark and the menus when they fit there whole; else they keep a row of their own. */
+/** How the product's mark gives way on a narrow first row (style.css): whole, without its logo, else without its name. */
+const MARK = /** @type {const} */ (["", "no-logo", "no-name"]);
+/**
+ * On a portrait phone, the product's mark and its menus (New session, Sessions, the bell, Display) share the first row,
+ * the mark drawn the first of its ways in which they fit: the name stays while it can, the logo while the name cannot.
+ * The projects (and Closed, their last entry) go up beside them when they fit there whole, without the logo if that is
+ * what makes them fit (never without the name for them); else they keep a row of their own.
+ */
 function fitProjects() {
   const header = /** @type {HTMLElement} */ (document.querySelector("header.top"));
   const projects = byId("projects");
   const closed = byId("closed");
   const sessions = byId("sessions");
-  const tried = [PORTRAIT.matches, projects.hidden, innerWidth, document.documentElement.style.fontSize, projects.textContent, [...ui.projects].join(","), closed.hidden ? "" : closed.textContent, sessions.hidden ? "" : sessions.textContent].join("|");
+  const tried = [PORTRAIT.matches, projects.hidden, innerWidth, document.documentElement.style.fontSize, projects.textContent, [...ui.projects].join(","), closed.hidden ? "" : closed.textContent, sessions.hidden ? "" : sessions.textContent, byId("alerts").dataset.warnings ?? ""].join("|");
   if (tried === projectsTried) return;
   projectsTried = tried;
+  /** @param {number} at */
+  const drawMark = (at) => MARK.forEach((way, i) => way && header.classList.toggle(way, i === at));
   header.classList.remove("projects-up");
-  if (!PORTRAIT.matches || (projects.hidden && closed.hidden)) return;
+  drawMark(0);
+  if (!PORTRAIT.matches) return;
+  const firstRowEnd = () => header.querySelector(".brand")?.getBoundingClientRect().bottom ?? 0;
+  /** The first of the mark's ways from `from` to `to` with `els` on its row, drawn; -1 when none, `to` drawn. @param {HTMLElement[]} els @param {number} from @param {number} to */
+  const firstFit = (els, from, to) => {
+    for (let at = from; at <= to; at++) {
+      drawMark(at);
+      if (els.every((el) => el.hidden || el.getBoundingClientRect().top < firstRowEnd())) return at;
+    }
+    return -1;
+  };
+  const menus = [byId("new-session"), sessions, byId("alerts"), byId("theme")];
+  const menusFit = firstFit(menus, 0, MARK.length - 1);
+  if (projects.hidden && closed.hidden) return;
+  const mark = menusFit < 0 ? MARK.length - 1 : menusFit;
   header.classList.add("projects-up");
-  const firstRowEnd = header.querySelector(".brand")?.getBoundingClientRect().bottom ?? 0;
-  if (![projects, closed, byId("theme")].every((el) => el.hidden || el.getBoundingClientRect().top < firstRowEnd)) header.classList.remove("projects-up");
+  if (firstFit([projects, closed, ...menus], mark, Math.max(mark, MARK.indexOf("no-logo"))) >= 0) return;
+  header.classList.remove("projects-up");
+  drawMark(mark);
 }
 addEventListener("resize", fitProjects);
 

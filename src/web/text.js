@@ -582,6 +582,72 @@ export const TEXT = {
     /** @param {string} name */
     reopenName: (name) => `Reopen ${name}`,
   },
+  /** Starting a session: the top bar's «New session», a project's «Start a session here», a card's «Continue» and the window they open. */
+  start: {
+    open: "New session",
+    here: "Start a session here",
+    title: "New session",
+    where: "Where",
+    choose: "Choose where it works",
+    search: "Search projects and folders in ~/Projects",
+    openProjects: "Open projects",
+    otherFolders: "Other folders in ~/Projects",
+    nothing: "Nothing in particular",
+    /** @param {number} n its sessions running @param {string | undefined} branch */
+    running: (n, branch) => [n ? `${n} running` : "none running", branch].filter(Boolean).join(" · "),
+    notOpen: "not open on the desk",
+    /** @param {string} folder */
+    scratch: (folder) => `${folder} · to try something`,
+    /** @param {string} folder */
+    noScratch: (folder) => `Make it once to use it: mkdir ${folder}`,
+    /** @param {number} n */
+    more: (n) => `${n} more · type to find one`,
+    /** @param {string} q */
+    noMatch: (q) => `No project or folder holds «${q}»`,
+    reading: "Reading what can be started…",
+    /** @param {string} why */
+    unreadable: (why) => `What can be started could not be read: ${why}`,
+    noTool: "No AI tool on this desk can start a session: its adapter answers nothing.",
+    card: "Card",
+    continueLabel: "Continue",
+    continueHint: "a new session takes this card",
+    /** @param {string} title */
+    continueWith: (title) => `Go on with the card «${title}» of the board: read it first, then take it.`,
+    /** @param {string} name */
+    resumeOne: (name) => `Or resume one of ${name}`,
+    /** @param {string} t how long ago, as `ago` says it */
+    ended: (t) => `ended ${past(t)}`,
+    moreSessions: "More",
+    message: "First message",
+    placeholder: "What should it do? Type or dictate…",
+    optional: "Optional: what should it do now?",
+    model: "Model",
+    effort: "Effort",
+    /** @param {string} label the model or effort the tool's settings name */
+    configured: (label) => `${label} (as configured)`,
+    asConfigured: "As configured",
+    /** @param {string} tool @param {string} folder */
+    what: (tool, folder) => `${tool} · ${folder} · new tmux window`,
+    /** @param {string} tool @param {string} title */
+    whatResume: (tool, title) => `${tool} · resumes «${title}» · new tmux window`,
+    start: "Start",
+    resume: "Resume",
+    /** @param {string} name */
+    startAsk: (name) => `Start in ${name}?`,
+    /** @param {string} name */
+    resumeAsk: (name) => `Resume in ${name}?`,
+    /** @param {number} bytes @param {number} max */
+    long: (bytes, max) => `${bytes} of ${max} bytes: shorten it and send the rest once the session runs`,
+    /** @param {string} name */
+    started: (name) => `Started in ${name}`,
+    /** @param {string} window */
+    inWindow: (window) => `tmux window ${window}`,
+    goTo: "Go to session",
+    starting: "Starting…",
+    /** @param {string} window */
+    notStarted: (window) => `It has not started: look at its tmux window ${window}`,
+    draft: "A new session's first message",
+  },
   /** The window: a session's conversation beside its card (in two tabs where they do not fit), or a card alone. */
   window: {
     tabs: "The conversation and the card",

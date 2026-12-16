@@ -48,17 +48,14 @@ const QUESTION = { close: (own: Store) => void own.dismiss(asked(own)), missing:
  * what it opens on, and the click that cancels it, where one does; what closes its thing elsewhere, so its box can show
  * no more, what the desk's state `s` lacks while it only cannot say (see `hiding`), and what the unsent text says it is for.
  */
-const PLACES: {
+const PLACES: ({
   name: string;
   source: string;
   open: (page: Page) => Promise<unknown>;
   field: string;
   opensOn?: string;
   cancel?: string;
-  close: (own: Store) => void;
-  missing: string;
-  about: RegExp;
-}[] = [
+} & ({ close: (own: Store) => void; missing: string; about: RegExp } | { stays: string }))[] = [
   { name: "the box to write to a session", source: "answer.js textarea", open: (page) => openSession(page, SID), field: foot, close: (own) => (own.upsertSession({ id: SID, provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, state: "ended" }), void own.forgetSession(SID)), missing: `s.sessions = s.sessions.filter((x) => x.id !== "${SID}"); s.problems = ["unreadable"]`, about: /drafting here/ },
   { name: "a question's box in the window", source: "answer.js textarea", open: (page) => openSession(page, ASKER), field: foot, ...QUESTION },
   { name: "a question's box on the board", source: "answer.js textarea", open: (page) => pickQuestion(page, "drafting an answer", ASKED), field: "#view .next .answer textarea", ...QUESTION },
@@ -117,12 +114,25 @@ const PLACES: {
     missing: "",
     about: /Saved replies/,
   },
+  {
+    name: "a new session's first message",
+    source: "start.js textarea",
+    open: async (page) => {
+      await page.eval("document.getElementById('new-session').click()");
+      await page.waitFor(arrived("start-session"));
+    },
+    field: "#start-session .st-msg textarea",
+    stays: "its box shows again whenever the New session window opens, so its text never waits as unsent",
+  },
 ];
+/** The places whose box can go, so what was typed in it waits as unsent text. */
+const GOING = PLACES.flatMap((p) => ("close" in p ? [p] : []));
 /** The fields whose text is no draft of the page's, and why. */
 const NO_DRAFT: Record<string, string> = {
   "adds.js input": "a card's title in quick add, one line typed in a moment: Escape or a press outside closes the line and drops it, as the developer asked, and so does its project leaving those a card can be added to (the filter changed, its board no longer readable)",
   "find.js input": "words to find in the conversation, worth nothing once the bar closes",
   "archive.js input": "words to find among the archived cards' titles, worth nothing once the archive's window closes",
+  "start.js input": "words to find among the places a session can start in, worth nothing once the list closes",
   "unlock.js input": "the PIN, which is never stored",
   "review-shim.js textarea": "a note on an option inside a review's page, saved on the desk with its marks as it is typed (review.js)",
 };
@@ -226,7 +236,7 @@ describe("page: what is being written", SKIP, () => {
           nothingSent();
         }, prepare)));
 
-  for (const place of PLACES)
+  for (const place of GOING)
     for (const shut of [false, true])
       it(`lists ${place.name} as unsent text, once, when its box goes${shut ? " while it is shut" : " as it is typed in, just scrolled"}, past a reload, sending nothing`, () =>
         withBoards({ "web-shop": SHOP_BOARD }, () =>
@@ -263,7 +273,7 @@ describe("page: what is being written", SKIP, () => {
             assert.equal(JSON.stringify(own.undelivered(own.listQuestions())), inbox, "nothing sent");
           }, prepare)));
 
-  for (const place of PLACES)
+  for (const place of GOING)
     it(`keeps ${place.name} while the desk only does not say its thing is there, from the first state on, and shows it again in its box`, () =>
       withBoards({ "web-shop": SHOP_BOARD }, () =>
         ownDesk(async (page) => {

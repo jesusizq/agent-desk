@@ -295,6 +295,23 @@ took as its request, or, when it took none, to the reply's only one-line `! ` bl
 (git's `! [rejected]` lines) stays plain. The server and the page decide what a line can type with
 one rule (`shellLineProblem` in `src/web/input-rules.js`).
 
+## Start a session
+
+«New session» in the top bar (a «+» on the phone), «Start a session here» in a project's «⋯» menu and
+«Continue» on a card in progress or waiting that no live session holds open one window: where (an open
+project, another folder at most two levels inside `~/Projects`, or «Nothing in particular»,
+`~/Projects/scratch`, which you make once with `mkdir ~/Projects/scratch`), the first message (typed or
+dictated), and the model and effort, first as your tool is configured («Opus (as configured)»): left so,
+the tool runs with its own settings; changed, the desk passes your choice. Choosing an open project lists its
+last conversations that ended: picking one turns Start into Resume, in the folder it worked in. Start asks
+for a second click.
+
+The desk opens a new tmux window, without switching to it, in the tmux session where that project already
+works, or else in one named `agent-desk` (`tmux attach -t agent-desk`), made detached when needed; the
+window closes when the session ends. It runs the command the tool's adapter builds (for Claude Code:
+`claude --session-id <id> [--model <model>] [--effort <level>] -- <message>`), never a command from the page,
+and only in a folder it offers. The first message travels as one argument, at most 12,000 bytes.
+
 ## From your phone (Tailscale)
 
 The desk stays on 127.0.0.1. Tailscale Serve publishes it on your tailnet only, never on the

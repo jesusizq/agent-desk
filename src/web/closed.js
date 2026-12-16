@@ -8,6 +8,7 @@ import { ago, stamp } from "./format.js";
 import { drawnMenu, headerMenu, projectMark } from "./pieces.js";
 import { post, run } from "./server.js";
 import { data, isLive, page } from "./state.js";
+import { startHereButton } from "./start.js";
 import { TEXT } from "./text.js";
 
 /** @param {string} name @param {"close" | "reopen"} action */
@@ -34,10 +35,11 @@ export function projectMenu(name) {
   const key = `project ${name}`;
   return drawnMenu(key, t.more(name), (close) => {
     const archived = archivedButton([name], "menu-item", close);
-    if (running) return [archived, h("button", { class: "menu-item", disabled: true }, t.close, h("small", {}, t.closeRunning(running)))];
+    const here = startHereButton(name, close);
+    if (running) return [here, archived, h("button", { class: "menu-item", "data-key": "close", disabled: true }, t.close, h("small", {}, t.closeRunning(running)))];
     // Confirmed, its menu closes at once: the project leaves with its header, or why not is said under it.
     const act = () => (close(), send(name, "close").then(() => focusOn(filterChoice())));
-    return [archived, armedButton({ key: `${key} close`, id: "close", text: t.close, ask: t.closeConfirm, act, redraw: () => page.render(), cls: "menu-item danger" })];
+    return [here, archived, armedButton({ key: `${key} close`, id: "close", text: t.close, ask: t.closeConfirm, act, redraw: () => page.render(), cls: "menu-item danger" })];
   });
 }
 

@@ -109,12 +109,12 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
     );
   });
 
-  it("on a 320 to 390 px phone with warnings and live sessions, and a 320, 340 and 390 px one at the larger text, keeps the product's name, the sessions' button, the bell and Display on the header's first row, the bell down to its count", () =>
+  it("on a 320 to 390 px phone with warnings and live sessions, and a 320, 340 and 390 px one at the larger text, keeps the product's mark, New session, the sessions' button, the bell and Display on the header's first row, the bell down to its count", () =>
     ownPhone(
       async (page) => {
-        // The bell keeps its words while they fit beside the sessions' button, measured in the header's own text: at 430 px
-        // they do at the normal size.
-        for (const [width, size, said] of [[320, "normal", "2"], [360, "normal", "2"], [390, "normal", "2"], [430, "normal", "2 warnings"], [320, "larger", "2"], [340, "larger", "2"], [390, "larger", "2"]] as const) {
+        // The bell keeps its words while they fit beside New session and the sessions' button, measured in the header's own
+        // text: at 480 px they do at the normal size, not at 430.
+        for (const [width, size, said] of [[320, "normal", "2"], [360, "normal", "2"], [390, "normal", "2"], [430, "normal", "2"], [480, "normal", "2 warnings"], [320, "larger", "2"], [340, "larger", "2"], [390, "larger", "2"]] as const) {
           if (size === "larger") {
             await page.tap("#theme");
             await page.tap("#display-menu .sizes button:last-child");
@@ -125,13 +125,15 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
           await page.resize(width, width === 320 ? 640 : 844);
           await page.waitFor(`document.getElementById('alerts').dataset.count === '2' && getComputedStyle(document.getElementById('alerts'), '::after').content === '"${said}"' && !document.getElementById('sessions').hidden`);
           const at = `${width} px, ${size} text`;
-          const row = await page.eval<{ centres: number[]; name: string; over: number }>(`(() => ({
-            centres: ['.brand', '#sessions', '#alerts', '#theme'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return Math.round(r.top + r.height / 2); }),
+          const row = await page.eval<{ centres: number[]; name: string; over: number; mark: boolean[] }>(`(() => ({
+            centres: ['.brand', '#new-session', '#sessions', '#alerts', '#theme'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return Math.round(r.top + r.height / 2); }),
             name: document.getElementById('warnings-said').textContent,
             over: (({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector('header.top')),
+            mark: ['.brand .logo', '.brand-name'].map((s) => document.querySelector(s).getBoundingClientRect().width > 1),
           }))()`);
           assert.ok(Math.max(...row.centres) - Math.min(...row.centres) <= 2, `one row at ${at}: ${row.centres.join(", ")}`);
           assert.equal(row.over, 0, `the header does not overflow at ${at}`);
+          assert.ok(row.mark.includes(true), `the product's mark shows its logo or its name at ${at}`);
           assert.equal(row.name, "2 warnings", `the bell's words stay its description at ${at}`);
           for (const [button, menu] of [["alerts", "alerts-menu"], ["theme", "display-menu"]] as const) {
             await page.tap(`#${button}`);

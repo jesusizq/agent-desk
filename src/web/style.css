@@ -205,6 +205,27 @@ ul.arch-list { padding: 0; list-style: none; }
 .arch-line.open .act-chev { transform: rotate(90deg); }
 .arch-more { padding: 2px 0 10px 22px; }
 .arch-more > p { margin: 6px 0 0; font-size: var(--fs-2); }
+/* Starting a session (start.js): the large window narrowed to a form's width, at its own height. */
+/* Hung from the top, not centred: the list opening or closing leaves what is above it in place. */
+dialog.sess.st { width: min(640px, calc(100vw - var(--gap-out))); height: fit-content; max-height: calc(100dvh - var(--gap-out)); margin-block: 6vh auto; }
+.st-body { display: grid; gap: 16px; }
+.st-part .cw-h { margin: 0 0 6px; }
+.st-where { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-btn); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.st-where > small { margin-left: auto; color: var(--muted); overflow-wrap: anywhere; }
+.st-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.st-list { display: grid; gap: 1px; margin-top: 8px; }
+.st-list .arch-filter { margin-bottom: 4px; }
+.st-row.on { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.st-more { padding: 4px 8px; }
+.st-card { margin: 0; overflow-wrap: anywhere; }
+.st-choices { display: flex; gap: 16px; flex-wrap: wrap; }
+.st-choice { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-2); }
+.st-choice select { min-height: 30px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: var(--r-btn); background: var(--surface); color: var(--text); font: inherit; }
+.st-go { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.st-what { flex: 1 1 200px; overflow-wrap: anywhere; }
+.st-go > button { margin-left: auto; }
+button.primary.arm.armed { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.st-starting { opacity: .75; cursor: default; }
 .dhead { display: flex; align-items: flex-start; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--surface); z-index: 1; }
 .dhead h3 { margin: 2px 0 0; font: 600 var(--fs-3) var(--sans); }
 .dbody { padding: 16px 18px 24px; overflow: auto; }
@@ -717,9 +738,9 @@ mark { background: var(--border-strong); color: var(--text); border-radius: var(
 [data-cut~="start"] { --fade-a: 20px; }
 [data-cut~="end"] { --fade-b: 32px; }
 [data-fade="x"][data-cut] { --fade-dir: to right; }
-/* Below this the header's labelled buttons leave the projects too little room: Display keeps its icon. */
+/* Below this the header's labelled buttons leave the projects too little room: New session and Display keep their icons. */
 @media (max-width: 1180px) {
-  #theme .lbl { display: none; }
+  #theme .lbl, #new-session .lbl { display: none; }
 }
 
 @media (max-width: 700px) { .brow .adoing { white-space: normal; } }
@@ -1222,7 +1243,7 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
   .brand { white-space: nowrap; }
   .brand { margin-right: 0; }
   .logo { flex: none; }
-  #theme .lbl { display: none; }
+  #theme .lbl, #new-session .lbl { display: none; }
   #projects { overflow-x: auto; scrollbar-width: none; min-width: 0; max-width: 100%; }
   #projects button { white-space: nowrap; flex: none; }
   .status-bar { padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left)); }
@@ -1349,6 +1370,10 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
   header.top.projects-up .brand { flex: none; }
   header.top.projects-up #projects { order: 1; flex: none; margin-right: auto; }
   header.top.projects-up::before { display: none; }
+  /* The first row too narrow for the whole mark and the menus (header.js): the logo gives way, else the name, left to
+     screen readers, while the logo comes back. */
+  header.top.no-logo .brand .logo { display: none; }
+  header.top.no-name .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .dhead .meta .where { min-width: 0; overflow: hidden; }
   .dhead .meta > :not(.where) { flex: none; }
   /* Head of a dialog: what it is and the close button, then its actions on a line of their own. */
@@ -1489,27 +1514,25 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
 .unsent-acts { display: flex; justify-content: flex-end; gap: 12px; }
 /* The bell says how many warnings wait, in words beside it; its name, for a screen reader, stays the menu's. */
 #alerts[data-warnings]::after { content: attr(data-warnings); }
-/* When the product's name, the bell's words and Display do not fit one row (335 px at the normal text size: 138 px of
-   logo, icons, paddings and gaps, and 13.6em of words), the bell keeps its count, and the menus, too wide to hang from
-   a button off the screen's edge, drop from the header's. Measured on the header, whose em follows the text size. */
+/* When the product's name, New session's «+», the bell's words and Display do not fit one row even without the logo
+   (380 px at the normal text size: 163 px of icons, paddings and gaps, and 13.6em of words; header.js drops the logo
+   when only that makes them fit), the bell keeps its count, and the menus, too wide to hang from a button off the
+   screen's edge, drop from the header's. Measured on the header, whose em follows the text size. */
 header.top { container: top / inline-size; position: relative; }
-@container top (max-width: calc(145px + 13.6em)) {
+@container top (max-width: calc(163px + 13.6em)) {
   #alerts[data-count]::after { content: attr(data-count); }
   header.top .pop { position: static; }
   header.top .menu { left: 8px; right: 8px; width: auto; }
 }
 /* The switcher's button beside the bell (a phone's: its mark and two digits, 42 px and 1.4em, and a gap) takes the
-   bell's words sooner; where even the counts do not fit (a 360 px phone at the larger text, or a 320 px one at the
-   normal), both buttons draw their sides in, from 10 px to 3; and where logo, name and three buttons no longer share a
-   row (under 344 px at the larger text: a 340 px phone, or 320 px), the name is left to screen readers, the logo stays. */
-@container top (max-width: calc(195px + 15em)) {
+   bell's words sooner; where even the counts do not fit without the logo (213px + 9.5em: a 390 px phone at the normal
+   text, a 430 px one at the larger), both buttons draw their sides in, from 10 px to 3. Narrower, header.js lets the
+   product's name give way to its logo. */
+@container top (max-width: calc(213px + 15em)) {
   header.top:has(> .sw-open:not([hidden])) #alerts[data-count]::after { content: attr(data-count); }
 }
-@container top (max-width: calc(195px + 9.5em)) {
+@container top (max-width: calc(213px + 9.5em)) {
   header.top:has(> .sw-open:not([hidden])) :is(#sessions, #alerts) { padding-inline: 3px; gap: 3px; }
-}
-@container top (max-width: calc(195px + 7.6em)) {
-  header.top:has(> .sw-open:not([hidden])) .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 .menu label { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 1px 10px; padding: 7px 8px; border-radius: var(--r-btn); cursor: pointer; }
 .menu label:hover { background: var(--surface-2); }

@@ -33,7 +33,8 @@ import { page, putBoard, readBoard } from "./state.js";
 /**
  * The bar at the bottom: the latest edit, with its Undo (`undo`, while `ends`), its undo, or what stopped
  * one, then `notice` (a quiet dot, never red) and maybe `again`, what Try again repeats; it leaves at `ends`.
- * @typedef {Line & { key: string, notice?: boolean, undo?: { edit: Edit, token: string, undone: Said["undone"] }, again?: () => void, ends?: number }} Bar
+ * `go`: a way to what the bar says (a session started), offered once `ready`.
+ * @typedef {Line & { key: string, notice?: boolean, undo?: { edit: Edit, token: string, undone: Said["undone"] }, again?: () => void, ends?: number, go?: { label: string, ready: () => boolean, act: () => void } }} Bar
  */
 
 /** How long the line of an undo done stays. */
@@ -65,6 +66,7 @@ function barView(b) {
     // Not read aloud: the bar is a live region, and a count each second would be said each second.
     undo ? h("em", { class: "mv-left num", title: t.leftLong(left), "aria-hidden": "true" }, t.left(left)) : null,
     b.again ? h("button", { class: "secondary mv-act", onclick: once(b.again) }, t.tryAgain) : null,
+    b.go ? h("button", { class: "secondary mv-act", "data-key": "go", disabled: !b.go.ready(), onclick: b.go.act }, b.go.label) : null,
     h("button", { class: "linkish faint mv-close", "aria-label": t.dismiss, title: t.dismiss, onclick: () => showBar(null) }, icon("x")),
   );
 }
@@ -80,7 +82,7 @@ const once = (act) => (/** @type {Event} */ e) => {
 };
 
 /** Shows `next` in the bar, in place of what it said; one with an end counts down to it, then leaves. @param {Bar | null} next */
-function showBar(next) {
+export function showBar(next) {
   bar = next;
   clearInterval(ticking);
   if (bar?.ends !== undefined)

@@ -25,6 +25,7 @@ import { openMoves } from "./move-menu.js";
 import { count, deskSessions, HEAD_MARK, leftLine, lockTag, mark, pushState, runView } from "./status.js";
 import { data, forgetGone, heldFor, holdsAny, inSelected, isLive, nameOf, needRank, onDesk, openItems, page, projectNames, readBoard, S, selectedItem, sessionName, ui, waitingOnYou, waitsAtTheirPace, waitsSince } from "./state.js";
 import { openCard, openSession } from "./window.js";
+import { startingChips } from "./start.js";
 
 /** @typedef {import("../core/protocol.ts").DeskBoard} DeskBoard */
 /** @typedef {import("../core/protocol.ts").ColumnName} ColumnName */
@@ -179,12 +180,13 @@ function sessionChip(s) {
 function header(p) {
   const scan = data.projects.find((x) => x.name === p.name);
   const main = scan?.worktrees.find((w) => w.main);
+  const starts = startingChips(p.name);
   return h(
     "section",
     { class: "pv-ph", "data-key": `ph-${p.name}`, "aria-label": p.name },
     h("div", { class: "pv-ph-1" }, projectMark(p.name), h("em", {}, boardWhen(p.board)), addButtonOf(p.name), projectMenu(p.name)),
     scan && main ? h("div", { class: "pv-ph-2" }, main.branch ? h("span", { class: "chip" }, main.branch) : null, h("code", { title: main.path }, main.path), pushState(main)) : null,
-    h("div", { class: "pv-sessions" }, p.sessions.length ? p.sessions.map(sessionChip) : h("span", { class: "faint" }, TEXT.projects.noSession)),
+    h("div", { class: "pv-sessions" }, p.sessions.map(sessionChip), starts, p.sessions.length || starts.length ? null : h("span", { class: "faint" }, TEXT.projects.noSession)),
   );
 }
 

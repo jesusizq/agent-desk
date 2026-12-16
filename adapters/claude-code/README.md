@@ -53,6 +53,18 @@ TypeScript the hooks run is read from this repository through `agent-desk-claude
 Installing writes the plugin into the user scope of Claude Code's settings. Sessions started
 afterwards report to the desk; running sessions pick it up on their next start or resume.
 
+## Starting a session
+
+The desk asks `agent-desk-claude start-offer` what it may start Claude Code with: the models (`opus`,
+`sonnet`, their `[1m]` variants, `fable`) and efforts (`low` to `max`) fixed in `start.ts`, and as
+defaults those Claude Code's user settings name (`model`, `effortLevel`; read only, the same file the
+status line reads), shown on the page as configured; a value it does not offer (`opusplan`) is not
+named. It then asks `agent-desk-claude start-command`, the request on stdin, for the
+argument list: `claude` by its absolute path (PATH, else `~/.local/bin`), `--session-id <id>` or
+`--resume <id>`, `--model` and `--effort` only when the developer changed them (else Claude Code runs
+with its own settings, project ones included), then `--` and the message as the last argument. A message that
+is only the name of one of Claude Code's own commands (`update`, `doctor`…) is refused.
+
 ## Status line
 
 `agent-desk-claude statusline -- <program> [args…]` records the session's metrics (model, effort,

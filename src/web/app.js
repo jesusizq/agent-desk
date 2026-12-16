@@ -31,6 +31,7 @@ import { keepSavedDesk } from "./saved.js";
 import { data, inFlight, itemKey, page, restoreProjects, S, ui } from "./state.js";
 import { renderUnsent } from "./unsent.js";
 import { openSession, renderPanel } from "./window.js";
+import { newSessionButton, renderStart } from "./start.js";
 
 const TICK_MS = 30_000;
 
@@ -103,6 +104,7 @@ function render(how) {
   renderStatusOver();
   renderMoveBar();
   renderUnsent();
+  renderStart();
 }
 Object.assign(page, { render, renderView, renderPanel, noticeArrivals, renewPush, openSession });
 
@@ -135,6 +137,7 @@ headerMenu("alerts", "alerts-menu", renderAlerts);
 renderAlerts();
 
 headerMenu("theme", "display-menu", renderDisplay);
+byId("start").replaceChildren(newSessionButton());
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderDisplay);
 
 // 1–9 pick an option of the first open question of the card open in Waiting on you, or of the one the window on
