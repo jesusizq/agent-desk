@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { inspect } from "node:util";
-import { changedFiles, checkExcerpt, deliverWhileWorking, guardBoardWrite, shownInTerminal, ENVELOPES_REVISED, fromAnother, handleHook, type HookContext, plainSummary, waitForDialog, readablePrompt, readHookInput, stopRounds, turnCheck, turnTexts, waitForAnswer, waitForPermission } from "../adapters/claude-code/hooks.ts";
+import { changedFiles, checkExcerpt, deliverWhileWorking, STALE_TURNS, guardBoardWrite, shownInTerminal, ENVELOPES_REVISED, fromAnother, handleHook, type HookContext, type HookOutput, plainSummary, waitForDialog, readablePrompt, readHookInput, stopRounds, turnCheck, turnTexts, waitForAnswer, waitForPermission } from "../adapters/claude-code/hooks.ts";
 import { splitLastParagraph, splitQuestion } from "../src/core/reply.ts";
 import { metricsFromStatusLine, sessionNameFromStatusLine } from "../adapters/claude-code/statusline.ts";
 import { compact } from "../src/core/check.ts";
@@ -17,7 +17,12 @@ import { AGENT_BRIEF_MAX, type Store } from "../src/store/store.ts";
 import { boldSpans } from "../src/web/mark-rules.js";
 import { gitIn, landedRepo, LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, running, tempHome, testStore, toShow } from "./helpers.ts";
 import { addCard, lockCard } from "../src/board/board.ts";
-import { changeBoard } from "../src/board/file.ts";
+import { boardFile, changeBoard, loadBoard } from "../src/board/file.ts";
+import { loadFacts, loadNote } from "../src/board/card-folder.ts";
+import { writeCardNote } from "../src/board/card-files.ts";
+import { parseNoteFile } from "../src/board/note.ts";
+import { nextStepText } from "../src/board/turn-rules.ts";
+import { treeOf } from "../src/project/tree.ts";
 import { leftCardsText, noCardText, noticeKey } from "../src/board/notice.ts";
 import { deskState } from "../src/server/server.ts";
 
@@ -3555,7 +3560,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     const start = JSON.parse(handleHook(event("SessionStart", { source: "resume" }), c).stdout ?? "{}").hookSpecificOutput.additionalContext as string;
     assert.doesNotMatch(start, /no running session working them/, "its own card is not a card left");
     const file = transcript([rows.prompt("go on with the rebase", at(1)), { ...base, type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t2", name: "Edit", input: { file_path: "/work/shop/pay.ts" } }] }, timestamp: at(2) }]);
-    assert.equal(handleHook(event("Stop", { transcript_path: file, last_assistant_message: "Done." }), c).stdout, undefined, "it holds a card: its turn ends");
+    assert.equal(handleHook(event("Stop", { transcript_path: file, last_assistant_message: "Done.\n\nNext step: test it." }), c).stdout, undefined, "it holds a card: its turn ends");
     assert.equal(store.getSession("cc-1")?.workedWithoutCardAt, undefined);
     // Without the id it went on from, the same turn is reminded: the join is what holds the card.
     store.updateSession("before", ({ continuedAs: _went, ...s }) => s);
@@ -3635,6 +3640,192 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     assert.deepEqual(store.getSession("cc-1")?.turnRefusals?.map((r) => r.rule), ["no-card"]);
   });
 
+  it("counts as this turn's work the commits of its own agents in their worktrees, not those of another session's", () => {
+    const store = testStore();
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    const { main, wt } = landedRepo();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Todo" }));
+    const c = ctx(store, { AGENT_DESK_BOARDS: root, CLAUDE_PROJECT_DIR: main });
+    const inRepo = (name: string, extra: object = {}) => event(name, { cwd: main, ...extra });
+    handleHook(inRepo("SessionStart", { source: "startup" }), c);
+    store.upsertSession({ id: "other", provider: "Test", project: { name: "shop", dir: main } });
+    // Launched by their sessions (a ref): running until their adapter sees them end.
+    store.addAgent("other", "theirs", { goal: "Their work", state: "working", ref: "a-theirs", worktree: wt.moved });
+    store.addAgent("cc-1", "mine", { goal: "My work", state: "working", ref: "a-mine", worktree: wt.picked });
+    const file = transcript([rows.prompt("go", at(1)), rows.said("Done.", at(2))]);
+    const turn = (n: number, commitIn: string) => {
+      handleHook(inRepo("UserPromptSubmit", { prompt: `turn ${n}` }), c);
+      gitIn(commitIn, "commit", "-q", "--allow-empty", "-m", `turn ${n}`);
+      write(file, [rows.turnEnd(at(3 * n)), rows.prompt(`turn ${n}`, at(3 * n + 1)), rows.said("Done.", at(3 * n + 2))]);
+      return handleHook(inRepo("Stop", { transcript_path: file, last_assistant_message: "Done." }), c);
+    };
+    assert.equal(turn(1, wt.moved).stdout, undefined, "another session's agent committed: this turn changed nothing");
+    assert.equal((JSON.parse(turn(2, wt.picked).stdout ?? "{}") as { decision?: string }).decision, "block", "its own agent's commit is its work");
+  });
+
+  it("counts no worktree its agents made, removed or renamed as this turn's work, nor one of an agent that ended before it", () => {
+    const store = testStore();
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    const { main, wt } = landedRepo();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Todo" }));
+    const c = ctx(store, { AGENT_DESK_BOARDS: root, CLAUDE_PROJECT_DIR: main });
+    const inRepo = (name: string, extra: object = {}) => event(name, { cwd: main, ...extra });
+    handleHook(inRepo("SessionStart", { source: "startup" }), c);
+    // Launched by the session (a ref): running until its adapter sees them end.
+    store.addAgent("cc-1", "merged", { goal: "Merged work", state: "working", ref: "a-merged", worktree: wt.picked });
+    store.addAgent("cc-1", "named", { goal: "Named by its branch", state: "working", ref: "a-named", branch: "agent/partly" });
+    // Its branch as last reported, checked out in another session's agent's worktree: its folder names it.
+    store.addAgent("cc-1", "stale", { goal: "Stale branch", state: "working", ref: "a-stale", worktree: wt.dirty, branch: "agent/moved" });
+    store.addAgent("cc-1", "finished", { goal: "Finished", state: "working", ref: "a-finished", worktree: wt.merged });
+    const fresh = path.join(main, ".claude", "worktrees", "fresh");
+    const file = transcript([rows.prompt("go", at(1)), rows.said("Done.", at(2))]);
+    const turn = (n: number, work: () => void) => {
+      handleHook(inRepo("UserPromptSubmit", { prompt: `turn ${n}` }), c);
+      work();
+      write(file, [rows.turnEnd(at(3 * n)), rows.prompt(`turn ${n}`, at(3 * n + 1)), rows.said("Done.", at(3 * n + 2))]);
+      return handleHook(inRepo("Stop", { transcript_path: file, last_assistant_message: "Done." }), c);
+    };
+    const refused = (out: HookOutput) => (JSON.parse(out.stdout ?? "{}") as { decision?: string }).decision === "block";
+    store.updateAgent("cc-1", "finished", { state: "done" });
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); // its end before the turn's start, to the millisecond
+    assert.equal(refused(turn(1, () => {
+      gitIn(main, "worktree", "add", "-q", "-b", "agent/fresh", fresh);
+      store.addAgent("cc-1", "background", { goal: "In the background", state: "working", ref: "a-background", worktree: fresh });
+    })), false, "a background agent's worktree made from the checkout");
+    assert.equal(refused(turn(2, () => gitIn(main, "worktree", "remove", wt.picked))), false, "a merged agent's worktree removed");
+    assert.equal(refused(turn(3, () => gitIn(wt.partly, "branch", "-m", "agent/partly", "agent/partly-renamed"))), false, "a branch renamed");
+    assert.equal(refused(turn(4, () => gitIn(wt.moved, "commit", "-q", "--allow-empty", "-m", "theirs"))), false, "a commit on a branch an agent with a folder once reported");
+    assert.equal(refused(turn(5, () => gitIn(wt.merged, "commit", "-q", "--allow-empty", "-m", "late"))), false, "a commit where an agent that ended before the turn worked");
+    assert.equal(refused(turn(6, () => gitIn(fresh, "commit", "-q", "--allow-empty", "-m", "mine"))), true, "its own agent's commit is its work");
+  });
+
+  it("writes the next step a reply ends with into the note of the card the session holds, refuses once a turn that changed files without one, and says when its note went stale", () => {
+    const store = testStore();
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    const { main } = landedRepo();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Doing" }, { session: "cc-1", ...running("cc-1") }));
+    const id = loadBoard(boardFile(root, "shop"), "shop").parsed.cards[0]?.card.id ?? "";
+    const dir = path.dirname(boardFile(root, "shop"));
+    const c = ctx(store, { AGENT_DESK_BOARDS: root, CLAUDE_PROJECT_DIR: main });
+    const inRepo = (name: string, extra: object = {}) => event(name, { cwd: main, ...extra });
+    handleHook(inRepo("SessionStart", { source: "startup" }), c);
+    const file = transcript([rows.prompt("go", at(1)), rows.said("Done.", at(2))]);
+    const turn = (n: number, reply: string, edit = true) => {
+      handleHook(inRepo("UserPromptSubmit", { prompt: `turn ${n}` }), c);
+      if (edit) fs.writeFileSync(path.join(main, "a.txt"), `turn ${n}\n`);
+      write(file, [rows.turnEnd(at(3 * n)), rows.prompt(`turn ${n}`, at(3 * n + 1)), rows.said(reply, at(3 * n + 2))]);
+      return handleHook(inRepo("Stop", { transcript_path: file, last_assistant_message: reply }), c);
+    };
+    // Changed files with no next step: refused once, the reason saying how to end.
+    const told = JSON.parse(turn(1, "Done the parser.").stdout ?? "{}") as { decision?: string; reason?: string };
+    assert.equal(told.decision, "block");
+    assert.equal(told.reason, nextStepText([{ id, title: "Pay button" }]));
+    assert.equal(handleHook(inRepo("Stop", { transcript_path: file, last_assistant_message: "Done the parser.", stop_hook_active: true }), c).stdout, undefined, "once a turn");
+    assert.equal(store.getSession("cc-1")?.checkReopened, undefined, "the desk's refusal is no check's");
+    // A next step goes into the card's note; the question above it is still asked.
+    assert.equal(turn(2, "Done the writer.\n\nShall I add the CLI?\n\nNext step: wire the CLI; right when board note prints it.").stdout, undefined);
+    assert.equal(loadNote(dir, id)?.texts.next?.text, "wire the CLI; right when board note prints it.");
+    assert.equal(store.openQuestions("cc-1").at(-1)?.text, "Shall I add the CLI?");
+    // A turn that only talks needs none.
+    assert.equal(turn(3, "Nothing to do.", false).stdout, undefined);
+    // Once its note is written from a file, the work since it is measured at each end, and a prompt says so past STALE_TURNS.
+    writeCardNote(root, "shop", id, parseNoteFile("## Next step\nA\n## State\nB", "card", "f"), { at: new Date().toISOString(), session: "cc-1", tree: treeOf(main) ?? assert.fail("a checkout") }, running());
+    for (let n = 4; n < 4 + STALE_TURNS; n++) turn(n, "More.\n\nNext step: more.");
+    assert.equal(loadFacts(dir, id).since?.turns, STALE_TURNS);
+    // Ends of one turn refused and ended again count as one turn.
+    for (let i = 0; i < 3; i++) handleHook(inRepo("Stop", { transcript_path: file, last_assistant_message: "More.\n\nNext step: more.", stop_hook_active: true }), c);
+    assert.equal(loadFacts(dir, id).since?.turns, STALE_TURNS);
+    const prompt = JSON.parse(handleHook(inRepo("UserPromptSubmit", { prompt: "and now?" }), c).stdout ?? "{}") as { hookSpecificOutput?: { additionalContext?: string } };
+    assert.match(prompt.hookSpecificOutput?.additionalContext ?? "", new RegExp(`^agent-desk: the note of card #${id} "Pay button" was last written from a file at .*; since then ${STALE_TURNS} turns ended, with 0 commits and 2 lines not committed`));
+  });
+
+  it("writes a next step naming a card the session does not hold into no note, and says so", () => {
+    const store = testStore();
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    const { main } = landedRepo();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Doing" }, { session: "cc-1", ...running("cc-1") }));
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Logo", column: "Todo" }));
+    const [id = "", other = ""] = loadBoard(boardFile(root, "shop"), "shop").parsed.cards.map((c) => c.card.id ?? "");
+    const dir = path.dirname(boardFile(root, "shop"));
+    const c = ctx(store, { AGENT_DESK_BOARDS: root, CLAUDE_PROJECT_DIR: main });
+    const inRepo = (name: string, extra: object = {}) => event(name, { cwd: main, ...extra });
+    handleHook(inRepo("SessionStart", { source: "startup" }), c);
+    const file = transcript([rows.prompt("go", at(1)), rows.said("Done.", at(2))]);
+    const turn = (n: number, reply: string, edit: boolean) => {
+      handleHook(inRepo("UserPromptSubmit", { prompt: `turn ${n}` }), c);
+      if (edit) fs.writeFileSync(path.join(main, "a.txt"), `turn ${n}\n`);
+      write(file, [rows.turnEnd(at(3 * n)), rows.prompt(`turn ${n}`, at(3 * n + 1)), rows.said(reply, at(3 * n + 2))]);
+      return handleHook(inRepo("Stop", { transcript_path: file, last_assistant_message: reply }), c);
+    };
+    const refused = JSON.parse(turn(1, `Done.\n\nNext step (#${other}): draw it.`, true).stdout ?? "{}") as { reason?: string };
+    assert.equal(refused.reason, nextStepText([{ id, title: "Pay button" }], { stray: other }));
+    assert.match(refused.reason ?? "", new RegExp(`names a card you do not hold[^]*\\n- #${id} "Pay button"`));
+    assert.equal(loadNote(dir, id), undefined, "not written into the card it holds");
+    assert.equal(loadNote(dir, other), undefined, "nor into the one it names");
+    const quiet = turn(2, `Nothing changed.\n\nNext step (#${other}): draw it.`, false);
+    assert.equal(quiet.stdout, undefined);
+    assert.match(quiet.stderr ?? "", new RegExp(`names card #${other}, which session cc-1 does not hold .*written into no note`));
+  });
+
+  it("refuses a next step with a hidden character saying why, and writes it into no note", () => {
+    const store = testStore();
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    const { main } = landedRepo();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Doing" }, { session: "cc-1", ...running("cc-1") }));
+    const id = loadBoard(boardFile(root, "shop"), "shop").parsed.cards[0]?.card.id ?? "";
+    const c = ctx(store, { AGENT_DESK_BOARDS: root, CLAUDE_PROJECT_DIR: main });
+    const inRepo = (name: string, extra: object = {}) => event(name, { cwd: main, ...extra });
+    handleHook(inRepo("SessionStart", { source: "startup" }), c);
+    const file = transcript([rows.prompt("go", at(1)), rows.said("Done.", at(2))]);
+    const reply = "Done.\n\nNext step: run \u202etset\u202c it";
+    const turn = (n: number, edit: boolean) => {
+      handleHook(inRepo("UserPromptSubmit", { prompt: `turn ${n}` }), c);
+      if (edit) fs.writeFileSync(path.join(main, "a.txt"), `turn ${n}\n`);
+      write(file, [rows.turnEnd(at(3 * n)), rows.prompt(`turn ${n}`, at(3 * n + 1)), rows.said(reply, at(3 * n + 2))]);
+      return handleHook(inRepo("Stop", { transcript_path: file, last_assistant_message: reply }), c);
+    };
+    const why = "it has a hidden or control character (U+202E) at character 5 of its text";
+    const reason = (JSON.parse(turn(1, true).stdout ?? "{}") as { reason?: string }).reason;
+    assert.equal(reason, nextStepText([{ id, title: "Pay button" }], { refused: why }));
+    assert.match(reason ?? "", /Its "Next step:" line was refused, so the desk wrote it into no note: it has a hidden or control character \(U\+202E\)/);
+    assert.equal(loadNote(path.dirname(boardFile(root, "shop")), id), undefined);
+    assert.match(turn(2, false).stderr ?? "", new RegExp(`next step this turn's reply gave was refused, so it was written into no note of the board of shop: ${why.replace(/[()+]/g, "\\$&")}`));
+  });
+
+  it("writes no next step into a card another session took after the turn's end read the board, and says so", () => {
+    const store = testStore();
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    const { main } = landedRepo();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Doing" }, { session: "cc-1", ...running("cc-1") }));
+    const id = loadBoard(boardFile(root, "shop"), "shop").parsed.cards[0]?.card.id ?? "";
+    const dir = path.dirname(boardFile(root, "shop"));
+    // readBoard reads the board, then lists the sessions: the card taken there lands between the read and the note's write.
+    let armed = false;
+    const raced = new Proxy(store, {
+      get(target, key, receiver) {
+        if (key !== "listSessions" || !armed || !/\breadBoard\b/.test(new Error().stack ?? "")) return Reflect.get(target, key, receiver) as unknown;
+        return (...args: Parameters<Store["listSessions"]>) => {
+          armed = false;
+          changeBoard(root, "shop", (p) => lockCard(p, "Pay button", "cc-2", { force: true }));
+          return target.listSessions(...args);
+        };
+      },
+    });
+    const c = ctx(raced, { AGENT_DESK_BOARDS: root, CLAUDE_PROJECT_DIR: main });
+    const inRepo = (name: string, sid: string, extra: object = {}) => event(name, { cwd: main, session_id: sid, ...extra });
+    handleHook(inRepo("SessionStart", "cc-1", { source: "startup" }), c);
+    handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), c);
+    const file = transcript([rows.prompt("go", at(1)), rows.said("Done.", at(2))]);
+    handleHook(inRepo("UserPromptSubmit", "cc-1", { prompt: "turn 1" }), c);
+    fs.writeFileSync(path.join(main, "a.txt"), "turn 1\n");
+    write(file, [rows.turnEnd(at(3)), rows.prompt("turn 1", at(4)), rows.said("Done.\n\nNext step: test it.", at(5))]);
+    armed = true;
+    const out = handleHook(inRepo("Stop", "cc-1", { transcript_path: file, last_assistant_message: "Done.\n\nNext step: test it." }), c);
+    assert.equal(loadBoard(boardFile(root, "shop"), "shop").parsed.cards[0]?.card.lock, "cc-2", "the card was taken mid-end");
+    assert.equal(loadNote(dir, id), undefined, "its note is not written by the session that lost it");
+    assert.match(out.stderr ?? "", new RegExp(`next step this turn's reply gave was not written into the note of card #${id}: session cc-1 no longer holds it on the board of shop`));
+  });
+
   it("tells a session that changed files or committed without a card, once a turn, and the desk's state says so until it holds one", () => {
     const store = testStore();
     const root = path.join(fs.realpathSync(tempHome()), "boards");
@@ -3683,7 +3874,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     assert.deepEqual(noCard(), [], "the state reads the board now");
     prompt("and the tests");
     write(file, [rows.turnEnd(at(13)), rows.prompt("and the tests", at(14)), call("Write", { file_path: "/work/shop/pay.test.ts" }, 15), rows.said("Done.", at(16))]);
-    assert.equal(stop(file).stdout, undefined);
+    assert.equal(stop(file, { last_assistant_message: "Done.\n\nNext step: run them." }).stdout, undefined);
     assert.equal(store.getSession("cc-1")?.workedWithoutCardAt, undefined);
   });
 });

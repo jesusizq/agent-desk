@@ -174,11 +174,17 @@ export type DeskCommand = (typeof DESK_COMMANDS)[number];
 export type CheckReopened = { times: number; reason: string; at: string };
 
 /** The desk's rules for the end of a turn, in the order they are judged (src/board/turn-rules.ts). */
-export const TURN_RULES = ["no-card"] as const;
+export const TURN_RULES = ["no-card", "next-step"] as const;
 export type TurnRule = (typeof TURN_RULES)[number];
 
-/** How a git checkout stood (src/project/tree.ts): `tip` absent before its first commit, `branch` on a detached head, `lines` added and removed not committed, `digest` changing with any of them or a linked worktree's tip. */
-export type CheckoutState = { branch?: string; tip?: string; lines: number; digest: string };
+/**
+ * How a git checkout stood (src/project/tree.ts): `tip` absent before its first commit, `branch` on a detached head,
+ * `lines` added and removed not committed, `digest` changing with any of them; `linked`, the tip of each linked
+ * worktree of the session's own agents by its folder (at most LINKED_MAX), absent when it has none.
+ */
+export type CheckoutState = { branch?: string; tip?: string; lines: number; digest: string; linked?: Readonly<Record<string, string>> };
+/** The most linked worktrees a CheckoutState keeps the tips of. */
+export const LINKED_MAX = 100;
 /** The start of a check's refusal kept on the desk: its first lines, up to this many characters. */
 export const CHECK_REASON_MAX = 2000;
 

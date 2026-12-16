@@ -123,10 +123,17 @@ export function recordNextStep(root: string, project: string, cardId: string, st
   });
 }
 
-/** Records the work since card `cardId`'s note was written from a file (`work.of`, its stamp), measured at a turn's end: turns count on while the stamp stays. */
+/**
+ * Records the work since card `cardId`'s note was written from a file (`work.of`, its stamp), measured at a turn's
+ * end: turns count on while the stamp stays, a turn (`work.turn`, its start) once however many of its ends were refused.
+ */
 export function recordNoteWork(root: string, project: string, cardId: string, work: Omit<NoteWork, "turns">): void {
   withBoardLock(root, project, (dir) => {
     if (loadNote(dir, cardId)?.at !== work.of) return;
-    changeFacts(dir, cardId, (f) => ({ ...f, since: { ...work, turns: f.since?.of === work.of ? f.since.turns + 1 : 1 } }));
+    changeFacts(dir, cardId, (f) => {
+      const was = f.since?.of === work.of ? f.since : undefined;
+      const counted = was !== undefined && work.turn !== undefined && was.turn === work.turn;
+      return { ...f, since: { ...work, turns: (was?.turns ?? 0) + (counted ? 0 : 1) } };
+    });
   });
 }

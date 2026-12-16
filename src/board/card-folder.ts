@@ -37,10 +37,11 @@ function plainCardFolder(dir: string, cardId: string): string {
 export type Holder = { session: string; from: string; to?: string };
 /**
  * The work since the note was last written from a file (`of`, its `at`), as the latest turn end of a session holding
- * the card measured it at `at`: the turns ended since, the commits since its tip (absent when the head no longer
- * descends from it), the lines not committed now, and whether the checkout stands exactly as then (`same`).
+ * the card measured it at `at`: the turns ended since (`turn`, when the latest counted one started, so its ends
+ * refused and ended again count once), the commits since its tip (absent when the head no longer descends from
+ * it), the lines not committed now, and whether the checkout stands exactly as then (`same`).
  */
-export type NoteWork = { of: string; at: string; turns: number; commits?: number; lines: number; same: boolean };
+export type NoteWork = { of: string; at: string; turn?: string; turns: number; commits?: number; lines: number; same: boolean };
 /** What code records of a card: who held it (`holders`, oldest first), the note revision each session last read (`reads`), the work since its note (`since`). */
 export type CardFacts = { holders: Holder[]; reads: Record<string, number>; since?: NoteWork };
 
@@ -73,7 +74,7 @@ function readFacts(value: unknown, where: string): CardFacts {
   const reads = fields(f.reads ?? {}, `${where}.reads`);
   const since = (v: unknown, w: string): NoteWork => {
     const s = fields(v, w);
-    return compact({ of: isoTime(s.of, `${w}.of`), at: isoTime(s.at, `${w}.at`), turns: int(s.turns, `${w}.turns`), commits: optional(s.commits, `${w}.commits`, int), lines: int(s.lines, `${w}.lines`), same: s.same === true });
+    return compact({ of: isoTime(s.of, `${w}.of`), at: isoTime(s.at, `${w}.at`), turn: optional(s.turn, `${w}.turn`, isoTime), turns: int(s.turns, `${w}.turns`), commits: optional(s.commits, `${w}.commits`, int), lines: int(s.lines, `${w}.lines`), same: s.same === true });
   };
   return compact({
     holders: list(f.holders ?? [], `${where}.holders`, holder, HOLDERS_KEPT),

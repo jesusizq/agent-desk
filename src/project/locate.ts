@@ -21,19 +21,20 @@ export function locateProject(dir: string): ProjectLocation {
 /**
  * The checkout holding `dir` as git finds it, read from git's files: its top folder (the nearest
  * folder above `dir` with a `.git`, after resolving symlinks, since git walks up from the real path)
- * and its common dir (a `.git` folder, a linked worktree's `commondir`, a submodule's or bare
- * repository's gitdir), both resolved; undefined outside git or when its git files cannot be read.
+ * its own gitdir (`own`: the `.git` folder, or the gitdir a `.git` file names, where its HEAD's reflog is) and
+ * its common dir (a `.git` folder, a linked worktree's `commondir`, a submodule's or bare repository's
+ * gitdir), all resolved; undefined outside git or when its git files cannot be read.
  * With `certain`, a git file that cannot be read for any reason but its absence (a permission or I/O
  * error, a symlink loop) throws instead of being taken as absent, for answers a deletion relies on.
  */
-export function gitDirs(dir: string, certain = false): { top: string; common: string } | undefined {
+export function gitDirs(dir: string, certain = false): { top: string; own: string; common: string } | undefined {
   const start = path.resolve(dir);
   for (let at = real(start, certain) ?? start; ; at = path.dirname(at)) {
     const dotGit = path.join(at, ".git");
     const stat = statOrUndefined(dotGit, certain);
     if (stat?.isDirectory()) {
       const common = real(dotGit, certain);
-      return common === undefined ? undefined : { top: at, common };
+      return common === undefined ? undefined : { top: at, own: common, common };
     }
     if (stat?.isFile()) {
       const pointer = /^gitdir: (.+)$/m.exec(readSmall(dotGit, certain) ?? "")?.[1]?.trim();
@@ -41,7 +42,8 @@ export function gitDirs(dir: string, certain = false): { top: string; common: st
       const gitdir = path.resolve(at, pointer);
       const commondir = readSmall(path.join(gitdir, "commondir"), certain)?.trim();
       const common = real(commondir ? path.resolve(gitdir, commondir) : gitdir, certain);
-      return common === undefined ? undefined : { top: at, common };
+      const own = real(gitdir, certain);
+      return common === undefined || own === undefined ? undefined : { top: at, own, common };
     }
     if (stat || path.dirname(at) === at) return undefined;
   }

@@ -144,13 +144,15 @@ running session does (`CardLocked` otherwise, nothing written); the developer's 
 goes through. A session's write is refused once when the note changed (another
 session's write, or a turn's next step) since that session last read it (its brief, `board note`
 printed, or its own write: `reads` in the facts); the refusal prints the note as it is, and the next
-write goes through.
+write goes through. The next step a session's reply ends with ("Next step: …") is written into the note
+of the card it holds by its adapter at the end of the turn (docs/protocol.md, the desk's turn-end
+rules), keeping the stamp of the last write from a file.
 
 Beside it, `cards/<id>/facts.json` is what code records of the card: each spell a session held it
 (`holders`: from the write that gave it the lock to the one that took it away, the latest 100), the note
 revision each session last read (`reads`; a turn's next step counts as read only by a session that had
 read the revision before, so a change it never read still refuses its next write), and the work since the note was last written from a file
-(`since`: at a turn's end of a session holding it, the turns ended since, the commits since the note's
+(`since`: at a turn's end of a session holding it, the turns ended since (each once, however many of its ends were refused), the commits since the note's
 tip, the lines not committed, and whether the checkout stands exactly as then).
 
 The **project's note**, `note.json` beside `board.md`, holds what is true of every task of the project:

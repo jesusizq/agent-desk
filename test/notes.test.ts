@@ -34,7 +34,7 @@ describe("a note file", () => {
     refused("## State\na\n## State\nb");
     refused("## Decisions\nnot an item");
     refused("## Next step\n\n## State\nx");
-    refused("## State\nzero​width");
+    refused("## State\nzero\u200bwidth");
     refused(`## Decisions\n${Array.from({ length: NOTE_ITEMS_MAX + 1 }, (_, i) => `- d${i}`).join("\n")}`);
     refused("## Next step\nx", "project");
     refused("");

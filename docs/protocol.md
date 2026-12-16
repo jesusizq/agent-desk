@@ -478,10 +478,28 @@ its target column and `yours`, never by the title:
 **The desk's turn-end rules** (`src/board/turn-rules.ts`) are judged in order on each end of a turn; the
 first one the end breaks and that has not refused this turn yet refuses it, recorded on the session
 (`turnRefusals`), so each refuses at most once a turn. A turn changed files when its git checkout stands
-otherwise at its end than at its start (`turnStart.tree`: a commit, an edit, a new untracked file, a commit
-in a linked worktree; a write outside the checkout is none); without both states its adapter tells from
+otherwise at its end than at its start (`turnStart.tree`: a commit, an edit, a new untracked file), or when
+one of its own agents committed in its linked worktree: the state keeps apart, as `linked`, the tip of
+each worktree its agents name (by the agent's `worktree`, else its `branch`; at most 100; an agent
+that ended before the session's last turn started names none), and a turn changed one when a
+worktree named at both ends has another tip, or one named only at its end has a tip other than the
+checkout's at its start. A worktree made from the checkout and not committed to, one
+removed or no longer named, a write outside the checkout, or another session's agent's commit, is none;
+without both states its adapter tells from
 the turn's own calls. A refusal of the desk is no check's: readers of the provider's refusals leave out
 those that start with a rule's opening (`isDeskRefusal`).
+
+**The next step** (rule `next-step`). A turn that changed files while its session holds a card is refused
+once when its reply does not end with a line `Next step: …` (`Next step (#<card id>): …` naming the card;
+`src/core/reply.ts`, outside code, bold allowed, cut to 600 characters), the reason saying how
+(`nextStepText`, listing the cards it holds when several). The line goes into the note of the card it
+names, else of the one card held, else of the one the session took last, keeping the stamp of the
+note's last write from a file; the question readers see the reply without it. At every end of a turn
+of a session holding cards, for each card whose note was written from a file with a checkout, the work
+since it is recorded in the card's facts (`since`: turns, commits since its tip, lines not committed,
+whether the checkout stands as then; docs/board.md, Notes). A prompt the developer types tells the
+session, as context, of each note it holds that is stale: the checkout stood otherwise at the latest
+end, 3 turns or more since (`STALE_TURNS`); it is never refused for it.
 
 **A session without a card** (rule `no-card`). A turn that changed files while its session holds no card on
 its project's board (`heldBy`, `src/board/board.ts`) is told at its end, once a turn, in the desk's words (`noCardText`, `src/board/notice.ts`): the

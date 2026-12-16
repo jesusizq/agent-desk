@@ -16,6 +16,7 @@ import {
   DESK_COMMANDS,
   TURN_RULES,
   type CheckoutState,
+  LINKED_MAX,
   GROUP_SIZE_MAX,
   MESSAGE_AUTHORS,
   QUESTION_KINDS,
@@ -131,7 +132,21 @@ export function readCheckoutState(value: unknown, where: string): CheckoutState 
   if (!/^[0-9a-f]{64}$/.test(digest)) throw new InputError(`${where}.digest: expected 64 hex characters, got ${JSON.stringify(digest.slice(0, 80))}`);
   const tip = optional(f.tip, `${where}.tip`, (v, w) => text(v, w, 64));
   if (tip !== undefined && !GIT_OBJECT.test(tip)) throw new InputError(`${where}.tip: expected a commit id, got ${JSON.stringify(tip)}`);
-  return compact({ branch: optional(f.branch, `${where}.branch`, (v, w) => nonEmpty(v, w, 250)), tip, lines: int(f.lines, `${where}.lines`), digest });
+  return compact({ branch: optional(f.branch, `${where}.branch`, (v, w) => nonEmpty(v, w, 250)), tip, lines: int(f.lines, `${where}.lines`), digest, linked: optional(f.linked, `${where}.linked`, readLinkedTips) });
+}
+
+/** CheckoutState.linked: at most LINKED_MAX absolute folders, each with a commit id. */
+function readLinkedTips(value: unknown, where: string): Record<string, string> {
+  const entries = Object.entries(fields(value, where));
+  if (entries.length > LINKED_MAX) throw new InputError(`${where}: ${entries.length} worktrees, more than ${LINKED_MAX}`);
+  return Object.fromEntries(
+    entries.map(([folder, tip]) => {
+      if (!nonEmpty(folder, `${where} folder`, 4096).startsWith("/")) throw new InputError(`${where}: expected absolute folders, got ${JSON.stringify(folder.slice(0, 80))}`);
+      const sha = text(tip, `${where}[${JSON.stringify(folder)}]`, 64);
+      if (!GIT_OBJECT.test(sha)) throw new InputError(`${where}[${JSON.stringify(folder)}]: expected a commit id, got ${JSON.stringify(sha)}`);
+      return [folder, sha];
+    }),
+  );
 }
 
 function readTurnRefusal(value: unknown, where: string): NonNullable<Session["turnRefusals"]>[number] {

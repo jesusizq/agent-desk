@@ -71,7 +71,7 @@ export function parseNoteFile(raw: string, kind: NoteKind, where: string): NoteI
     if (section === undefined) return;
     input.set(section.key, section.kind === "text" ? textOf(body, section, where) : itemsOf(body, section, where, line));
   };
-  const lines = raw.replace(/^﻿/, "").split(/\r?\n/);
+  const lines = raw.replace(/^\uFEFF/, "").split(/\r?\n/);
   for (const [i, line] of lines.entries()) {
     const hidden = hiddenIn(line)[0];
     if (hidden !== undefined) throw new InputError(`${where}, line ${i + 1}: a hidden or control character (${codePointOf(hidden.char)}) at column ${hidden.at + 1}; write it without one (tabs too)`);
