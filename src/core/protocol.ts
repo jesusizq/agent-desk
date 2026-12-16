@@ -691,7 +691,8 @@ export type ReviewState = { data: Record<string, string>; summary?: string; rev:
 export const BOARD_COLUMNS = ["Doing", "Waiting", "Todo", "Done"] as const;
 export type ColumnName = (typeof BOARD_COLUMNS)[number];
 export type Subtask = { text: string; done: boolean };
-export type Card = { title: string; lock?: string; subtasks: Subtask[]; waits?: string; links: string[]; notes: string[] };
+/** `id`: the card's id on its title line (CARD_ID, src/web/board-rules.js), absent on a card written by hand until the board's next write gives it one. */
+export type Card = { id?: string; title: string; lock?: string; subtasks: Subtask[]; waits?: string; links: string[]; notes: string[] };
 export type Column = { name: ColumnName; cards: Card[] };
 /** Every column in BOARD_COLUMNS order, those the file lacks empty. */
 export type Board = { title?: string; columns: Column[] };
@@ -727,11 +728,40 @@ export type BoardArchive = { archived: number } | { archiveUnreadable: string };
 export type ArchivedCard = Omit<Card, "lock"> & { at: number; sha: string };
 
 /**
+ * A card a change of board.md outside the desk took away (owner's decision, step 2): its id was on the board the
+ * desk last wrote and is now neither on it nor in its archive. It counts as deleted, and the desk keeps its notice
+ * until the developer answers (put it back, or it is deleted). `column`: where it was; `at`: when board.md was
+ * changed (its mtime as read).
+ */
+export type LostCard = { id: string; title: string; column: ColumnName; at: string };
+
+/**
+ * A lost card as the store keeps it until the developer answers: `lines`, the lines of every card that carried its id
+ * as the desk last wrote them, all that putting it back restores; `from`, the sha256 of that text (board.last); `kept`,
+ * the file of the board's outside/ that text was copied to, when it was (pruned with the oldest, it may be gone since).
+ */
+export type BoardLoss = LostCard & { project: string; lines: string; from: string; kept?: string };
+
+/** An id two or more cards of a board carry (a hand edit copied a line): `lines`, their title lines (from 1), in the board's order. */
+export type TwinId = { id: string; lines: number[] };
+
+/**
+ * What a board's ids say (step 2), beside its cards: `boardId`, its own id (absent until its first write makes
+ * board.json); `lost`, the cards hand edits took away still waiting for the developer's answer; `twins`, the ids
+ * two cards carry, which only the commands naming them refuse; `foreign`, ids written on it by hand that the board
+ * never gave: the developer chooses whether each is the card's id or part of its title.
+ */
+export type BoardIds = { boardId?: string; lost: LostCard[]; twins: TwinId[]; foreign: string[] };
+
+/** What a board's ids say (BoardIds), or why they could not be read (`idsUnreadable`: board.json, board.last or history.jsonl refused; also in `problems`), its cards shown all the same. */
+export type BoardIdsRead = BoardIds | { idsUnreadable: string };
+
+/**
  * A project's board (docs/board.md) as `agent-desk board show --json` gives it, without its file:
- * `updatedAt`, the file's mtime, with its archive (BoardArchive); or `unreadable`, why it could not be read
+ * `updatedAt`, the file's mtime, with its archive (BoardArchive) and what its ids say (BoardIds); or `unreadable`, why it could not be read
  * (also in `problems`).
  */
-export type DeskBoard = (BoardView & { exists: true; updatedAt: string } & BoardArchive) | (BoardView & { exists: false }) | { project: string; unreadable: string };
+export type DeskBoard = (BoardView & { exists: true; updatedAt: string } & BoardArchive & BoardIdsRead) | (BoardView & { exists: false }) | { project: string; unreadable: string };
 
 /** A project the developer closed on the desk, by the name its sessions and its board give it, and when. */
 export type ClosedProject = { name: string; closedAt: string };

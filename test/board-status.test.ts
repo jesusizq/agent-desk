@@ -6,7 +6,7 @@ import { UNDO_MS as SERVER_UNDO_MS } from "../src/server/board-moves.ts";
 import { beforeAt, cardCarrying, cardTitled, COLUMN_ORDER, DONE_LATEST, drawnAs, markOf, needsNow, projectStatusOf, stoppedAt, staysPut, stepped, UNDO_MS, without } from "../src/web/board-status.js";
 
 /** A board as the desk's state gives it, read from `text` by the board's own parser. */
-const board = (text: string): DeskBoard => ({ ...boardView("shop", true, parseBoard(text).board), exists: true, updatedAt: "2026-12-04T10:00:00.000Z", archived: 0 });
+const board = (text: string): DeskBoard => ({ ...boardView("shop", true, parseBoard(text).board), exists: true, updatedAt: "2026-12-04T10:00:00.000Z", archived: 0, lost: [], twins: [], foreign: [] });
 
 const SHOP = `# shop
 

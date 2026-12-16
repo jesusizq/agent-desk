@@ -75,6 +75,13 @@ in git: remove the `.git`), reading and writing nothing and exiting 2.
   - one `waits: <what it waits for>`;
   - `[[<path>]]`, one or more on a line: links;
   - anything else: notes, kept as written.
+- **` #<id>`** at the end of the card's line, before `[lock]`, is its id (`- Pay button #a3f9c1 [lock] s1`):
+  6 lowercase hex characters with a letter and a digit at least (`CARD_ID`, `src/web/board-rules.js`), so
+  `#45` or a word of hex letters is part of the title. Drawn at random by the writer, unique on the board,
+  kept through a rename, a move, an archive and a restore, and never given again, even after its card is
+  deleted (`board.json` lists every id given). A card written by hand without one gets one at the next
+  write of its board, whoever makes it, and the history says so. A title may not end in an id (`board
+  add` and `board edit` refuse it); an id written after `[lock]` is refused, naming the line.
 - **`[lock] <session id>`** ending the card's line names the session working it (letters, digits,
   `_` and `-`, at most 128). So a title never ends in `[lock]` and a word: `Fix [lock] parsing` reads
   as locked by `parsing`, and `board add` refuses such a title. Nor is a title only dashes (`--`,
@@ -141,6 +148,35 @@ caller names the board), takes no lock and is refused for none; its history line
 (`src/board/board.ts`) get the session and the sessions still running from the CLI (`BoardWriter`),
 and keep these rules without reading anything themselves.
 
+## Ids and hand edits
+
+Commands name a card by its id (`board move a3f9c1 Done`, with or without `#`) or by its title;
+`board show` starts each card with `#<id>`. Two cards with one title stay refused. Whether `board.md` was
+changed by hand is told from the writer's own files (Writing), and only then are its lost cards looked
+for, by id, against `board.last`, the text of the writer's last write:
+
+- **A card whose id a hand edit took away** (an id on `board.last`, whichever cards carried it, now
+  neither on the board nor in `archive.md`) counts as deleted. The desk shows it from its next state,
+  before any write. The next write keeps a notice of it (`board-losses.json` in the store, `BoardLoss`:
+  its lines as last written, and the `outside/` text it was copied to) before its `outside` history line
+  names it, until the developer answers, put it back or it is deleted. A notice ends at the next write
+  that finds its card back on the board (put back by hand, restored), so deleting that card later shows
+  no old notice. A write that cannot keep a notice (the store's file broken, a full disk) is refused,
+  exit 1, nothing written, saying that only the developer puts it right and that an AI session stops and
+  tells them, and the desk still shows the card from the board's files; a write that has nothing to keep
+  goes on while the store's file does not parse or check, which the desk names in its `problems` (that
+  write ends no notice, so one whose card is back meanwhile shows again if the card is deleted once the
+  file is put right), and is refused while the file cannot be read at all (`EACCES`, `EIO`). A
+  write that cannot tell which cards went (an `archive.md` that does not read) fails writing nothing; one
+  given nowhere to keep them (a caller's bug) is refused the same way.
+- **An id two cards carry** (a line copied by hand) is never renumbered: only a command naming that id
+  is refused, `#<id> is on two cards of <project>'s board (lines L1 and L2): the developer chooses on the
+  desk which keeps it. Name the card by its title meanwhile.` Everything else, naming either card by its
+  title included, works.
+- **An id the board never gave** (written by hand) stays the card's id for the commands, but is not listed
+  as given: whether it is the card's id or part of its title is the developer's choice on the desk
+  (`foreign` in the state). No card is given it while a card on the board, or in an archive that reads, carries it.
+
 ## Edits made on the desk
 
 The developer edits a board on the desk too (docs/protocol.md › Project boards › The developer edits a
@@ -179,11 +215,12 @@ Beside `board.md` it keeps:
 
 | File | What |
 | --- | --- |
-| `history.jsonl` | one line per write, `{"at", "by", "what", "after"}`: `by` is `{"session": "<id>"}`, `{"desk": true}`, `{"cli": true}` or `{"outside": true}`; `what` as the command prints it after `board(<project>): ` (`move "Pay button" to Done, released from session s1`); `after` the sha256 of `board.md`'s text once written. At 1 MiB it is renamed to `history.jsonl.1`, replacing the one before (`appendRotating`, shared with the error log). An audit: the writer reads back only its last whole line's `after` |
-| `board.last` | the exact text the writer last wrote |
+| `history.jsonl` | one line per write, `{"at", "by", "what", "after"}`: `by` is `{"session": "<id>"}`, `{"desk": true}`, `{"cli": true}` or `{"outside": true}`; `what` as the command prints it after `board(<project>): ` (`move "Pay button" to Done, released from session s1`); `after` the sha256 of `board.md`'s text once written; an outside line also has `last`, the sha256 of `board.last`'s text when it was appended (of nothing when there was none). At 1 MiB it is renamed to `history.jsonl.1`, replacing the one before (`appendRotating`, shared with the error log). An audit: the writer reads back only its last whole line, its `after`, whether it is an outside line and its `last` |
+| `board.last` | the exact text of the writer's last write, written just before `board.md` (just after it while there is none; not written again when it already is that text) |
 | `outside/<time>-<rand>.md` | a text a change made outside the writer replaced (0700 folder); the latest 50 are kept |
 | `outside/cut-<time>-<rand>.md` | the mark of a change of both files a hand edit cut short: its card's lines, a blank line, then its `archive.intent`; the card's only copy when it is in neither file, so never pruned: it stays, and the desk names it in its `problems`, until the developer removes it |
 | `archive.md` | the cards archived from the board, each with its lines as written, under a `## Done` heading, in the board's format and read by the same parser (several cards may share a title); written only by the desk's archive and restore, with `board.md` in one change; absent, it holds no card |
+| `board.json` | the board's identity: `{"id": "<16 hex>", "given": ["<card id>", …]}`, its own id (never its folder's name nor a hash of its path) and every card id it gave, in order. Made by the first write that finds none, listing the ids that write gives: an id-shaped ending already on the board or in its archive (`#ff0000` on a board older than its ids, or every id after `board.json` was moved away) is not one the board gave, so it stays the developer's to choose (see Ids and hand edits), and no card is given it while a card on the board, or in an archive that reads, carries it. Written before `board.md`, so an id `board.md` carries is always listed, even when that write fails, and only when the write gives an id. One that does not read is refused, writing nothing (the desk still shows the board, saying why its ids are not): put it right by hand, or move it away, and an id given to a card deleted since may then be given again |
 | `archive.intent` | there only while a change of both `board.md` and `archive.md` is made: what its second write still has to do (JSON: `what`, `by`, the first file with the sha256 of its text before and after and the lines of the card it gains, the second file with the sha256 of its text before and after and its new text) |
 
 Each is opened without following a symbolic link (`O_NOFOLLOW`) and refused unless a plain file
@@ -191,42 +228,67 @@ Each is opened without following a symbolic link (`O_NOFOLLOW`) and refused unle
 it as a plain file, so nothing was written: move it away, and the next write starts it again`.
 
 1. Read `board.md`, `board.last` and the last whole line of `history.jsonl`.
-2. When the sha256 of `board.md` (of nothing, when it was removed) is neither `board.last`'s nor that
-   line's `after`, the board changed outside the writer: an edit or removal by hand, or a writer that
-   died between its rename and its history line. When `board.last`'s sha256 equals that `after` (it
-   holds the last write's text, not a write older), it is copied to `outside/`. Then a line `{"by":
-   {"outside": true}}` says `board.md was changed outside the board writer; the text it replaced is in
-   outside/<name>` (or `was removed`; or `the text it replaced was not kept, as board.last was not the
-   last write's`), its `after` the text found. A board the writer never wrote (made by hand first)
-   has nothing to compare with, and only a write that changes the board records this.
+2. Make that line tell `board.md` as read. `board.md` was changed outside the writer when there is a
+   `board.last` and `board.md` (its sha256; of nothing when it was removed) is neither `board.last`'s text
+   nor the line's `after`, or is that `after` while no temp file of `board.md` holds `board.last`'s text
+   and the line is a write's, or an outside line whose `last` is not `board.last`'s text: a hand put back
+   the text a write replaced, the write's own line lost or not. An outside line without `last` (written
+   before lines had it) tells `board.md` whatever `board.last` is. Then the
+   cards it took away are kept (Ids and hand edits), `board.last` is copied to `outside/` when it is the
+   line's `after` too (else what the hand changed is not known), and a line `{"by": {"outside": true}}`
+   says `board.md was changed outside the board writer; the text it replaced is in outside/<name>` (or
+   `was removed`; or `the text it replaced was not kept, as board.last was not the last write's`), its
+   `after` the text found, naming the cards it took away. A `board.md` that is `board.last`'s text while
+   the line's `after` is not (a write whose own line failed or was cut short, or a `history.jsonl` moved
+   away) gets that write's line, by this write's writer: `board.md as the last write left it, which
+   history.jsonl did not tell (its line failed, was cut short or is gone)`. A board the writer never wrote
+   (no `board.last`) has nothing to compare with: no line.
 3. Apply the command and read the result back as a board; one that changes nothing writes nothing.
 4. Write the new text to a temp file, then stat `board.md` again (device, inode, size, mtime, ctime):
    when it changed since step 1 (a save by hand meanwhile), start again from step 1, so that save is
    kept and recorded; after five in a row the command gives up, exit 1, its change not made.
-5. Rename the temp file over `board.md`, append the history line, write `board.last` (temp file and
-   rename).
+5. Remove every other temp file of `board.md` that holds the new text (a dead writer's, or one a failed
+   write left: once `board.md` is that text, it would make a hand putting back the text before read as a
+   write between its renames). Rename `board.last`'s temp file, then `board.md`'s, then append the history
+   line. When the rename over `board.md` fails, `board.last` is put back as it was; when that fails too, or
+   `board.last` already was the new text (then not written again, and a temp file just removed may have
+   been what told `board.md`), `board.md`'s temp file is left, as a crash there leaves it. With no
+   `board.last` yet, `board.md` goes first, then `board.last`.
+6. Remove the temp files of writers that died, once over a minute old.
 
 So concurrent writers lose nothing, the history's lines are in the order the writers held the lock,
-and a reader always finds a whole board. A crash at any step leaves a whole `board.md` and at most one
-outside line at the next write: before the rename nothing changed; between the rename and the history
-line the next write records the new text as an outside change, keeping the text before it; between the
-history line and `board.last` the next write finds `board.md` equal to the last `after`. A line a
-crash cut short is truncated before the next one is appended, so every line parses; a last line longer
-than the 64 KiB the writer reads, which no write makes, is refused instead, exit 2, nothing written. A
-failure after the rename exits 1 saying what was written: when the history line failed, that the next
-write records the change as an outside one; when only `board.last` failed, that until the next write a
-hand edit's replaced text is not kept in `outside/`.
+and a reader always finds a whole board. At every instant a writer leaves, whatever stops it, `board.md`
+is `board.last`'s text, the `after` of an outside line appended beside that `board.last` (its `last`), or
+the `after` of the last line while a temp file of `board.md` holds `board.last`'s text (a write between
+its two renames: that temp file becomes `board.md` in one rename, and no other holds that text once it
+has). So no write, crash or failure reads as a hand change, and every hand change does, one putting back
+the text a write replaced included, also after that write's own line failed. The desk reads without the lock, so it reads
+`board.last`, the last line, `board.md` and those temp files again until none of the three files changed
+in between, and after five tries shows no lost card from the files for that state (those kept still
+show). What the files cannot tell: after a crash between `board.last`'s rename and `board.md`'s, a hand
+edit made before the next write is told, but `board.md` held the text before, not `board.last`'s, so a
+card that write was adding, or giving an id, shows as taken away (answered as deleted), and one it was
+deleting that the hand took away too does not; removing that dead writer's temp file by hand meanwhile
+makes `board.md` read as changed by hand. A write that records a hand edit and writes back exactly
+`board.last`'s text, its own line then failing, leaves `board.last` as the outside line's `last`: a stale
+save of the hand's text before the next write is not told. A line a crash cut short is truncated before the next one is
+appended, so every line parses; a last line longer than the 64 KiB the writer reads, which no write
+makes, is refused instead, exit 2, nothing written. A failure of `board.last` exits 1, `board.md` not
+written; a failure after the rename exits 1 saying what was written: when the history line failed, that
+the history does not tell the change (the next write adds the line it lacks).
 A change of both files (a card archived or restored) writes, after its temp files, `archive.intent`,
-then the file that gains the card, then the one that loses it, then removes the note, so the card is
+then the file that gains the card, then the one that loses it (`board.md` as any write, step 5), then
+removes the note, so the card is
 in one file at least at every instant; it is refused, as a bug, unless one file gains exactly the
 cards the other loses. Every write, before it reads `board.md`, finishes a change it finds noted: when
 the first file is exactly what the note says it wrote and the second exactly what it read, it writes
-the second; when the change is whole it adds the history line and `board.last` its writer did not
-reach; when both files are as it read them, the change never began and it leaves both as they are.
+the second (`board.md` as any write); when the change is whole it adds the history line its
+writer did not reach; when both files are as it read them, the change never began and it leaves both as they are.
 Then it removes the note. In any other state either file was changed by hand once the change may have
 begun, so its card may be in both, or in neither (a first file put back as it was read, by an editor's
 stale buffer or an undo, once the second was written): it leaves both as they are, records a hand edit
-of `board.md` as any, keeps the card's lines and the note in a mark (`outside/cut-<time>-<rand>.md`),
+of `board.md` as any (when its lost cards cannot be told, the write fails there, the note kept for the
+next), keeps the card's lines and the note in a mark (`outside/cut-<time>-<rand>.md`),
 adds a history line (`by: { outside: true }`) naming the change, saying the card may be in both or in
 neither and naming the mark, removes the note so the next write goes on, and fails, exit 1, nothing
 else written, saying the same, that only the developer puts it right (the card left in one file, from
@@ -236,5 +298,7 @@ whose write found it, the desk's state names each mark in its `problems` until i
 (docs/protocol.md). A note that does not read is
 refused, exit 2, nothing written, saying to look for a card in both files and remove the note by hand.
 A dead writer's lock is taken over once its process is gone; its temp files (`.board.md.<pid>.<hex>.tmp`,
-the same for `board.last`, `archive.md`, `archive.intent` and in `outside/`) are never read, and are removed, once their pid is gone and
-they are over a minute old, by the next write (in `outside/`, by the next that keeps a text there).
+the same for `board.last`, `archive.md`, `archive.intent` and in `outside/`) are read only for whether one
+of `board.md` holds `board.last`'s text (step 2), and are removed, once their pid is gone and they are over
+a minute old, by the next write once it wrote (in `outside/`, by the next that keeps a text there); one of
+`board.md` holding a write's new text goes before that write renames anything (step 5).

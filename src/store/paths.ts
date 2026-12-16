@@ -30,6 +30,8 @@ export class StorePaths {
   get replies() { return path.join(this.home, "replies.json"); }
   /** The projects the developer closed on the desk, and when (Store.closedProjects). */
   get closedProjects() { return path.join(this.home, "closed-projects.json"); }
+  /** The cards hand edits took off the boards, until the developer answers (Store.boardLosses). */
+  get boardLosses() { return path.join(this.home, "board-losses.json"); }
   get sessionsDir() { return path.join(this.home, "sessions"); }
   get questionsDir() { return path.join(this.home, "questions"); }
   get resultsDir() { return path.join(this.home, "results"); }

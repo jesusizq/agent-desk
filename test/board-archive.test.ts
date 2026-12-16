@@ -9,7 +9,8 @@ import { promisify } from "node:util";
 import { addCard, AmbiguousName, type ArchiveChange, archiveSeen, BOARD_MAX_CHARS, BoardChanged, CardLocked, cardSha, type ParsedBoard, parseBoard, restoreBoard, restoreSeen, TitleTaken, UnknownName } from "../src/board/board.ts";
 import { BOARD_OUTSIDE_KEPT, type BoardOperation, type BoardWriteOptions, changeBoard, cutMarks, type HistoryEntry, loadArchive } from "../src/board/file.ts";
 import { InputError } from "../src/core/check.ts";
-import { running, tempHome, tree, withFsMock } from "./helpers.ts";
+import type { BoardLoss } from "../src/core/model.ts";
+import { running, tempHome, tree, whatWithoutIds, withFsMock, withoutIds } from "./helpers.ts";
 
 const CLI = path.join(import.meta.dirname, "..", "src", "cli", "main.ts");
 const WORKER = path.join(import.meta.dirname, "fixtures", "worker.ts");
@@ -145,11 +146,14 @@ describe("board.md and archive.md written as one change", () => {
     const root = path.join(fs.realpathSync(tempHome()), "boards");
     const dir = path.join(root, "shop");
     const at = (name: string) => path.join(dir, name);
-    const write = (operation: BoardOperation, options?: BoardWriteOptions) => changeBoard(root, "shop", operation, options);
+    // What a hand edit took away, kept as the desk's store would (Store.keepBoardLosses).
+    const lost: BoardLoss[] = [];
+    const write = (operation: BoardOperation, options?: BoardWriteOptions) => changeBoard(root, "shop", operation, { lost: (l) => lost.push(...l), ...options });
     write((p) => addCard(p, { title: "Search", column: "Todo" }));
     for (const title of ["Old cart", "Prices"]) write((p) => addCard(p, { title, column: "Done" }));
     const read = (name: string) => fs.readFileSync(at(name), "utf8");
-    assert.equal(read("board.md"), BOARD);
+    assert.ok(parseBoard(read("board.md")).cards.every((c) => c.card.id !== undefined), "every card was given an id");
+    assert.equal(withoutIds(read("board.md")), BOARD);
     const history = (): HistoryEntry[] => read("history.jsonl").trim().split("\n").map((line) => JSON.parse(line) as HistoryEntry);
     return {
       root,
@@ -157,8 +161,10 @@ describe("board.md and archive.md written as one change", () => {
       at,
       write,
       read,
+      /** The text of a file without the ids its cards were given. */
+      plain: (name: string) => withoutIds(read(name)),
       history,
-      whats: () => history().map((e) => e.what),
+      whats: () => history().map((e) => whatWithoutIds(e.what)),
       archive: (card: string, options?: BoardWriteOptions) => write((p, archived) => archiveSeen(p, archived(), { card, from: "Done" }, none), options),
       restore: (card: string, n: number, options?: BoardWriteOptions) => write((p, archived) => restoreSeen(p, archived(), { card, at: n, sha: seenSha(archived(), n) }), options),
       /** A write that changes nothing: it only finishes what it finds. */
@@ -194,7 +200,10 @@ describe("board.md and archive.md written as one change", () => {
     assert.throws(write, (e: unknown) => {
       const [, mark] = /its lines, then the note, are in outside\/(cut-\d{8}T\d{9}Z-[0-9a-f]{8}\.md), and history\.jsonl says so/.exec(String(e)) ?? [];
       assert.equal(String(e), `Error: archive.intent was left by a change cut short, and board.md or archive.md was changed by hand since, so ${what} was not finished, and its card may now be in both board.md and archive.md or in neither; its lines, then the note, are in outside/${mark}, and history.jsonl says so. Only the developer puts this right, leaving the card in one file, from those lines if it is in neither, then removing that file, which the desk names until then: an AI session stops here and tells them, editing neither file. Nothing else was written: do it again once that is done`, why);
-      assert.deepEqual([s.read(`outside/${mark}`), (JSON.parse(note) as { first: { cards: unknown } }).first.cards], [`- Old cart\n\n${note}`, "- Old cart"], `${why}: the card's lines and the note's text kept`);
+      const { cards } = (JSON.parse(note) as { first: { cards: string } }).first;
+      assert.equal(withoutIds(cards), "- Old cart", `${why}: the card's lines, its id aside`);
+      assert.ok(/ #[0-9a-f]{6}$/.test(cards), `${why}: with the id it was given`);
+      assert.equal(s.read(`outside/${mark}`), `${cards}\n\n${note}`, `${why}: the card's lines and the note's text kept`);
       assert.deepEqual(cutMarks(s.at("board.md")), [s.at(`outside/${mark}`)], `${why}: the one mark`);
       assert.equal(s.whats().at(-1), `archive.intent was left by a change cut short, then board.md or archive.md was changed outside the board writer, so ${what} was not finished, and its card may now be in both board.md and archive.md or in neither; its lines, then the note, are in outside/${mark}`, why);
       return true;
@@ -206,23 +215,23 @@ describe("board.md and archive.md written as one change", () => {
     const out = s.archive("Old cart", {
       by: { desk: true },
       written: (change) => {
-        seen = { files: [s.read("board.md"), s.read("archive.md")], note: fs.existsSync(s.at("archive.intent")), archive: "archive" in change && change.archive };
+        seen = { files: [s.plain("board.md"), s.plain("archive.md")], note: fs.existsSync(s.at("archive.intent")), archive: "archive" in change && withoutIds(change.archive) };
       },
     });
-    assert.deepEqual([s.read("board.md"), s.read("archive.md")], [LEFT, ARCHIVED]);
+    assert.deepEqual([s.plain("board.md"), s.plain("archive.md")], [LEFT, ARCHIVED]);
     assert.deepEqual(seen, { files: [LEFT, ARCHIVED], note: false, archive: ARCHIVED }, "what follows runs with both written and nothing left to finish");
     assert.equal(out.change.changed && out.change.what, 'archive "Old cart" from Done');
     assert.deepEqual([fs.statSync(s.at("archive.md")).mode & 0o777, fs.lstatSync(s.at("archive.md")).isFile(), fs.statSync(s.dir).mode & 0o777], [0o600, true, 0o700]);
     assert.deepEqual([s.history().at(-1)?.by, s.history().at(-1)?.what], [{ desk: true }, 'archive "Old cart" from Done']);
     s.settled();
     s.restore("Old cart", 0);
-    assert.deepEqual([s.read("board.md"), s.read("archive.md")], [`${LEFT}- Old cart\n`, "## Done\n"]);
+    assert.deepEqual([s.plain("board.md"), s.plain("archive.md")], [`${LEFT}- Old cart\n`, "## Done\n"]);
     assert.deepEqual(s.whats().slice(-2), ['archive "Old cart" from Done', 'restore "Old cart" to Done']);
     s.settled();
     assert.equal(loadArchive(s.at("board.md")).cards.length, 0);
   });
 
-  it("writes first the file that gains the card, after the note of what the second write is", () => {
+  it("writes first the file that gains the card, after the note of what the second write is, and board.last just before board.md", () => {
     const s = shop();
     const order: string[] = [];
     let noteMode = 0;
@@ -230,11 +239,11 @@ describe("board.md and archive.md written as one change", () => {
       if (String(to) === s.at("archive.md")) noteMode = fs.statSync(s.at("archive.intent")).mode & 0o777;
       return failingAt(s.at("never"), false, order)(real)(from, to);
     }) as typeof real, () => void s.archive("Old cart"));
-    assert.deepEqual(order, ["archive.intent", "archive.md", "board.md", "board.last"]);
+    assert.deepEqual(order, ["archive.intent", "archive.md", "board.last", "board.md"]);
     assert.equal(noteMode, 0o600, "the note is there, 0600, before the first write");
     order.length = 0;
     withFsMock("renameSync", failingAt(s.at("never"), false, order), () => void s.restore("Old cart", 0));
-    assert.deepEqual(order, ["archive.intent", "board.md", "archive.md", "board.last"]);
+    assert.deepEqual(order, ["archive.intent", "board.last", "board.md", "archive.md"]);
   });
 
   it("leaves the card in both files when its writer stops between the two writes, and the next write finishes the change", () => {
@@ -255,8 +264,8 @@ describe("board.md and archive.md written as one change", () => {
       s.write((p) => addCard(p, { title: "Next", column: "Todo" }));
       assert.deepEqual(s.cards(), kind === "archive" ? [["Search", "Next", "Prices"], ["Old cart"]] : [["Search", "Next", "Prices", "Old cart"], []], kind);
       const [finished, next] = s.history().slice(-2);
-      assert.deepEqual([finished?.by, finished?.what, next?.what], [{ desk: true }, kind === "archive" ? 'archive "Old cart" from Done' : 'restore "Old cart" to Done', 'add "Next" to Todo'], `${kind}: its history line, as its writer would have written it, and no change from outside`);
-      assert.equal(finished?.after, sha(s.read("board.md").replace("- Next\n", "")), `${kind}: its after is the board the change left`);
+      assert.deepEqual([finished?.by, whatWithoutIds(finished?.what ?? ""), whatWithoutIds(next?.what ?? "")], [{ desk: true }, kind === "archive" ? 'archive "Old cart" from Done' : 'restore "Old cart" to Done', 'add "Next" to Todo'], `${kind}: its history line, as its writer would have written it, and no change from outside`);
+      assert.equal(finished?.after, sha(s.read("board.md").replace(/- Next #[0-9a-f]{6}\n/, "")), `${kind}: its after is the board the change left`);
       assert.equal(s.whats().length, lines + 2);
       s.settled();
     }
@@ -286,14 +295,14 @@ describe("board.md and archive.md written as one change", () => {
   });
 
   it("leaves both files as they are when the change it finds noted is whole, was never begun or met a hand edit, and says so loudly at a hand edit", () => {
-    // Whole, its writer stopped right after the second write: only its history line and board.last are missing.
+    // Whole, its writer stopped right after the second write: only its history line is missing, board.last written just before board.md.
     const whole = shop();
     withFsMock("renameSync", failingAt(whole.at("board.md"), true), () => assert.throws(() => whole.archive("Old cart"), /EIO/));
-    const written = [whole.read("board.md"), whole.read("archive.md")];
+    const written = [whole.plain("board.md"), whole.plain("archive.md")];
     assert.deepEqual(written, [LEFT, ARCHIVED]);
-    assert.notEqual(whole.read("board.last"), LEFT);
+    assert.equal(whole.plain("board.last"), LEFT);
     whole.nothing();
-    assert.deepEqual([whole.read("board.md"), whole.read("archive.md"), whole.whats().at(-1), whole.whats().length], [...written, 'archive "Old cart" from Done', 4]);
+    assert.deepEqual([whole.plain("board.md"), whole.plain("archive.md"), whole.whats().at(-1), whole.whats().length], [...written, 'archive "Old cart" from Done', 4]);
     whole.settled();
 
     // Whole and recorded, only the note left: the next write removes it and adds no second line.
@@ -305,7 +314,7 @@ describe("board.md and archive.md written as one change", () => {
     }) as typeof real, () => {
       assert.throws(() => noted.archive("Old cart", { written: () => (followed = true) }), /^Error: board\.md and archive\.md were written \(archive "Old cart" from Done\), but what follows the write failed: archive\.intent could not be removed \(EACCES: permission denied\); the change it notes is whole, and the next write of this board removes it$/);
     });
-    assert.deepEqual([followed, fs.existsSync(noted.at("archive.intent")), noted.whats().length, noted.read("board.last")], [true, true, 4, LEFT], "what follows ran, and the history line and board.last were written all the same");
+    assert.deepEqual([followed, fs.existsSync(noted.at("archive.intent")), noted.whats().length, noted.plain("board.last")], [true, true, 4, LEFT], "what follows ran, and the history line and board.last were written all the same");
     noted.nothing();
     assert.equal(noted.whats().length, 4);
     noted.settled();
@@ -313,9 +322,9 @@ describe("board.md and archive.md written as one change", () => {
     // Never begun: the first write failed, so nothing changed and the note says nothing to finish.
     const never = shop();
     withFsMock("renameSync", failingAt(never.at("archive.md"), false), () => assert.throws(() => never.archive("Old cart"), /^Error: EIO: i\/o error$/));
-    assert.deepEqual([never.read("board.md"), fs.existsSync(never.at("archive.md")), fs.existsSync(never.at("archive.intent"))], [BOARD, false, true]);
+    assert.deepEqual([never.plain("board.md"), fs.existsSync(never.at("archive.md")), fs.existsSync(never.at("archive.intent"))], [BOARD, false, true]);
     never.nothing();
-    assert.deepEqual([never.read("board.md"), fs.existsSync(never.at("archive.md")), never.whats().length], [BOARD, false, 3], "nothing written, no archive made");
+    assert.deepEqual([never.plain("board.md"), fs.existsSync(never.at("archive.md")), never.whats().length], [BOARD, false, 3], "nothing written, no archive made");
     never.settled();
 
     // Stopped between the two writes, then either file changed by hand: neither is touched, the card may be in
@@ -376,7 +385,7 @@ describe("board.md and archive.md written as one change", () => {
     const names = fs.readdirSync(s.at("outside"));
     assert.equal(names.filter((name) => /^\d/.test(name)).length, BOARD_OUTSIDE_KEPT, "outside/ pruned to what it keeps");
     assert.deepEqual(cutMarks(s.at("board.md")), [mark], "the mark kept");
-    assert.ok(fs.readFileSync(mark ?? "", "utf8").startsWith('- Old cart\n\n{"what":"archive \\"Old cart\\" from Done"'), "its text as written");
+    assert.match(fs.readFileSync(mark ?? "", "utf8"), /^- Old cart #[0-9a-f]{6}\n\n\{"what":"archive \\"Old cart\\" from Done"/, "its text as written");
   });
 
   it("sweeps from outside/ a dead writer's old temp files, of a text and of a mark, never a mark itself however old", () => {
@@ -406,8 +415,11 @@ describe("board.md and archive.md written as one change", () => {
     const s = shop();
     withFsMock("renameSync", failingAt(s.at("archive.md"), true), () => assert.throws(() => s.archive("Old cart"), /EIO/));
     const note = JSON.parse(s.read("archive.intent")) as { what: string; by: unknown; first: { file: string; before: string; after: string; cards: string }; second: { file: string; before: string; after: string; text: string } };
-    assert.deepEqual([note.what, note.by, note.first, { ...note.second, text: undefined }], ['archive "Old cart" from Done', { cli: true }, { file: "archive.md", before: sha(""), after: sha(ARCHIVED), cards: "- Old cart" }, { file: "board.md", before: sha(BOARD), after: sha(LEFT), text: undefined }]);
-    assert.equal(note.second.text, LEFT);
+    const left = s.read("board.md").replace(/- Old cart #[0-9a-f]{6}\n/, "");
+    assert.equal(withoutIds(left), LEFT);
+    assert.deepEqual([note.what, note.by, { ...note.first, cards: withoutIds(note.first.cards) }, { ...note.second, text: undefined }], ['archive "Old cart" from Done', { cli: true }, { file: "archive.md", before: sha(""), after: sha(s.read("archive.md")), cards: "- Old cart" }, { file: "board.md", before: sha(s.read("board.md")), after: sha(left), text: undefined }]);
+    assert.ok(/^- Old cart #[0-9a-f]{6}$/.test(note.first.cards), "the card's lines carry its id");
+    assert.equal(note.second.text, left);
     const REFUSED = (why: string) => new RegExp(`^InputError: archive\\.intent does not read as what a card going to archive\\.md or back had still to write \\(${why}\\), so nothing was written: see whether a card is in both board\\.md and archive\\.md, take it out of one by hand, then remove archive\\.intent$`);
     const cases: [string, string][] = [
       ["{ not json", ".+JSON.+"],
@@ -435,7 +447,7 @@ describe("board.md and archive.md written as one change", () => {
     fs.writeFileSync(elsewhere, JSON.stringify(note));
     fs.symlinkSync(elsewhere, s.at("archive.intent"));
     assert.throws(() => s.nothing(), /^InputError: archive\.intent is a symbolic link; the desk writes it as a plain file while a card goes to archive\.md or back, so nothing was written: move it away, then see that no card is in both board\.md and archive\.md$/);
-    assert.deepEqual([s.read("board.md"), fs.readFileSync(elsewhere, "utf8")], [BOARD, JSON.stringify(note)]);
+    assert.deepEqual([s.plain("board.md"), fs.readFileSync(elsewhere, "utf8")], [BOARD, JSON.stringify(note)]);
     // Removed by hand, the board is written again; the note as written is finished.
     fs.rmSync(s.at("archive.intent"));
     fs.writeFileSync(s.at("archive.intent"), JSON.stringify(note));
@@ -455,7 +467,7 @@ describe("board.md and archive.md written as one change", () => {
     assert.throws(() => loadArchive(s.at("board.md")), /^InputError: archive\.md is a symbolic link; /);
     assert.deepEqual([tree(s.root), fs.readFileSync(elsewhere, "utf8")], [before, "## Done\n- Theirs\n"], "nothing written, here or through the link");
     s.write((p) => addCard(p, { title: "Next", column: "Todo" }));
-    assert.match(s.read("board.md"), /- Search\n- Next\n/, "a write that does not read the archive goes through");
+    assert.match(s.plain("board.md"), /- Search\n- Next\n/, "a write that does not read the archive goes through");
     fs.rmSync(s.at("archive.md"));
     fs.mkdirSync(s.at("archive.md"));
     assert.throws(() => s.archive("Old cart"), /^InputError: archive\.md is not a file; an archive is a plain file$/);
@@ -475,7 +487,7 @@ describe("board.md and archive.md written as one change", () => {
       return real(p, options as never);
     }) as typeof real, () => void s.archive("Old cart"));
     assert.equal(restats, 2, "the change ran twice");
-    assert.deepEqual([s.read("board.md"), s.read("archive.md")], [LEFT, "## Done\n- By hand\n- Old cart\n"]);
+    assert.deepEqual([s.plain("board.md"), s.plain("archive.md")], [LEFT, "## Done\n- By hand\n- Old cart\n"]);
     assert.equal(s.whats().length, 4, "one history line");
     s.settled();
   });

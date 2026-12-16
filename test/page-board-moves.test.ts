@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
-import { tempHome } from "./helpers.ts";
+import { tempHome, withoutIds } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 import { arrived, browser, DRAWN, loggedErrors, openCard, pages, setupPage, SKIP, STILL, store, base, takeErrors } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
@@ -82,8 +82,10 @@ describe("page: the developer's edits of a board", SKIP, () => {
     else process.env.AGENT_DESK_BOARDS = saved;
   });
   const shopFile = () => fs.readFileSync(path.join(root, "web-shop", "board.md"), "utf8");
+  /** Every card line of a board text ends in the id the first write gave it (before its lock). */
+  const everyCardHasId = (text: string) => text.split("\n").filter((l) => l.startsWith("- ")).every((l) => / #[0-9a-f]{6}(?: \[lock\] \S+)?$/.test(l));
   /** The cards of a column of the web shop's file, in order. */
-  const inFile = (column: string) => (shopFile().split(`## ${column}\n`)[1] ?? "").split("\n## ")[0]!.split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2).replace(/ \[lock\].*/, ""));
+  const inFile = (column: string) => (withoutIds(shopFile()).split(`## ${column}\n`)[1] ?? "").split("\n## ")[0]!.split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2).replace(/ \[lock\].*/, ""));
 
   async function openBoard(phone = false): Promise<Page> {
     const page = await browser.newPage(phone ? 390 : 1400, phone ? 844 : 900);
@@ -944,7 +946,8 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.click("#move-bar .mv-act", "Undo");
     await page.waitFor(`${barText}.includes('Back on the board')`);
     assert.equal(await page.eval(barText), 'Back on the board. "Saved cards" is where it was in To do.');
-    assert.equal(shopFile(), before, "the file as it was");
+    assert.ok(everyCardHasId(shopFile()), "every card has an id");
+    assert.equal(withoutIds(shopFile()), before, "the file as it was");
     assert.deepEqual(await page.eval(titles("todo", "web-shop")), ["Coupon field", "Saved cards", '<img src=x onerror="window.pwned=1"> & <b>bold</b>']);
     assert.deepEqual(await page.eval(glowing), [["web-shop", "Todo", "Saved cards"]]);
     assert.equal(await page.eval("document.querySelector('#move-bar .mv-act')"), null, "no second Undo");
@@ -1097,11 +1100,13 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await unpinClock(page);
     assert.deepEqual(await page.eval(titles("done", "web-shop")), ["Remove the old cart drawer (4f2a9c1)"]);
     assert.equal(await page.eval(doneFoot), "Archived · 1", "counted at once, from the desk's answer");
-    assert.equal(archived(), "## Done\n- Price formatting per locale\n");
+    assert.ok(everyCardHasId(archived() ?? ""), "the archived card has its id");
+    assert.equal(withoutIds(archived() ?? ""), "## Done\n- Price formatting per locale\n");
     await page.click("#move-bar .mv-act", "Undo");
     await page.waitFor(`${barText}.includes('Back in Done')`);
     assert.equal(await page.eval(barText), 'Back in Done. "Price formatting per locale" is where it was in Done.');
-    assert.deepEqual([shopFile(), archived()], [before, ""], "the board byte for byte, the archive empty again");
+    assert.ok(everyCardHasId(shopFile()), "every card has an id");
+    assert.deepEqual([withoutIds(shopFile()), archived()], [before, ""], "the board byte for byte, the archive empty again");
     assert.deepEqual(await page.eval(titles("done", "web-shop")), ["Price formatting per locale", "Remove the old cart drawer (4f2a9c1)"]);
     assert.equal(await page.eval(doneFoot), "", "nothing archived: no «Archived»");
   });
@@ -1124,7 +1129,8 @@ describe("page: the developer's edits of a board", SKIP, () => {
     }
     assert.equal(await page.eval(barText), "Back in Done. It stands, but the desk could not finish recording it: see its errors.");
     assert.ok(await page.eval("document.querySelector('#move-bar .mv-dot') && !document.querySelector('#move-bar .mv-act')"), "calm, nothing to click but dismiss");
-    assert.deepEqual([shopFile(), archived()], [before, ""], "both files undone");
+    assert.ok(everyCardHasId(shopFile()), "every card has an id");
+    assert.deepEqual([withoutIds(shopFile()), archived()], [before, ""], "both files undone");
     assert.deepEqual(await page.eval(titles("done", "web-shop")), ["Price formatting per locale", "Remove the old cart drawer (4f2a9c1)"]);
     assert.equal(await page.eval(doneFoot), "", "the desk's count: nothing archived");
     assert.equal((await takeErrors(page, "500", 1)).length, 1, "the browser's line of the request the desk failed");

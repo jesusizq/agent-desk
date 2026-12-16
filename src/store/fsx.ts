@@ -30,8 +30,8 @@ export function atomicTempWriter(name: string, base: string): number | undefined
   return temp?.base === base ? temp.pid : undefined;
 }
 
-/** A file's new content written to its temp file: `commit` renames it into place, `discard` removes it unless committed. */
-export type StagedWrite = { commit(): void; discard(): void };
+/** A file's new content written to its temp file (`temp`, its path): `commit` renames it into place, `discard` removes it unless committed. */
+export type StagedWrite = { readonly temp: string; commit(): void; discard(): void };
 
 /** Writes `data` to a temp file beside `file`, synced, for a rename the caller decides on (`writeAtomic`). */
 export function stageAtomic(file: string, data: string | Uint8Array): StagedWrite {
@@ -51,6 +51,7 @@ export function stageAtomic(file: string, data: string | Uint8Array): StagedWrit
   }
   let settled = false;
   return {
+    temp: tmp,
     commit() {
       fs.renameSync(tmp, file);
       settled = true;

@@ -129,8 +129,12 @@ Board (one per project, outside every repository; works without the desk):
                     <name>, else the calling session's project, else the current folder's (a worktree's,
                     its main checkout's). Each write adds a line to history.jsonl beside it, saying who
                     wrote and what; a change made outside the board commands is recorded there at the
-                    next write, the text it replaced kept in outside/. A card or subtask is named by its
-                    exact title in any case, else by the one title it begins.
+                    next write, the text it replaced kept in outside/. A card is named by its id (a3f9c1
+                    or #a3f9c1, which board show gives before its title), else, as a subtask is, by its
+                    exact title in any case, else by the one title it begins. Every card carries its id
+                    at the end of its title line ("- <title> #a3f9c1 [lock] <session>"), given at the
+                    first write that finds it without one and never given to another card; a title
+                    may not end in one
 
 Reading and serving:
   agent-desk needs            open questions, oldest first
@@ -535,7 +539,7 @@ function writeBoard(store: Store, flags: BoardFlags, operation: (parsed: ParsedB
       // Under the board's lock, as the desk writes a move and its notice: none can slip in between.
       if (caller !== undefined && card !== undefined) refuseUntold(store, caller, project, parsed, card);
       return hinted(() => operation(parsed, writer), takeOver);
-    }, { by: caller === undefined ? { cli: true } : { session: caller }, written: (done) => noteWrite(store, project, done, rules.holder) }),
+    }, { by: caller === undefined ? { cli: true } : { session: caller }, written: (done) => noteWrite(store, project, done, rules.holder), lost: (lost, back) => store.keepBoardLosses(lost, back) }),
   );
   if (!change.changed) return print(change.why);
   print(`board(${project}): ${change.what}`);
@@ -606,7 +610,7 @@ function hinted(operation: () => Change, takeOver: string): Change {
 function describeBoard(board: Board, project: string, file: string): string {
   const card = (c: Card) => {
     const done = c.subtasks.filter((s) => s.done).length;
-    const head = [`- ${c.title}`, ...(c.lock === undefined ? [] : [`locked by ${c.lock}`]), ...(c.subtasks.length === 0 ? [] : [`${done}/${c.subtasks.length} done`])].join(" · ");
+    const head = [`- ${c.id === undefined ? "" : `#${c.id} `}${c.title}`, ...(c.lock === undefined ? [] : [`locked by ${c.lock}`]), ...(c.subtasks.length === 0 ? [] : [`${done}/${c.subtasks.length} done`])].join(" · ");
     return [
       head,
       ...(c.waits === undefined ? [] : [`    waits: ${c.waits}`]),

@@ -8,11 +8,12 @@ import { describe, it } from "node:test";
 import { promisify } from "node:util";
 import { addCard, addSubtask, AmbiguousName, BOARD_MAX_CHARS, BoardChanged, boardText, CardLocked, editCard, emptyBoard, findCard, freeCards, heldBy, heldToday, lockCard, moveCard, moveSeen, OpenSubtasks, parseBoard, removeSeen, type ParsedBoard, tickSubtask, TitleRefused, TitleTaken, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../src/board/board.ts";
 import { FREE_CARDS_SHOWN, leftCardsText, noCardText } from "../src/board/notice.ts";
-import { BOARDS_ROOT_MARK, changeBoard, type HistoryEntry, loadBoard } from "../src/board/file.ts";
+import { BOARDS_ROOT_MARK, changeBoard, HEALED, type HistoryEntry, loadBoard } from "../src/board/file.ts";
 import { InputError } from "../src/core/check.ts";
 import { BoardMoves } from "../src/server/board-moves.ts";
 import { Store } from "../src/store/store.ts";
-import { gitIn, running, tempHome, withFsMock } from "./helpers.ts";
+import type { BoardLoss } from "../src/core/model.ts";
+import { crashedWrite, gitIn, running, tempHome, whatWithoutIds, withFsMock, withoutIds } from "./helpers.ts";
 
 const CLI = path.join(import.meta.dirname, "..", "src", "cli", "main.ts");
 const WORKER = path.join(import.meta.dirname, "fixtures", "worker.ts");
@@ -681,8 +682,13 @@ const history = (dir: string): HistoryEntry[] => {
   return text.slice(0, -1).split("\n").map((line) => JSON.parse(line) as HistoryEntry);
 };
 /** What each write did, as the history says, and who did it ("cli", "outside", a session's id). */
-const whats = (dir: string) => history(dir).map((e) => e.what);
+const whats = (dir: string) => history(dir).map((e) => whatWithoutIds(e.what));
 const whos = (dir: string) => history(dir).map((e) => ("session" in e.by ? e.by.session : Object.keys(e.by)[0]));
+/** `board show` prints "- #<id> <title>": the same text without the ids. */
+const shownWithoutIds = (text: string): string => text.replace(/^- #[0-9a-f]{6} /gm, "- ");
+/** What a command prints (a history `what` and a newline) without what it says of the ids it gave. */
+const saidWithoutIds = (stdout: string): string => `${whatWithoutIds(stdout.replace(/\n$/, ""))}\n`;
+const everyCardHasId = (text: string): boolean => parseBoard(text).cards.every((c) => c.card.id !== undefined);
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 describe("board CLI", () => {
@@ -701,7 +707,8 @@ describe("board CLI", () => {
       assert.equal(out.code, 0, `${args.join(" ")}: ${out.stderr}`);
       assert.equal(out.stderr, "");
     }
-    assert.equal(fs.readFileSync(file(), "utf8"), "# shop\n\n## Doing\n- Board CLI [lock] s1\n  - [x] parser\n  - [ ] tests\n  - [ ] docs\n\n## Waiting\n- Try the branch\n  waits: the owner decides\n\n## Todo\n\n## Done\n");
+    assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8")));
+    assert.equal(withoutIds(fs.readFileSync(file(), "utf8")), "# shop\n\n## Doing\n- Board CLI [lock] s1\n  - [x] parser\n  - [ ] tests\n  - [ ] docs\n\n## Waiting\n- Try the branch\n  waits: the owner decides\n\n## Todo\n\n## Done\n");
     assert.equal((fs.statSync(file()).mode & 0o777).toString(8), "600");
     const dir = path.join(boards, "shop");
     assert.deepEqual(whats(dir), [
@@ -716,8 +723,8 @@ describe("board CLI", () => {
     const board = fs.readFileSync(file(), "utf8");
     assert.equal(history(dir).at(-1)?.after, sha(board));
     assert.equal(fs.readFileSync(path.join(dir, "board.last"), "utf8"), board);
-    assert.deepEqual(fs.readdirSync(dir).sort(), ["board.last", "board.md", "history.jsonl"]);
-    for (const name of ["board.last", "history.jsonl"]) assert.equal((fs.statSync(path.join(dir, name)).mode & 0o777).toString(8), "600");
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["board.json", "board.last", "board.md", "history.jsonl"]);
+    for (const name of ["board.json", "board.last", "history.jsonl"]) assert.equal((fs.statSync(path.join(dir, name)).mode & 0o777).toString(8), "600");
 
     // Nothing to change: said, nothing written or committed.
     const again = await run("tick", "board", "parser");
@@ -726,7 +733,7 @@ describe("board CLI", () => {
 
     const shown = await run("show");
     assert.equal(shown.code, 0, shown.stderr);
-    assert.equal(shown.stdout, `Board of shop (${file()})\n\nDoing (1)\n- Board CLI · locked by s1 · 1/3 done\n    [x] parser\n    [ ] tests\n    [ ] docs\n\nWaiting (1)\n- Try the branch\n    waits: the owner decides\n\nTodo (0)\n\nDone (0)\n`);
+    assert.equal(shownWithoutIds(shown.stdout), `Board of shop (${file()})\n\nDoing (1)\n- Board CLI · locked by s1 · 1/3 done\n    [x] parser\n    [ ] tests\n    [ ] docs\n\nWaiting (1)\n- Try the branch\n    waits: the owner decides\n\nTodo (0)\n\nDone (0)\n`);
     const json = JSON.parse((await run("show", "--json")).stdout) as { project: string; exists: boolean; columns: { name: string; cards: { title: string; lock?: string }[] }[] };
     assert.deepEqual([json.project, json.exists, json.columns.map((c) => c.cards.map((x) => x.title))], ["shop", true, [["Board CLI"], ["Try the branch"], [], []]]);
     assert.equal(json.columns[0]?.cards[0]?.lock, "s1");
@@ -738,7 +745,8 @@ describe("board CLI", () => {
     for (const title of ["A", "B", "C"]) assert.equal((await run("add", title)).code, 0);
     const out = await run("move", "c", "Todo", "--before", "a");
     assert.deepEqual([out.code, out.stdout], [0, 'board(shop): move "C" before "A"\n']);
-    assert.match(fs.readFileSync(file(), "utf8"), /## Todo\n- C\n- A\n- B\n/);
+    assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8")));
+    assert.match(withoutIds(fs.readFileSync(file(), "utf8")), /## Todo\n- C\n- A\n- B\n/);
     const refused = await run("move", "a", "Done", "--before", "b");
     assert.deepEqual([refused.code, refused.stderr.includes('"B" is in Todo, not Done, so "A" cannot go before it there')], [2, true]);
   });
@@ -818,7 +826,8 @@ describe("board CLI", () => {
       assert.equal((await run("move", "Pay", "Done", "--session", "s2")).code, 0);
       assert.deepEqual(store.pendingNotices("s1").map((n) => [n.to, n.yours]), [["Todo", false]], "s2 held it since");
       moves.edit("move", "shop", { card: "Pay", from: "Done", to: "Doing" });
-      assert.match(fs.readFileSync(file(), "utf8"), /## Doing\n- Pay\n/, "locked for nobody: not given back to s1");
+      assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8")));
+      assert.match(withoutIds(fs.readFileSync(file(), "utf8")), /## Doing\n- Pay\n/, "locked for nobody: not given back to s1");
       assert.deepEqual(store.pendingNotices("s1").map((n) => [n.from, n.to, n.yours]), [["Doing", "Doing", false]], "s1 told it is no longer its");
       assert.deepEqual(store.pendingNotices("s2"), [], "s2 released it itself");
     } finally {
@@ -838,7 +847,8 @@ describe("board CLI", () => {
     fs.mkdirSync(path.join(worktree, "src"));
     const out = await cli(env, ["add", "From a worktree"], path.join(worktree, "src"));
     assert.equal(out.code, 0, out.stderr);
-    assert.match(fs.readFileSync(file(), "utf8"), /^- From a worktree$/m);
+    assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8")));
+    assert.match(withoutIds(fs.readFileSync(file(), "utf8")), /^- From a worktree$/m);
     assert.equal(gitIn(repo, "status", "--porcelain", "--", ":!.claude/worktrees"), "", "the project's own repository is not written to");
     assert.equal(gitIn(repo, "rev-list", "--count", "HEAD"), "1\n");
 
@@ -862,15 +872,17 @@ describe("board CLI", () => {
     assert.equal((await run("add", "Pay button", "--column", "Doing", "--subtask", "wire")).code, 0);
     store.upsertSession({ id: "s3", provider: "Test", project: { name: "shop", dir: "/work/shop" } });
     store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString(), continuedAs: "s2" }));
-    assert.match(fs.readFileSync(file(), "utf8"), /^- Pay button \[lock\] s1$/m);
-    assert.match((await run("show", "--session", "s2")).stdout, /^- Pay button · locked by s2 · 0\/1 done$/m);
+    assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8")));
+    assert.match(withoutIds(fs.readFileSync(file(), "utf8")), /^- Pay button \[lock\] s1$/m);
+    assert.match(shownWithoutIds((await run("show", "--session", "s2")).stdout), /^- Pay button · locked by s2 · 0\/1 done$/m);
     const json = JSON.parse((await run("show", "--json", "--session", "s3")).stdout) as { columns: { name: string; cards: { lock?: string }[] }[] };
     assert.equal(json.columns.find((c) => c.name === "Doing")?.cards[0]?.lock, "s2", "as the desk's state gives it");
     const refused = await run("tick", "pay", "wire", "--session", "s3");
     assert.equal(refused.code, 2);
     assert.match(refused.stderr, /"Pay button" is locked by session s2 \(taken as s1\), which is still running/);
     assert.equal((await run("tick", "pay", "wire", "--session", "s2")).code, 0);
-    assert.match(fs.readFileSync(file(), "utf8"), /^- Pay button \[lock\] s1\n {2}- \[x\] wire$/m, "its lock stays as taken until it locks or moves the card");
+    assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8")));
+    assert.match(withoutIds(fs.readFileSync(file(), "utf8")), /^- Pay button \[lock\] s1\n {2}- \[x\] wire$/m, "its lock stays as taken until it locks or moves the card");
     assert.equal((await run("lock", "pay", "--session", "s2")).stdout, 'board(shop): lock "Pay button" for session s2 (was s1)\n');
   });
 
@@ -889,7 +901,8 @@ describe("board CLI", () => {
     const forced = await run("lock", "pay", "--session", "s2", "--force");
     assert.equal(forced.stdout, 'board(shop): lock "Pay button" for session s2 (was s1)\n');
     assert.equal((await run("lock", "pay", "--release", "--session", "s2")).stdout, 'board(shop): release "Pay button"\n');
-    assert.match(fs.readFileSync(file(), "utf8"), /^- Pay button$/m);
+    assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8")));
+    assert.match(withoutIds(fs.readFileSync(file(), "utf8")), /^- Pay button$/m);
     const unknown = await run("lock", "pay", "--session", "nobody");
     assert.equal(unknown.code, 2);
     assert.match(unknown.stderr, /no session nobody in the store/);
@@ -899,19 +912,19 @@ describe("board CLI", () => {
     const { env, file, store, boards } = deskEnv({ AGENT_DESK_SESSION: "s1" });
     store.upsertSession({ id: "s0", provider: "Test", project: { name: "shop", dir: "/work/shop" }, state: "ended" });
     const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
-    const line = (title: string) => fs.readFileSync(file(), "utf8").split("\n").find((l) => l.startsWith(`- ${title}`));
-    assert.equal((await run("add", "Started", "--column", "Doing")).stdout, 'board(shop): add "Started" to Doing, locked for session s1\n');
+    const line = (title: string) => (assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8"))), withoutIds(fs.readFileSync(file(), "utf8"))).split("\n").find((l) => l.startsWith(`- ${title}`));
+    assert.equal(saidWithoutIds((await run("add", "Started", "--column", "Doing")).stdout), 'board(shop): add "Started" to Doing, locked for session s1\n');
     assert.equal(line("Started"), "- Started [lock] s1");
-    assert.equal((await run("add", "Later")).stdout, 'board(shop): add "Later" to Todo\n', "Todo takes no lock");
-    assert.equal((await run("move", "later", "Doing")).stdout, 'board(shop): move "Later" to Doing, locked for session s1\n');
+    assert.equal(saidWithoutIds((await run("add", "Later")).stdout), 'board(shop): add "Later" to Todo\n', "Todo takes no lock");
+    assert.equal(saidWithoutIds((await run("move", "later", "Doing")).stdout), 'board(shop): move "Later" to Doing, locked for session s1\n');
     assert.equal(line("Later"), "- Later [lock] s1");
     // Already in Doing, locked by an ended session and by one unknown to the store: moving it there takes the lock.
     fs.writeFileSync(file(), fs.readFileSync(file(), "utf8").replace("## Doing\n", "## Doing\n- Orphan [lock] s0\n- Stranger [lock] gone99\n"));
-    assert.equal((await run("move", "orphan", "Doing")).stdout, 'board(shop): lock "Orphan" for session s1 (was s0, which has ended)\n');
-    assert.equal((await run("lock", "stranger")).stdout, 'board(shop): lock "Stranger" for session s1 (was gone99, which has ended)\n', "lock takes it without --force");
+    assert.equal(saidWithoutIds((await run("move", "orphan", "Doing")).stdout), 'board(shop): lock "Orphan" for session s1 (was s0, which has ended)\n');
+    assert.equal(saidWithoutIds((await run("lock", "stranger")).stdout), 'board(shop): lock "Stranger" for session s1 (was gone99, which has ended)\n', "lock takes it without --force");
     // No session found running the command: written as the CLI's, and no lock taken.
     const anonymous = await cli({ ...env, AGENT_DESK_SESSION: "" }, ["add", "Nobody's", "--column", "Doing", "--project", "shop"]);
-    assert.equal(anonymous.stdout, 'board(shop): add "Nobody\'s" to Doing\n');
+    assert.equal(saidWithoutIds(anonymous.stdout), 'board(shop): add "Nobody\'s" to Doing\n');
     assert.deepEqual(whos(path.join(boards, "shop")), ["s1", "s1", "s1", "outside", "s1", "s1", "cli"]);
   });
 
@@ -939,7 +952,8 @@ describe("board CLI", () => {
     assert.match(added.stderr, /"Asked" would be added to Waiting without a waits line, and a card in Waiting says what it waits for: pass --waits "<what it waits for>"/);
     assert.equal(fs.readFileSync(file(), "utf8").includes("Asked"), false, "no card added");
     assert.equal((await run("move", "mine", "Waiting", "--waits", "the owner")).code, 0);
-    assert.match(fs.readFileSync(file(), "utf8"), /^## Waiting\n- Mine \[lock\] s1\n  waits: the owner\n/m);
+    assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8")));
+    assert.match(withoutIds(fs.readFileSync(file(), "utf8")), /^## Waiting\n- Mine \[lock\] s1\n  waits: the owner\n/m);
   });
 
   it("edits a card's title or waits line, one history line each, refusing what add and move refuse and a running other session's card", async () => {
@@ -953,7 +967,8 @@ describe("board CLI", () => {
     assert.equal((await run("edit", "pay", "--title", "Pay button on mobile")).stdout, 'board(shop): rename "Pay button" to "Pay button on mobile"\n');
     assert.equal((await run("edit", "logo", "--waits", "the owner's pick")).stdout, 'board(shop): set what "Logo" waits for\n');
     assert.equal((await run("edit", "logo", "--title", "New logo", "--waits", "the SVG files")).stdout, 'board(shop): rename "Logo" to "New logo", set what "New logo" waits for\n');
-    assert.match(fs.readFileSync(file(), "utf8"), /^## Doing\n- Pay button on mobile \[lock\] s1\n\n## Waiting\n- New logo\n  waits: the SVG files\n/m);
+    assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8")));
+    assert.match(withoutIds(fs.readFileSync(file(), "utf8")), /^## Doing\n- Pay button on mobile \[lock\] s1\n\n## Waiting\n- New logo\n  waits: the SVG files\n/m);
     assert.deepEqual(whats(dir).slice(writes), ['rename "Pay button" to "Pay button on mobile"', 'set what "Logo" waits for', 'rename "Logo" to "New logo", set what "New logo" waits for']);
     assert.deepEqual(whos(dir).slice(writes), ["s1", "s1", "s1"]);
     const before = fs.readFileSync(file(), "utf8");
@@ -988,7 +1003,8 @@ describe("board CLI", () => {
       assert.deepEqual(store.pendingNotices("s1").map((n) => [n.card, n.to, n.yours]), [["Pay on mobile", "Todo", true]], "under the new title, still the keeper's");
       assert.equal(store.pendingNotices("s2").length, 0);
       moves.edit("move", "shop", { card: "Pay on mobile", from: "Todo", to: "Doing" });
-      assert.match(fs.readFileSync(file(), "utf8"), /^- Pay on mobile \[lock\] s1$/m, "given back to s1: a notice left under the old title would have given it to no one");
+      assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8")));
+      assert.match(withoutIds(fs.readFileSync(file(), "utf8")), /^- Pay on mobile \[lock\] s1$/m, "given back to s1: a notice left under the old title would have given it to no one");
       assert.deepEqual(store.pendingNotices("s1"), [], "back where s1 knew it, locked by it: nothing to tell");
       // Moved away from s1 again, then renamed by the developer: s1's next write to it is refused once, naming the card as the board does.
       moves.edit("move", "shop", { card: "Pay on mobile", from: "Doing", to: "Todo" });
@@ -1030,7 +1046,7 @@ describe("board CLI", () => {
     assert.equal(fs.readFileSync(file(), "utf8"), unchanged, "nothing written");
     assert.match((await run("add", "Logo", "--column", "Todo", "--leave-open")).stderr, /--leave-open goes only with an add to Done/);
     assert.match((await run("add", "wire", "--to", "Pay", "--leave-open")).stderr, /without --column, --waits, --subtask or --leave-open/);
-    assert.equal((await run("add", "Logo", "--column", "Done", "--subtask", "svg", "--leave-open")).stdout, 'board(shop): add "Logo" to Done, 1 of its subtasks left open\n');
+    assert.equal(saidWithoutIds((await run("add", "Logo", "--column", "Done", "--subtask", "svg", "--leave-open")).stdout), 'board(shop): add "Logo" to Done, 1 of its subtasks left open\n');
   });
 
   it("refuses to write a board it cannot read whole, leaving it as it was", async () => {
@@ -1159,8 +1175,9 @@ describe("board CLI", () => {
   it("runs no process: a write works with nothing on PATH", async () => {
     const { env, file } = deskEnv({ PATH: "/nonexistent" });
     const out = await cli(env, ["add", "No git", "--project", "shop"]);
-    assert.deepEqual([out.code, out.stdout, out.stderr], [0, 'board(shop): add "No git" to Todo\n', ""]);
-    assert.match(fs.readFileSync(file(), "utf8"), /^- No git$/m);
+    assert.deepEqual([out.code, saidWithoutIds(out.stdout), out.stderr], [0, 'board(shop): add "No git" to Todo\n', ""]);
+    assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8")));
+    assert.match(withoutIds(fs.readFileSync(file(), "utf8")), /^- No git$/m);
   });
 
   it("refuses a board folder that is a symbolic link, to a project's checkout or anywhere, reading and writing nothing", async () => {
@@ -1252,7 +1269,8 @@ describe("board CLI", () => {
         else assert.equal(changeBoard(root, "shop", (parsed) => addCard(parsed, { title: "A", column: "Todo" })).change.changed, true);
       });
       assert.equal(landed, true, "the other writer landed in the gap");
-      if (!reading) assert.match(fs.readFileSync(file, "utf8"), /^- A$/m);
+      if (!reading) assert.ok(everyCardHasId(fs.readFileSync(file, "utf8")));
+      if (!reading) assert.match(withoutIds(fs.readFileSync(file, "utf8")), /^- A$/m);
     }
   });
 
@@ -1261,12 +1279,13 @@ describe("board CLI", () => {
     store.upsertSession({ id: "s3", provider: "Test", project: { name: "my shop", dir: "/work/my shop" } });
     const elsewhere = fs.realpathSync(tempHome());
     const out = await cli(env, ["add", "From the session"], elsewhere);
-    assert.equal(out.stdout, 'board(shop): add "From the session" to Todo\n');
-    assert.match(fs.readFileSync(file(), "utf8"), /^- From the session$/m);
+    assert.equal(saidWithoutIds(out.stdout), 'board(shop): add "From the session" to Todo\n');
+    assert.ok(everyCardHasId(fs.readFileSync(file(), "utf8")));
+    assert.match(withoutIds(fs.readFileSync(file(), "utf8")), /^- From the session$/m);
     // Without a session: the current folder's project; --project wins over both.
     const folder = await cli({ ...env, AGENT_DESK_SESSION: "" }, ["add", "From the folder"], elsewhere);
-    assert.equal(folder.stdout, `board(${path.basename(elsewhere)}): add "From the folder" to Todo\n`);
-    assert.equal((await cli(env, ["add", "Named", "--project", "other"], elsewhere)).stdout, 'board(other): add "Named" to Todo\n');
+    assert.equal(saidWithoutIds(folder.stdout), `board(${path.basename(elsewhere)}): add "From the folder" to Todo\n`);
+    assert.equal(saidWithoutIds((await cli(env, ["add", "Named", "--project", "other"], elsewhere)).stdout), 'board(other): add "Named" to Todo\n');
     const unnamed = await cli(env, ["add", "x", "--session", "s3"], elsewhere);
     assert.equal(unnamed.code, 2);
     assert.match(unnamed.stderr, /the project of session s3 \(pass --project <name> to name it\): expected a project name/);
@@ -1291,7 +1310,7 @@ describe("board CLI", () => {
     // Found by its ancestors, the caller may be none or several: with --project the write goes through as the CLI's.
     for (const id of ["s4", "s5"]) store.upsertSession({ id, provider: "Test", project: { name: "shop", dir: "/work/shop" }, process: { pid: process.pid, ancestors: [] } });
     const several = await cli({ ...env, AGENT_DESK_SESSION: "" }, ["add", "Several", "--column", "Doing", "--project", "shop"], elsewhere);
-    assert.equal(several.stdout, 'board(shop): add "Several" to Doing\n', several.stderr);
+    assert.equal(saidWithoutIds(several.stdout), 'board(shop): add "Several" to Doing\n', several.stderr);
     assert.equal(whos(path.dirname(file())).at(-1), "cli");
     // Without --project the caller names the board: several are refused, writing nothing.
     const unsure = await cli({ ...env, AGENT_DESK_SESSION: "" }, ["add", "Unsure"], elsewhere);
@@ -1362,7 +1381,9 @@ describe("board history", () => {
     const root = path.join(fs.realpathSync(tempHome()), "boards");
     const dir = path.join(root, "shop");
     const file = path.join(dir, "board.md");
-    const write = (title: string) => changeBoard(root, "shop", (p) => addCard(p, { title, column: "Todo" }));
+    // What a hand edit took away, kept as the desk's store would (Store.keepBoardLosses).
+    const lost: BoardLoss[] = [];
+    const write = (title: string) => changeBoard(root, "shop", (p) => addCard(p, { title, column: "Todo" }), { lost: (l) => lost.push(...l) });
     const todo = () => parseBoard(fs.readFileSync(file, "utf8")).board.columns[2]?.cards.map((c) => c.title);
     const outsides = () => history(dir).filter((e) => "outside" in e.by);
     // A hand edit: a card put first in Todo.
@@ -1373,12 +1394,12 @@ describe("board history", () => {
       assert.equal(fs.readFileSync(path.join(dir, "board.last"), "utf8"), board, "board.last is board.md");
       assert.equal(history(dir).at(-1)?.after, sha(board), "the last line's after is board.md's");
     };
-    return { root, dir, file, write, todo, outsides, byHand, settled };
+    return { root, dir, file, write, todo, outsides, byHand, settled, lost };
   }
   const OUTSIDE_KEPT = /^board\.md was changed outside the board writer; the text it replaced is in outside\/(\d{8}T\d{9}Z-[0-9a-f]{8}\.md)$/;
 
   it("records a change made outside the writer, keeping the text it replaced", () => {
-    const { dir, file, write, todo, outsides, byHand, settled } = shop();
+    const { dir, file, write, todo, outsides, byHand, settled, lost } = shop();
     write("A");
     write("B");
     const replaced = fs.readFileSync(file, "utf8");
@@ -1407,7 +1428,8 @@ describe("board history", () => {
     const removed = outsides()[1];
     assert.match(removed?.what ?? "", /^board\.md was removed outside the board writer; the text it replaced is in outside\//);
     assert.equal(removed?.after, sha(""));
-    assert.equal(fs.readFileSync(path.join(dir, "outside", removed?.what.split("outside/")[1] ?? ""), "utf8"), before);
+    assert.deepEqual(lost.map((l) => l.title), ["Hand", "A", "B", "C"], "its cards kept for the desk");
+    assert.equal(fs.readFileSync(path.join(dir, "outside", (removed?.what.split("outside/")[1] ?? "").split(";")[0] ?? ""), "utf8"), before);
     settled();
   });
 
@@ -1476,18 +1498,17 @@ describe("board history", () => {
       return real(p, flags ?? "r", mode);
     }) as typeof real;
 
-    // The write's history line fails: the next write records the change as an outside one, keeping the text before it.
+    // The write's history line fails: board.last, written before board.md, is its text, so the next write finds no change from outside and first adds the line the history lacks.
     const lost = shop();
     lost.write("A");
     withFsMock("openSync", (real) => full(real, path.join(lost.dir, "history.jsonl")), () => {
-      assert.throws(() => lost.write("B"), /^Error: board\.md was written, but its line in history\.jsonl could not be \(ENOSPC: no space left on device\), so the next write records this change as one made outside the board writer$/);
+      assert.throws(() => lost.write("B"), /^Error: board\.md was written, but its line in history\.jsonl could not be \(ENOSPC: no space left on device\), so the history does not tell this change$/);
     });
     lost.write("C");
-    assert.deepEqual(whos(lost.dir), ["cli", "outside", "cli"]);
-    assert.match(lost.outsides()[0]?.what ?? "", OUTSIDE_KEPT);
+    assert.deepEqual([whos(lost.dir), whats(lost.dir), lost.todo()], [["cli", "cli", "cli"], ['add "A" to Todo', HEALED, 'add "C" to Todo'], ["A", "B", "C"]]);
     lost.settled();
 
-    // board.last fails: the next write alone records nothing, but a hand edit before it has its replaced text not kept.
+    // board.last fails: it is written before board.md, so board.md is not, and a hand edit after has its replaced text kept.
     for (const handEdit of [false, true]) {
       const stale = shop();
       stale.write("A");
@@ -1495,11 +1516,12 @@ describe("board history", () => {
         if (String(to) === path.join(stale.dir, "board.last")) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
         real(from, to);
       }) as typeof real, () => {
-        assert.throws(() => stale.write("B"), /^Error: board\.md and its line in history\.jsonl were written, but board\.last could not be \(EIO: i\/o error\), so until the next write a hand edit's replaced text is not kept in outside\/$/);
+        assert.throws(() => stale.write("B"), /^Error: board\.last could not be written \(EIO: i\/o error\), so board\.md was not: run the command again once it can be$/);
       });
+      assert.deepEqual(stale.todo(), ["A"]);
       if (handEdit) stale.byHand("Hand");
       stale.write("C");
-      assert.deepEqual(stale.outsides().map((e) => e.what), handEdit ? ["board.md was changed outside the board writer; the text it replaced was not kept, as board.last was not the last write's"] : []);
+      assert.deepEqual(stale.outsides().map((e) => OUTSIDE_KEPT.test(e.what)), handEdit ? [true] : []);
       stale.settled();
     }
   });
@@ -1516,22 +1538,22 @@ describe("board history", () => {
     fs.renameSync(log, `${log}.moved`);
     write("B");
     assert.deepEqual(todo(), ["A", "B"]);
-    assert.deepEqual(whats(dir), ['add "B" to Todo']);
+    assert.deepEqual(whats(dir), [HEALED, 'add "B" to Todo'], "the new history starts by telling board.md as found");
   });
 
-  // Each step of a write, failing as a crash there would leave it (a failure cleans its temp file, which a crash's next write removes).
+  // Each step of a write before board.last's rename or after board.md's, failing as a crash there would leave it (a failure
+  // cleans its temp file, which a crash's next write removes); the renames of board.last and board.md crash for real below.
   const historyFile = (dir: string) => path.join(dir, "history.jsonl");
   const cutLine = (dir: string) => fs.appendFileSync(historyFile(dir), '{"at":"2026-12-10T0');
   const steps: Record<string, { handEdit: boolean; outsides: number }> = {
     "copying the replaced text to outside/": { handEdit: true, outsides: 1 },
     "appending the outside line, cut short": { handEdit: true, outsides: 1 },
-    "renaming board.md": { handEdit: false, outsides: 0 },
-    "appending the write's line, cut short": { handEdit: false, outsides: 1 },
+    "appending the write's line, cut short": { handEdit: false, outsides: 0 },
     "writing board.last": { handEdit: false, outsides: 0 },
   };
   for (const [step, { handEdit, outsides: expected }] of Object.entries(steps)) {
     it(`leaves a readable board and at most one outside line after a crash ${step}`, () => {
-      const { dir, file, write, todo, outsides, byHand, settled } = shop();
+      const { dir, file, write, todo, outsides, byHand, settled, lost } = shop();
       write("A");
       if (handEdit) byHand("Hand");
       const crash = (): never => {
@@ -1542,7 +1564,6 @@ describe("board history", () => {
         rename: (real: typeof fs.renameSync) => ((from: fs.PathLike, to: fs.PathLike) => {
           const target = String(to);
           if (step.startsWith("copying") && path.dirname(target) === path.join(dir, "outside")) crash();
-          if (step === "renaming board.md" && target === file) crash();
           if (step === "writing board.last" && target === path.join(dir, "board.last")) crash();
           real(from, to);
         }) as typeof real,
@@ -1565,7 +1586,29 @@ describe("board history", () => {
       assert.equal(outsides().length, expected, whats(dir).join("\n"));
       assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith(".tmp")), []);
       assert.equal(history(dir).length, whats(dir).length, "every line parses");
+      assert.deepEqual(lost, [], "no card taken away by hand");
       settled();
+    });
+  }
+
+  for (const point of ["before-last", "before-board", "after-board"] as const) {
+    it(`leaves a readable board, at most one outside line and no card taken away after a real crash ${point.replace("-", " ").replace("last", "board.last's rename").replace(/board$/, "board.md's rename")}`, () => {
+      for (const handEdit of [false, true]) {
+        const { root, dir, file, write, todo, outsides, byHand, settled, lost } = shop();
+        write("A");
+        if (handEdit) byHand("Hand");
+        crashedWrite(root, point, "B");
+        parseBoard(fs.readFileSync(file, "utf8"), "board after the crash");
+        write("C");
+        write("D");
+        const cards = todo() ?? [];
+        assert.ok(["A", "C", "D", ...(handEdit ? ["Hand"] : []), ...(point === "after-board" ? ["B"] : [])].every((c) => cards.includes(c)) && cards.includes("B") === (point === "after-board"), cards.join());
+        assert.equal(outsides().length, handEdit ? 1 : 0, whats(dir).join("\n"));
+        assert.deepEqual(lost, [], "no card taken away by hand");
+        assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith(".tmp")), []);
+        assert.equal(history(dir).length, whats(dir).length, "every line parses");
+        settled();
+      }
     });
   }
 

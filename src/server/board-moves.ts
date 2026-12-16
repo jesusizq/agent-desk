@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { type Fields, fields, InputError, int, nonEmpty, oneOf, optional, sha256, text } from "../core/check.ts";
 import { BOARD_COLUMNS, type BoardView, type CardGone } from "../core/protocol.ts";
-import { addCard, ARCHIVED_FROM, type ArchiveChange, archiveSeen, BoardChanged, boardLine, boardSha, boardText, boardView, type Change, heldToday, type LockRules, moveSeen, type ParsedBoard, parseBoard, removeSeen, restoreBoard, restoreSeen, type SeenCard, type SeenMove, TitleRefused, type Written } from "../board/board.ts";
+import { addCard, ARCHIVED_FROM, type ArchiveChange, archiveSeen, BoardChanged, boardLine, boardSha, boardText, boardView, cardIdOf, type Change, heldToday, type LockRules, moveSeen, type ParsedBoard, parseBoard, removeSeen, restoreBoard, restoreSeen, type SeenCard, seenCard as seenOn, type SeenMove, seenName, TitleRefused, type Written } from "../board/board.ts";
 import { lockHolders } from "../core/continued.ts";
 import { lockRules } from "../core/proc.ts";
 import { ARCHIVE_FILE, BOARD_FILE, boardProject, boardsRoot, changeBoard } from "../board/file.ts";
@@ -121,6 +121,7 @@ export class BoardMoves {
         create: false,
         waitMs: this.waitMs,
         by: { desk: true },
+        lost: (lost, back) => this.store.keepBoardLosses(lost, back),
         written: (done) => {
           const { untold, ...follows } = edit.follows(project, done);
           edited = this.remember(project, keptFiles(before, done), done, follows);
@@ -179,6 +180,7 @@ export class BoardMoves {
         create: false,
         waitMs: this.waitMs,
         by: { desk: true },
+        lost: (lost, back) => this.store.keepBoardLosses(lost, back),
         written: () => {
           wrote = true;
           this.undoable.delete(token); // undone once written, whatever fails after
@@ -275,11 +277,13 @@ function move(body: unknown, store: Store): BoardEdit {
       untold = undefined; // changeBoard runs this again when the board changed meanwhile: only the last run is written
       const problems: string[] = [];
       let keeper: string | undefined;
+      // The keeper is kept by title (Store.boardKeeper): the card as the board has it now.
+      const title = seenOn(parsed, seen).card.title;
       try {
-        keeper = store.boardKeeper(project, seen.card, problems);
+        keeper = store.boardKeeper(project, title, problems);
       } catch (error) {
         if (!(error instanceof LockBusy)) throw error;
-        untold = `the desk's move gave ${JSON.stringify(seen.card)} back to no session, as its board notices could not be read (${reasonOf(error)}); a session the desk released it from earlier must lock it again from its terminal`;
+        untold = `the desk's move gave ${JSON.stringify(title)} back to no session, as its board notices could not be read (${reasonOf(error)}); a session the desk released it from earlier must lock it again from its terminal`;
       } finally {
         for (const p of problems) store.errors.report("server", p);
       }
@@ -314,8 +318,11 @@ function add(body: unknown): BoardEdit {
 function remove(body: unknown, store: Store): BoardEdit {
   const seen = seenCard(fields(body, "body"));
   return {
-    change: (parsed) => removeSeen(parsed, seen, runningRules(store, seen.card, "delete")),
-    follows: () => ({ undoes: `undo the desk's delete of ${JSON.stringify(seen.card)} from ${seen.from}`, gone: goneCard(seen.card, "deleted") }),
+    change: (parsed) => removeSeen(parsed, seen, runningRules(store, seenName(seen), "delete")),
+    follows: (_, written) => {
+      const title = writtenTitle(written);
+      return { undoes: `undo the desk's delete of ${JSON.stringify(title)} from ${seen.from}`, gone: goneCard(title, "deleted") };
+    },
   };
 }
 
@@ -326,10 +333,13 @@ function remove(body: unknown, store: Store): BoardEdit {
  */
 function archive(body: unknown, store: Store): BoardEdit {
   const f = fields(body, "body");
-  const seen = { card: shownTitle(f.card, "card"), from: archivedFrom(f.from, "from") };
+  const seen = { ...namedIn(f), from: archivedFrom(f.from, "from") };
   return {
-    archives: (parsed, archived) => archiveSeen(parsed, archived, seen, runningRules(store, seen.card, "archive")),
-    follows: () => ({ undoes: `undo the desk's archive of ${JSON.stringify(seen.card)} from ${seen.from}`, gone: goneCard(seen.card, "archived") }),
+    archives: (parsed, archived) => archiveSeen(parsed, archived, seen, runningRules(store, seenName(seen), "archive")),
+    follows: (_, written) => {
+      const title = writtenTitle(written);
+      return { undoes: `undo the desk's archive of ${JSON.stringify(title)} from ${seen.from}`, gone: goneCard(title, "archived") };
+    },
   };
 }
 
@@ -352,16 +362,23 @@ function restore(body: unknown): BoardEdit {
   };
 }
 
+/** The title of the card an edit wrote, as its operation's facts say it. */
+function writtenTitle(written: Written): string {
+  if (written.card === undefined) throw new Error(`the desk wrote "${written.what}" without saying which card: a bug of its operation`);
+  return written.card;
+}
+
 /**
  * The lock rules an edit that takes `card` off the board (`verb`: "delete") reads, only when the card carries a
- * lock: sessions that cannot be read refuse it, as one of them may be the one holding the card.
+ * lock: sessions that cannot be read refuse it, as one of them may be the one holding the card. `card`: how
+ * the refusal names it (`seenName`).
  */
 function runningRules(store: Store, card: string, verb: string): () => LockRules {
   return () => {
     try {
       return lockRules(store.listSessions());
     } catch (error) {
-      throw new Error(`the sessions could not be read to check that none still running holds ${JSON.stringify(card)}, so it was not ${verb}d (${reasonOf(error)}); see the desk's errors, then ${verb} it again`, { cause: error });
+      throw new Error(`the sessions could not be read to check that none still running holds ${card}, so it was not ${verb}d (${reasonOf(error)}); see the desk's errors, then ${verb} it again`, { cause: error });
     }
   };
 }
@@ -384,17 +401,23 @@ const archivedFrom = oneOf([ARCHIVED_FROM]);
 /** A card's title in a body, exact as the page shows it. */
 const shownTitle = (value: unknown, where: string): string => nonEmpty(value, where, TITLE_MAX);
 
-/** The card a body names as the page saw it, both fields checked: its exact title and the column it was in. */
-function seenCard(f: Fields): SeenCard {
-  return { card: shownTitle(f.card, "card"), from: column(f.from, "from") };
+/** How a body names a card: by its id (`id`) or by its exact title (`card`), one of the two. */
+function namedIn(f: Fields, id = "id", title = "card"): { id: string } | { card: string } {
+  if (f[id] !== undefined && f[title] !== undefined) throw new InputError(`body: name the card by ${id} or by ${title}, not both`);
+  return f[id] !== undefined ? { id: cardIdOf(f[id], id) } : { card: shownTitle(f[title], title) };
 }
 
-/** The move's body, every field checked: exact titles and column names as the page shows them. */
+/** The card a body names as the page saw it, both fields checked: its id or exact title (`seenName_`) and the column it was in. */
+function seenCard(f: Fields): SeenCard {
+  return { ...namedIn(f), from: column(f.from, "from") };
+}
+
+/** The move's body, every field checked: the card and the one it goes before by id or exact title, column names as the page shows them. */
 function seenMove(body: unknown): SeenMove {
   const f = fields(body, "body");
-  const before = optional(f.before, "before", shownTitle);
+  const before = f.before === undefined && f.beforeId === undefined ? undefined : namedIn(f, "beforeId", "before");
   const waits = optional(f.waits, "waits", (v, w) => text(v, w, TITLE_MAX));
-  return { ...seenCard(f), to: column(f.to, "to"), ...(before === undefined ? {} : { before }), ...(waits === undefined ? {} : { waits }) };
+  return { ...seenCard(f), to: column(f.to, "to"), ...(before === undefined ? {} : "id" in before ? { beforeId: before.id } : { before: before.card }), ...(waits === undefined ? {} : { waits }) };
 }
 
 /** A written move as its notices see it. */

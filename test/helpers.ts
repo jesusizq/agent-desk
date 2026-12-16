@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import fsModule from "node:fs";
@@ -26,6 +26,19 @@ export function withFsMock<K extends "linkSync" | "lstatSync" | "openSync" | "re
     mocked.mock.restore();
     syncBuiltinESMExports();
   }
+}
+
+/**
+ * What a crash of a board write leaves: a write adding the card `title` to the board of "shop" under `root`, run by another
+ * process that SIGKILL ends at `point` (test/fixtures/worker.ts), so no catch, finally or put-back of the writer runs. Its
+ * temp files are then aged past the minute after which a later write removes a dead writer's.
+ */
+export function crashedWrite(root: string, point: "before-last" | "before-board" | "after-board", title: string): void {
+  const ran = spawnSync(process.execPath, [path.join(import.meta.dirname, "fixtures", "worker.ts"), tempHome(), `board-crash-${point}`, title], { env: { ...process.env, AGENT_DESK_BOARDS: root }, encoding: "utf8" });
+  if (ran.signal !== "SIGKILL") throw new Error(`the write was to die at ${point}, but ended with ${ran.signal ?? ran.status}: ${ran.stderr}`);
+  const dir = path.join(root, "shop");
+  const old = new Date(Date.now() - 120_000);
+  for (const name of fs.readdirSync(dir)) if (name.endsWith(".tmp")) fs.utimesSync(path.join(dir, name), old, old);
 }
 
 /** What is under `dir`, each entry with its mode, size and mtime: equal before and after means nothing was written. */
@@ -249,3 +262,12 @@ export function markedParagraphs(count: number): { text: string; bold: number[] 
     return { text: text.trimEnd(), bold };
   });
 }
+
+/**
+ * A board's text with each card's id taken off its title line (" #a3f9c1" at its end or before " [lock] <session>"):
+ * for a test of what a write does besides giving ids, which test/board-ids.test.ts tests.
+ */
+export const withoutIds = (text: string): string => text.replace(/^([-*+][ \t]+.*?) #(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{6}(?=(?: \[lock\] \S+)?(?:\r?\n|$))/gm, "$1");
+
+/** A board history line's `what` without what it says of the ids it gave ("; #a3f9c1 given to …", "; gave an id to each card written without one: …"). */
+export const whatWithoutIds = (what: string): string => what.replace(/; #[0-9a-f]{6} given to "(?:[^"\\]|\\.)*"/g, "").replace(/; gave an id to each card written without one: .*$/, "");

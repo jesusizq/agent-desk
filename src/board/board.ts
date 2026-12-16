@@ -1,16 +1,23 @@
 // A project's board (board.md): parsed tolerantly, and changed line by line, so what people write by
 // hand (notes, blank lines, other indented text) survives every write untouched.
 import { createHash } from "node:crypto";
-import { compact, InputError } from "../core/check.ts";
+import { compact, InputError, text } from "../core/check.ts";
 import { ID_PATTERN } from "../core/ids.ts";
 import type { LockRules } from "../core/continued.ts";
 import { BOARD_COLUMNS, type Board, type BoardView, type Card, type ColumnName } from "../core/protocol.ts";
-import { HOLDS_LOCK } from "../web/board-rules.js";
+import { CARD_ID, HOLDS_LOCK, idAtEnd } from "../web/board-rules.js";
 import { codePointOf, hiddenIn, lineTrim } from "../web/input-rules.js";
 
 export type { Board, BoardView, Card, Column, ColumnName, Subtask } from "../core/protocol.ts";
 export type { LockRules } from "../core/continued.ts";
-export { HOLDS_LOCK } from "../web/board-rules.js";
+export { CARD_ID, HOLDS_LOCK } from "../web/board-rules.js";
+
+/** A card's id as an input gives it (a protocol file, a request's body), checked against CARD_ID. */
+export function cardIdOf(value: unknown, where: string): string {
+  const id = text(value, where, 64);
+  if (!CARD_ID.test(id)) throw new InputError(`${where}: expected a card's id, 6 lowercase hex characters with a letter and a digit at least, got ${JSON.stringify(id)}`);
+  return id;
+}
 
 /** A board larger than this is refused: it is read whole into an agent's context and on every write. */
 export const BOARD_MAX_CHARS = 1024 * 1024;
@@ -91,6 +98,27 @@ export class UnknownName extends InputError {
 /** A name (of a card, a subtask) that matches more than one. */
 export class AmbiguousName extends InputError {
   override name = "AmbiguousName";
+}
+
+/**
+ * A card named by an id two or more cards of the board carry (a hand edit copied its line): only what names that
+ * id is refused, until the developer chooses on the desk which card keeps it; `lines`, theirs, from 1. The writer,
+ * which knows the project, says it as the owner decided (`onProject`).
+ */
+export class CardIdTwice extends InputError {
+  override name = "CardIdTwice";
+  readonly id: string;
+  readonly lines: readonly number[];
+  constructor(id: string, lines: readonly number[], project?: string) {
+    super(`#${id} is on ${lines.length === 2 ? "two" : lines.length} cards of ${project === undefined ? "the" : `${project}'s`} board (lines ${lines.slice(0, -1).join(", ")} and ${lines.at(-1)}): the developer chooses on the desk which keeps it. Name the card by its title meanwhile.`);
+    this.id = id;
+    this.lines = lines;
+  }
+
+  /** The same refusal, naming the board by its project. */
+  onProject(project: string): CardIdTwice {
+    return new CardIdTwice(this.id, this.lines, project);
+  }
 }
 
 /** A title refused, of a card added or renamed: it is not one line that reads back as a card's title. */
@@ -252,15 +280,30 @@ export function parseBoard(raw: string, source = "board"): ParsedBoard {
 }
 
 function cardOf(rest: string, i: number, fail: (i: number, why: string) => never): Card {
-  const lock = LOCK.exec(rest);
+  const { title, id, lock } = readTail(rest, i, fail);
+  return { ...(id === undefined ? {} : { id }), title, ...(lock === undefined ? {} : { lock }), subtasks: [], links: [], notes: [] };
+}
+
+/** A card's title line after its bullet: its title, then its id (` #a3f9c1`) and its lock (` [lock] <session>`), each when it has one, in that order. */
+type Tail = { title: string; id?: string | undefined; lock?: string | undefined };
+
+/** The one reader of a title line's tail (`Tail`): "[lock] <session>" last, the id (`idAtEnd`) before it, the title before both. */
+function readTail(rest: string, i: number, fail: (i: number, why: string) => never): Tail {
+  const locked = LOCK.exec(rest);
   // As an unlocked title reads (CARD): LOCK takes only the spaces and tabs before "[lock]", so a trailing NBSP stays.
-  const title = lock ? (lock[1] ?? "") : rest;
-  if (title === "") fail(i, "a card without a title");
+  const { before: title, id } = idAtEnd(locked ? (locked[1] ?? "") : rest);
+  if (title === "") fail(i, id === undefined ? "a card without a title" : `a card without a title, only its id #${id}: write its title before it`);
+  if (id !== undefined && !locked && LOCK.test(title)) fail(i, `the card's id #${id} is written after "[lock]": a title line reads "- <title> #${id} [lock] <session>", so move it before "[lock]"`);
   if (CHECKBOX.test(`- ${title}`)) fail(i, `a subtask outside a card: indent it under its card ("  - [ ] ${title.replace(/^\[.?\]\s*/, "")}")`);
-  if (!lock) return { title, subtasks: [], links: [], notes: [] };
-  const session = lock[2];
+  if (!locked) return { title, id };
+  const session = locked[2];
   if (session === undefined || !ID_PATTERN.test(session)) fail(i, `"[lock]" is followed by the id of the session working the card (letters, digits, "_" or "-", up to 128), got ${JSON.stringify(session ?? "")}`);
-  return { title, lock: session as string, subtasks: [], links: [], notes: [] };
+  return { title, id, lock: session };
+}
+
+/** The one writer of a title line's tail (`Tail`), as `readTail` reads it back: the title, then " #<id>" and " [lock] <session>" when the card has them. */
+function tailText({ title, id, lock }: Tail): string {
+  return `${title}${id === undefined ? "" : ` #${id}`}${lock === undefined ? "" : ` [lock] ${lock}`}`;
 }
 
 function addBody(at: CardAt, line: string, i: number, fail: (i: number, why: string) => never): void {
@@ -293,11 +336,47 @@ function addBody(at: CardAt, line: string, i: number, fail: (i: number, why: str
 }
 
 /**
- * The card `ref` names: its exact title in any case, else the one title that looks the same (lookKey: but for
+ * The card `ref` names: by its id ("a3f9c1" or "#a3f9c1", CARD_ID) when a card carries it (CardIdTwice when
+ * several do), else by title: its exact title in any case, else the one title that looks the same (lookKey: but for
  * case and emoji variation selectors), else the one whose look begins so. None, or several, is an error listing the candidates.
  */
 export function findCard(parsed: ParsedBoard, ref: string): CardAt {
-  return pick(parsed.cards, ref, (c) => c.card.title, "card", (c) => `${JSON.stringify(c.card.title)} (${c.column})`);
+  const id = /^#?([0-9a-f]{6})$/.exec(lineTrim(ref))?.[1];
+  const byId = id !== undefined && CARD_ID.test(id) ? cardsWithId(parsed, id) : [];
+  if (byId.length > 1 && id !== undefined) throw new CardIdTwice(id, byId.map((c) => c.start + 1));
+  return byId[0] ?? pick(parsed.cards, ref, (c) => c.card.title, "card", (c) => `${JSON.stringify(c.card.title)} (${c.column})`);
+}
+
+/** The cards of the board carrying the id `id`: one, or more after a hand edit copied a card's line. */
+export function cardsWithId(parsed: ParsedBoard, id: string): CardAt[] {
+  return parsed.cards.filter((c) => c.card.id === id);
+}
+
+/** The ids two or more cards of the board carry, each with those cards' title lines (from 1), in the board's order. */
+export function twinIds(parsed: ParsedBoard): { id: string; lines: number[] }[] {
+  const lines = new Map<string, number[]>();
+  for (const c of parsed.cards) if (c.card.id !== undefined) lines.set(c.card.id, [...(lines.get(c.card.id) ?? []), c.start + 1]);
+  return [...lines].filter(([, at]) => at.length > 1).map(([id, at]) => ({ id, lines: at }));
+}
+
+/** A card given an id by `giveIds`: the id, and the card's title. */
+export type GivenId = { id: string; title: string };
+
+/**
+ * The board with an id (`draw`: a new one each call) on each card's title line that has none, every other line as it
+ * was, and the ids so given; the same board when every card has one.
+ */
+export function giveIds(parsed: ParsedBoard, draw: () => string, what: string): { parsed: ParsedBoard; given: GivenId[] } {
+  const bare = parsed.cards.filter((c) => c.card.id === undefined);
+  if (bare.length === 0) return { parsed, given: [] };
+  const rows = rowsOf(parsed);
+  const given = bare.map((at) => {
+    const id = draw();
+    if (!CARD_ID.test(id)) throw operationBug(what, `drew ${JSON.stringify(id)}, which is not a card's id`);
+    rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", { title: at.card.title, id, lock: at.card.lock }) };
+    return { id, title: at.card.title };
+  });
+  return { parsed: reread(textOf(parsed, rows), what), given };
 }
 
 /** A card named as a command names it (findCard), or one of the board already found: the page's, by its exact title (seenCard). */
@@ -359,7 +438,7 @@ export function addCard(parsed: ParsedBoard, card: { title: string; column: Colu
   if (open.length > 0 && writer !== undefined && !card.leaveOpen) throw new OpenSubtasks(`${JSON.stringify(title)} would be added to Done with ${open.length === 1 ? "its subtask" : `its ${open.length} subtasks`} open: ${listed(open, (s) => JSON.stringify(s))}`, open, true);
   const lock = card.column === "Doing" && writer !== undefined ? sessionId(writer.session) : undefined;
   const rows = [
-    `- ${title}${lock === undefined ? "" : ` [lock] ${lock}`}`,
+    cardLine("", { title, lock }),
     ...(card.waits === undefined ? [] : [`  waits: ${boardLine(card.waits, "waits")}`]),
     ...subtasks.map((s) => `  - [ ] ${s}`),
   ].map(fresh);
@@ -374,6 +453,8 @@ export function addCard(parsed: ParsedBoard, card: { title: string; column: Colu
 function cardTitle(parsed: ParsedBoard, value: string, self?: CardAt): string {
   const title = boardLine(value, "title", TitleRefused);
   if (LOCK.test(title)) throw new TitleRefused(`title: ends in "[lock]" (and a word), which the board reads as the session working the card; reword it`);
+  const { id } = idAtEnd(title);
+  if (id !== undefined) throw new TitleRefused(`title: ends in "#${id}", which the board reads as a card's id; reword it (a reference such as "#45" is fine)`);
   if (CHECKBOX.test(`- ${title}`)) throw new TitleRefused(`title: begins like a subtask ("[ ]"); reword it`);
   if (THEMATIC.test(`- ${title}`)) throw new TitleRefused(`title: only dashes, so its line reads as a Markdown thematic break, not a card; reword it`);
   titleFree(parsed, title, self);
@@ -408,7 +489,7 @@ export function editCard(parsed: ParsedBoard, ref: string, edit: CardEdit, write
   const rewaited = why !== undefined && why !== at.card.waits;
   if (!renamed && !rewaited) return { changed: false, why: `${old} already has ${[edit.title === undefined ? [] : ["that title"], why === undefined ? [] : ["that waits line"]].flat().join(" and ")}; nothing changed` };
   const rows = rowsOf(parsed);
-  if (renamed) rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", title, at.card.lock) };
+  if (renamed) rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", { title, id: at.card.id, lock: at.card.lock }) };
   if (rewaited) setWaits(rows, parsed, at, why);
   const what = [...(renamed ? [`rename ${old} to ${JSON.stringify(title)}`] : []), ...(rewaited ? [`set what ${JSON.stringify(title)} waits for`] : [])].join(", ");
   return changed(textOf(parsed, rows), what, compact({ card: title, was: renamed ? at.card.title : undefined }));
@@ -493,7 +574,7 @@ export function moveCard(parsed: ParsedBoard, ref: CardRef, column: ColumnName, 
   if (inPlace && (why === undefined || why === at.card.waits) && lock === undefined) return { changed: false, why: `${title} is already in ${column}${place}${why === undefined ? "" : " with that waits line"}; nothing changed` };
   const rows = rowsOf(parsed);
   const release = !HOLDS_LOCK[column] && at.column !== column && at.card.lock !== undefined;
-  if (release || lock !== undefined) rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", at.card.title, lock) };
+  if (release || lock !== undefined) rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", { title: at.card.title, id: at.card.id, lock }) };
   // Any lock left is another id: of a session that ended, or the one the writer took it under (refuseHeld let the change through).
   const taken = at.card.lock === undefined || writer === undefined ? "" : ` (was ${at.card.lock}${heldAs(at.card.lock, writer.session, writer) === "own" ? "" : ", which has ended"})`;
   if (why !== undefined) setWaits(rows, parsed, at, why);
@@ -525,11 +606,14 @@ export function moveCard(parsed: ParsedBoard, ref: CardRef, column: ColumnName, 
   return changed(insertBefore(rest, target, cut), what, facts);
 }
 
-/** A card as the desk's page saw it on the board: by its exact title, in `from`. */
-export type SeenCard = { card: string; from: ColumnName };
+/** A card as the desk's page saw it on the board: by its id (`id`) when it had one, else by its exact title (`card`); in `from`. */
+export type SeenCard = ({ card: string } | { id: string }) & { from: ColumnName };
 
-/** A move as the desk's page saw the board: the card (SeenCard), and the one it goes before (exact title, absent: the end) in `to`. */
-export type SeenMove = SeenCard & { to: ColumnName; before?: string; waits?: string };
+/**
+ * A move as the desk's page saw the board: the card (SeenCard), and the one it goes before in `to`, by its id
+ * (`beforeId`) or its exact title (`before`), neither: the end.
+ */
+export type SeenMove = SeenCard & { to: ColumnName; before?: string; beforeId?: string; waits?: string };
 
 /**
  * Moves a card as `moveCard` does (no writer: the developer's move keeps no lock rule), only while the
@@ -540,14 +624,15 @@ export type SeenMove = SeenCard & { to: ColumnName; before?: string; waits?: str
  */
 export function moveSeen(parsed: ParsedBoard, seen: SeenMove, keeper?: string): Change {
   const at = seenCard(parsed, seen);
-  const next = seen.before === undefined ? undefined : exactCard(parsed, seen.before);
-  if (seen.before !== undefined && (next === undefined || next.column !== seen.to)) throw new BoardChanged(`${JSON.stringify(seen.before)} is ${next === undefined ? "no longer on the board" : `in ${next.column} now, not ${seen.to}`}: the board changed; look at it again`);
+  const nextSeen = seen.beforeId !== undefined ? { id: seen.beforeId } : seen.before !== undefined ? { card: seen.before } : undefined;
+  const next = nextSeen === undefined ? undefined : seenAt(parsed, nextSeen);
+  if (nextSeen !== undefined && (next === undefined || next.column !== seen.to)) throw new BoardChanged(`${seenName(nextSeen)} is ${next === undefined ? "no longer on the board" : `in ${next.column} now, not ${seen.to}`}: the board changed; look at it again`);
   // The cards found by their exact titles, not named again: a lookup would trim "Pay " to another card's "Pay".
   const moved = moveCard(parsed, at, seen.to, compact({ waits: seen.waits, before: next, toEnd: true }));
   // A move to where the card already is changes nothing, the lock included.
   if (!moved.changed || keeper === undefined || at.card.lock !== undefined || !HOLDS_LOCK[seen.to]) return moved;
   const after = reread(moved.text, moved.what);
-  const again = exactCard(after, at.card.title);
+  const again = seenAt(after, at.card.id === undefined ? { card: at.card.title } : { id: at.card.id });
   if (again === undefined) throw operationBug(moved.what, `lost the card ${JSON.stringify(at.card.title)} from the board it produced`);
   const relocked = lockCard(after, again, keeper);
   if (!relocked.changed) throw operationBug(`lock ${JSON.stringify(at.card.title)} again for session ${keeper}`, `left it unlocked (${relocked.why})`);
@@ -627,13 +712,27 @@ function archiveText(text: string, what: string): string {
   return text;
 }
 
-/** The card the page saw, while the board still has it so: none titled exactly so is UnknownName, several AmbiguousName, in another column BoardChanged. */
-function seenCard(parsed: ParsedBoard, seen: SeenCard): CardAt {
-  const at = exactCard(parsed, seen.card);
-  if (at === undefined) throw new UnknownName(`no card titled ${JSON.stringify(seen.card)} on the board`);
-  if (at.column !== seen.from) throw new BoardChanged(`${JSON.stringify(seen.card)} is in ${at.column} now, not ${seen.from}: the board changed; look at it again`);
+/**
+ * The card the page saw, while the board still has it so: none of that id or titled exactly so is UnknownName,
+ * several of that id CardIdTwice, of that title AmbiguousName, in another column BoardChanged.
+ */
+export function seenCard(parsed: ParsedBoard, seen: SeenCard): CardAt {
+  const at = seenAt(parsed, seen);
+  if (at === undefined) throw new UnknownName(`no card ${"id" in seen ? seenName(seen) : `titled ${seenName(seen)}`} on the board`);
+  if (at.column !== seen.from) throw new BoardChanged(`${seenName(seen)} is in ${at.column} now, not ${seen.from}: the board changed; look at it again`);
   return at;
 }
+
+/** A card the page names (by id: CardIdTwice when several carry it; by exact title: exactCard), undefined when none. */
+function seenAt(parsed: ParsedBoard, seen: { card: string } | { id: string }): CardAt | undefined {
+  if (!("id" in seen)) return exactCard(parsed, seen.card);
+  const cards = cardsWithId(parsed, seen.id);
+  if (cards.length > 1) throw new CardIdTwice(seen.id, cards.map((c) => c.start + 1));
+  return cards[0];
+}
+
+/** How a refusal names a card the page names: "#a3f9c1", or its title quoted. */
+export const seenName = (seen: { card: string } | { id: string }): string => ("id" in seen ? `#${seen.id}` : JSON.stringify(seen.card));
 
 /** The card titled exactly `title`, case included (no prefix, no other case), undefined when none; several are AmbiguousName. */
 function exactCard(parsed: ParsedBoard, title: string): CardAt | undefined {
@@ -698,7 +797,7 @@ export function lockCard(parsed: ParsedBoard, ref: CardRef, session: string, { r
   if (release && holder === undefined) return { changed: false, why: `${title} is not locked; nothing changed` };
   if (!release && holder === session) return { changed: false, why: `${title} is already locked by session ${session}; nothing changed` };
   const rows = rowsOf(parsed);
-  rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", at.card.title, release ? undefined : session) };
+  rows[at.start] = { ...rows[at.start], text: cardLine(parsed.lines[at.start] ?? "", { title: at.card.title, id: at.card.id, lock: release ? undefined : session }) };
   const what = release ? `release ${title}${holder === session ? "" : ` from session ${holder}${ended}`}` : `lock ${title} for session ${session}${holder === undefined ? "" : ` (was ${holder}${ended})`}`;
   return changed(textOf(parsed, rows), what, { card: at.card.title });
 }
@@ -716,13 +815,12 @@ function refuseHeld(at: CardAt, writer: BoardWriter | undefined): void {
 }
 
 /**
- * A card's title line, its bullet kept: the title, and `[lock] <session>` when `lock` names one. A title
+ * A card's title line, the bullet of `line` kept ("- " for a new one), then its tail (`tailText`). A title
  * of dashes written with a lock ("- - - [lock] s1") reads as a thematic break without it, its card lost.
  */
-function cardLine(line: string, title: string, lock?: string): string {
-  const bullet = CARD.exec(line)?.[1] ?? "- ";
-  const text = `${bullet}${title}${lock === undefined ? "" : ` [lock] ${lock}`}`;
-  if (THEMATIC.test(text)) throw new InputError(`the card ${JSON.stringify(title)} would be written ${JSON.stringify(text)}, which reads as a Markdown thematic break, not a card; reword its title by hand`);
+function cardLine(line: string, tail: Tail): string {
+  const text = `${CARD.exec(line)?.[1] ?? "- "}${tailText(tail)}`;
+  if (THEMATIC.test(text)) throw new InputError(`the card ${JSON.stringify(tail.title)} would be written ${JSON.stringify(text)}, which reads as a Markdown thematic break, not a card; reword its title by hand`);
   return text;
 }
 

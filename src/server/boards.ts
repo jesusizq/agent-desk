@@ -2,15 +2,17 @@
 // Read whole at every state, so any change is seen at the next; an unchanged outcome keeps its object.
 import * as fs from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { boardView, cardSha, heldToday } from "../board/board.ts";
+import { boardView, cardSha, heldToday, type ParsedBoard } from "../board/board.ts";
 import { lockHolders } from "../core/continued.ts";
-import { archiveFile, BoardMissing, BOARDS_ROOT_MARK, boardFile, boardLabel, boardsRoot, cutMarks, isBoardProject, loadArchive, loadBoard } from "../board/file.ts";
-import type { ArchivedCard, BoardArchive, DeskBoard, Session } from "../core/model.ts";
+import { archiveFile, BoardMissing, BOARDS_ROOT_MARK, boardFile, boardLabel, boardsRoot, cutMarks, isBoardProject, loadArchive, loadBoard, loadIds } from "../board/file.ts";
+import { type BoardLosses, shownLosses } from "../board/losses.ts";
+import type { ArchivedCard, BoardArchive, BoardIdsRead, DeskBoard, Session } from "../core/model.ts";
+import type { LoadedBoard } from "../board/file.ts";
 import { reasonOf } from "../store/error-log.ts";
 import { isCode } from "../store/fsx.ts";
 
 /** What a read of a board came to: what decides its `DeskBoard`, which is the same object while this is the same. */
-type Outcome = { kind: "unreadable"; why: string } | { kind: "absent" } | { kind: "read"; text: string; mtimeMs: number; archive: BoardArchive };
+type Outcome = { kind: "unreadable"; why: string } | { kind: "absent" } | { kind: "read"; text: string; mtimeMs: number; archive: BoardArchive; ids: BoardIdsRead };
 type Shown = { outcome: Outcome; board: DeskBoard };
 /** The last board shown for each file, kept while it is in the state. */
 const shown = new Map<string, Shown>();
@@ -18,9 +20,10 @@ const shown = new Map<string, Shown>();
 /**
  * Every board under the boards root and the board of each project the sessions work in, one per project,
  * sorted by name, each lock naming the session that holds it today (heldToday); what cannot be read goes to
- * `problems` too, and each change a hand edit cut short (`cutProblems`).
+ * `problems` too, and each change a hand edit cut short (`cutProblems`). `losses`: the cards hand edits took off
+ * the boards as the store keeps them (Store.boardLosses), shown with those taken since each board's last write.
  */
-export function deskBoards(sessions: readonly Session[], problems: string[]): DeskBoard[] {
+export function deskBoards(sessions: readonly Session[], problems: string[], losses: BoardLosses): DeskBoard[] {
   const named = sessions.map((s) => s.project.name).filter(isBoardProject);
   let root: string;
   try {
@@ -36,9 +39,10 @@ export function deskBoards(sessions: readonly Session[], problems: string[]): De
   const boards = projects.map((project) => {
     const file = boardFile(root, project);
     files.add(file);
-    const read = readDeskBoard(project, file);
+    const read = readDeskBoard(project, file, losses);
     if (read.outcome.kind === "unreadable") problems.push(`${boardLabel(project, file)}: ${read.outcome.why}`);
     if (read.outcome.kind === "read" && "archiveUnreadable" in read.outcome.archive) problems.push(`archive of ${project} (${archiveFile(file)}): ${read.outcome.archive.archiveUnreadable}`);
+    if (read.outcome.kind === "read" && "idsUnreadable" in read.outcome.ids) problems.push(`card ids of ${project}'s board (${file}): ${read.outcome.ids.idsUnreadable}`);
     problems.push(...cutProblems(project, file, read.outcome.kind === "unreadable"));
     const last = shown.get(file);
     if (last !== undefined && sameOutcome(last.outcome, read.outcome)) return last.board;
@@ -69,13 +73,14 @@ function listedProjects(root: string, problems: string[]): string[] {
   return entries.filter((e) => (e.isDirectory() || e.isSymbolicLink()) && isBoardProject(e.name)).map((e) => e.name);
 }
 
-function readDeskBoard(project: string, file: string): Shown {
+function readDeskBoard(project: string, file: string, losses: BoardLosses): Shown {
   try {
     const loaded = loadBoard(file, project);
     const view = boardView(project, loaded.exists, loaded.parsed.board);
     if (!loaded.exists) return { outcome: { kind: "absent" }, board: { ...view, exists: false } };
-    const archive = readArchived(file);
-    return { outcome: { kind: "read", text: loaded.text, mtimeMs: loaded.mtime.getTime(), archive }, board: { ...view, exists: true, updatedAt: loaded.mtime.toISOString(), ...archive } };
+    const { archive, parsed } = readArchived(file);
+    const ids = readIds(file, project, loaded, parsed, losses);
+    return { outcome: { kind: "read", text: loaded.text, mtimeMs: loaded.mtime.getTime(), archive, ids }, board: { ...view, exists: true, updatedAt: loaded.mtime.toISOString(), ...archive, ...ids } };
   } catch (error) {
     // Shown, not thrown: one unreadable board must not take the desk's state down with it.
     const why = reasonOf(error);
@@ -83,13 +88,28 @@ function readDeskBoard(project: string, file: string): Shown {
   }
 }
 
-/** How many cards the archive beside the board `file` holds, read whole as the board is. */
-function readArchived(file: string): BoardArchive {
+/**
+ * What the ids of the board `file` say (`loadIds`), with the losses the store keeps shown with those found now
+ * (`shownLosses`); or why they could not be read, its cards shown all the same.
+ */
+function readIds(file: string, project: string, loaded: LoadedBoard, archive: ParsedBoard | undefined, losses: BoardLosses): BoardIdsRead {
   try {
-    return { archived: loadArchive(file).cards.length };
+    const { found, present, ...said } = loadIds(file, project, loaded, archive);
+    return { ...said, lost: shownLosses(losses, project, found, present).map(({ id, title, column, at }) => ({ id, title, column, at })) };
+  } catch (error) {
+    // Shown, not thrown: ids that cannot be read must not hide the board's cards, as an unreadable archive does not.
+    return { idsUnreadable: reasonOf(error) };
+  }
+}
+
+/** How many cards the archive beside the board `file` holds, read whole as the board is, and the archive as read (undefined when it cannot be). */
+function readArchived(file: string): { archive: BoardArchive; parsed: ParsedBoard | undefined } {
+  try {
+    const parsed = loadArchive(file);
+    return { archive: { archived: parsed.cards.length }, parsed };
   } catch (error) {
     // Shown, not thrown: an archive that cannot be read must not hide its board, nor count as empty.
-    return { archiveUnreadable: reasonOf(error) };
+    return { archive: { archiveUnreadable: reasonOf(error) }, parsed: undefined };
   }
 }
 
@@ -130,6 +150,6 @@ function sameOutcome(a: Outcome, b: Outcome): boolean {
     case "absent":
       return b.kind === "absent";
     case "read":
-      return b.kind === "read" && a.text === b.text && a.mtimeMs === b.mtimeMs && isDeepStrictEqual(a.archive, b.archive);
+      return b.kind === "read" && a.text === b.text && a.mtimeMs === b.mtimeMs && isDeepStrictEqual(a.archive, b.archive) && isDeepStrictEqual(a.ids, b.ids);
   }
 }

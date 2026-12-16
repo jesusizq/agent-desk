@@ -11,6 +11,7 @@ import { stoppedAt } from "../web/board-status.js";
 import { continuedFrom, lockHolder } from "../core/continued.ts";
 import {
   type Agent,
+  type BoardLoss,
   type BoardNotice,
   type CardGone,
   type Answer,
@@ -72,6 +73,8 @@ import { latestRoundAt, OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROG
 import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, LockBusy, moveInto, readJson, sleep, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import { StorePaths } from "./paths.ts";
 import { type DeskMove, joinNotices, nextNotice, noticeKey, readBoardNotice } from "../board/notice.ts";
+import type { BoardBack } from "../board/file.ts";
+import { type BoardLosses, isBack, readBoardLosses, settleLoss, withLosses } from "../board/losses.ts";
 import { ErrorLog, reasonOf } from "./error-log.ts";
 import { IMAGE_MAX_BYTES, IMAGE_MAX_MB, IMAGE_TYPES, type ImageExt, imageType } from "../web/image-rules.js";
 
@@ -3156,6 +3159,74 @@ export class Store {
       const next = readClosedProjects({ projects: change(kept, this.stamp()) }, file);
       if (JSON.stringify(next) !== JSON.stringify(kept)) writeJson(file, { projects: next });
       return next;
+    });
+  }
+
+  // ── Cards lost by hand ──────────────────────────────────────────────────
+
+  /**
+   * The cards hand edits took off the boards, waiting for the developer's answer, and those answered lately
+   * (BoardLosses). A file that cannot be read reads as none, with why in `problems`.
+   */
+  boardLosses(problems: string[]): BoardLosses {
+    try {
+      return this.readBoardLosses();
+    } catch (error) {
+      problems.push(`${reasonOf(error)}; the cards hand edits took off the boards are not shown until the file is fixed, or removed, which forgets the notices it held`);
+      return { losses: [], settled: [] };
+    }
+  }
+
+  private readBoardLosses(): BoardLosses {
+    const raw = readJson(this.paths.boardLosses);
+    return raw === undefined ? { losses: [], settled: [] } : readBoardLosses(raw, this.paths.boardLosses);
+  }
+
+  /**
+   * Keeps the cards a board write found taken away by hand, each until the developer answers, and ends those whose card
+   * is `back` (`withLosses`; KeepLosses). Throws, keeping the file as it is, when what is kept cannot be read and there
+   * is a card to keep: never overwrites it. With none to keep, a file that is not JSON or not the losses' form is left
+   * to the desk's state, which says so at every state (`boardLosses`), and ends nothing: a loss in it whose card is back
+   * meanwhile shows again, once the file is put right, if that card is then deleted. A file that cannot be read at all
+   * (EACCES, EIO) throws.
+   */
+  keepBoardLosses(found: readonly BoardLoss[], back: BoardBack): void {
+    if (found.length === 0) {
+      let kept: BoardLosses;
+      try {
+        kept = this.readBoardLosses();
+      } catch (error) {
+        // Intended for a file that does not parse (readJson's cause) or check: nothing to keep, and a notice in it shows nowhere; the desk names the file at every state.
+        if (error instanceof InputError || (error instanceof Error && error.cause instanceof SyntaxError)) return;
+        throw error;
+      }
+      if (!kept.losses.some((l) => isBack(l, back))) return;
+    }
+    this.changeBoardLosses((kept) => withLosses(kept, found, back));
+  }
+
+  /** Answers the loss of `project`'s card `id` (`settleLoss`): it leaves the list, never shown again for the same text. The loss answered; undefined when none waits. */
+  settleBoardLoss(project: string, id: string): BoardLoss | undefined {
+    let loss: BoardLoss | undefined;
+    this.changeBoardLosses((kept) => {
+      const settled = settleLoss(kept, project, id);
+      loss = settled?.loss;
+      return settled?.kept ?? kept;
+    });
+    return loss;
+  }
+
+  private changeBoardLosses(change: (kept: BoardLosses) => BoardLosses): void {
+    const file = this.paths.boardLosses;
+    withLock(file, () => {
+      let kept: BoardLosses;
+      try {
+        kept = this.readBoardLosses();
+      } catch (error) {
+        throw new Error(`the cards hand edits took off the boards were not changed: ${reasonOf(error)}; the file is kept as it is: fix it, or remove it, which forgets the notices it held`, { cause: error });
+      }
+      const next = readBoardLosses(change(kept), file);
+      if (JSON.stringify(next) !== JSON.stringify(kept)) writeJson(file, next);
     });
   }
 

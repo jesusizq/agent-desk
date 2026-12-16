@@ -1,5 +1,7 @@
 // Child process used by the concurrency tests: `worker.ts <home> <task> <count>`.
 import * as fs from "node:fs";
+import fsModule from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
 import { addCard, archiveSeen, cardSha, restoreSeen } from "../../src/board/board.ts";
 import { boardsRoot, changeBoard } from "../../src/board/file.ts";
@@ -24,6 +26,26 @@ if (task === "board-add") {
       return first === undefined ? { changed: false, why: "no card in Done" } : archiveSeen(p, archive(), { card: first.title, from: "Done" }, () => ({ live: new Set(), holder: (lock) => lock }));
     });
   }
+} else if (task.startsWith("board-crash-")) {
+  // One writer adding the card titled <count> to "shop", killed by SIGKILL (no catch, finally or put-back runs) at the rename the
+  // task names: board-crash-before-last (board.last's), board-crash-before-board or board-crash-after-board (board.md's).
+  const point = task.slice("board-crash-".length);
+  const dir = path.join(boardsRoot(), "shop");
+  const real = fsModule.renameSync;
+  const die = (): never => {
+    process.kill(process.pid, "SIGKILL");
+    // SIGKILL ends the process before kill returns; this only makes sure nothing else runs.
+    for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+  };
+  fsModule.renameSync = (from: fs.PathLike, to: fs.PathLike) => {
+    const target = String(to);
+    if ((point === "before-last" && target === path.join(dir, "board.last")) || (point === "before-board" && target === path.join(dir, "board.md"))) die();
+    real(from, to);
+    if (point === "after-board" && target === path.join(dir, "board.md")) die();
+  };
+  syncBuiltinESMExports();
+  changeBoard(boardsRoot(), "shop", (p) => addCard(p, { title: count, column: "Todo" }), { lost: () => {} });
+  throw new Error(`${task}: the write ended without reaching the rename it dies at`);
 } else if (task === "board-restore") {
   // One writer of several taking the archive's first card of "shop" back to its board, when there is one.
   for (let i = 0; i < Number(count); i++) {

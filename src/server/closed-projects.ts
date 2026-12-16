@@ -39,7 +39,7 @@ export function reopenProject(store: Store, name: string): void {
  */
 export function closedProjectsNow(store: Store, sessions: Session[], problems: string[]): ClosedProject[] {
   const kept = store.closedProjects(problems);
-  return kept.length === 0 ? kept : closedNow(kept, sessions, deskBoards(sessions, problems));
+  return kept.length === 0 ? kept : closedNow(kept, sessions, deskBoards(sessions, problems, store.boardLosses(problems)));
 }
 
 /**
@@ -70,5 +70,5 @@ function standing(store: Store) {
   // What cannot be read is named on the page at every state (deskState): not said again at each click.
   const problems: string[] = [];
   const sessions = store.listSessions(problems);
-  return { sessions, boards: deskBoards(sessions, problems), reviews: () => store.listReviews(problems) };
+  return { sessions, boards: deskBoards(sessions, problems, store.boardLosses(problems)), reviews: () => store.listReviews(problems) };
 }

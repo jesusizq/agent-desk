@@ -9,7 +9,7 @@ import { BOARD_OUTSIDE_KEPT, type BoardOperation, BOARDS_ROOT_MARK, changeBoard 
 import type { DeskBoard, DeskState } from "../src/core/model.ts";
 import { deskState } from "../src/server/server.ts";
 import type { Store } from "../src/store/store.ts";
-import { QUIET_MACHINE, running, serve, tempHome, testStore, tree, withFsMock } from "./helpers.ts";
+import { QUIET_MACHINE, running, serve, tempHome, testStore, tree, withFsMock, withoutIds } from "./helpers.ts";
 
 /** The state with no process run while it is computed: the desk runs no git (nor anything else) for a board. */
 function stateRunningNothing(store: Store): DeskState {
@@ -98,7 +98,8 @@ describe("project boards in the desk's state", () => {
     assert.equal(board.updatedAt, fs.statSync(file).mtime.toISOString());
     assert.equal("file" in board, false, "the page is not given the file's path");
     const [doing, waiting, todo, done] = board.columns;
-    assert.deepEqual(doing, { name: "Doing", cards: [{ title: "Pay button", lock: "s1", subtasks: [{ text: "Wire it", done: true }, { text: "Test it", done: false }], links: [], notes: [] }] });
+    assert.match(doing?.cards[0]?.id ?? "", /^[0-9a-f]{6}$/, "the card carries the id it was given");
+    assert.deepEqual(doing, { name: "Doing", cards: [{ title: "Pay button", id: doing?.cards[0]?.id, lock: "s1", subtasks: [{ text: "Wire it", done: true }, { text: "Test it", done: false }], links: [], notes: [] }] });
     assert.deepEqual(waiting?.cards.map((c) => [c.title, c.waits]), [["Ask about VAT", "the VAT rate from you"]]);
     assert.deepEqual(todo?.cards, []);
     assert.deepEqual(done?.cards.map((c) => [c.title, c.subtasks]), [["Shipped", [{ text: "Release notes", done: false }]]]);
@@ -120,7 +121,8 @@ describe("project boards in the desk's state", () => {
     store.updateSession("s2", (s) => ({ ...s, workedWithoutCardAt: "2026-10-28T08:00:00.000Z" }));
     store.updateSession("s1", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T08:00:00.000Z", continuedAs: "s2" }));
     assert.equal(lock(), "s2");
-    assert.match(fs.readFileSync(path.join(root, "shop", "board.md"), "utf8"), /^- Pay button \[lock\] s1$/m);
+    assert.match(fs.readFileSync(path.join(root, "shop", "board.md"), "utf8"), /^- Pay button #[0-9a-f]{6} \[lock\] s1$/m, "the card carries its id");
+    assert.match(withoutIds(fs.readFileSync(path.join(root, "shop", "board.md"), "utf8")), /^- Pay button \[lock\] s1$/m);
     assert.deepEqual(stateRunningNothing(store).noCard, [], "s2 holds a card: it is not shown as working without one");
     // Ended in its turn, nothing going on as it: the lock names it, an ended session.
     store.updateSession("s2", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T09:00:00.000Z" }));
@@ -238,7 +240,7 @@ describe("project boards in the desk's state", () => {
   it("names in the problems each change a hand edit cut short, through any later hand edits, until its mark is removed, and a card only alike in both files never", () => {
     const store = storeWith("shop");
     markRoot();
-    const write = (operation: BoardOperation) => changeBoard(root, "shop", operation);
+    const write = (operation: BoardOperation) => changeBoard(root, "shop", operation, { lost: (l, back) => store.keepBoardLosses(l, back) });
     const archive = (card: string) => write((p, archived) => archiveSeen(p, archived(), { card, from: "Done" }, () => running()));
     for (const title of ["Weekly report", "Old cart"]) write((p) => addCard(p, { title, column: "Done" }));
     const board = path.join(root, "shop", "board.md");
@@ -388,11 +390,13 @@ describe("project boards in the desk's state", () => {
     assert.deepEqual(titles(stateRunningNothing(store), "docs"), [["A"], [], [], []]);
     const file = path.join(root, "docs", "board.md");
     const [text, mtime] = [fs.readFileSync(file, "utf8"), fs.statSync(file).mtime];
+    const identity = fs.readFileSync(path.join(root, "docs", "board.json"), "utf8");
     fs.rmSync(path.join(root, "docs"), { recursive: true });
     assert.deepEqual(stateRunningNothing(store).boards.map((b) => b.project), ["shop"]);
     // Back as it was, file and time: kept while gone, its old object would come back.
     fs.mkdirSync(path.join(root, "docs"), { mode: 0o700 });
     fs.writeFileSync(file, text, { mode: 0o600 });
+    fs.writeFileSync(path.join(root, "docs", "board.json"), identity, { mode: 0o600 });
     fs.utimesSync(file, mtime, mtime);
     const back = boardOf(stateRunningNothing(store), "docs");
     assert.deepEqual(back, edited);
@@ -463,6 +467,8 @@ describe("who may change a board", () => {
 
   // The store keeps the desk's notices of moved cards (src/board/notice.ts) with these, which touch no board.
   for (const name of ["nextNotice", "joinNotices", "noticeKey", "readBoardNotice"]) READS.add(name);
+  // The ids and the losses (src/board/losses.ts: pure functions of values read) touch no board file.
+  for (const name of ["loadIds", "shownLosses", "readBoardLosses", "settleLoss", "withLosses", "isBack", "CardIdTwice"]) READS.add(name);
 
   function sources(dir: string): string[] {
     return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {

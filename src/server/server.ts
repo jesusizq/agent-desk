@@ -26,7 +26,7 @@ import { NO_PIN, Push, subscription } from "./push.ts";
 import { whisperEngine, whisperHome } from "./whisper.ts";
 import { describeError, reasonOf, RecurringFailure } from "../store/error-log.ts";
 import { isCode, LockBusy } from "../store/fsx.ts";
-import { BoardChanged, CardLocked, heldBy, TitleRefused, TitleTaken, UnknownName } from "../board/board.ts";
+import { BoardChanged, CardIdTwice, CardLocked, heldBy, TitleRefused, TitleTaken, UnknownName } from "../board/board.ts";
 import { BoardMissing, isBoardProject } from "../board/file.ts";
 import { type BoardEditKind, BoardMoves, BoardWritten, isBoardEdit } from "./board-moves.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
@@ -151,7 +151,7 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
     const shown = sessionBranches(s, snap.agents, scan);
     return shown && scan ? [{ s, scan, shown }] : [];
   });
-  const everyBoard = deskBoards(snap.sessions, snap.problems);
+  const everyBoard = deskBoards(snap.sessions, snap.problems, store.boardLosses(snap.problems));
   const closedProjects = closedNow(store.closedProjects(snap.problems), snap.sessions, everyBoard);
   const boards = everyBoard.filter((b) => !closedProjects.some((p) => p.name === b.project));
   const gated = new Set(branches.flatMap(({ s, scan, shown }) => atLoadGate(s, shown, scan, snap.problems).map((name) => `${s.id}/${name}`)));
@@ -590,6 +590,8 @@ async function boardAction(store: Store, moves: BoardMoves, project: string, act
     if (error instanceof LockBusy) return sendJson(res, 503, { error: `the board is being written by another command; try again: ${error.message}` });
     if (error instanceof TitleRefused) return sendJson(res, 422, { error: error.message, ...(error instanceof TitleTaken ? { taken: true } : {}) });
     if (error instanceof CardLocked) return sendJson(res, 423, { error: error.message });
+    // Only what names that id waits for the developer's choice of the card that keeps it.
+    if (error instanceof CardIdTwice) return sendJson(res, 409, { error: error.message, twin: { id: error.id, lines: error.lines } });
     if (error instanceof InputError) return sendJson(res, 400, { error: error.message });
     if (error instanceof BoardWritten) {
       store.errors.report("server", `${req.method} ${req.url}`, error);

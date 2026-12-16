@@ -3,14 +3,14 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { addCard, BoardChanged, heldBy, lockCard, moveCard } from "../src/board/board.ts";
+import { addCard, BoardChanged, heldBy, lockCard, moveCard, parseBoard } from "../src/board/board.ts";
 import { noticeKey, noticeText } from "../src/board/notice.ts";
 import { type HistoryEntry, changeBoard, projectBoard } from "../src/board/file.ts";
 import type { BoardView, DeskBoard } from "../src/core/protocol.ts";
 import { BOARD_EDITS, type BoardEditKind, BoardMoves, BoardWritten, EditWritten } from "../src/server/board-moves.ts";
 import type { Store } from "../src/store/store.ts";
 import { LockBusy } from "../src/store/fsx.ts";
-import { addSession, running, serve, tempHome, testStore, tree, withFsMock } from "./helpers.ts";
+import { addSession, running, serve, tempHome, testStore, tree, whatWithoutIds, withFsMock, withoutIds } from "./helpers.ts";
 
 const BOARD = ["Pay button", "Search", "Refunds"];
 
@@ -40,8 +40,16 @@ describe("the developer's edits of a board on the desk", () => {
 
   const post = (route: string, body: unknown, headers: Record<string, string> = {}) =>
     fetch(server.base + route, { method: "POST", headers: { "Content-Type": "application/json", Origin: server.base, "X-Agent-Desk-Secret": secret, ...headers }, body: JSON.stringify(body) });
-  const board = () => fs.readFileSync(path.join(root, "shop", "board.md"), "utf8");
-  const history = (): HistoryEntry[] => fs.readFileSync(path.join(root, "shop", "history.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as HistoryEntry);
+  const rawBoard = () => fs.readFileSync(path.join(root, "shop", "board.md"), "utf8");
+  /** The board's text without the ids its cards carry (every write gives them). */
+  const board = () => {
+    assert.ok(parseBoard(rawBoard()).cards.every((c) => c.card.id !== undefined), "every card carries an id");
+    return withoutIds(rawBoard());
+  };
+  /** The board's text as a hand left it, before any write gave its cards an id. */
+  const handBoard = () => withoutIds(rawBoard());
+  /** The history's lines, each `what` without what it says of the ids given. */
+  const history = (): HistoryEntry[] => fs.readFileSync(path.join(root, "shop", "history.jsonl"), "utf8").trim().split("\n").map((l) => { const e = JSON.parse(l) as HistoryEntry; return { ...e, what: whatWithoutIds(e.what) }; });
   const shopBoard = async (): Promise<DeskBoard | undefined> => ((await (await fetch(`${server.base}/api/state`)).json()) as { boards: DeskBoard[] }).boards.find((b) => b.project === "shop");
 
   it("moves it as the developer, tells the session that held it, and shows it at the next state", async () => {
@@ -355,7 +363,7 @@ describe("the developer's edits of a board on the desk", () => {
     });
     assert.match(board(), /## Todo\n- Search\n- Refunds\n- Pay button\n/);
     assert.equal(history().at(-1)?.what, 'move "Pay button" to Todo, released from session s1', "its history line written all the same");
-    assert.equal(fs.readFileSync(path.join(root, "shop", "board.last"), "utf8"), board());
+    assert.equal(fs.readFileSync(path.join(root, "shop", "board.last"), "utf8"), rawBoard());
     // The move stands, and is undone as any other: its undo was registered before the session was told.
     assert.deepEqual(written?.edited.board.columns.find((c) => c.name === "Todo")?.cards.map((c) => c.title), ["Search", "Refunds", "Pay button"]);
     fs.chmodSync(notices, 0o700);
@@ -521,7 +529,7 @@ describe("the developer's edits of a board on the desk", () => {
     // Refunds is held by a session that ended; its notes, subtasks and the blank line after it are its own.
     store.updateSession("s2", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T08:00:00.000Z" }));
     fs.writeFileSync(file, "# shop\r\n\r\n## Doing\r\n- Pay button [lock] s1\r\n\r\n## Todo\r\n- Search\r\n- Refunds [lock] s2\r\n  - [x] Policy\r\n  - [ ] Stripe call\r\n\tkept as written  \r\n  [[docs/refunds.md]]\r\n\r\n- Gift cards\r\n\r\n## Done\r\n- Old cart");
-    const before = board();
+    const before = handBoard();
     const res = await post("/api/boards/shop/delete", { card: "Refunds", from: "Todo" });
     assert.equal(res.status, 200);
     const body = (await res.json()) as { token: string; board: DeskBoard };
@@ -594,16 +602,18 @@ describe("the developer's edits of a board on the desk", () => {
     const file = path.join(root, "shop", "board.md");
     fs.writeFileSync(file, "# shop\r\n\r\n## Doing\r\n- Pay button [lock] s1\r\n\r\n## Todo\r\n- Search\r\n\r\n## Done\r\n- Old cart [lock] s2\r\n  - [x] Drawer\r\n\tkept as written  \r\n- Prices");
     store.updateSession("s2", (s) => ({ ...s, state: "ended", endedAt: "2026-10-28T08:00:00.000Z" }));
-    const before = board();
+    const before = handBoard();
     assert.deepEqual(await listed(), [200, { project: "shop", cards: [] }], "no archive.md: none listed");
     const res = await post("/api/boards/shop/archive", { card: "Old cart", from: "Done" });
     assert.equal(res.status, 200);
     const body = (await res.json()) as { token: string; board: DeskBoard; archived: number };
     assert.equal(board(), "# shop\r\n\r\n## Doing\r\n- Pay button [lock] s1\r\n\r\n## Todo\r\n- Search\r\n\r\n## Done\r\n- Prices");
-    assert.equal(archived(), "## Done\r\n- Old cart [lock] s2\r\n  - [x] Drawer\r\n\tkept as written  \r\n", "its lines as written, the lock of a session that ended included");
+    const id = parseBoard(archived()).cards[0]?.card.id;
+    assert.ok(id !== undefined, "the card was given an id");
+    assert.equal(withoutIds(archived()), "## Done\r\n- Old cart [lock] s2\r\n  - [x] Drawer\r\n\tkept as written  \r\n", "its lines as written, the lock of a session that ended included");
     assert.deepEqual(["columns" in body.board && body.board.columns.at(-1)?.cards.map((c) => c.title), body.archived], [["Prices"], 1]);
     assert.deepEqual([history().at(-1)?.by, history().at(-1)?.what], [{ desk: true }, 'archive "Old cart" from Done']);
-    assert.deepEqual(await listed(), [200, { project: "shop", cards: [{ title: "Old cart", subtasks: [{ text: "Drawer", done: true }], links: [], notes: ["kept as written"], at: 0, sha: lines("- Old cart [lock] s2", "  - [x] Drawer", "\tkept as written  ") }] }], "listed without its lock: nobody holds an archived card; its sha256 of its lines as written");
+    assert.deepEqual(await listed(), [200, { project: "shop", cards: [{ title: "Old cart", id, subtasks: [{ text: "Drawer", done: true }], links: [], notes: ["kept as written"], at: 0, sha: lines(`- Old cart #${id} [lock] s2`, "  - [x] Drawer", "\tkept as written  ") }] }], "listed without its lock: nobody holds an archived card; its sha256 of its lines as written");
     const shown = await shopBoard();
     assert.equal(shown !== undefined && "archived" in shown && shown.archived, 1, "the next state counts it");
     const undone = await post("/api/boards/shop/undo", { token: body.token });
@@ -613,11 +623,11 @@ describe("the developer's edits of a board on the desk", () => {
 
     assert.equal((await post("/api/boards/shop/archive", { card: "Old cart", from: "Done" })).status, 200);
     const [boardArchived, archiveHeld] = [board(), archived()];
-    const back = await post("/api/boards/shop/restore", { card: "Old cart", at: 0, sha: lines("- Old cart [lock] s2", "  - [x] Drawer", "\tkept as written  ") });
+    const back = await post("/api/boards/shop/restore", { card: "Old cart", at: 0, sha: lines(`- Old cart #${id} [lock] s2`, "  - [x] Drawer", "\tkept as written  ") });
     assert.equal(back.status, 200);
     const restored = (await back.json()) as { token: string; board: DeskBoard; archived: number };
     assert.equal(board(), "# shop\r\n\r\n## Doing\r\n- Pay button [lock] s1\r\n\r\n## Todo\r\n- Search\r\n\r\n## Done\r\n- Prices\r\n- Old cart [lock] s2\r\n  - [x] Drawer\r\n\tkept as written  ", "at the end of Done, its lines as written, the board still without a final newline");
-    assert.deepEqual([archived(), restored.archived, history().at(-1)?.what], ["## Done\r\n", 0, 'restore "Old cart" to Done']);
+    assert.deepEqual([withoutIds(archived()), restored.archived, history().at(-1)?.what], ["## Done\r\n", 0, 'restore "Old cart" to Done']);
     assert.equal((await post("/api/boards/shop/undo", { token: restored.token })).status, 200);
     assert.deepEqual([board(), archived()], [boardArchived, archiveHeld], "the restore's undo puts it back in the archive");
     assert.equal(history().at(-1)?.what, 'undo the desk\'s restore of "Old cart" to Done');
@@ -657,7 +667,7 @@ describe("the developer's edits of a board on the desk", () => {
     assert.deepEqual(tree(root), before, "nothing written under the boards root");
     assert.equal(fs.existsSync(store.paths.noticesDir), false);
     fs.writeFileSync(path.join(root, "shop", "archive.md"), "- A card before any column\n");
-    const kept = board();
+    const kept = handBoard();
     const [status, answer] = await listed();
     assert.deepEqual([status, (answer as { error: string }).error.startsWith("archive.md line 1: ")], [400, true], JSON.stringify(answer));
     assert.equal((await post("/api/boards/shop/archive", { card: "Prices", from: "Done" })).status, 400, "nor archived into it");

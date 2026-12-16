@@ -27,7 +27,7 @@ describe("closed projects: which are closed now", () => {
   const [BEFORE, AFTER] = ["2026-12-01T09:59:59.999Z", "2026-12-01T10:00:00.001Z"];
   const closing: ClosedProject = { name: "shop", closedAt: CLOSED };
   const session = (startedAt: string, name = "shop") => ({ project: { name, dir: `/work/${name}` }, startedAt, state: "ended" as const });
-  const board = (updatedAt: string, project = "shop"): DeskBoard => ({ project, title: project, columns: [], exists: true, updatedAt, archived: 0 });
+  const board = (updatedAt: string, project = "shop"): DeskBoard => ({ project, title: project, columns: [], exists: true, updatedAt, archived: 0, lost: [], twins: [], foreign: [] });
   const none = () => false;
 
   it("keeps closed a project nothing touched since: its sessions ended and started before, its board written before", () => {
