@@ -34,7 +34,7 @@ import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX, SHELL_LINE_MAX } from "../web/input-rules.js";
 import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
 import { pushedKeys, REVIEW_ROUND_HEADER, reviewDocument, reviewHeaders } from "../web/review-rules.js";
-import { AlreadyDelivered, AlreadySent, type ArchiveLimits, type DeskSend, HeldElsewhere, heldOf, MissingError, readReviewChange, ReviewClosed, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
+import { AlreadyDelivered, AlreadySent, type ArchiveLimits, type Clock, type DeskSend, HeldElsewhere, heldOf, MissingError, readReviewChange, ReviewClosed, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
 import { type FeedOptions, StateFeed } from "./feed.ts";
 import { adaptersIn, NO_START, type SessionStarter, sessionStarter } from "./start.ts";
 import { PAGE_ERRORS_BODY_LIMIT, PageErrors, readPageErrors } from "./page-errors.ts";
@@ -395,7 +395,7 @@ const ACTIONS: Record<string, Action> = {
   "sessions/forget": (store, target) => reported(store, (problems) => store.forgetSession(target, problems)),
 };
 
-export function createDeskServer(store: Store, port: number, remote: Access["remote"] = remoteFromEnv(process.env), feedOptions: Partial<FeedOptions> = {}, machine: MachineSources = MACHINE, speech: SpeechEngine = NO_SPEECH, start: SessionStarter = NO_START): Server {
+export function createDeskServer(store: Store, port: number, remote: Access["remote"] = remoteFromEnv(process.env), feedOptions: Partial<FeedOptions> = {}, machine: MachineSources = MACHINE, speech: SpeechEngine = NO_SPEECH, start: SessionStarter = NO_START, clock: Clock = () => new Date()): Server {
   const secret = store.secret();
   // The desk's start: rounds published before a desk first counted reviews stay quiet. A file it cannot read is named at every state (deskState).
   store.reviewAlertsSince([]);
@@ -403,7 +403,7 @@ export function createDeskServer(store: Store, port: number, remote: Access["rem
   const unlock = new RemoteUnlock(store.paths.pin, secret);
   let history: DeskHistory | undefined;
   const version = () => {
-    const v = stateVersion(store, machine, history);
+    const v = stateVersion(store, machine, clock(), history);
     history = v.history;
     return v;
   };
@@ -442,7 +442,7 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
     if (type) return send(res, 200, fs.readFileSync(path.join(WEB_DIR, route.slice(1))), type);
     if (route === "/api/state") {
       const v = version();
-      return versioned(() => ({ ...v.stable, now: new Date().toISOString() }), v.etag, req, res);
+      return versioned(() => ({ ...v.stable, now: v.now }), v.etag, req, res);
     }
     if (route === "/api/history") {
       const v = version();
@@ -798,19 +798,19 @@ function page(res: ServerResponse, secret: string): void {
 const isOver = { agent: (a: Agent) => a.state === "done" || a.state === "failed", question: (q: Question) => q.status !== "open" };
 const etagOf = (value: unknown) => `"${createHash("sha256").update(JSON.stringify(value)).digest("base64url").slice(0, 22)}"`;
 
-type StateVersion = { stable: Omit<LiveState, "now">; etag: string; history: DeskHistory };
+type StateVersion = { stable: Omit<LiveState, "now">; etag: string; history: DeskHistory; now: string };
 /**
  * What the page shows but the clock, and its version: the ETag ignores the clock, so an unchanged store
  * costs the page a 304. What is over goes apart (/api/history), fetched only when its version changes:
  * sent with the rest, every status-line refresh would carry it again, megabytes to a phone.
  */
-function stateVersion(store: Store, machine: MachineSources, before?: DeskHistory): StateVersion {
-  const { now: _now, agents, questions, ...rest } = deskState(store, new Date(), machine);
+function stateVersion(store: Store, machine: MachineSources, at: Date, before?: DeskHistory): StateVersion {
+  const { now, agents, questions, ...rest } = deskState(store, at, machine);
   const over = { agents: agents.filter(isOver.agent), questions: questions.filter(isOver.question) };
   // Records are reused, frozen, while their files are unchanged: the same records are the same history, hashed once.
   const history: DeskHistory = before && sameItems(before.agents, over.agents) && sameItems(before.questions, over.questions) ? before : { ...over, version: etagOf(over) };
   const stable = { ...rest, agents: agents.filter((a) => !isOver.agent(a)), questions: questions.filter((q) => !isOver.question(q)), history: history.version };
-  return { stable, etag: etagOf(stable), history };
+  return { stable, etag: etagOf(stable), history, now };
 }
 
 const sameItems = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x, i) => x === b[i]);

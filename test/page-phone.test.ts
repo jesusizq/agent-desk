@@ -52,7 +52,9 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
   it("on a phone, lists every warning a row in the bell's menu, counts on the bell those that warn, opens what a row names, and follows them as they go", async () => {
     const machine = sickMachine();
     const resumes = handoffs();
-    await ownPhone(
+    // The desk's clock stops at its first look: the 5 h window's forecast, computed from it, reads the same on the phone and on the desktop.
+    let stopped: Date | undefined;
+    await ownDesk(
       async (page, own) => {
         await page.eval(`window.realFetch = window.fetch; ${LOW_DISK}`);
         await fetchNow(page);
@@ -105,7 +107,7 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
         own.putResumes(resumes);
         fs.writeFileSync(path.join(own.paths.metricsDir, "broken.json"), "{ not json");
       },
-      machine,
+      { machine, phone: true, clock: () => (stopped ??= new Date()) },
     );
   });
 
