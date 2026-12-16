@@ -78,13 +78,18 @@ describe("store files", () => {
       [["a\u2029b"], /is one line/],
       [["a\u0085b"], /is one line/],
       ...["\u200b", "\u200d", "\u200e", "\u200f", "\u202a", "\u202e", "\u2066", "\u2069", "\ufeff", "\ud800"].map((c): [unknown, RegExp] => [["sigue", "ok", `rm${c} -rf`], /replies, line 3: .*no bidi or invisible one/]),
+      // A joiner or selector that draws no emoji is as hidden as any other.
+      ...["\u{1F44D}\u200d\u{1F44D}", "\u{1F680}\ufe0e\u200d\u{1F525}", "#\ufe0f"].map((c): [unknown, RegExp] => [["ok", `vale ${c}`], /replies, line 2: .*no bidi or invisible one/]),
       [[42], /replies, line 1: expected text/],
       ["sigue", /replies: expected a list/],
       [undefined, /replies: expected a list/],
     ];
     for (const [replies, why] of bad) assert.throws(() => store.saveReplies(replies, 1), (e: unknown) => e instanceof InputError && why.test(e.message), JSON.stringify(replies)?.slice(0, 40));
     assert.equal(fs.readFileSync(store.paths.replies, "utf8"), before, "the file is unchanged");
+    // The emoji a board title takes, its joiners and selectors drawing one picture, are text.
+    const emoji = ["vale \u2764\ufe0f", "\u{1F468}\u200d\u{1F469}\u200d\u{1F467} familia", "\u{1F3F3}\ufe0f\u200d\u{1F308}", "1\ufe0f\u20e3 primero", "\u{1F469}\u{1F3FD}\u200d\u{1F4BB}"];
     assert.deepEqual(store.savedReplies([]), { replies: ["sigue"], rev: 1 });
+    assert.deepEqual(store.saveReplies(emoji, 1), { replies: emoji, rev: 2 });
   });
 
   it("refuses saved replies edited from an older revision than the one kept, the file unchanged", () => {

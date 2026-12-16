@@ -6,6 +6,7 @@ import { ON_DEMAND } from "../src/server/dictation.ts";
 import { whisperEngine } from "../src/server/whisper.ts";
 import type { Store } from "../src/store/store.ts";
 import { LIVE_ROW } from "../src/web/answer-parts.js";
+import { hiddenIn } from "../src/web/input-rules.js";
 import { TICK_MS } from "../src/web/wave.js";
 import type { Page } from "./browser.ts";
 import { fakeWhisper, ON_CPU_START, ON_GPU_START } from "./fake-whisper.ts";
@@ -17,7 +18,7 @@ const atWork = (own: Store) => {
   own.upsertSession({ id: SID, provider: "Claude Code", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "dictation at work", takesMessagesWhileWorking: true });
   own.mergeMetrics({ sessionId: SID, model: "Opus 5.5" });
   own.addMessage({ sessionId: SID, from: "developer", text: "Revisa el checkout en el worktree", via: "terminal" });
-  own.addMessage({ sessionId: SID, from: "session", text: "Done: the pay button stays in view.\n\n```ts\nconst hidden = true;\n```\nShall I open the pull request against main?" });
+  own.addMessage({ sessionId: SID, from: "session", text: "Done #\u{FE0F}\u{20E3} \u2764\ufe0f \u{1F468}\u200d\u{1F469}\u200d\u{1F467}: the pay button stays in view.\n\n```ts\nconst hidden = true;\n```\nShall I open the pull request against main?" });
 };
 const box = "document.querySelector('#session .chat-footer textarea')";
 const mic = `document.querySelector('#session .chat-footer ${LIVE_ROW} button.mic')`;
@@ -213,7 +214,9 @@ describe("page: dictation", SKIP, () => {
         const prompt = String(asked?.prompt);
         const spanish = "Vale, haz commit y push de la rama; luego un rebase del worktree, abre el pull request y revisa el diff en el dashboard de Waiting on you.";
         assert.ok(prompt.startsWith(`${spanish} web-shop, dictation at work, Claude Code, Opus 5.5, `), `a sentence in the page's Spanish first, then this session's names: ${prompt}`);
-        assert.match(prompt, /Revisa el checkout en el worktree Done: the pay button stays in view\. Shall I open the pull request against main\?$/, "the conversation last, without its code");
+        // An emoji's joiners and selectors go too: the server's Unicode may not know one this browser does.
+        assert.match(prompt, /Revisa el checkout en el worktree Done \u{20E3} \u{2764} \u{1F468} \u{1F469} \u{1F467}: the pay button stays in view\. Shall I open the pull request against main\?$/u, "the conversation last, without its code or a hidden character");
+        assert.deepEqual(hiddenIn(prompt), [], "nothing the desk refuses in a prompt");
 
         // A long conversation on an English page: its end fills what the sentence and the names leave of the engine's 224 tokens.
         const [long, tokens] = await page.eval<[string, number]>(`(async () => {

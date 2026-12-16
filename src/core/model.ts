@@ -609,7 +609,7 @@ export function readSavedReplies(value: unknown, where: string): string[] {
         const reply = text(v, w).trim();
         if (reply === "") throw new InputError(`${w}: a saved reply must not be empty`);
         if (reply.length > SAVED_REPLY_MAX) throw new InputError(`${w}: a saved reply holds at most ${SAVED_REPLY_MAX} characters, this one ${reply.length}`);
-        if (CONTROL.test(reply.replaceAll("\t", "")) || INVISIBLE.test(reply)) throw new InputError(`${w}: a saved reply is one line with no control character but tab and no bidi or invisible one`);
+        if (hiddenIn(reply).some((h) => h.char !== "\t")) throw new InputError(`${w}: a saved reply is one line with no control character but tab and no bidi or invisible one`);
         return reply;
       }),
     ),
@@ -623,7 +623,7 @@ export const DICTATION_PROMPT_MAX = 2000;
 /** The words a dictation is likely to hold, as the page sends them to bias the transcript: one line, nothing hidden in it. */
 export function dictationPrompt(value: unknown, where: string): string {
   const prompt = text(value, where, DICTATION_PROMPT_MAX);
-  if (CONTROL.test(prompt) || INVISIBLE.test(prompt)) throw new InputError(`${where}: one line with no control, bidi or invisible character`);
+  if (hiddenIn(prompt).length > 0) throw new InputError(`${where}: one line with no control, bidi or invisible character`);
   return prompt;
 }
 

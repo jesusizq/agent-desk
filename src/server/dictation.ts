@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { InputError } from "../core/check.ts";
 import { DICTATION_PROMPT_MAX, dictationPrompt } from "../core/model.ts";
-import { CONTROL, INVISIBLE } from "../web/input-rules.js";
+import { CONTROL, withoutHidden } from "../web/input-rules.js";
 import { isAlive, procInfo } from "../core/proc.ts";
 import { ensureDir, isCode, readJson, writeJson } from "../store/fsx.ts";
 
@@ -74,11 +74,9 @@ export function readWav(body: Buffer): { seconds: number } {
   throw new InputError("the WAV recording holds no audio");
 }
 
-/** A transcript as one line of what was said: line breaks become spaces, control and invisible characters go. */
+/** A transcript as one line of what was said: line breaks become spaces, control and invisible characters go, an emoji kept whole. */
 export function oneLine(text: string): string {
-  return text
-    .replace(new RegExp(CONTROL.source, "gu"), " ")
-    .replace(new RegExp(INVISIBLE.source, "gu"), "")
+  return withoutHidden(text.replace(new RegExp(CONTROL.source, "gu"), " "))
     .replace(/\s+/g, " ")
     .trim();
 }

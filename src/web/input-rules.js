@@ -28,9 +28,15 @@ const HIDDEN_OR_EMOJI = (() => {
 /**
  * Each character of `text` CONTROL or INVISIBLE finds but those an emoji draws, with its index: a stray joiner
  * or selector, or a joiner between pictographs that form no RGI sequence, hides as any other invisible character.
+ * The one rule of what is hidden in a text for a session or the board, but a line typed by keys (shellLineProblem).
  * @param {string} text @returns {{ at: number, char: string }[]}
  */
 export const hiddenIn = (text) => [...text.matchAll(HIDDEN_OR_EMOJI)].flatMap((m) => (m[1] === undefined ? [{ at: m.index, char: m[0] }] : []));
+/**
+ * `text` with each character hiddenIn finds replaced by `by`, the emoji it keeps whole: a text cleaned to be sent.
+ * @param {string} text @param {string} [by] @returns {string}
+ */
+export const withoutHidden = (text, by = "") => text.replace(HIDDEN_OR_EMOJI, (_, /** @type {string | undefined} */ emoji) => emoji ?? by);
 /**
  * `text` without the spaces, tabs and line breaks typing or pasting leaves at its ends: only ASCII ones, so a
  * hidden or non-ASCII blank character there stays, for the check to name it (trim() would drop it unseen).
@@ -54,6 +60,7 @@ export const SHELL_LINE_MAX = 400;
  */
 export function shellLineProblem(line) {
   if (line.length > SHELL_LINE_MAX) return "long";
+  // Not hiddenIn: a line the keys endpoint types (this, compactInstructionsLine) takes no emoji joiner or selector either.
   if (CONTROL.test(line) || INVISIBLE.test(line) || /[^\S ]/.test(line)) return "hidden";
   if (line.includes("  ")) return "spaces";
   if (/[;\\]$/.test(line)) return "end";

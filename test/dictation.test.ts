@@ -417,6 +417,7 @@ describe("a recording", () => {
     assert.equal(transcript(" (música)\n Dile a Claude que haga el rebase.\n"), "Dile a Claude que haga el rebase.");
     assert.equal(transcript(" Abre la [pull request] ya.\n"), "Abre la [pull request] ya.", "brackets inside a sentence stay");
     assert.equal(transcript(" uno\u200b\u0007 dos \n"), "uno dos");
+    assert.equal(transcript(" te \u2764\ufe0f, \u{1F468}\u200d\u{1F469}\u200d\u{1F467} y \u{1F44D}\u200d\u{1F44D}\n"), "te \u2764\ufe0f, \u{1F468}\u200d\u{1F469}\u200d\u{1F467} y \u{1F44D}\u{1F44D}", "an emoji stays whole, a joiner that draws none goes");
   });
 });
 
@@ -481,6 +482,7 @@ describe("the dictation endpoints", () => {
       [transcribe(Buffer.alloc(WAV_BYTES_MAX + 1)), 400, /the recording holds 3840045 bytes, more than 3840044 \(120 s\)/],
       [transcribe(wav(1), "haz\ncommit"), 400, /prompt: one line/],
       [transcribe(wav(1), "rm\u202e -rf"), 400, /no control, bidi or invisible character/],
+      [transcribe(wav(1), "ok \u{1F44D}\u200d\u{1F44D}"), 400, /no control, bidi or invisible character/],
       [transcribe(wav(1), "x".repeat(2001)), 400, /longer than 2000 characters/],
     ];
     for (const [res, status, error] of cases) {
@@ -494,6 +496,13 @@ describe("the dictation endpoints", () => {
   it("takes the longest prompt it says, in any script", async () => {
     // 2000 characters of three bytes each: percent-encoded in a header they made 18 000 bytes, past Node's 16 KiB of headers (431).
     const prompt = "日".repeat(2000);
+    const res = await transcribe(wav(1), prompt);
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.equal(fake.log().filter((l) => l.inference).at(-1)?.inference?.prompt, prompt);
+  });
+
+  it("takes a prompt with the emoji a board title takes", async () => {
+    const prompt = "te \u2764\ufe0f, \u{1F468}\u200d\u{1F469}\u200d\u{1F467} y 1\ufe0f\u20e3";
     const res = await transcribe(wav(1), prompt);
     assert.equal(res.status, 200, await res.clone().text());
     assert.equal(fake.log().filter((l) => l.inference).at(-1)?.inference?.prompt, prompt);

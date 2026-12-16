@@ -46,6 +46,7 @@ describe("suggested compact instructions", () => {
     assert.ok(long.length <= COMPACT_INSTRUCTIONS_MAX && long.length > COMPACT_INSTRUCTIONS_MAX - 10, `${long.length} characters`);
     const emoji = compactInstructionsLine("a".repeat(COMPACT_INSTRUCTIONS_MAX - 1) + "😀😀");
     assert.equal(emoji, "a".repeat(COMPACT_INSTRUCTIONS_MAX - 1), "a cut never leaves half a character");
+    assert.equal(compactInstructionsLine("keep \u{2764}\u{FE0F} \u{1F468}\u{200D}\u{1F469}"), "keep \u{2764} \u{1F468}\u{1F469}", "a typed line, unlike a board title, keeps no emoji's joiner or selector");
     assert.equal(compactInstructionsLine(long), long, "already one line: unchanged");
     // tmux refuses a command of more than about 16 KiB: 10,000 characters of "é" are 20,000 bytes.
     assert.equal(compactInstructionsLine("é".repeat(COMPACT_INSTRUCTIONS_MAX)), "é".repeat(6000));
@@ -303,6 +304,9 @@ describe("suggested compact instructions", () => {
       ["! a\u202eb", "hidden"],
       ["! a\u200bb", "hidden"],
       ["! a\x03b", "hidden"],
+      // Unlike a board title, a typed line takes no emoji's joiner or selector either.
+      ["! echo \u{2764}\u{FE0F}", "hidden"],
+      ["! echo \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "hidden"],
       ["! ls\nrm x", "hidden"],
       ["! ls;", "end"],
       ["! echo a\\", "end"],

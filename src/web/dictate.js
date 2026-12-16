@@ -617,7 +617,8 @@ const spoken = (text) =>
   text
     .replace(/```[\s\S]*?(?:```|$)/g, " ")
     .replace(/https?:\/\/\S+/g, " ")
-    .replace(HIDDEN, " ") // the characters the desk refuses in a prompt (dictationPrompt in src/core/model.ts)
+    // Every hidden character, an emoji's too: the server's Unicode may not know an emoji this browser does.
+    .replace(HIDDEN, " ")
     .replace(/[`*_#>|]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
