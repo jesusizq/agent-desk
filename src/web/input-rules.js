@@ -10,16 +10,24 @@ export const CONTROL = new RegExp(`[${CONTROL_CHARS}]`);
 export const INVISIBLE = new RegExp(`[${INVISIBLE_CHARS}]`, "u");
 /** Every character CONTROL or INVISIBLE finds, all of them, to replace (only with `replace`: its `g` flag keeps `lastIndex` between calls). */
 export const HIDDEN = new RegExp(`[${CONTROL_CHARS}${INVISIBLE_CHARS}]`, "gu");
-// An emoji sequence, whose joiners, selectors and tags draw one picture: one of the three tag flags Unicode
-// lists (England, Scotland, Wales), pictographs joined by U+200D each with a skin tone or a selector, or a keycap.
+// An emoji, whose joiners, selectors and tags draw one picture: a tag flag or a ZWJ sequence Unicode
+// recommends (RGI, the platform's own list), a pictograph with a skin tone or a selector, or a keycap.
 // A selector only after an emoji (not a skin tone, an unassigned pictograph or another selector); twins that differ by one are the board's to refuse.
-const TAG_FLAG = String.raw`\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`;
 const PICTOGRAPH = String.raw`(?:(?=\p{Emoji})\p{Extended_Pictographic}[\u{FE0E}\u{FE0F}]|\p{Extended_Pictographic}\p{Emoji_Modifier}?)`;
-const EMOJI = String.raw`${TAG_FLAG}|${PICTOGRAPH}(?:\u{200D}${PICTOGRAPH})*|[#*0-9]\u{FE0F}?\u{20E3}`;
-const HIDDEN_OR_EMOJI = new RegExp(`(${EMOJI})|[${CONTROL_CHARS}${INVISIBLE_CHARS}]`, "gu");
+const EMOJI = String.raw`\p{RGI_Emoji_Tag_Sequence}|\p{RGI_Emoji_ZWJ_Sequence}|${PICTOGRAPH}|[#*0-9]\u{FE0F}?\u{20E3}`;
+const HIDDEN_OR_EMOJI = (() => {
+  try {
+    // The v flag, for properties of strings: each takes its longest sequence first, so a ZWJ is kept only inside one.
+    return new RegExp(`(${EMOJI})|[${CONTROL_CHARS}${INVISIBLE_CHARS}]`, "gv");
+  } catch (e) {
+    if (!(e instanceof SyntaxError)) throw e;
+    // Intended: a browser without the v flag (Safari < 17, Chrome < 112) finds an emoji's joiners hidden too; the server decides.
+    return new RegExp(`((?!))|[${CONTROL_CHARS}${INVISIBLE_CHARS}]`, "gu");
+  }
+})();
 /**
- * Each character of `text` CONTROL or INVISIBLE finds but those an emoji sequence draws, with its index:
- * a stray joiner or selector hides as any other invisible character does.
+ * Each character of `text` CONTROL or INVISIBLE finds but those an emoji draws, with its index: a stray joiner
+ * or selector, or a joiner between pictographs that form no RGI sequence, hides as any other invisible character.
  * @param {string} text @returns {{ at: number, char: string }[]}
  */
 export const hiddenIn = (text) => [...text.matchAll(HIDDEN_OR_EMOJI)].flatMap((m) => (m[1] === undefined ? [{ at: m.index, char: m[0] }] : []));

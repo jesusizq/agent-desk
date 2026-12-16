@@ -207,6 +207,9 @@ describe("board format", () => {
     assert.throws(() => addCard(p, { title: "Ship \u{1FAFF}\u{FE0F}", column: "Todo" }), /character 7 is U\+FE0F,/);
     assert.throws(() => addCard(p, { title: "Ship \u{1F44D}\u{1F3FD}\u{FE0F}", column: "Todo" }), /character 8 is U\+FE0F,/);
     assert.throws(() => addCard(p, { title: "Ship \u{2B50}\u{FE0F}\u{FE0F}", column: "Todo" }), /character 8 is U\+FE0F,/);
+    // A joiner draws one picture only inside a ZWJ sequence Unicode recommends (RGI): elsewhere it shows nothing.
+    const joined: [string, number][] = [["Ship \u{1F44D}\u{200D}\u{1F44D}", 7], ["Ship \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F44D}", 11], ["Ship \u{1F680}\u{FE0E}\u{200D}\u{1F525}", 8], ["\u{1F3F3}\u{200D}\u{1F308} pride", 2], ["\u{200D}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", 1]];
+    for (const [title, at] of joined) assert.throws(() => addCard(p, { title, column: "Todo" }), new RegExp(`character ${at} is U\\+200D,`), title);
     // The sequences phone keyboards type, each a selector after an emoji.
     for (const c of ["\u{2B50}", "\u{26A1}", "\u{2615}", "\u{26BD}", "\u{231A}", "\u{231B}", "\u{2614}", "\u{26C4}"]) assert.match(changed(addCard(p, { title: `Ship ${c}\u{FE0F}`, column: "Todo" })), new RegExp(`^- Ship ${c}\u{FE0F}$`, "mu"), c);
     const emoji = [
@@ -217,11 +220,33 @@ describe("board format", () => {
       "\u{1F1EA}\u{1F1F8} Spain",
       "1\u{FE0F}\u{20E3} first, #\u{20E3} plain",
       "\u{1F469}\u{1F3FD}\u{200D}\u{1F4BB} dev",
+      "\u{1F468}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468} and \u{26F9}\u{1F3FD}\u{200D}\u{2640}\u{FE0F}",
       "Añadir café: ñ, ü, 中文",
     ];
     for (const title of emoji) {
       assert.match(changed(addCard(p, { title, column: "Todo" })), new RegExp(`^- ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "mu"), title);
     }
+  });
+
+  it("finds every joiner and selector hidden in a browser without the v regex flag, as the page then does, and still loads", async () => {
+    const Native = globalThis.RegExp;
+    globalThis.RegExp = new Proxy(Native, {
+      construct: (target, args: [string, string?]) => {
+        if (args[1]?.includes("v")) throw new SyntaxError(`Invalid flags supplied to RegExp constructor '${args[1]}'`);
+        return Reflect.construct(target, args);
+      },
+    });
+    let rules: typeof import("../src/web/input-rules.js");
+    try {
+      // A copy of its own (the query), loaded while RegExp throws at the v flag as Safari 16 does.
+      rules = (await import(new URL("../src/web/input-rules.js?no-v-flag", import.meta.url).href)) as typeof rules;
+    } finally {
+      globalThis.RegExp = Native;
+    }
+    const family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    assert.deepEqual(rules.hiddenIn(`a ${family}`), [{ at: 4, char: "\u{200D}" }, { at: 7, char: "\u{200D}" }]);
+    assert.equal(rules.withoutHidden(`a\u{200B} \u{2764}\u{FE0F} ${family}`, "_"), "a_ \u{2764}_ \u{1F468}_\u{1F469}_\u{1F467}");
+    assert.deepEqual(rules.hiddenIn("Añadir café \u{1F680}"), [], "text and a single pictograph still pass");
   });
 
   it("refuses a card or subtask that looks the same as another, but for its emoji variation selectors, and still finds each of two such cards written by hand by its exact title", () => {
