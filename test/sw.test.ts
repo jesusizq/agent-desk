@@ -4,10 +4,10 @@ import * as fs from "node:fs";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import * as path from "node:path";
-import { after, before, describe, it, mock } from "node:test";
+import { after, afterEach, before, describe, it, mock } from "node:test";
 import { pathToFileURL } from "node:url";
 import { reviewCsp, REVIEW_ROUND_HEADER, reviewDocument, reviewHeaders } from "../src/web/review-rules.js";
-import { Browser, findChrome } from "./browser.ts";
+import { Browser, findChrome, type Page } from "./browser.ts";
 
 const chrome = findChrome();
 const WEB = path.join(import.meta.dirname, "../src/web");
@@ -257,10 +257,20 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
     }
   });
 
+  /**
+   * The tabs a test opened, closed when it ends: all of them share the origin's worker, caches and localStorage, and
+   * one left on the worker's "can't reach" page reloads itself every 10 s, loading the desk into a later test.
+   */
+  const tabs: Page[] = [];
+  afterEach(async () => {
+    for (const tab of tabs.splice(0)) await tab.close();
+  });
+
   /** A tab on the desk, starting with nothing saved, whose requests go through the worker. */
   async function openDesk() {
     mode = "up";
     const page = await browser.newPage(800, 600);
+    tabs.push(page);
     /** Once what the worker keeps of the answers given so far is written: an answer reaches the page before its copy is kept. */
     const settled = () => page.eval(`new Promise((done) => { const c = new MessageChannel(); c.port1.onmessage = done; navigator.serviceWorker.controller.postMessage("settled?", [c.port2]); })`);
     /** Loads the desk again and waits for the new document, not the old one still complete. */
