@@ -1713,6 +1713,20 @@ describe("sub-agents, from the session's own calls and hooks", () => {
     for (const p of ["Fix it.", "You are a senior reviewer for this repository.", "Context: the checkout breaks on phones.", "Read `src/app.ts` and fix the bar.", "See https://localhost:5173 for the page.", "Edit src/checkout/bar.tsx to keep the bar visible.", "# Task\nFix the bar", "- fix the bar on phones and tablets", "Fix the pay button now.", `${"Long words ".repeat(20)}end.`]) no(p);
   });
 
+  it("ends a turn with its message and question when its agents cannot be settled, and says why", () => {
+    const store = testStore();
+    handleHook(event("SubagentStart", { agent_id: "a-1", agent_type: "general-purpose" }), ctx(store));
+    // A record that cannot be read: the session's agents cannot be listed, so none can be settled.
+    fs.writeFileSync(store.paths.agent("cc-1", "broken"), "{");
+    const out = handleHook(stop([], { last_assistant_message: "The tests pass. Shall I push it?" }), ctx(store));
+    assert.match(out.stderr ?? "", /could not settle the sub-agents of session cc-1 \(.*broken.*\); those no hook will stop stay as they are/);
+    assert.deepEqual([store.getSession("cc-1")?.state, store.listMessages("cc-1").at(-1)?.text, store.openQuestions("cc-1").map((q) => q.text)], ["waiting", "The tests pass. Shall I push it?", ["Shall I push it?"]]);
+    // The next prompt is taken all the same: the session works again on it, and the question it answers leaves.
+    const prompted = handleHook(event("UserPromptSubmit", { prompt: "Yes, push it." }), ctx(store));
+    assert.match(prompted.stderr ?? "", /could not settle the sub-agents of session cc-1/);
+    assert.deepEqual([store.getSession("cc-1")?.state, store.listMessages("cc-1").at(-1)?.text, store.openQuestions("cc-1")], ["working", "Yes, push it.", []]);
+  });
+
   it("keeps a background launch that still runs after the turn ends, and closes it once it stops", () => {
     const store = testStore();
     handleHook(launch("toolu_bg", "Long audit", { run_in_background: true }), ctx(store));

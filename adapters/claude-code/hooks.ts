@@ -1130,27 +1130,33 @@ export function endsInterrupted(transcript: string): boolean {
  *   Code lists what still runs in the background (`running`), also a launch no sub-agent took and a
  *   sub-agent no longer listed, as no other may run once the turn is over.
  * Like every change to which record follows which sub-agent, it ends with one record per sub-agent
- * (pairing), which also mends two records an older adapter left following the same one.
+ * (pairing), which also mends two records an older adapter left following the same one. A failure
+ * here goes to `problems`: what the hook records of the turn itself (its message, its question, its
+ * prompt) never waits on its agents, and the next turn's start or end settles them again.
  */
 function settleAgents(input: Common, ctx: HookContext, problems: string[], running?: RunningTasks): void {
   const { store } = ctx;
   const sid = input.sessionId;
-  pairing(store, sid, () => {
-    settleLaunches(input, ctx, problems);
-    settleWorkflowFailures(input, ctx, problems);
-    for (const agent of store.listAgents(sid)) {
-      if (agent.state !== "working" || !agent.ref || agent.ref.startsWith(PENDING)) continue;
-      const meta = subagentMeta(input, agent.ref);
-      if (meta && endsInterrupted(meta.replace(/\.meta\.json$/, ".jsonl"))) {
-        store.updateAgent(sid, agent.name, { state: "done", activity: "Interrupted before it finished" });
+  try {
+    pairing(store, sid, () => {
+      settleLaunches(input, ctx, problems);
+      settleWorkflowFailures(input, ctx, problems);
+      for (const agent of store.listAgents(sid)) {
+        if (agent.state !== "working" || !agent.ref || agent.ref.startsWith(PENDING)) continue;
+        const meta = subagentMeta(input, agent.ref);
+        if (meta && endsInterrupted(meta.replace(/\.meta\.json$/, ".jsonl"))) {
+          store.updateAgent(sid, agent.name, { state: "done", activity: "Interrupted before it finished" });
+        }
       }
-    }
-    const agents = store.listAgents(sid);
-    for (const agent of agents) {
-      if (!OPEN.has(agent.state) || (agent.ref !== undefined && (running === undefined || runs(agent, agents, running)))) continue;
-      store.updateAgent(sid, agent.name, { state: "done", activity: NOT_SEEN_RUNNING }, (a) => OPEN.has(a.state) && a.ref === agent.ref);
-    }
-  });
+      const agents = store.listAgents(sid);
+      for (const agent of agents) {
+        if (!OPEN.has(agent.state) || (agent.ref !== undefined && (running === undefined || runs(agent, agents, running)))) continue;
+        store.updateAgent(sid, agent.name, { state: "done", activity: NOT_SEEN_RUNNING }, (a) => OPEN.has(a.state) && a.ref === agent.ref);
+      }
+    });
+  } catch (error) {
+    problems.push(`could not settle the sub-agents of session ${sid} (${reasonOf(error)}); those no hook will stop stay as they are until the next turn starts or ends`);
+  }
 }
 
 /**
