@@ -125,8 +125,11 @@ const BODY_LIMIT = 64 * 1024;
 const REVIEW_BODY_LIMIT = 5 * 1024 * 1024;
 /** A request marking results seen: at most SEEN_IDS_MAX ids, each up to 128 characters, as JSON. */
 export const SEEN_BODY_LIMIT = SEEN_IDS_MAX * 132 + 64;
-/** What the PIN page may load before the device is unlocked. */
-const UNLOCK_ASSETS = new Set(["/unlock.js", "/dom.js", "/input-rules.js", "/mark-rules.js", "/text.js", "/theme.js", "/style.css", "/favicon.svg", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"]);
+/**
+ * What a device may load before it is unlocked: the PIN page's assets, and the modules the service worker
+ * imports, which Safari fetches without the unlock cookie (sw.js itself comes with it). Code, never data.
+ */
+const UNLOCK_ASSETS = new Set(["/saved.js", "/headers.js", "/error-rules.js", "/review-rules.js", "/unlock.js", "/dom.js", "/input-rules.js", "/mark-rules.js", "/text.js", "/theme.js", "/style.css", "/favicon.svg", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"]);
 /** Marks what a locked device gets: the device never keeps the PIN page as the desk, and drops the desk it kept (sw.js). */
 const LOCKED = { [LOCKED_HEADER]: "1" };
 const YEAR_S = 31_536_000;

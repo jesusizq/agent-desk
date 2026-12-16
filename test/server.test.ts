@@ -33,6 +33,23 @@ before(async () => {
 after(() => close());
 /** A write that changes nothing, to test who may write. */
 const NO_IDS = JSON.stringify({ ids: [] });
+/**
+ * Walks the modules `roots` import, each fetched with `get`, checking each is served as a script (`why` says
+ * what a missing one breaks); returns the routes walked.
+ */
+async function walkModules(roots: string[], get: (route: string) => Promise<{ status: number; type: string; text: string }>, why: string): Promise<Set<string>> {
+  const queue = [...roots];
+  const seen = new Set<string>();
+  for (let route = queue.shift(); route !== undefined; route = queue.shift()) {
+    if (seen.has(route)) continue;
+    seen.add(route);
+    const res = await get(route);
+    assert.equal(res.status, 200, `${route} is served (${why})`);
+    assert.match(res.type, /^text\/javascript/, route);
+    for (const m of res.text.matchAll(/^import\s[^;]*?["'](\.\/[^"']+)["'];?$/gm)) queue.push(new URL(m[1] ?? "", `http://desk${route}`).pathname);
+  }
+  return seen;
+}
 
 const post = (route: string, body: unknown, headers: Record<string, string> = {}) =>
   fetch(base + route, {
@@ -200,15 +217,11 @@ describe("server", () => {
     const page = await (await fetch(base + "/")).text();
     const queue = [...page.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map((m) => m[1] ?? "");
     assert.ok(queue.includes("/app.js"), "the page loads app.js");
-    const seen = new Set<string>();
-    for (let route = queue.shift(); route !== undefined; route = queue.shift()) {
-      if (seen.has(route)) continue;
-      seen.add(route);
+    const get = async (route: string) => {
       const res = await fetch(base + route);
-      assert.equal(res.status, 200, `${route} is served (a module missing from STATIC in server.ts breaks the page)`);
-      assert.match(res.headers.get("content-type") ?? "", /^text\/javascript/, route);
-      for (const m of (await res.text()).matchAll(/^import\s[^;]*?["'](\.\/[^"']+)["'];?$/gm)) queue.push(new URL(m[1] ?? "", base + route).pathname);
-    }
+      return { status: res.status, type: res.headers.get("content-type") ?? "", text: await res.text() };
+    };
+    const seen = await walkModules(queue, get, "a module missing from STATIC in server.ts breaks the page");
     assert.ok(seen.size > 3, `the walk found the page's modules (${[...seen].join(", ")})`);
   });
 
@@ -942,12 +955,20 @@ describe("PIN in front of remote access", () => {
       for (const asset of ["/unlock.js", "/dom.js", "/input-rules.js", "/mark-rules.js", "/text.js", "/theme.js", "/style.css", "/manifest.webmanifest", "/apple-touch-icon.png"]) assert.equal((await call("GET", asset)).status, 200, `the PIN page loads ${asset}`);
       assert.equal(page.locked, "1", "a locked answer is marked, so the device never keeps it as the desk");
       assert.equal((await call("GET", "/app.js")).status, 401, "but not the desk itself");
-      assert.equal((await call("GET", "/saved.js", { "Service-Worker": "script", "Sec-Fetch-Dest": "serviceworker", Cookie: "agent_desk_unlock=1.forged" })).status, 401);
+      assert.equal((await call("GET", "/review.js", { "Sec-Fetch-Dest": "script", Cookie: "agent_desk_unlock=1.forged" })).status, 401);
       assert.deepEqual(
         store.errors.last(2).map((l) => l.replace(/^\S+ /, "")),
-        ["server GET /app.js refused to a locked device (no unlock cookie; Service-Worker: none; Sec-Fetch-Dest: none)", "server GET /saved.js refused to a locked device (an unlock cookie the desk does not accept; Service-Worker: script; Sec-Fetch-Dest: serviceworker)"],
+        ["server GET /app.js refused to a locked device (no unlock cookie; Service-Worker: none; Sec-Fetch-Dest: none)", "server GET /review.js refused to a locked device (an unlock cookie the desk does not accept; Service-Worker: none; Sec-Fetch-Dest: script)"],
         "a device asking for the desk's code believes it is unlocked: logged with what tells why",
       );
+      // Safari fetches what the service worker imports without the unlock cookie (sw.js itself with it): all of it is served locked.
+      const worker = (await call("GET", "/sw.js")).status === 401 ? (await fetch(`${base}/sw.js`)).text() : Promise.reject(new Error("sw.js is served locked"));
+      const imports = [...(await worker).matchAll(/^import\s[^;]*?["'](\.\/[^"']+)["'];?$/gm)].map((m) => new URL(m[1] ?? "", "http://desk/sw.js").pathname);
+      const locked = async (route: string) => {
+        const res = await call("GET", route, { "Sec-Fetch-Dest": "serviceworker" });
+        return { status: res.status, type: String(res.headers["content-type"] ?? ""), text: res.body };
+      };
+      assert.ok((await walkModules(imports, locked, "Safari's worker fails to register without it")).has("/saved.js"));
       assert.equal((await call("GET", "/api/state")).status, 401);
       assert.match((await unlock("123456")).body, /no PIN is set/);
 
