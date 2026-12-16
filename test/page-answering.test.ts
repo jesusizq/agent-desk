@@ -794,11 +794,13 @@ describe("page: answering what a session asks", SKIP, () => {
           // last frame it was seen running in.
           const seen = page.eval<{ move: number; folds: { start: number; end: number; last: number }[]; gone: boolean }>(`new Promise((done) => {
             const card = document.querySelector('.next');
+            // A fold longer than a loaded machine's delay between two redraws, or the card leaves before any restarts it.
+            document.documentElement.style.setProperty('--dur-3', '1500ms');
             const css = getComputedStyle(document.documentElement).getPropertyValue('--dur-3').trim();
             const move = css.endsWith('ms') ? parseFloat(css) : parseFloat(css) * 1000;
             const folds = [];
             const known = new Map();
-            const until = performance.now() + 5000;
+            const until = performance.now() + 2 * move + 5000;
             ${DISMISS};
             const tick = (now) => {
               for (const a of card.getAnimations()) {
@@ -837,8 +839,8 @@ describe("page: answering what a session asks", SKIP, () => {
             asking(id, "folds through a burst", own, "burst-shop");
             own.ask({ sessionId: id, kind: "question", text, options: ["Yes", "No"] });
           }
-          // The sessions that ask in the burst, ready (more than its 5 s at one each 70 ms): each redraw then costs one question.
-          for (let i = 1; i <= 80; i++) asking(`burst-${i}`, `asks in the burst ${i}`, own, "burst-shop");
+          // The sessions that ask in the burst, ready (more than its 8 s at one each 70 ms): each redraw then costs one question.
+          for (let i = 1; i <= 160; i++) asking(`burst-${i}`, `asks in the burst ${i}`, own, "burst-shop");
         },
       ));
 
