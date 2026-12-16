@@ -227,7 +227,9 @@ describe("page: closing a project", SKIP, () => {
       await page.press("Escape");
       await page.waitFor(`!${LIST_OPEN}`);
       assert.equal(await page.eval<boolean>("document.activeElement === document.getElementById('closed-button')"), true, "Escape gives the focus back to the entry");
-      // In a window that ends before the list would, it opens to its entry's left.
+      // In a window that ends before the list would, it opens to its entry's left (no session runs: no Sessions button
+      // in the header, so the entry sits far enough right for that at the narrowest computer width).
+      assert.equal(await page.eval<boolean>("document.getElementById('sessions').hidden"), true);
       await page.resize(720, 900);
       await page.click("#closed-button");
       await page.waitFor(`${LIST_OPEN} && ${STILL}`);
@@ -241,6 +243,7 @@ describe("page: closing a project", SKIP, () => {
       assert.deepEqual(own.closedProjects([]), []);
     }, (own) => {
       own.upsertSession({ id: "demo-hostile", provider: "Test", project: { name: HOSTILE, dir: "/home/demo/Projects/hostile" }, title: "left long ago", state: "ended" });
+      for (const s of own.listSessions()) own.updateSession(s.id, (x) => ({ ...x, state: "ended", endedAt: x.endedAt ?? new Date().toISOString() }));
       // Closed three days ago, after its board's last change; the other two now.
       own.changeClosedProjects(() => [{ name: "docs-site", closedAt: new Date(Date.now() - (3 * 24 + 2) * 3_600_000 - 60_000).toISOString() }]);
       closeProject(own, "infra");

@@ -1,7 +1,7 @@
 // @ts-check
 // What the developer sent from the desk: its ticks, and the menu a long press or right-click opens on it,
 // to copy it, change or delete it while its session has not taken it, or correct it once it has.
-import { boxesOf, dialog, fill, h, holdable, icon, mdBlocks, svgEl } from "./dom.js";
+import { boxesOf, dialog, fill, h, holdable, icon, mdBlocks, menuKeys, svgEl } from "./dom.js";
 import { TEXT } from "./text.js";
 import { firstLine, hm } from "./format.js";
 import { copy, inform, report, SAID_MS, sayAloud, sheetError } from "./pieces.js";
@@ -195,16 +195,6 @@ const resized = new ResizeObserver(() => {
   if (f.mode === "menu") placeMenu(f);
   else if (f.mode === "edit") placeAboveBar(f);
 });
-
-/** Up and down move between the menu's items, as a native menu's keys do. @param {Event} e */
-function menuKeys(e) {
-  if (!(e instanceof KeyboardEvent) || !(e.key === "ArrowDown" || e.key === "ArrowUp") || !(e.currentTarget instanceof Element)) return;
-  e.preventDefault();
-  const items = [...e.currentTarget.querySelectorAll("button:not(:disabled)")];
-  const at = items.indexOf(/** @type {Element} */ (document.activeElement));
-  const next = items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length];
-  if (next instanceof HTMLElement) next.focus();
-}
 
 /**
  * Where the message stands: still in its session's inbox (`u`), taken by its session, or neither yet (not

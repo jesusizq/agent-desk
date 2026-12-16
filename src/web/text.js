@@ -896,6 +896,16 @@ export const TEXT = {
   more: (n) => `+${n} more`,
   fewer: "Show fewer",
   unnamed: "session",
+  /** The quick switcher (switcher.js): every live session, the first started first. */
+  switcher: {
+    label: "Sessions",
+    /** @param {number} n live sessions @param {number} asking those that need the developer */
+    button: (n, asking) => `${plural(n, "live session", "live sessions")}${asking ? `, ${asking} ${asking === 1 ? "needs" : "need"} you` : ""}`,
+    /** @param {number} n */
+    title: (n) => `Live sessions · ${n}`,
+    /** A session with no card In progress, no title and nothing said yet: nothing was asked of it. */
+    nothingAsked: "Nothing asked yet",
+  },
   days: {
     today: "Today",
     yesterday: "Yesterday",

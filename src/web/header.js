@@ -51,7 +51,8 @@ function fitProjects() {
   const header = /** @type {HTMLElement} */ (document.querySelector("header.top"));
   const projects = byId("projects");
   const closed = byId("closed");
-  const tried = [PORTRAIT.matches, projects.hidden, innerWidth, document.documentElement.style.fontSize, projects.textContent, [...ui.projects].join(","), closed.hidden ? "" : closed.textContent].join("|");
+  const sessions = byId("sessions");
+  const tried = [PORTRAIT.matches, projects.hidden, innerWidth, document.documentElement.style.fontSize, projects.textContent, [...ui.projects].join(","), closed.hidden ? "" : closed.textContent, sessions.hidden ? "" : sessions.textContent].join("|");
   if (tried === projectsTried) return;
   projectsTried = tried;
   header.classList.remove("projects-up");

@@ -95,6 +95,7 @@ const STATIC: Record<string, string> = {
   "/state.js": "text/javascript; charset=utf-8",
   "/suggest.js": "text/javascript; charset=utf-8",
   "/swipe.js": "text/javascript; charset=utf-8",
+  "/switcher.js": "text/javascript; charset=utf-8",
   "/zoom.js": "text/javascript; charset=utf-8",
   "/dictate.js": "text/javascript; charset=utf-8",
   "/dictate-worklet.js": "text/javascript; charset=utf-8",

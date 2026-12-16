@@ -285,7 +285,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.eval(`${card("web-shop", "Saved cards")}.focus()`);
     await page.press("Enter");
     await page.waitFor(arrived("board-move"));
-    assert.ok(await page.eval("document.getElementById('board-move').classList.contains('at-card')"), "a menu by the card on a computer");
+    assert.ok(await page.eval("document.getElementById('board-move').classList.contains('anchored')"), "a menu by the card on a computer");
     assert.deepEqual(await page.eval("[...document.querySelectorAll('#board-move .mv-row')].map((r) => r.textContent)"), ["Waiting on youYou say what it waits for", "In progressNo session holds it now", "To doHere nowUpDown", "DoneFinished"]);
     assert.equal(await page.eval("document.activeElement.textContent"), "Waiting on youYou say what it waits for", "the first destination focused");
     await page.click("#board-move .mv-row", "Done");
@@ -303,7 +303,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await page.eval(`${card("web-shop", "Stripe webhooks")}.scrollIntoView({ block: "center" })`);
     await page.tap(`.pv-card[data-title="Stripe webhooks"] .mv-more`);
     await page.waitFor(arrived("board-move"));
-    assert.ok(!(await page.eval("document.getElementById('board-move').classList.contains('at-card')")), "a sheet from the bottom");
+    assert.ok(!(await page.eval("document.getElementById('board-move').classList.contains('anchored')")), "a sheet from the bottom");
     assert.equal(await page.eval("document.querySelector('#board-move .mv-sh-h small').textContent"), "In progress · payment webhooks");
     assert.deepEqual(await page.eval("[...document.querySelectorAll('#board-move .mv-row small')].map((r) => r.textContent)"), [
       "payment webhooks pauses it; you say what it waits for",

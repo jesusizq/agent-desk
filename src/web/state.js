@@ -30,6 +30,7 @@ export const page = {
   /** @type {() => void} */ renderPanel: unwired("renderPanel"),
   /** @type {() => void} */ noticeArrivals: unwired("noticeArrivals"),
   /** @type {() => void} */ renewPush: unwired("renewPush"),
+  /** @type {(sid: string) => void} */ openSession: unwired("openSession"),
 };
 
 export const CONTEXT_WARN = 80;

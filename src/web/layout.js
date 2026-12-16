@@ -16,6 +16,25 @@ export const TABBED = matchMedia("(max-width: 899px), (max-height: 500px)");
 export const onConversation = () => shownSession() !== null && (!TABBED.matches || ui.panelTab === "conversation");
 /** The window shows the card's part: beside the conversation, alone without one, or on its tab. */
 export const onCardPart = () => ui.shown !== null && (shownSession() === null || !TABBED.matches || ui.panelTab === "card");
+/** The room a sheet hung by an element keeps from the screen's edges. */
+const SHEET_EDGE_PX = 8;
+/**
+ * Opens a sheet as a modal: from the bottom on a phone, or with nothing to hang it by; on a computer hung by `at`
+ * (class `anchored`), where `place` puts it from `at`'s box and its own width, kept on the screen.
+ * @param {HTMLDialogElement} d @param {Element | null} at @param {(r: DOMRect, width: number) => { left: number, top: number }} place
+ */
+export function showSheet(d, at, place) {
+  const anchored = !ONE_COLUMN.matches && at !== null;
+  d.classList.toggle("anchored", anchored);
+  d.style.cssText = "";
+  d.showModal();
+  if (!anchored) return;
+  const [w, ht] = [d.offsetWidth, d.offsetHeight];
+  const { left, top } = place(at.getBoundingClientRect(), w);
+  /** @param {number} v @param {number} room */
+  const within = (v, room) => Math.round(Math.max(SHEET_EDGE_PX, Math.min(v, room - SHEET_EDGE_PX)));
+  d.style.cssText = `left: ${within(left, innerWidth - w)}px; top: ${within(top, innerHeight - ht)}px`;
+}
 /** A finger, not a mouse: no hover, and a focused box raises a keyboard. */
 export const COARSE = matchMedia("(pointer: coarse)");
 /** An IME composition in progress (keyCode 229 is Safari's flag for it). @param {KeyboardEvent} e */

@@ -3,7 +3,7 @@
 import { codePointMarks, dialog, h } from "./dom.js";
 import { TEXT } from "./text.js";
 import { COLUMN_ORDER, drawnAs, stepped } from "./board-status.js";
-import { ONE_COLUMN } from "./layout.js";
+import { showSheet } from "./layout.js";
 import { projectMark } from "./pieces.js";
 import { HEAD_MARK, mark } from "./status.js";
 import { ui } from "./state.js";
@@ -45,15 +45,7 @@ export function openMoves(project, column, title, at, keys) {
     h("button", { class: "mv-cancel secondary", onclick: () => d.close() }, t.cancel),
   );
   d.setAttribute("aria-label", t.more(title));
-  const byCard = !ONE_COLUMN.matches && at !== null;
-  d.classList.toggle("at-card", byCard);
-  d.style.cssText = "";
-  d.showModal();
-  if (byCard) {
-    const r = at.getBoundingClientRect();
-    const [w, ht] = [d.offsetWidth, d.offsetHeight];
-    const left = r.right + 8 + w <= innerWidth - 8 ? r.right + 8 : Math.max(8, r.left - 8 - w);
-    d.style.cssText = `left: ${Math.round(left)}px; top: ${Math.round(Math.max(8, Math.min(r.top, innerHeight - ht - 8)))}px`;
-  }
+  // Beside the card, at its right where it fits, else at its left.
+  showSheet(d, at, (r, w) => ({ left: r.right + 8 + w <= innerWidth - 8 ? r.right + 8 : r.left - 8 - w, top: r.top }));
   /** @type {HTMLElement | null} */ (d.querySelector("button.mv-row, .mv-ud button:not([disabled])"))?.focus();
 }

@@ -22,6 +22,7 @@ import { projectOf } from "./projects.js";
 import { shownReplies } from "./replies.js";
 import { askAgain, markRead, seeResults } from "./seen.js";
 import { sentShows } from "./sent.js";
+import { switcherButton } from "./switcher.js";
 import { renderStatusOver, statusShows } from "./server.js";
 import { count } from "./status.js";
 import { ago } from "./format.js";
@@ -173,7 +174,8 @@ function head(w) {
           s ? h("button", { class: "secondary find-open", title: TEXT.find.open, "aria-label": TEXT.find.open, "aria-pressed": String(find.open), onclick: () => (find.open ? (closeFind(), draw()) : findIn()) }, icon("search")) : null,
         )
       : null;
-  return dialogHead(d, where(w), title, acts);
+  // On a session, the live sessions' switcher: another session's conversation without going back to the board.
+  return dialogHead(d, where(w), title, acts, s ? switcherButton("win-sw") : null);
 }
 
 const TABS = /** @type {const} */ (["conversation", "card"]);

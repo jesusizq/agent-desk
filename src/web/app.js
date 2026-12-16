@@ -26,6 +26,7 @@ import { loadReplies } from "./replies.js";
 import { loadDictation } from "./dictate.js";
 import { renderSentMenu } from "./sent.js";
 import { EDGE_PX, sessionSwipe } from "./swipe.js";
+import { renderSwitcher } from "./switcher.js";
 import { keepSavedDesk } from "./saved.js";
 import { data, inFlight, itemKey, page, restoreProjects, S, ui } from "./state.js";
 import { renderUnsent } from "./unsent.js";
@@ -90,6 +91,8 @@ function focusNextCard(view) {
 
 /** @param {{ instant?: boolean }} [how] */
 function render(how) {
+  // The switcher's button sits on the header's first row: drawn before the header measures what fits there.
+  renderSwitcher();
   renderHeader();
   renderStatus();
   renderView(how);
@@ -101,7 +104,7 @@ function render(how) {
   renderMoveBar();
   renderUnsent();
 }
-Object.assign(page, { render, renderView, renderPanel, noticeArrivals, renewPush });
+Object.assign(page, { render, renderView, renderPanel, noticeArrivals, renewPush, openSession });
 
 // ---------- Wiring ----------
 watchCuts();

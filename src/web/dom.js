@@ -14,16 +14,39 @@ import { boldSpans, CODE } from "./mark-rules.js";
  */
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs ?? {})) {
-    if (v === null || v === undefined || v === false) continue;
-    if (typeof v === "function") on(el, k.slice(2), v);
+  setAttrs(el, attrs ?? {});
+  append(el, kids);
+  return el;
+}
+
+/**
+ * Sets attributes as h() reads them: a function is its listener (`onclick`), true the bare attribute, and null,
+ * undefined or false none, taken off an element already drawn. @param {HTMLElement} el @param {Attrs} attrs
+ */
+export function setAttrs(el, attrs) {
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) el.removeAttribute(k);
+    else if (typeof v === "function") on(el, k.slice(2), v);
     else if (k === "class") el.className = String(v);
     else if (k === "style") el.style.cssText = String(v); // CSSOM, allowed under the page's CSP
     else if (k === "href") el.setAttribute(k, safeHref(String(v)));
     else el.setAttribute(k, v === true ? "" : String(v));
   }
-  append(el, kids);
-  return el;
+}
+
+/**
+ * Up and Down move between a menu's enabled buttons, round its ends, as a native menu's keys do; Home and End go to the
+ * first and the last. Its keydown handler, on the element holding them. @param {Event} e
+ */
+export function menuKeys(e) {
+  if (!(e instanceof KeyboardEvent) || e.altKey || e.ctrlKey || e.metaKey || !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) || !(e.currentTarget instanceof Element)) return;
+  const items = [...e.currentTarget.querySelectorAll("button:not(:disabled)")].filter((b) => b instanceof HTMLElement);
+  if (!items.length) return;
+  e.preventDefault();
+  const at = items.findIndex((b) => b === document.activeElement);
+  const last = items.length - 1;
+  const next = e.key === "Home" ? 0 : e.key === "End" ? last : e.key === "ArrowDown" ? (at < 0 || at === last ? 0 : at + 1) : at <= 0 ? last : at - 1;
+  /** @type {HTMLElement} */ (items[next]).focus();
 }
 
 /**
@@ -442,7 +465,7 @@ export function forgetDevice() {
 }
 
 /** The page's windows (index.html): a backdrop click, going back to the board and the arrival bubble treat them alike. */
-export const WINDOWS = /** @type {const} */ (["result", "session", "zoom", "review", "review-send", "replies-edit", "msg-focus", "board-move", "board-waits", "board-archive"]);
+export const WINDOWS = /** @type {const} */ (["result", "session", "zoom", "review", "review-send", "replies-edit", "msg-focus", "board-move", "board-waits", "board-archive", "switcher"]);
 
 /** Closes every window, but for `except`: what opens next has none over it. @param {HTMLDialogElement} [except] */
 export function closeWindows(except) {

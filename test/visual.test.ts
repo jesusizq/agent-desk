@@ -343,6 +343,24 @@ describe("what the page looks like", { skip: skipped() }, () => {
     { name: "phone-projects-one-open", device: "phone", theme: "light", desk: "alone" },
     // As it opens: the cards that need the developer unfolded, the oldest question open in its session's; the rest folded.
     { name: "phone-board", device: "phone", theme: "light", boards: true },
+    // The quick switcher open: a list under its button on a computer, a sheet from the bottom on a phone, no veil in either.
+    ...desktop("switcher", {
+      boards: true,
+      show: async (page) => {
+        await page.click("#sessions");
+        await page.waitFor(arrived("switcher"));
+      },
+    }),
+    {
+      name: "phone-switcher",
+      device: "phone",
+      theme: "light",
+      boards: true,
+      show: async (page) => {
+        await page.tap("#sessions");
+        await page.waitFor(arrived("switcher"));
+      },
+    },
     // Its end: the columns stacked, each project folded to a line, and the credit last.
     { name: "phone-board-end", device: "phone", theme: "light", boards: true, show: (page) => page.eval("scrollTo(0, document.documentElement.scrollHeight)") },
     // Moving cards: the bar after a drop, the Waiting window, «Move to…» by a card from the keyboard, and on a phone its sheet and bar.
