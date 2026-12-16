@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { handleHook, readHookInput } from "../adapters/claude-code/hooks.ts";
 import { Store } from "../src/store/store.ts";
-import { arrived, base, browser, DRAWN, elsewhere, fetchNow, OFF_SCALE, open, pages, setupPage, SKIP, STILL, store } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, elsewhere, fetchNow, OFF_SCALE, open, pages, setupPage, SKIP, STILL, store, until } from "./page-harness.ts";
 import { renderOptionsPage } from "../src/cli/review-options.ts";
 import { type Page } from "./browser.ts";
 
@@ -652,6 +652,8 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
     it("keeps what is marked when the desk fails to save it, saying why, and saves it at its next try, not at every drawing; a refusal drops it, saying why", async () => {
       const r = publish("rv-failed", "Failed marks");
       const page = await openReview("Failed marks");
+      // The counter the page shows as it loads is saved on its own: counted, it would be a try of no mark.
+      await until(() => store.getReview(r.id)?.progress !== undefined, "the counter as the page loads is saved");
       // Each save the page posts is counted; stateMode says how the desk answers it until the test changes it.
       // The next try after a failure (RETRY_MS, 1 s) waits for the test's retryNow(), never for a loaded machine's clock.
       await page.eval(`(() => {
