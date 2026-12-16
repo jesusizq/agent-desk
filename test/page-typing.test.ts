@@ -70,6 +70,8 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
         await untouched(page, box);
         assert.equal(await page.eval<string>("kept.value"), "my own answer");
         store.dismiss(other.id);
+        // Its row leaves the column above the card, which moves up under a press aimed before.
+        await page.waitFor("!document.body.textContent.includes('Asked while the other was being answered?')");
 
         // An option clicked is the answer, sent at once, whatever the box held.
         await page.click(".next .opts button", "Blue");
