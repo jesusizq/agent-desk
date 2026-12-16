@@ -1,11 +1,10 @@
 // @ts-check
-// Where things are on the screen: one column or two, what is in sight, the boxes' height, the edges
+// Where things are on the screen: one column or two, the boxes' height, the edges
 // that hide more, the keyboard over the page.
-import { byId, closeWindows, topDialog } from "./dom.js";
+import { closeWindows, topDialog } from "./dom.js";
 import { LIVE_ROW } from "./answer-parts.js";
 import { addProject, goToQuestion, howMany, inSelected, itemKey, needRank, openItems, page, S, selectedItem, shownSession, ui, waiting } from "./state.js";
 
-/** @typedef {import("../core/protocol.ts").Question} Question */
 /** @typedef {import("./state.js").Waiting} Waiting */
 
 // One column: a phone, where the card open in Waiting on you may be off screen. Same query as style.css.
@@ -60,42 +59,11 @@ export const panelShowsAsks = (sid) => topDialog()?.id === "session" && shownSes
 export const folded = (name, part) => ui.folds.get(name) ?? (ONE_COLUMN.matches && part !== "now");
 
 /**
- * The question shows where it lives: in its session's window, or with no window over the board, its line in its
- * session's card on the screen (a long board scrolls, and a phone's columns stack), 32 px of it (or all of it) clear of
- * the bubble and the move bar. Read once the page is drawn. @param {Question} q
- */
-export function questionInSight(q) {
-  if (panelShowsAsks(q.sessionId)) return true;
-  if (topDialog()) return false;
-  const key = itemKey(q);
-  const line = document.querySelector(`.pv-board :is([data-item="${CSS.escape(key)}"], [data-key="${CSS.escape(`q-${key}`)}"])`);
-  if (!line) return false;
-  // Inside the board's scroll area (a computer's) and what the screen shows of the window (a phone's, where the
-  // document scrolls; with iOS's keyboard up, the visual viewport, offset in it), less the fixed boxes over the
-  // line's column (the bubble, the move bar), each cut from the edge it sits at.
-  const r = line.getBoundingClientRect();
-  const area = line.closest(".page")?.getBoundingClientRect();
-  const vv = window.visualViewport;
-  const shownTop = vv?.offsetTop ?? 0;
-  const shownBottom = shownTop + (vv?.height ?? innerHeight);
-  let top = Math.max(shownTop, area?.top ?? shownTop);
-  let bottom = Math.min(shownBottom, area?.bottom ?? shownBottom);
-  for (const over of [byId("arrival"), byId("move-bar")]) {
-    const c = over.getBoundingClientRect();
-    if (!c.height || c.right <= r.left || c.left >= r.right) continue;
-    if (c.top + c.bottom > shownTop + shownBottom) bottom = Math.min(bottom, c.top);
-    else top = Math.max(top, c.bottom);
-  }
-  // A real share of the line, not its first pixel at an edge: that much is read, not glimpsed.
-  return Math.min(r.bottom, bottom) - Math.max(r.top, top) >= Math.min(r.height, 32);
-}
-
-/**
  * The board, on what waits on the developer: no window left over it, its project's cards
  * that wait drawn whole and in view the card open in Waiting on you; or, given the `project` of what waits when that is no question
  * (a review round, a failure), that project's cards in Waiting on you. @param {string} [project]
  */
-export function showWaiting(project) {
+function showWaiting(project) {
   closeWindows();
   const lead = project === undefined ? selectedItem(openItems())?.questions[0] : undefined;
   const name = lead ? S(lead.sessionId)?.project.name : project;

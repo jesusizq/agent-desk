@@ -43,12 +43,11 @@ export function noticeArrivals() {
     told.add(itemKey(q));
     const where = label(S(q.sessionId));
     call();
-    // In its open panel it comes in there; elsewhere the bubble, drawn after the page, keeps it only out of sight (renderArrival).
+    // In its open panel it comes in there; elsewhere nothing shows over the page: Waiting on you and the counts hold it.
     if (panelShowsAsks(q.sessionId)) ui.panelArrival = itemKey(q);
-    else ui.arrivals = [...ui.arrivals.filter((k) => k !== itemKey(q)), itemKey(q)];
     notify(TEXT.newQuestion(where), q.text, q.id, showOnDesk(q));
   }
-  // A review's new round calls as a question does; its line in its session's card, not a bubble, holds it.
+  // A review's new round calls as a question does; its line in its session's card holds it.
   for (const r of rounds) {
     const key = roundKey(r);
     if (ui.known.has(key)) continue;

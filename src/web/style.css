@@ -103,12 +103,12 @@ button.chip:hover { border-color: var(--border-strong); color: var(--text); }
 .chip.warn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--doing); flex: none; }
 
 /* The one card: a surface in a fine border. Those that float over the page add a shadow. */
-.pv-card, .pv-ph, .pv-fold, .pv-add-f, .pv-add-list, .next, .panel-question, .rtile, .viewer, .rv-opt, .menu, .mv-bar, .arrival, .boot-failed, .unlock-form {
+.pv-card, .pv-ph, .pv-fold, .pv-add-f, .pv-add-list, .next, .panel-question, .rtile, .viewer, .rv-opt, .menu, .mv-bar, .boot-failed, .unlock-form {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); }
 /* What floats over the page: raised in the dark theme, and a shadow. */
-.menu, .mv-bar, .arrival, .pv-add-list { background: var(--raise); box-shadow: var(--shadow-lg); }
+.menu, .mv-bar, .pv-add-list { background: var(--raise); box-shadow: var(--shadow-lg); }
 /* The open question, the one thing waiting for an answer here: the card's indigo border. */
-.next, .panel-question, .arrival { border: 2px solid var(--accent); }
+.next, .panel-question { border: 2px solid var(--accent); }
 
 /* Under the header, the status line alone: the desk out of reach, or a failure nothing on the page stands for. With
    none it takes no room but stays rendered: the focus it is given (pieces.js placeOf) must not drop to the page. */
@@ -703,24 +703,6 @@ mark { background: var(--border-strong); color: var(--text); border-radius: var(
   .reconnect-still { animation: rv-rise var(--dur-3) var(--ease-out); }
 }
 .reconnect-still { color: var(--muted); }
-/* A question that came out of sight: a small bubble at the screen's edge, answered there or taken to Needs you.
-   Over a window it comes from the top, under the window's head and tabs and within its right edge (arrivals.js measures them), clear of its title and of the box at its foot;
-   over a sheet, from the screen's top, clear of the sheet's rows. */
-.arrival { position: fixed; inset: auto calc(var(--dialog-right, 0px) + 18px) 46px auto; margin: 0; width: min(380px, calc(100vw - 36px)); max-height: min(72vh, 640px);
-  overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding: 11px 12px 12px 13px;
-  color: var(--text); }
-.arrival:not(:popover-open) { display: none; }
-.arrival.open { width: min(460px, calc(100vw - 36px)); }
-.arrival[data-edge="top"] { top: max(calc(var(--dialog-head, 0px) + 10px), calc(var(--viewport-top, 0px) + max(12px, env(safe-area-inset-top)))); bottom: auto; }
-.arr-head { display: flex; align-items: flex-start; gap: 8px; }
-.arr-status { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.arr-more { color: var(--muted); }
-.arr-q { font-weight: 600; line-height: 1.38; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; text-wrap: pretty; }
-.arr-q[hidden] { display: none; }
-.arr-x { flex: none; height: 26px; margin: -4px -2px 0 0; }
-.arr-body { display: flex; flex-direction: column; gap: 10px; }
-.arr-actions { display: flex; justify-content: flex-end; gap: 8px; }
-
 /* Motion only where it says something: cards arriving and leaving (motion.js), agents alive */
 .live { display: inline-grid; border-radius: 50%; }
 @media (prefers-reduced-motion: reduce) {
@@ -971,8 +953,8 @@ mark { background: var(--border-strong); color: var(--text); border-radius: var(
 .qafter.folded[data-cut] { --fade-b: 6em; }
 .said-fold { align-self: flex-start; }
 .said-fold:has(+ .folded:not([data-cut])), .folded:not([data-cut]) + .said-fold { display: none; }
-/* Over a conversation or in a bubble, the whole message scrolls in its own box, so the options and the box stay in view. */
-:is(.panel-question, .arr-body) :is(.qctx, .qafter) { max-height: min(32vh, 18em); overflow-y: auto; overscroll-behavior: contain; }
+/* Over a conversation, the whole message scrolls in its own box, so the options and the box stay in view. */
+.panel-question :is(.qctx, .qafter) { max-height: min(32vh, 18em); overflow-y: auto; overscroll-behavior: contain; }
 /* An option that answers at once reads as a button that acts: an arrow that sends, stronger under the pointer. */
 .answer .opts.sends button { display: flex; align-items: center; gap: 0; }
 .answer .opts .opt-text { flex: 1; min-width: 0; text-align: left; }
@@ -1481,15 +1463,6 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
 :root[data-compact] .chat-footer .answer textarea { max-height: min(calc(var(--viewport-height, 100dvh) * .3), calc(var(--viewport-height, 100dvh) * .55 - var(--footer-rest, 0px))); }
 /* The keyboard covers the home indicator: the box sits right on the keyboard. */
 :root[data-keyboard] .chat-footer { padding-bottom: 8px; }
-
-/* On a phone the bubble takes the screen's width at its foot; typed in, it sits on the keyboard as a
-   composer does, and while another box is typed in it comes from the top, clear of that box. */
-@media (max-width: 700px), (max-height: 500px) {
-  .arrival, .arrival.open { left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); width: auto;
-    bottom: calc(10px + env(safe-area-inset-bottom)); max-height: min(70dvh, calc(var(--viewport-height, 100dvh) - 140px)); }
-  :root[data-keyboard] .arrival[data-edge="bottom"]:not(:focus-within) { top: calc(var(--viewport-top, 0px) + max(12px, env(safe-area-inset-top))); bottom: auto; }
-  :root[data-keyboard] .arrival:focus-within { top: auto; bottom: calc(var(--keyboard, 0px) + 8px); max-height: calc(var(--viewport-height, 100dvh) - 24px - env(safe-area-inset-top)); }
-}
 
 
 /* Touch: targets a finger can hit, inputs iOS does not zoom into, no keyboard hints. */

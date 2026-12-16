@@ -104,10 +104,7 @@ export const ui = {
   /** @type {Map<string, Outgoing>} what is sent from a session's conversation, on its way or delivered, shown there until the conversation holds it */ outbox: new Map(),
   /** the window scrolls to its newest message at its next drawing */ panelToEnd: false,
   /** the window's conversation follows its newest message: not scrolled up to read (follow.js) */ panelStick: true,
-  /** @type {string[]} questions that arrived out of sight, as items, oldest first: the arrival bubble shows the last */ arrivals: [],
-  /** the arrival bubble shows its question whole, to answer it there */ arrivalOpen: false,
   /** @type {string | null} a question that arrived in the open window, to draw coming in */ panelArrival: null,
-  /** a part of the bubble's question answered with the keys: the part still open takes the focus */ arrivalFocus: false,
   /** @type {Map<string, number>} questions answered from the desk, shown answered on their card until then */ resolved: new Map(),
   /** @type {string | null} a question answered with the keys, on the board or in the window: the box that takes its place there takes the focus */ focusAfter: null,
   /** @type {{ key: string, until: number } | null} the session control waiting for its confirming click */ armed: null,
@@ -424,12 +421,6 @@ export const holdsAny = (s) => {
   const held = heldFor(s.id);
   return waitsSince(s.id, held) !== null || held.results.length > 0;
 };
-
-/** @param {string} key */
-export function itemByKey(key) {
-  const q = data.questions.find((x) => itemKey(x) === key);
-  return q ? itemOf(q) : undefined;
-}
 
 /**
  * What waits on the developer, oldest first: questions and permission prompts, review rounds not opened yet

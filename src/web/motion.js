@@ -555,11 +555,11 @@ export function grow(el) {
   );
 }
 
-/** Something that comes into a place already shown (a question into a conversation, a bubble at the screen's edge): it rises in from `dy` px off. @param {Element} el @param {number} [dy] */
-export function arrive(el, dy = 10) {
+/** Something that comes into a place already shown (a question into its open conversation): it rises in from 10 px below. @param {Element} el */
+export function arrive(el) {
   if (reducedMotion()) return;
   const t = tokens();
-  play(el, [{ opacity: 0, transform: `translateY(${dy}px)` }, { opacity: 1, transform: "none" }], { duration: t.move, easing: t.easing });
+  play(el, [{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }], { duration: t.move, easing: t.easing });
 }
 
 /** What takes the place of what was shown, sideways (the next session in its panel): it slides in from `dx` px off. @param {Element} el @param {number} dx */
@@ -578,33 +578,9 @@ export function springBack(el) {
   play(el, [{ transform: from }, { transform: "none" }], { duration: t.fade, easing: t.easing });
 }
 
-/**
- * Shrinks `el` into `to` (where what it showed now lives), or fades it where it is when there is
- * nowhere to go. Returns the animation, or null when nothing moves (reduced motion).
- * @param {HTMLElement} el @param {Element | null} to
- */
-export function retreat(el, to) {
-  if (reducedMotion()) return null;
-  const t = tokens();
-  for (const a of el.getAnimations()) if (a.id === MOTION) a.cancel();
-  const from = el.getBoundingClientRect();
-  const at = to?.getClientRects().length ? to.getBoundingClientRect() : null;
-  const end = at
-    ? { opacity: 0, transform: `translate(${at.left + at.width / 2 - (from.left + from.width / 2)}px, ${at.top + at.height / 2 - (from.top + from.height / 2)}px) scale(.12)` }
-    : { opacity: 0, transform: "scale(.96)" };
-  return play(el, [{ opacity: 1, transform: "none" }, end], { duration: at ? t.move : t.fade, easing: "ease-in", fill: "forwards" });
-}
-
 /** What replaces a placeholder fades in, rather than appearing in one frame. @param {(Element | null)[]} els */
 export function fadeIn(...els) {
   if (reducedMotion()) return;
   const t = tokens();
   for (const el of els) if (el) play(el, [{ opacity: 0 }, { opacity: 1 }], { duration: t.fade, easing: t.easing });
-}
-
-/** A short double bump, the one loud cue of the header. @param {Element} el */
-export function bump(el) {
-  if (reducedMotion()) return;
-  for (const a of el.getAnimations()) if (a.id === "bump") a.cancel();
-  el.animate([{ transform: "scale(1)" }, { transform: "scale(1.08)", offset: 0.3 }, { transform: "scale(1)" }], { duration: 500, iterations: 2, easing: "ease-out", id: "bump" });
 }

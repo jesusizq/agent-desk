@@ -1,14 +1,11 @@
-// The page in a real headless Chrome, over the demo store: arrivals, forgetting and the question's card.
-import * as fs from "node:fs";
+// The page in a real headless Chrome, over the demo store: a question arriving, forgetting and the question's card.
 import * as http from "node:http";
-import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD } from "./board-fixtures.ts";
-import { arrived, base, browser, DRAWN, elsewhere, NO_DRAFT_KEPT, QUIET_OUT_OF_REACH, open, openPhone, openResultOf, ownDesk, ownPhone, pages, pickQuestion, sessionChipOf, setFolded, setupPage, SKIP, STILL, store, toCard, toConversation, withBoards } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, elsewhere, NO_DRAFT_KEPT, QUIET_OUT_OF_REACH, open, openPhone, openResultOf, pages, pickQuestion, sessionChipOf, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
-describe("page: arrivals, forgetting and the question's card", SKIP, () => {
+describe("page: a question arriving, forgetting and the question's card", SKIP, () => {
   setupPage();
 
   describe("a question that arrives tells of itself without interrupting", () => {
@@ -22,24 +19,11 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
         store.updateSession(id, (s) => ({ ...s, state: "ended" }));
       };
     }
-    const bubble = "document.getElementById('arrival')";
-    const bubbleUp = `${bubble}.matches(':popover-open') && !${bubble}.inert`;
-    /** The bubble's 8 s before it goes back into Waiting on you pass when the test says (`retreatNow()`, the count of retreats it ran), never during its steps on a loaded machine. */
-    const heldRetreat =
-      "const later = window.setTimeout, drop = window.clearTimeout, due = new Map(); let n = 0;" +
-      "window.setTimeout = (f, ms, ...a) => (ms === 8000 ? (due.set(--n, () => f(...a)), n) : later(f, ms, ...a));" +
-      "window.clearTimeout = (id) => (due.delete(id) ? undefined : drop(id));" +
-      "window.retreatNow = () => { const run = [...due.values()]; due.clear(); run.forEach((f) => f()); return run.length; };";
-    async function openWith(source: string, width = 1400, height = 900): Promise<Page> {
-      const page = await browser.newPage(width, height);
-      pages.push(page);
-      await page.send("Page.addScriptToEvaluateOnNewDocument", { source });
-      await page.goto(base + "/");
-      await page.waitFor(DRAWN);
-      return page;
-    }
+    /** What shows over the page: the open windows and popovers, by id. */
+    const over = "[...document.querySelectorAll('dialog[open], :popover-open')].map((e) => e.id)";
+    const counted = "Number(/^\\((\\d+)\\) /.exec(document.title)?.[1] ?? 0)";
 
-    it("in the asking session's open panel, comes into its conversation: no bubble, nothing said elsewhere, the focus left where it was", async () => {
+    it("in the asking session's open panel, comes into its conversation: nothing over it, nothing said elsewhere, the focus left where it was", async () => {
       const done = listening("arrive-panel", "asks in its panel");
       try {
         const page = await open();
@@ -54,371 +38,77 @@ describe("page: arrivals, forgetting and the question's card", SKIP, () => {
         assert.equal(await page.eval<number>("rose"), 1, "it comes into the panel's foot with a motion");
         await new Promise((r) => setTimeout(r, 400));
         assert.deepEqual(
-          await page.eval(`[${bubble}.matches(':popover-open'), document.querySelectorAll('.said-note, .status-line[data-key^=said]').length, document.activeElement === document.querySelector('#session .dhead .dclose')]`),
-          [false, 0, true],
+          await page.eval(`[${over}, document.querySelectorAll('.said-note, .status-line[data-key^=said]').length, document.activeElement === document.querySelector('#session .dhead .dclose')]`),
+          [["session"], 0, true],
         );
         await page.press("Escape");
       } finally {
         done();
       }
     });
-
-    /** Where the line of what demo-pagos asks lands on the board: its top, and the bottom of the board's scroll area. */
-    const landed = (text: string) =>
-      `(() => { const l = [...document.querySelectorAll('.pv-col[data-column=Waiting] .pv-need')].find((r) => r.textContent.includes(${JSON.stringify(text)})); return l ? [l.getBoundingClientRect().top, l.closest('.page').getBoundingClientRect().bottom] : null; })()`;
 
     it("in sight on the board, arrives in its session's card only", async () => {
       // A screen tall enough for the card the session's question raises into Waiting on you.
       const page = await open(1400, 1400);
+      const line = "[...document.querySelectorAll('.pv-col[data-column=Waiting] .pv-need')].find((r) => r.textContent.includes('Arriving in plain sight?'))";
       const asked = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Arriving in plain sight?" });
       try {
-        await page.waitFor(`${landed("Arriving in plain sight?")} !== null`);
-        const [top, bottom] = await page.eval<[number, number]>(landed("Arriving in plain sight?"));
+        await page.waitFor(`${line} !== undefined`);
+        const [top, bottom] = await page.eval<[number, number]>(`[${line}.getBoundingClientRect().top, ${line}.closest('.page').getBoundingClientRect().bottom]`);
         assert.ok(top < bottom, `its line on the screen: ${top} above ${bottom}`);
         await new Promise((r) => setTimeout(r, 400));
-        assert.deepEqual(await page.eval(`[${bubble}.matches(':popover-open'), document.querySelectorAll('.said-note, .status-line[data-key^=said]').length]`), [false, 0]);
+        assert.deepEqual(await page.eval(`[${over}, document.querySelectorAll('.said-note, .status-line[data-key^=said]').length]`), [[], 0]);
       } finally {
         store.dismiss(asked.id);
       }
     });
 
-    it("on a computer, landing in a card below the board's scroll area, is out of sight: a bubble tells of it, gone once scrolled to", async () => {
-      // Its 8 s retreat held: only the scroll takes the bubble away.
-      const page = await openWith(heldRetreat);
-      const asked = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Arriving below the screen?" });
-      try {
-        await page.waitFor(`${landed("Arriving below the screen?")} !== null && ${bubbleUp}`);
-        const [top, bottom] = await page.eval<[number, number]>(landed("Arriving below the screen?"));
-        assert.ok(top >= bottom, `its line under the board's scroll area: ${top} below ${bottom}`);
-        await page.eval("[...document.querySelectorAll('.pv-waiting .pv-need')].find((r) => r.textContent.includes('Arriving below the screen?')).scrollIntoView({ block: 'center' })");
-        await page.waitFor(`!${bubble}.matches(':popover-open')`);
-      } finally {
-        store.dismiss(asked.id);
-      }
-    });
-
-    it("out of sight, a bubble over the window says where and what, answered whole in place, and leaves once answered", async () => {
-      const done = listening("arrive-out", "asks out of sight");
-      try {
-        const page = await open();
-        await openResultOf(page, "Three pay button variants");
-        store.ask({ sessionId: "arrive-out", kind: "question", text: "Which pay button ships?", context: "Variant B tested best on phones.", options: ["A", "B", "C"] });
-        await page.waitFor(`${bubbleUp} && !${bubble}.getAnimations().length`); // come to rest
-        assert.deepEqual(
-          await page.eval(`[${bubble}.parentElement.id, ${bubble}.getAttribute('aria-label'), [...${bubble}.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent)]`),
-          ["result", "New question", ["Hide this notice: the question stays on the board", "Expand", "Go"]],
-          "inside the window on top, so it can be clicked; every button named",
-        );
-        assert.match(await page.eval<string>(`${bubble}.querySelector('[role=status]').textContent`), /^web-shop›.*asks out of sightWhich pay button ships\?$/, "it says where and what, read out politely");
-        const head = await page.eval<number>("document.querySelector('#result .dhead').getBoundingClientRect().bottom");
-        assert.ok((await page.eval<number>(`${bubble}.getBoundingClientRect().top`)) >= head, "under the window's head");
-        assert.equal(await page.eval<number>("document.querySelectorAll('.said-note, .status-line[data-key^=said]').length"), 0, "nothing said elsewhere");
-        await page.click("#arrival .arr-expand");
-        await page.waitFor("document.querySelector('#arrival .arr-body textarea')");
-        assert.match(await page.eval<string>("document.querySelector('#arrival .arr-body').textContent"), /Variant B tested best on phones\..*Which pay button ships\?/, "the whole question, after what was said before it");
-        await page.eval("document.querySelector('#arrival textarea').focus()");
-        await page.press("Escape");
-        assert.deepEqual(await page.eval("[!!document.querySelector('#arrival .arr-body'), document.getElementById('result').open]"), [false, true], "Escape folds the bubble, not the window under it");
-        await page.click("#arrival .arr-expand");
-        await page.waitFor("document.querySelector('#arrival .arr-body textarea')");
-        await page.click("#arrival .opts button", "B");
-        await page.waitFor("document.querySelector('#arrival .resolved-line')?.textContent.includes('Answered')");
-        assert.deepEqual(store.takeInbox("arrive-out").map((e) => e.answer), ["B"], "delivered as picked, to the session that asked");
-        await page.waitFor(`!${bubble}.matches(':popover-open')`);
-        assert.deepEqual(await page.eval(`[document.getElementById('result').open, document.querySelectorAll('.said-note, .status-line[data-key^=said]').length]`), [true, 0], "the window stays; nothing said elsewhere");
-        await page.press("Escape");
-      } finally {
-        done();
-      }
-    });
-
-    it("Go opens it in its card in Waiting on you, with the window over the board closed; one bubble counts the others", async () => {
-      const page = await open();
-      await openResultOf(page, "Three pay button variants");
-      const first = store.ask({ sessionId: "demo-pagos", kind: "question", text: "First while a window is open?" });
-      await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('First while a window is open?')`);
-      const second = store.ask({ sessionId: "demo-iva", kind: "question", text: "Second while a window is open?" });
-      try {
-        await page.waitFor(`${bubble}.textContent.includes('Second while a window is open?')`);
-        assert.match(await page.eval<string>(`${bubble}.querySelector('.arr-more').textContent`), /^\+1 more$/);
-        assert.equal(await page.eval<number>("document.querySelectorAll('#arrival').length"), 1, "one bubble, never a wall");
-        await page.click("#arrival .arr-go");
-        await page.waitFor(`!${bubble}.matches(':popover-open') && document.querySelector('.pv-col[data-column=Waiting] .next:not([data-leaving])')?.textContent.includes('Second while a window is open?')`);
-        assert.equal(await page.eval<boolean>("document.getElementById('result').open"), false, "the window over the board closed");
-      } finally {
-        store.dismiss(first.id);
-        store.dismiss(second.id);
-      }
-    });
-
-    it("goes back into Waiting on you by itself, never while expanded or under the pointer; Escape folds it, then hides it", async () => {
-      const page = await openWith(heldRetreat);
-      await openResultOf(page, "Three pay button variants");
-      await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 400 });
-      const first = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Left alone, where does it go?" });
-      try {
-        await page.waitFor(bubbleUp);
-        await page.eval("window.bumped = 0; const a = Element.prototype.animate; Element.prototype.animate = function (f, o) { if (this.matches('.pv-waiting > .pv-ch') && o?.id === 'bump') bumped++; return a.call(this, f, o); }");
-        assert.equal(await page.eval<number>("retreatNow()"), 1, "left alone, it was due to go");
-        await page.waitFor(`!${bubble}.matches(':popover-open')`, 3000);
-        assert.equal(await page.eval<number>("bumped"), 1, "the head of Waiting on you it went into says so");
-        assert.ok(store.openQuestions("demo-pagos").some((q) => q.id === first.id), "the question still waits on the board");
-
-        const second = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Expanded, does it stay?" });
-        try {
-          await page.waitFor(`${bubbleUp} && !${bubble}.getAnimations().length`);
-          assert.equal(await page.eval<string>(`getComputedStyle(${bubble}).opacity`), "1", "back after a retreat, it shows whole");
-          await page.click("#arrival .arr-expand");
-          await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 400 });
-          await page.eval("document.activeElement.blur()");
-          // Once the page has rescheduled its retreat, a frame after the focus left it.
-          assert.equal(await page.eval<number>("new Promise((r) => requestAnimationFrame(() => r(retreatNow())))"), 0, "expanded, no retreat is even due");
-          assert.equal(await page.eval<boolean>(bubbleUp), true, "expanded, it stays");
-          await page.eval("document.querySelector('#arrival textarea').focus()");
-          await page.press("Escape");
-          assert.equal(await page.eval<boolean>("!document.querySelector('#arrival .arr-body') && document.activeElement.matches('#arrival .arr-expand')"), true, "Escape folds it");
-          await page.press("Escape");
-          await page.waitFor(`!${bubble}.matches(':popover-open')`);
-          assert.equal(await page.eval<boolean>("document.getElementById('result').open"), true, "and then hides it, nothing else");
-        } finally {
-          store.dismiss(second.id);
-        }
-      } finally {
-        store.dismiss(first.id);
-      }
-    });
-
-    it("leaves when its question is answered elsewhere", async () => {
-      const page = await open();
-      await openResultOf(page, "Three pay button variants");
-      const asked = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Answered in the terminal instead?" });
-      await page.waitFor(bubbleUp);
-      store.dismiss(asked.id);
-      await page.waitFor(`!${bubble}.matches(':popover-open')`);
-    });
-
-    it("on a phone, sits at the screen's foot, inside it, while its project is filtered out", async () => {
-      const page = await open(390, 844);
-      await page.click("#projects button", "invoices-api");
-      const asked = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Seen with its project filtered out?" });
-      try {
-        await page.waitFor(`${bubbleUp} && !${bubble}.getAnimations().length`); // come to rest
-        const [left, right, bottom] = await page.eval<[number, number, number]>(`(() => { const r = ${bubble}.getBoundingClientRect(); return [r.left, r.right, r.bottom]; })()`);
-        assert.ok(left >= 8 && right <= 382 && bottom <= 844 && bottom >= 820, `inside the screen, at its foot: ${left} ${right} ${bottom}`);
-        await page.click("#projects button", "All");
-        // Shown again, its project may be folded to a line, which does not draw the question: unfolded and scrolled to, it is in sight.
-        await setFolded(page, "web-shop", false);
-        await page.eval("[...document.querySelectorAll('.pv-waiting .pv-need')].find((r) => r.textContent.includes('Seen with its project filtered out?')).scrollIntoView({ block: 'center' })");
-        await page.waitFor(`!${bubble}.matches(':popover-open')`); // now in sight
-      } finally {
-        store.dismiss(asked.id);
-        // The pages share one profile: the project chosen must not reach the next test.
-        await page.eval("localStorage.removeItem('agent-desk:projects')");
-      }
-    });
-
-    it("on a phone, in a project folded to a line or under the window, is out of sight: a bubble tells of it", () =>
-      ownPhone(async (page, own) => {
-        own.upsertSession({ id: "arrive-folded", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "asks while folded", state: "waiting" });
-        const stop = own.listen("arrive-folded");
-        try {
-          await setFolded(page, "web-shop", true);
-          const first = own.ask({ sessionId: "arrive-folded", kind: "question", text: "Asked into a folded project?" });
-          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked into a folded project?')`);
-          own.dismiss(first.id);
-          await page.waitFor(`!${bubble}.matches(':popover-open')`);
-          await setFolded(page, "web-shop", false);
-          // Below invoices-api, whose question is the oldest: a tap lands only on what is on screen.
-          await page.eval("document.querySelector('.pv-waiting .pv-g[data-key=\"n-web-shop\"]').scrollIntoView({ block: 'start' })");
-          await page.tap(".pv-waiting .pv-card[data-key='nc-demo-checkout'] .pv-t > span");
-          await page.waitFor(arrived("session"));
-          own.ask({ sessionId: "arrive-folded", kind: "question", text: "Asked under the window?" });
-          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes("Asked under the window?")`);
-        } finally {
-          stop();
-        }
-      }),
-    );
-
+    // The app badge, which headless Chrome leaves out, recorded as the page sets it; and every motion started outside the board.
+    const spies =
+      "window.badges = []; Object.defineProperty(navigator, 'setAppBadge', { value: (n) => (badges.push(n), Promise.resolve()), configurable: true });" +
+      "Object.defineProperty(navigator, 'clearAppBadge', { value: () => (badges.push(0), Promise.resolve()), configurable: true });" +
+      "window.moved = []; const animate = Element.prototype.animate; Element.prototype.animate = function (f, o) { if (!this.closest('#view')) moved.push(this.id || this.className); return animate.call(this, f, o); };";
     for (const [where, width, height] of [["on a computer", 1400, 900], ["on a phone", 390, 844]] as const)
-      it(`${where}, over the window, comes in under its head and tabs, within its edges`, () =>
-        ownDesk(async (page, own) => {
-          await page.resize(width, height);
-          await page.eval("location.hash = '#s=demo-checkout'");
-          await page.waitFor(arrived("session"));
-          await toCard(page);
-          own.ask({ sessionId: "demo-pagos", kind: "question", text: "Retry for a day or a week?" });
-          await page.waitFor(`${bubble}.matches(':popover-open') && ${STILL}`);
-          const [top, left, right, head, from, to] = await page.eval<[number, number, number, number, number, number]>(
-            `(() => { const r = ${bubble}.getBoundingClientRect(), w = document.getElementById('session').getBoundingClientRect(), p = document.querySelector('#session .win-parts').getBoundingClientRect(); return [r.top, r.left, r.right, p.top, w.left, w.right]; })()`,
+      it(`${where}, from a session out of sight, shows nothing over the window, moves no focus, and waits in Waiting on you and the counts`, async () => {
+        const page = await browser.newPage(width, height);
+        pages.push(page);
+        await page.send("Page.addScriptToEvaluateOnNewDocument", { source: spies });
+        await page.goto(base + "/");
+        await page.waitFor(DRAWN);
+        await page.eval("location.hash = '#s=demo-checkout'");
+        await page.waitFor(`${arrived("session")} && ${STILL}`);
+        await page.eval("document.querySelector('#session .dhead .dclose').focus()");
+        const [title, badge] = await page.eval<[number, number]>(`[${counted}, badges.at(-1)]`);
+        await page.eval("moved.length = 0");
+        const asked = store.ask({ sessionId: "demo-pagos", kind: "question", text: "Asked out of sight?", options: ["Yes", "No"] });
+        try {
+          await page.waitFor(`${counted} === ${title + 1} && [...document.querySelectorAll('.pv-waiting .pv-need')].some((l) => l.textContent.includes('Asked out of sight?'))`);
+          // Long enough for anything drawn after the page (a bubble was) to have come.
+          await new Promise((r) => setTimeout(r, 400));
+          assert.deepEqual(
+            await page.eval(`[${over}, document.activeElement === document.querySelector('#session .dhead .dclose'), moved, badges.at(-1)]`),
+            [["session"], true, [], badge + 1],
+            "only the window over the board, the focus where it was, no motion over the page; the badge counts it",
           );
-          assert.ok(top >= head && left > from && right < to, JSON.stringify({ top, head, left, from, right, to }));
-        }));
-
-    it("on a phone, on the window's card tab, is out of sight: a bubble tells of it; on its conversation, it comes in there, though its session lets the card go as it asks", () =>
-      withBoards({ "web-shop": "# web-shop\n\n## Doing\n- Receipt emails [lock] arrive-held\n" }, async () => {
-        const done = listening("arrive-held", "holds the receipt card");
-        try {
-          const page = await openPhone();
-          await page.eval(`[...document.querySelectorAll(".pv-doing .pv-fold")].find((b) => b.textContent.includes("Receipt emails")).scrollIntoView({ block: "center" })`);
-          await page.tap(".pv-doing .pv-fold", "Receipt emails");
-          await page.waitFor("document.querySelector('.pv-card[data-title=\"Receipt emails\"]')");
-          await page.eval("document.querySelector('.pv-card[data-title=\"Receipt emails\"]').scrollIntoView({ block: 'center' })");
-          await page.tap(".pv-card[data-title='Receipt emails'] .pv-t > span");
-          await page.waitFor(arrived("session"));
-          await toCard(page);
-          const under = store.ask({ sessionId: "arrive-held", kind: "question", text: "Asked under its card?" });
-          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked under its card?')`);
-          await toConversation(page);
-          await page.waitFor(`!${bubble}.matches(':popover-open') && document.querySelector('#session .panel-question')?.textContent.includes('Asked under its card?')`);
-          store.dismiss(under.id);
-          await page.waitFor("!document.querySelector('#session .panel-question')");
-          // Read by the same fetch: the card let go, and the question, which the window still shows.
-          fs.writeFileSync(path.join(process.env.AGENT_DESK_BOARDS ?? "", "web-shop", "board.md"), "# web-shop\n\n## Doing\n- Receipt emails\n");
-          store.ask({ sessionId: "arrive-held", kind: "question", text: "Asked as the card goes?" });
-          await page.waitFor("document.querySelector('#session .panel-question')?.textContent.includes('Asked as the card goes?')");
-          assert.equal(await page.eval<boolean>(`${bubble}.matches(':popover-open')`), false);
+          assert.equal(await page.eval<boolean>("document.body.textContent.includes('Expand')"), false, "nothing to expand");
         } finally {
-          done();
+          store.dismiss(asked.id);
         }
-      }),
-    );
+      });
 
-    it("on a phone, scrolled to until its line lies under the bubble at the screen's foot, is still out of sight: the bubble goes once the line clears it", () =>
-      withBoards({ "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD, infra: INFRA_BOARD }, async () => {
-        const done = listening("arrive-under", "asks under the bubble");
-        try {
-          const page = await openWith(heldRetreat, 390, 844);
-          for (const name of ["web-shop", "invoices-api", "docs-site", "infra"]) await page.eval(`document.querySelector(".pv-g.folded[data-key='g-${name}'] .pv-fold")?.click()`);
-          await page.eval("scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })");
-          store.ask({ sessionId: "arrive-under", kind: "question", text: "Asked under the bubble?" });
-          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked under the bubble?') && !${bubble}.getAnimations().length`);
-          const line = "[...document.querySelectorAll('.pv-waiting .pv-need')].find((l) => l.textContent.includes('Asked under the bubble?'))";
-          const frames = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))";
-          // Its line's top 8 px below the bubble's: on the screen, but under the bubble.
-          await page.eval(`scrollBy({ top: ${line}.getBoundingClientRect().top - ${bubble}.getBoundingClientRect().top - 8, behavior: 'instant' })`);
-          const [top, under, bottom] = await page.eval<[number, number, number]>(`[${line}.getBoundingClientRect().top, ${bubble}.getBoundingClientRect().top, innerHeight]`);
-          assert.ok(top > under && top < bottom, `its line on the screen, under the bubble: ${top} between ${under} and ${bottom}`);
-          await page.eval(frames);
-          assert.equal(await page.eval<boolean>(bubbleUp), true, "the bubble stays: the line under it is not seen");
-          // Clear of the bubble, the line is seen: the bubble goes.
-          await page.eval(`scrollBy({ top: ${line}.getBoundingClientRect().bottom - ${bubble}.getBoundingClientRect().top + 8, behavior: 'instant' })`);
-          await page.waitFor(`!${bubble}.matches(':popover-open')`);
-        } finally {
-          done();
-        }
-      }),
-    );
-
-    it("on a phone, landing above the screen while the developer reads the columns below, is out of sight: a bubble tells of it", () =>
-      withBoards({ "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD, infra: INFRA_BOARD }, async () => {
-        const done = listening("arrive-below", "asks above the screen");
-        try {
-          const page = await openPhone();
-          // Every project unfolded: the columns under Waiting on you run longer than the screen.
-          for (const name of ["web-shop", "invoices-api", "docs-site", "infra"]) await page.eval(`document.querySelector(".pv-g.folded[data-key='g-${name}'] .pv-fold")?.click()`);
-          await page.eval("scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })");
-          assert.ok(await page.eval<boolean>("document.querySelector('.pv-waiting .pv-g[data-key=\"n-web-shop\"]').getBoundingClientRect().bottom < 0"), "web-shop's cards in Waiting on you above the screen");
-          store.ask({ sessionId: "arrive-below", kind: "question", text: "Asked above the screen?" });
-          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked above the screen?')`);
-          assert.ok(await page.eval<boolean>("[...document.querySelectorAll('.pv-waiting .pv-need')].some((l) => l.textContent.includes('Asked above the screen?'))"), "drawn in its session's card, above");
-        } finally {
-          done();
-        }
-      }),
-    );
-
-    it("on a touch screen, gives the bubble's × and the status line's × a finger's reach", async () => {
-      const done = listening("arrive-reach", "asks for a finger");
-      try {
-        const page = await openPhone();
-        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
-        await page.click(".pv-ses", "checkout redesign");
-        await page.waitFor(arrived("session"));
-        store.ask({ sessionId: "arrive-reach", kind: "question", text: "Reached by a finger?" });
-        await page.waitFor(`${bubbleUp} && !${bubble}.getAnimations().length`);
-        await page.eval(`import("/pieces.js").then((m) => m.report("Said for a finger to dismiss"))`);
-        await page.waitFor("document.querySelector('#status .status-x')?.checkVisibility() || document.querySelector('.status-over .status-x')?.checkVisibility()");
-        assert.deepEqual(
-          await page.eval<string[]>("['.arr-x', '.status-x'].filter((x) => ![...document.querySelectorAll(x)].some((b) => b.checkVisibility()))"),
-          [],
-          "both crosses on the screen",
-        );
-        assert.deepEqual(await page.eval<string[]>(QUIET_OUT_OF_REACH), [], "a finger lands on each 21 px from its centre every way");
-      } finally {
-        done();
-      }
+    it("on a touch screen, gives the status line's × over a window a finger's reach", async () => {
+      const page = await openPhone();
+      await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
+      await page.click(".pv-ses", "checkout redesign");
+      await page.waitFor(arrived("session"));
+      await page.eval(`import("/pieces.js").then((m) => m.report("Said for a finger to dismiss"))`);
+      await page.waitFor("document.querySelector('#status .status-x')?.checkVisibility() || document.querySelector('.status-over .status-x')?.checkVisibility()");
+      assert.deepEqual(
+        (await page.eval<string[]>(QUIET_OUT_OF_REACH)).filter((b) => b.includes(".status-x")),
+        [],
+        "a finger lands on it 21 px from its centre every way",
+      );
     });
-
-    it("on a phone with iOS's keyboard up, reads in sight by what the screen shows, the visual viewport offset in the page", () =>
-      withBoards({ "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD, infra: INFRA_BOARD }, async () => {
-        const done = listening("arrive-keyboard", "asks over the keyboard");
-        // As iOS with its keyboard up: the layout keeps its height, the screen shows [shownTop, shownTop + 400] of it, and innerHeight follows.
-        const keyboard = `(() => {
-          const vv = new EventTarget();
-          window.shownTop = 0;
-          Object.defineProperties(vv, { height: { value: 400 }, width: { get: () => document.documentElement.clientWidth }, offsetTop: { get: () => shownTop }, scale: { value: 1 } });
-          Object.defineProperty(window, "visualViewport", { value: vv });
-          Object.defineProperty(window, "innerHeight", { get: () => vv.height, configurable: true });
-        })()`;
-        try {
-          const page = await openWith(`${keyboard};${heldRetreat}`, 390, 844);
-          for (const name of ["web-shop", "invoices-api", "docs-site", "infra"]) await page.eval(`document.querySelector(".pv-g.folded[data-key='g-${name}'] .pv-fold")?.click()`);
-          await page.eval("scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }); shownTop = 300");
-          store.ask({ sessionId: "arrive-keyboard", kind: "question", text: "Asked over the keyboard?" });
-          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked over the keyboard?')`);
-          const line = "[...document.querySelectorAll('.pv-waiting .pv-need')].find((l) => l.textContent.includes('Asked over the keyboard?'))";
-          const frames = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))";
-          await page.waitFor(STILL); // the cards unfolded and the one that came still grow, and move the line
-          // In the page's top 300 px, above what the screen shows: not seen, though inside [0, innerHeight].
-          await page.eval(`scrollBy({ top: ${line}.getBoundingClientRect().top - 100, behavior: 'instant' })`);
-          assert.equal(await page.eval<number>(`Math.round(${line}.getBoundingClientRect().top)`), 100, "the line 100 px down the page");
-          await page.eval(frames);
-          assert.equal(await page.eval<boolean>(bubbleUp), true, "the bubble stays: the line is above the screen");
-          // At 450, past innerHeight but inside what the screen shows: seen, the bubble goes.
-          await page.eval(`scrollBy({ top: ${line}.getBoundingClientRect().top - 450, behavior: 'instant' })`);
-          assert.equal(await page.eval<number>(`Math.round(${line}.getBoundingClientRect().top)`), 450, "the line 450 px down the page");
-          await page.waitFor(`!${bubble}.matches(':popover-open')`);
-          // With the keyboard up (as iOS's leaves the page) the bubble comes from the top of what the screen shows, though
-          // past innerHeight's middle: it hides the lines above its foot, so a line just under it is seen.
-          await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
-          await page.eval("document.documentElement.toggleAttribute('data-keyboard', true); document.documentElement.style.setProperty('--viewport-top', '300px')");
-          await page.eval("scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })");
-          store.ask({ sessionId: "arrive-keyboard", kind: "question", text: "Asked under the bubble?" });
-          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked under the bubble?') && !${bubble}.getAnimations().length`);
-          assert.equal(await page.eval<number>(`Math.round(${bubble}.getBoundingClientRect().top)`), 312, "the bubble at the top of what the screen shows");
-          const under = "[...document.querySelectorAll('.pv-waiting .pv-need')].find((l) => l.textContent.includes('Asked under the bubble?'))";
-          await page.eval(`scrollBy({ top: ${under}.getBoundingClientRect().top - ${bubble}.getBoundingClientRect().bottom - 40, behavior: 'instant' })`);
-          assert.equal(
-            await page.eval<number>(`Math.round(${under}.getBoundingClientRect().top - ${bubble}.getBoundingClientRect().bottom)`),
-            40,
-            "the line 40 px under the bubble",
-          );
-          await page.waitFor(`!${bubble}.matches(':popover-open')`);
-        } finally {
-          done();
-        }
-      }),
-    );
-
-    it("in a browser with no visual viewport, reads in sight by the window", () =>
-      withBoards({ "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD, infra: INFRA_BOARD }, async () => {
-        const done = listening("arrive-no-viewport", "asks with no visual viewport");
-        try {
-          const page = await openWith(`delete window.visualViewport;${heldRetreat}`, 390, 844);
-          assert.equal(await page.eval<string>("typeof visualViewport"), "undefined", "no visual viewport");
-          for (const name of ["web-shop", "invoices-api", "docs-site", "infra"]) await page.eval(`document.querySelector(".pv-g.folded[data-key='g-${name}'] .pv-fold")?.click()`);
-          await page.eval("scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })");
-          store.ask({ sessionId: "arrive-no-viewport", kind: "question", text: "Asked with no visual viewport?" });
-          await page.waitFor(`${bubbleUp} && ${bubble}.textContent.includes('Asked with no visual viewport?') && !${bubble}.getAnimations().length`);
-          const line = "[...document.querySelectorAll('.pv-waiting .pv-need')].find((l) => l.textContent.includes('Asked with no visual viewport?'))";
-          await page.eval(`scrollBy({ top: ${line}.getBoundingClientRect().top - 200, behavior: 'instant' })`);
-          await page.waitFor(`!${bubble}.matches(':popover-open')`);
-        } finally {
-          done();
-        }
-      }),
-    );
   });
 
   it("a message that cannot be sent stays in the conversation with why and Retry, kept on the device, and Retry sends it once", async () => {

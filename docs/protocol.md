@@ -522,7 +522,7 @@ in Waiting on you instead, each of those a line inside it, with the session's na
 it stays in as a tag; board.md never changes, and the card goes back once nothing waits. Waiting on you
 holds those cards first, in the same order (`needRank`), so the oldest open question leads it, then under a "Waiting" line the board's Waiting cards,
 which wait on something else. The oldest open question of the projects shown (or the one chosen: from a
-notification or the arrival bubble) is open in its card, answerable there (options,
+notification) is open in its card, answerable there (options,
 its own words, dictation, "Earlier in this session", Dismiss); a digit key 1–9 picks an option of its
 first open question (of the one the window shows, when it is open), its box taking the focus, and Enter
 sends it (`src/web/app.js`). A push notification tapped, and `#needs` (what it opens with no window of
@@ -530,8 +530,11 @@ the desk open), show the board with no window over it, the project unfolded and 
 view: the oldest question open, else the first review round or failure that waits, its project's cards
 in Waiting on you; with nothing waiting in the projects shown, the first that waits elsewhere, its
 project chosen (`showWhatWaits`, `src/web/layout.js`; `route`, `src/web/app.js`). A desktop
-notification of a question and the arrival bubble's Go show that question so
-(`showQuestion`). A session of the project
+notification of a question shows that question so
+(`showQuestion`). A question that arrives never shows over what the developer is doing nor takes the focus: in its
+session's open window it comes in at the conversation's foot, elsewhere it waits in Waiting on you,
+told by the counts, the chime and, with the page hidden, the notification (`noticeArrivals`,
+`src/web/notice.js`). A session of the project
 the board shows that holds none of its cards (needing the developer, with results not seen, or in
 `noCard`) gets a card of its own: in Waiting on you while it needs the developer, read by what it asks
 ("2 review rounds to open", its rounds not opened first, the session named at its foot), else dotted In
@@ -581,7 +584,7 @@ project not chosen calls and is brought up again as any other, and Waiting on yo
 other projects" while the filter hides N of them (`waiting`), which adds the project of the first
 (a question, else a review, else a failure) to the choice and shows it unfolded, a question open in its
 card, else its project's cards in Waiting on you (`showWaitingElsewhere`, `src/web/layout.js`). Going to a question from a project not chosen (that line,
-the arrival bubble, a notification, the window) adds its project to the choice.
+a notification, the window) adds its project to the choice.
 
 ### A closed project
 
@@ -682,7 +685,7 @@ that is a list whose items ask, or that opens and ends asking, is the title whol
 A question reads in the order it was written, wherever it is drawn: what the message says before it
 (`context`), the question, what the message says after it (`after`), then its options, each button with
 its description under its label. A context past 60 lines folds at its start, and one in a box of its
-own (the window, the arrival bubble) opens scrolled to its end: the part beside the question
+own (the window) opens scrolled to its end: the part beside the question
 stays in sight. What a message or a check says once the question was asked goes in `after` too: the
 message that ends the turn of a question asked with `agent-desk ask`, when nothing is said around it
 yet. A question stored without `after` and `optionDescriptions` holds all that was said around it in

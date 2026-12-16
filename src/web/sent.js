@@ -103,7 +103,7 @@ export function sentShows(sid) {
 /** @type {Focus | null} */
 let focus = null;
 const overlay = () => dialog("msg-focus");
-/** The overlay's own part of its window: the arrival bubble (arrivals.js) lives beside it when this window is on top. */
+/** The overlay's own part of its window: what other parts of the page put in the window on top (data-visitor) lives beside it. */
 const layer = h("div", { class: "mf-layer" });
 overlay().append(layer);
 const menuOf = () => /** @type {HTMLElement | null} */ (layer.querySelector(".mf-menu"));
@@ -285,7 +285,7 @@ function closeNow(f) {
   resized.disconnect();
   const d = overlay();
   if (d.open) d.close();
-  fill(layer); // never the whole window: the arrival bubble may be in it
+  fill(layer); // never the whole window: another part of the page may have put something in it
   d.className = "msg-focus";
   for (const el of bubblesOf(f.m.id)) el.classList.remove("mf-src");
 }

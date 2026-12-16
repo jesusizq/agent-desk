@@ -6,7 +6,6 @@ import { animateLists, fadeIn, stopLists } from "./motion.js";
 import { TEXT } from "./text.js";
 import { renderAlerts } from "./alerts.js";
 import { pickOption } from "./answer.js";
-import { renderArrival } from "./arrivals.js";
 import { renderDisplay, renderHeader, renderStatus } from "./header.js";
 import { projectsView, skeleton } from "./projects-tab.js";
 import { watchAdds } from "./adds.js";
@@ -99,7 +98,6 @@ function render(how) {
   renderView(how);
   renderPanel();
   renderReview();
-  renderArrival();
   renderSentMenu();
   renderStatusOver();
   renderMoveBar();
@@ -186,8 +184,7 @@ function edgeSwipe(d) {
     "touchstart",
     (e) => {
       const t = e.touches[0];
-      const inBubble = e.target instanceof Element && e.target.closest("#arrival") !== null;
-      from = ONE_COLUMN.matches && !inBubble && e.touches.length === 1 && t && t.clientX < EDGE_PX ? { x: t.clientX, y: t.clientY, at: e.timeStamp } : null;
+      from = ONE_COLUMN.matches && e.touches.length === 1 && t && t.clientX < EDGE_PX ? { x: t.clientX, y: t.clientY, at: e.timeStamp } : null;
       engaged = false;
     },
     { passive: true },

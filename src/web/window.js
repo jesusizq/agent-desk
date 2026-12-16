@@ -204,7 +204,7 @@ function showTab(tab) {
   ui.panelTab = tab;
   drawPart();
 }
-/** Draws the window on another part of it, then the page: what that part shows is read, or seen, and what arrived there needs no bubble. */
+/** Draws the window on another part of it, then the page: what that part shows is read, or seen. */
 function drawPart() {
   draw();
   page.render();

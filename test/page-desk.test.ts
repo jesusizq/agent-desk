@@ -519,7 +519,7 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
   });
 
   it("plays a new question's entrance once, not at every redraw", async () => {
-    // A screen tall enough for the card it enters to be on it: no arrival bubble, which has an entrance of its own.
+    // A screen tall enough for the card it enters to be on it.
     const page = await open(1400, 1400);
     // An entrance is an animation that starts the row from transparent.
     await page.eval(`(() => {
@@ -538,7 +538,6 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
       store.updateSession("demo-pagos", (s) => ({ ...s, title }));
       await page.waitFor(`document.body.textContent.includes(${JSON.stringify(title)})`);
     }
-    assert.equal(await page.eval<boolean>("document.getElementById('arrival').matches(':popover-open')"), false, "in sight: no bubble");
     assert.equal(await page.eval<number>("entrances"), 1, "the entrance is drawn once");
     store.dismiss(q.id);
     store.updateSession("demo-pagos", (s) => ({ ...s, title: "payment webhooks" }));

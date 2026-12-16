@@ -57,7 +57,6 @@ const STATIC: Record<string, string> = {
   "/error-rules.js": "text/javascript; charset=utf-8",
   "/errors.js": "text/javascript; charset=utf-8",
   "/headers.js": "text/javascript; charset=utf-8",
-  "/arrivals.js": "text/javascript; charset=utf-8",
   "/closed.js": "text/javascript; charset=utf-8",
   "/control.js": "text/javascript; charset=utf-8",
   "/conversation.js": "text/javascript; charset=utf-8",

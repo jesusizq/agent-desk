@@ -270,7 +270,7 @@ describe("page: the board", SKIP, () => {
       await page.waitFor("document.querySelectorAll('.pv-g[data-key$=\"-web-shop\"]:not(.folded)').length === 0");
       assert.deepEqual(await page.eval<string[]>(texts(".pv-waiting .pv-g .pv-wait-n [aria-hidden]")), ["2"], "folded, its line in Waiting on you counts the cards that need the developer");
       assert.equal(await page.eval<number>("document.querySelectorAll('.pv-doing .pv-wait-n, .pv-todo .pv-wait-n, .pv-done .pv-wait-n').length"), 0, "in Waiting on you only, once per project");
-      // Led to what waits (a notification, the arrival's Go): the fold of the open question's project gives way, the rest stays calm.
+      // Led to what waits (a notification): the fold of the open question's project gives way, the rest stays calm.
       const lead = await page.eval<string>("document.querySelector('.next').closest('.pv-g').dataset.key.slice(2)");
       await page.eval(`document.querySelector(".pv-waiting .pv-g[data-key='n-${lead}'] > .pv-gl")?.click()`);
       await page.waitFor(`!document.querySelector('.next') && document.querySelector(".pv-waiting .pv-g[data-key='n-${lead}']").classList.contains('folded')`);
@@ -361,13 +361,21 @@ describe("page: the board", SKIP, () => {
     }
   });
 
-  it("adds the project of a question that arrives to the projects chosen, keeping them", async () => {
+  it("adds the project of a question gone to from its notification to the projects chosen, keeping them", async () => {
     const page = await open();
     await toggle(page, "docs-site");
     const asked = store.ask({ sessionId: "demo-pipe", kind: "question", text: "Retry the import at once?" });
     try {
-      await page.waitFor("document.getElementById('arrival')?.matches(':popover-open') && document.getElementById('arrival').textContent.includes('Retry the import at once?')");
-      await page.click("#arrival .arr-go");
+      // What a click on its notification does (notice.js), once the page holds the question.
+      await page.eval(`(async () => {
+        const [layout, state] = await Promise.all([import("/layout.js"), import("/state.js")]);
+        for (let tries = 0; tries < 200; tries++) {
+          const q = state.data.questions.find((x) => x.id === ${JSON.stringify(asked.id)});
+          if (q) return layout.showQuestion(q.sessionId, state.itemKey(q));
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        throw new Error("the page never held the question");
+      })()`);
       await page.waitFor(`${chosen}.join() === 'data-pipeline,docs-site'`);
       assert.ok((await page.eval<string>("document.querySelector('.next:not([data-leaving])').textContent")).includes("Retry the import at once?"), "shown open in Waiting on you");
       assert.deepEqual(JSON.parse(await page.eval<string>(`localStorage.getItem('${KEY}')`)).sort(), ["data-pipeline", "docs-site"]);

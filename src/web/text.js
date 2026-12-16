@@ -151,16 +151,6 @@ export const TEXT = {
   newQuestion: (where) => `New question in ${where}`,
   /** @param {string} where @param {number} round */
   newReview: (where, round) => (round > 1 ? `Review round ${round} from ${where}` : `New review from ${where}`),
-  arrival: {
-    label: "New question",
-    expand: "Expand",
-    collapse: "Collapse",
-    go: "Go",
-    goTitle: "Show it in Waiting on you",
-    dismiss: "Hide this notice: the question stays on the board",
-    /** @param {number} n */
-    more: (n) => `+${n} more`,
-  },
   markUnread: "Mark unread",
   markUnreadHint: "Keep it as a new message until you open it again",
   /** @param {string} names */

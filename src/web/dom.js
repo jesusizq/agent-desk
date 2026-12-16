@@ -115,7 +115,7 @@ export function onKept(fresh, fn) {
  * by tag and first class. Out of the page even for a moment, the box being typed in would lose what
  * iOS's keyboard holds for it (the autocorrect's context and the paste menu): a kept node never leaves.
  * Children marked `data-leaving` (an exit still animating, motion.js) are left alone, and so are those
- * marked `data-visitor`: another part of the page put them there (the arrival bubble of arrivals.js, over a window),
+ * marked `data-visitor`: another part of the page put them there (the status line over a window, server.js),
  * but for one following its host (followHost), which moves and leaves with it.
  * An element marked `data-own` keeps its children: its own code writes them between redraws (a dictation's wave).
  * @param {Element} root @param {Child[]} kids
@@ -428,7 +428,7 @@ export function byId(id) {
 
 /** Whether `el` is in something that takes typing (a field, a list, an editable part): the page's own keys and gestures leave it alone. @param {Element | null} el */
 export const inTextField = (el) => !!el?.closest("input, textarea, select, [contenteditable]");
-/** Every box of a draft on the page (bindDraft, drafts.js): the window, the board's card and the arrival bubble can each show a question. @param {string} key */
+/** Every box of a draft on the page (bindDraft, drafts.js): the window and the board's card can each show a question. @param {string} key */
 export const boxesOf = (key) => /** @type {(HTMLInputElement | HTMLTextAreaElement)[]} */ ([...document.querySelectorAll(`[data-draft="${CSS.escape(key)}"]`)]);
 /** What begins the name of each draft kept on this device (draft-store.js); a device behind the PIN drops them when its unlock ends. */
 export const DRAFTS_KEY = "agent-desk:drafts";
@@ -441,7 +441,7 @@ export function forgetDevice() {
   for (const key of Object.keys(localStorage)) if ([DRAFTS_KEY, REVIEWS_KEY, PROJECTS_KEY].some((kept) => key === kept || key.startsWith(`${kept}:`))) localStorage.removeItem(key);
 }
 
-/** The page's windows (index.html): a backdrop click, going back to the board and the arrival bubble treat them alike. */
+/** The page's windows (index.html): a backdrop click and going back to the board treat them alike. */
 export const WINDOWS = /** @type {const} */ (["result", "session", "zoom", "review", "review-send", "replies-edit", "msg-focus", "board-move", "board-waits", "board-archive", "start-session", "switcher", "board-file"]);
 
 /** Closes every window, but for `except`: what opens next has none over it. @param {HTMLDialogElement} [except] */
@@ -450,8 +450,8 @@ export function closeWindows(except) {
 }
 
 /**
- * The last part of an open window's head (its tabs, when it has them), under which a bubble comes in from the top. A sheet gives none:
- * its head is not at the screen's top, and coming in under it would cover the rows it holds.
+ * The last part of an open window's head (its tabs, when it has them), under which the status line over it goes. A sheet gives none:
+ * its head is not at the screen's top, and what goes under it would cover the rows it holds.
  * @param {Element} d
  */
 export const windowHead = (d) => (d.matches(".sheet") ? null : ([...d.querySelectorAll(":scope > :is(.dhead, .rv-head, .ptabs)")].at(-1) ?? null));
@@ -497,7 +497,7 @@ export function topDialog() {
 
 /**
  * Whether the developer can see `el` where it is: on the page, laid out (not in a closed window or a hidden
- * part), not hidden and not inert (a bubble on its way out). One drawn as its children alone (`display:
+ * part), not hidden and not inert (a question folded in its window). One drawn as its children alone (`display:
  * contents`, a composer) has no box of its own: it is in sight while one of them is. @param {Element} el @returns {boolean}
  */
 export function inSight(el) {

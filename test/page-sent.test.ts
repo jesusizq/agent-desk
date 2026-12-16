@@ -192,30 +192,6 @@ describe("page: what was sent from the desk", SKIP, () => {
     assert.deepEqual(store.takeInbox("sent-held").map((e) => e.answer), ["bump the cache key twice"]);
   });
 
-  it("keeps the arrival bubble that lived in the menu's window when the menu closes", async () => {
-    atWork("sent-arrival", "menu over an arrival", "rename the column");
-    store.upsertSession({ id: "sent-asker", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "asks meanwhile", state: "waiting" });
-    const stop = store.listen("sent-asker");
-    try {
-      const page = await open();
-      await openPanel(page, "menu over an arrival", "rename the column");
-      const arrival = "document.getElementById('arrival')";
-      store.ask({ sessionId: "sent-asker", kind: "question", text: "Which column name ships?", options: ["user_name", "username"] });
-      await page.waitFor(`${arrival}?.matches(':popover-open') && ${arrival}.parentElement.id === 'session'`);
-      await openMenu(page, "rename the column");
-      await page.waitFor(`${arrival}?.parentElement.id === 'msg-focus'`);
-      await page.press("Escape");
-      await page.waitFor(`!${menuOpen} && ${arrival}?.parentElement.id === 'session' && ${arrival}.matches(':popover-open')`);
-      await openMenu(page, "rename the column");
-      await page.click("#msg-focus .mf-menu button", "Copy");
-      await page.waitFor(`!${menuOpen} && ${arrival}?.parentElement.id === 'session'`);
-    } finally {
-      stop();
-      for (const q of store.openQuestions("sent-asker")) store.dismiss(q.id);
-      store.updateSession("sent-asker", (s) => ({ ...s, state: "ended" }));
-    }
-  });
-
   it("offers no correction while a question takes the message box's place, never putting one on the question's box", async () => {
     atWork("sent-asking", "correct while it asks", "use port 8080");
     store.takeInbox("sent-asking");

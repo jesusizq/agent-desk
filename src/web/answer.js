@@ -177,17 +177,16 @@ export function replyBox(key, options, sid, { placeholder: asked = options.lengt
     // An answered card leaves, and the keyboard with it; a message's box stays, as in a chat app.
     const answer = key.startsWith("answer-");
     const sentFrom = e.currentTarget instanceof Element ? e.currentTarget : box;
-    const from = sentFrom.closest("#arrival, #session")?.id ?? "desk";
+    const inWindow = sentFrom.closest("#session") !== null;
     // What goes from the box: its text, or the options picked in it; words written beside an option chosen, or a permission allowed, stay.
     const own = alone || (text !== typed() && picked(box.value) === null) ? "" : box.value;
     const delivered = () => {
       landed(key, sid);
       if (!answer || !focusNext) return;
-      if (from === "arrival") ui.arrivalFocus = true;
-      else if (from === "session" || !document.querySelector("dialog[open]")) ui.focusAfter = key.slice("answer-".length);
+      if (inWindow || !document.querySelector("dialog[open]")) ui.focusAfter = key.slice("answer-".length);
     };
     if (answer) box.blur();
-    if (from === "session") {
+    if (inWindow) {
       // In the conversation, as a chat app: the text leaves the box for a bubble that says how its delivery goes.
       // Its correction's words go in it: a failure hands it back whole.
       if (!alone) dropCorrection(key);
@@ -537,7 +536,7 @@ export function dismissItem(item) {
  * What the session said on one side of a question, whole: read before choosing. Only a huge one folds, at its far
  * end (what comes before at its start, what comes after at its end), so what it says beside the question stays in
  * sight: style.css caps it and shows its button only while the cap cuts it (layout.js, data-cut). Over a
- * conversation or in a bubble (`scrolls`) it scrolls in a box of its own instead.
+ * conversation (`scrolls`) it scrolls in a box of its own instead.
  * @param {Question} q @param {"before" | "after"} side @param {string} said @param {boolean} scrolls
  */
 function saidAround(q, side, said, scrolls) {
@@ -564,7 +563,7 @@ function repeats(said, shown) {
  * What an item asks and what it takes to answer it, in the order it was written: the session's earlier messages
  * on demand, what it said before the question, the question, what it said after, then the options and the box.
  * Questions asked together come as numbered parts, each answered on its own, under a line saying the session
- * waits for all of them. In the window and in a bubble (`panel`) the question shows whole in a box of its own
+ * waits for all of them. In the window (`panel`) the question shows whole in a box of its own
  * height, without what the conversation above already shows (`shown`, its messages' texts). @param {Item} item @param {{ panel?: boolean, shown?: string[] }} [where]
  */
 export function askBody(item, { panel = false, shown = [] } = {}) {

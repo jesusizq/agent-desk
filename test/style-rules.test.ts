@@ -88,6 +88,19 @@ function suspects(source: string, { css }: { css: boolean }): string[] {
 }
 
 describe("style rules", () => {
+  // A stray brace ends its block early or makes the browser drop the rule after it, with no error anywhere.
+  it("closes every brace it opens in each stylesheet", () => {
+    for (const file of SOURCES.filter((f) => f.endsWith(".css"))) {
+      const css = fs.readFileSync(path.join(WEB, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      let depth = 0;
+      for (const [i, line] of css.split("\n").entries()) {
+        for (const ch of line) depth += ch === "{" ? 1 : ch === "}" ? -1 : 0;
+        assert.ok(depth >= 0, `${file}: a "}" with no block to close, at line ${i + 1} without comments`);
+      }
+      assert.equal(depth, 0, `${file}: ${depth} block(s) left open`);
+    }
+  });
+
   it("finds every way to paint one side, and leaves full borders alone", () => {
     for (const stripe of [
       ".a { border-left: 3px solid red; }",
