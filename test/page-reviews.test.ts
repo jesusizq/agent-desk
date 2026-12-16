@@ -285,7 +285,9 @@ paint();
       await page.waitFor("document.querySelector('.rv-count').textContent === '1 of 3'");
       await page.click(".rv-send");
       await page.waitFor(`${arrived("review-send")} && document.querySelector('#review-send .rv-line-text')?.textContent.includes('(round 1, 1 of 3 reviewed)')`);
-      // The session publishes its next round while the developer has round 1 and its sheet open.
+      // The session publishes its next round while the developer has round 1 and its sheet open. Round 2 starts at
+      // round 1's revision, however many writes round 1 took (one batch, or more when a batch's timer fired between).
+      const { rev } = store.reviewState(r.id);
       store.publishReview({ sessionId: "rv-cross", title: "Reply drafts", html: reviewHtml(4) });
       await page.waitFor("!document.getElementById('review-send').open && document.querySelector('.rv-sync')?.textContent.includes('A new round was published')");
       await page.click(".rv-send");
@@ -294,7 +296,7 @@ paint();
       assert.deepEqual(store.getReview(r.id)?.sends, [], "nothing sent for a round the page no longer shows as the latest");
       // What round 1's page handed over for that Send is round 1's: kept as its late answers, never as round 2's.
       await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('A new round was published: your last changes to round 1 were kept as its late answers, apart from the new round')");
-      assert.deepEqual(store.reviewState(r.id), { data: {}, rev: 1 }, "round 2's saved state empty");
+      assert.deepEqual(store.reviewState(r.id), { data: {}, rev }, "round 2's saved state empty, written to by nothing");
       const [round1] = store.earlierRoundAnswers(r.id);
       assert.deepEqual([round1?.round, round1?.answers.data, round1?.late?.summary], [1, { answers: '{"0":"yes"}' }, "kept: 0"], "round 1's mark kept with round 1, and what it handed over after round 2 was out as its late answers");
       assert.equal(await page.eval<unknown>(`JSON.parse(localStorage.getItem("agent-desk:reviews") ?? "{}")[${JSON.stringify(r.id)}]?.stale?.length ?? 0`), 0, "dropped from this device once the desk kept them");
