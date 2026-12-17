@@ -586,4 +586,23 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
       },
       { phone: true },
     ));
+
+  for (const touchScreen of [false, true]) {
+    it(`on a phone${touchScreen ? " held by a finger" : ""}, gives the open question's Dismiss and its fold button a finger's 44 px each way to land on`, async () => {
+      const page = touchScreen ? await touchPanel() : await open(390, 640);
+      if (!touchScreen) {
+        await page.click(".pv-ses", "checkout redesign");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
+      }
+      for (const sel of ["button.faint:not(.pq-fold)", ".pq-fold"]) {
+        const el = `document.querySelector("#session .panel-question > .meta ${sel}")`;
+        // The four corners of a 44 px square about its centre, taken one px inside, and its centre: each lands on it.
+        const lands = await page.eval<boolean[]>(`(() => { const el = ${el}; const r = el.getBoundingClientRect(); const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+          return [[-21, -21], [21, -21], [-21, 21], [21, 21], [0, 0]].map(([dx, dy]) => { const top = document.elementFromPoint(cx + dx, cy + dy); return !!top && el.contains(top); }); })()`);
+        assert.deepEqual(lands, [true, true, true, true, true], `${sel}: every corner of its 44 px square is its own`);
+      }
+      await page.press("Escape");
+    });
+  }
 });

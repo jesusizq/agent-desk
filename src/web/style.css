@@ -1465,16 +1465,19 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
 :root[data-keyboard] .chat-footer { padding-bottom: 8px; }
 
 
-/* Touch: targets a finger can hit, inputs iOS does not zoom into, no keyboard hints. */
-@media (pointer: coarse) {
-  .seg button, :is(button, a).primary, :is(button, a).secondary, .answer .opts button, button.chip { min-height: 44px; }
-  :is(button, a).secondary { min-width: 44px; }
-  .seg button { justify-content: center; min-width: 44px; }
+@media (max-width: 700px), (max-height: 500px), (pointer: coarse) {
   /* A quiet word keeps its line's height; its padding, laid over the lines around it, gives a finger 44 px at any text size
      (iOS before 16.4 has no lh and drops that pair: the px pair before it makes any line of 16 px or more 44 px). */
   .linkish { padding-block: 14px; margin-block: -14px; padding-block: calc((44px - 1lh) / 2); margin-block: calc((1lh - 44px) / 2); }
   /* A quiet icon alone is a 44 px square, as the other buttons are (aria-label names it: CSS cannot see a word beside it). */
   .linkish[aria-label]:has(> svg.i:only-child) { min-width: 44px; min-height: 44px; padding: 0; margin-block: 0; justify-content: center; }
+}
+
+/* Touch: targets a finger can hit, inputs iOS does not zoom into, no keyboard hints. */
+@media (pointer: coarse) {
+  .seg button, :is(button, a).primary, :is(button, a).secondary, .answer .opts button, button.chip { min-height: 44px; }
+  :is(button, a).secondary { min-width: 44px; }
+  .seg button { justify-content: center; min-width: 44px; }
   /* Below 16px, iOS zooms the page into a field on focus, whatever text size is chosen. */
   input, textarea, select, .answer textarea { font-size: max(var(--fs-3), 16px); }
   .compare .handle { width: 44px; height: 44px; }
