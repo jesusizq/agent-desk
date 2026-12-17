@@ -381,7 +381,7 @@ function move(body: unknown, store: Store): BoardEdit {
  * when a card carries it. No session holds it, so none is told.
  */
 function add(body: unknown): BoardEdit {
-  const title = boardLine(text(fields(body, "body").title, "title", WRITTEN_LINE_MAX), "title", TitleRefused);
+  const title = boardLine(text(fields(body, "body").title, "title", WRITTEN_LINE_MAX), "title", { Refused: TitleRefused });
   return {
     change: (parsed) => addCard(parsed, { title, column: "Todo" }),
     follows: () => ({ undoes: `undo the desk's add of ${JSON.stringify(title)} to Todo` }),
@@ -473,8 +473,9 @@ function cardEdit(body: unknown, read: (f: Fields) => (parsed: ParsedBoard, at: 
  */
 function rename(body: unknown): BoardEdit {
   return cardEdit(body, (f) => {
-    const title = boardLine(text(f.title, "title", WRITTEN_LINE_MAX), "title", TitleRefused);
+    const typed = text(f.title, "title", WRITTEN_LINE_MAX);
     const was = shownTitle(f.was, "was");
+    const title = boardLine(typed, "title", { Refused: TitleRefused, was });
     return (parsed, at) => {
       if (at.card.title !== was) throw new BoardChanged(`the card titled ${quoted(was)} on the page is titled ${quoted(at.card.title)} now: the board changed; look at it again`);
       return editCard(parsed, at, { title });

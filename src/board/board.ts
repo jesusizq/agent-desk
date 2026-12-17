@@ -5,7 +5,7 @@ import { compact, InputError, text } from "../core/check.ts";
 import { ID_PATTERN } from "../core/ids.ts";
 import type { LockRules } from "../core/continued.ts";
 import { BOARD_COLUMNS, type Board, type BoardView, type Card, type ColumnName, type Subtask } from "../core/protocol.ts";
-import { CARD_ID, HOLDS_LOCK, idAtEnd } from "../web/board-rules.js";
+import { CARD_ID, HOLDS_LOCK, idAtEnd, staleWord } from "../web/board-rules.js";
 import { codePointOf, hiddenAdvice, hiddenIn, lineTrim } from "../web/input-rules.js";
 
 export type { Board, BoardView, Card, Column, ColumnName, Subtask } from "../core/protocol.ts";
@@ -435,14 +435,37 @@ function listed<T>(items: readonly T[], label: (item: T) => string): string {
   return `${items.slice(0, LISTED).map(label).join(", ")}${items.length > LISTED ? ` and ${items.length - LISTED} more` : ""}`;
 }
 
-/** One line of text for the board: a card title, a subtask, a waits text. `Refused`: the refusal of one that is not, a title's its own. */
-export function boardLine(value: string, where: string, Refused: new (message: string) => InputError = InputError): string {
+/**
+ * How a board line is judged: `Refused`, the refusal of one that is not (a title's its own); `was`, the text the line
+ * holds now, which is not judged as stale again (a write never refuses what it does not change); `today`, what is past.
+ */
+export type LineCheck = { Refused?: new (message: string) => InputError; was?: string | undefined; today?: Date };
+
+/**
+ * Why `text` is refused as what the desk keeps of a project ("State, not a diary"): it holds a commit hash or a
+ * date already past on `today` (staleWord), said as at `where`; undefined when it holds neither. `of` names whose note or line it is: a card's, or the project's.
+ */
+export function staleRefusal(text: string, where: string, today: Date, of: "card" | "project" = "card"): string | undefined {
+  const stale = staleWord(text, today);
+  if (stale === undefined) return undefined;
+  const word = JSON.stringify(stale.word);
+  const says = of === "card" ? "A card says how it stands now" : "A note says how things stand now";
+  if (stale.kind === "hash") return `${where}: ${word} reads as a commit hash. ${says} and git keeps the hashes: write what that commit did. Nothing was written.`;
+  const year = stale.yearless ? ` If it is a deadline still to come, write its year (${JSON.stringify(`${stale.word}${stale.word.includes("/") ? "/" : " "}${stale.date.getFullYear() + 1}`)}).` : "";
+  const other = stale.yearless && stale.word.includes("/") ? ` If it is not a date, write it otherwise ("3 of 3", "24x7").` : "";
+  return `${where}: ${word} is a date already past. ${says}, not when things happened: leave the date out (a deadline still to come is kept).${year}${other} Nothing was written.`;
+}
+
+/** One line of text for the board: a card title, a subtask, a waits text, as `check` judges it (LineCheck). */
+export function boardLine(value: string, where: string, { Refused = InputError, was, today = new Date() }: LineCheck = {}): string {
   const t = lineTrim(value);
   if (t === "") throw new Refused(`${where}: must not be empty`);
   if (t.length > LINE_MAX) throw new Refused(`${where}: longer than ${LINE_MAX} characters; a card's details go in its notes, written in the file`);
   const blankEnds = [...t.matchAll(/^\s|\s$/gu)].map((m) => ({ at: m.index, char: m[0] }));
   const [hidden] = [...hiddenIn(t), ...blankEnds].sort((a, b) => a.at - b.at);
   if (hidden) throw new Refused(`${where}: one line of visible text, but character ${[...t.slice(0, hidden.at)].length + 1} is ${codePointOf(hidden.char)}, a line break, tab, control, bidi or invisible character, or a blank other than a space; ${hiddenAdvice(t, hidden, "write it without that character")}`);
+  const stale = t === was ? undefined : staleRefusal(t, where, today);
+  if (stale !== undefined) throw new Refused(stale);
   return t;
 }
 
@@ -477,7 +500,7 @@ export function addCard(parsed: ParsedBoard, card: { title: string; column: Colu
  * subtask box, not only dashes), else TitleRefused, naming no card but `self` in any case (TitleTaken).
  */
 function cardTitle(parsed: ParsedBoard, value: string, self?: CardAt): string {
-  const title = boardLine(value, "title", TitleRefused);
+  const title = boardLine(value, "title", { Refused: TitleRefused, was: self?.card.title });
   if (LOCK.test(title)) throw new TitleRefused(`title: ends in "[lock]" (and a word), which the board reads as the session working the card; reword it`);
   const { id } = idAtEnd(title);
   if (id !== undefined) throw new TitleRefused(`title: ends in "#${id}", which the board reads as a card's id; reword it (a reference such as "#45" is fine)`);
@@ -509,7 +532,7 @@ export function editCard(parsed: ParsedBoard, ref: CardRef, edit: CardEdit, writ
   refuseHeld(at, writer);
   const old = JSON.stringify(at.card.title);
   const title = edit.title === undefined ? at.card.title : cardTitle(parsed, edit.title, at);
-  const why = edit.waits === undefined ? undefined : boardLine(edit.waits, "waits", LineRefused);
+  const why = edit.waits === undefined ? undefined : boardLine(edit.waits, "waits", { Refused: LineRefused, was: at.card.waits });
   if (why !== undefined && at.column !== "Waiting") throw new WaitsOutsideWaiting(`${old} is in ${at.column}, and only a card in Waiting has a waits line`);
   const renamed = title !== at.card.title;
   const rewaited = why !== undefined && why !== at.card.waits;
@@ -541,7 +564,7 @@ export function freeCards(board: Pick<Board, "columns">, writer: BoardWriter, co
 
 /** `value` as a subtask of the card `at`: one board line naming no subtask of it but its `self`-th, in any case. */
 function subtaskText(at: CardAt, value: string, self?: number): string {
-  const text = boardLine(value, "subtask", LineRefused);
+  const text = boardLine(value, "subtask", { Refused: LineRefused, was: self === undefined ? undefined : at.card.subtasks[self]?.text });
   const twin = at.card.subtasks.find((s, i) => i !== self && lookKey(s.text) === lookKey(text));
   if (twin) throw new LineRefused(`${JSON.stringify(at.card.title)} already has the subtask ${JSON.stringify(twin.text)}; a subtask names one item of its card`);
   return text;
@@ -595,7 +618,7 @@ export function moveCard(parsed: ParsedBoard, ref: CardRef, column: ColumnName, 
   const title = JSON.stringify(at.card.title);
   const open = column === "Done" && at.column !== "Done" ? at.card.subtasks.filter((s) => !s.done) : [];
   if (open.length > 0 && writer !== undefined && !leaveOpen) throw new OpenSubtasks(`${title} would go to Done with ${open.length} of its ${at.card.subtasks.length} subtasks open: ${listed(open, (s) => JSON.stringify(s.text))}`, open.map((s) => s.text));
-  const why = waits === undefined ? undefined : boardLine(waits, "waits");
+  const why = waits === undefined ? undefined : boardLine(waits, "waits", { Refused: LineRefused, was: at.card.waits });
   if (column === "Waiting" && why === undefined && at.card.waits === undefined) throw new WaitsMissing(`${title} has no waits line, and a card in Waiting says what it waits for`);
   const next = before === undefined ? undefined : cardFor(parsed, before);
   if (next === at) throw new InputError(`${title} cannot go before itself; name another card of ${column}, or none to put it at the end`);

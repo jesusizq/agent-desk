@@ -79,6 +79,13 @@ describe("the developer's edits of a board on the desk", () => {
     assert.equal(store.pendingNotices("s1").length, 1);
   });
 
+  it("refuses a waits line holding a past date as a refused line (422), not as a defect (400)", async () => {
+    const refused = await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Waiting", waits: "the bank since 2020-01-05" });
+    assert.equal(refused.status, 422);
+    assert.match(((await refused.json()) as { error: string }).error, /^waits: "2020-01-05" is a date already past/);
+    assert.doesNotMatch(board(), /## Waiting\n- Pay button/);
+  });
+
   it("asks the reason of a move to Waiting the card does not have, and quotes the developer's", async () => {
     const refused = await post("/api/boards/shop/move", { card: "Pay button", from: "Doing", to: "Waiting" });
     assert.equal(refused.status, 400);
@@ -514,6 +521,8 @@ describe("the developer's edits of a board on the desk", () => {
       ["shop", { title: "Gift cards [lock] s2" }, 422, /^title: ends in "\[lock\]"/],
       ["shop", { title: "[ ] Gift cards" }, 422, /^title: begins like a subtask/],
       ["shop", { title: "- - -" }, 422, /^title: only dashes/],
+      ["shop", { title: "Gift cards (070e3c2)" }, 422, /^title: "070e3c2" reads as a commit hash\. A card says how it stands now and git keeps the hashes: write what that commit did\. Nothing was written\.$/],
+      ["shop", { title: "Gift cards since 2020-01-05" }, 422, /^title: "2020-01-05" is a date already past\. A card says how it stands now, not when things happened: leave the date out \(a deadline still to come is kept\)\. Nothing was written\.$/],
       ["shop", { title: ["Gift cards"] }, 400, /^title: expected text, got/],
       ["shop", {}, 400, /^title: expected text, got undefined$/],
       ["shop", "Gift cards", 400, /^body: expected an object/],

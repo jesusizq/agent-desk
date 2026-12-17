@@ -216,6 +216,28 @@ describe("the developer's changes of a card in its window on the desk", () => {
     assert.match(withoutIds(raw()), /- Hand card\n {2}waits: the owner\n {2}- \[ \] One step\n/);
   });
 
+  it("refuses a hash or a past date in a line the page changes (422), and changes the other lines of a card that already holds them", async () => {
+    fs.writeFileSync(file(), raw().replace("## Waiting\n", "## Waiting\n- Hand card 2020-01-05\n  waits: the bank since 2020-01-05\n  - [ ] retry 070e3c2\n"));
+    await ok("tick", { card: "Hand card 2020-01-05", from: "Waiting", subtask: { at: 0, text: "retry 070e3c2" }, done: true });
+    const id = idOf("Hand card 2020-01-05");
+    const before = raw();
+    for (const [kind, body, said] of [
+      ["rename", { id, from: "Waiting", was: "Hand card 2020-01-05", title: "Hand card, sent 2020-01-05" }, 'title: "2020-01-05" is a date already past'],
+      ["waits", { id, from: "Waiting", was: "the bank since 2020-01-05", waits: "the bank since 2020-01-06" }, 'waits: "2020-01-06" is a date already past'],
+      ["add-subtask", { id, from: "Waiting", text: "land d096c5f" }, 'subtask: "d096c5f" reads as a commit hash'],
+      ["change-subtask", { id, from: "Waiting", subtask: { at: 0, text: "retry 070e3c2" }, text: "retry d096c5f" }, 'subtask: "d096c5f" reads as a commit hash'],
+    ] as const) {
+      const res = await post(kind, body);
+      assert.equal(res.status, 422, kind);
+      const { error } = (await res.json()) as { error: string };
+      assert.ok(error.startsWith(said) && error.endsWith("Nothing was written."), `${kind}: ${error}`);
+    }
+    assert.equal(raw(), before, "nothing written");
+    await ok("add-subtask", { id, from: "Waiting", text: "ask the bank" });
+    await ok("waits", { id, from: "Waiting", was: "the bank since 2020-01-05", waits: "the bank" });
+    assert.match(withoutIds(raw()), /- Hand card 2020-01-05\n {2}waits: the bank\n {2}- \[x\] retry 070e3c2\n {2}- \[ \] ask the bank\n/);
+  });
+
   it("tells the session holding a card written by hand with lines longer than any notice field was once allowed of each change and of its move by id", async () => {
     const long = (what: string) => `${what} `.repeat(1000).trim();
     fs.writeFileSync(file(), raw().replace("## Waiting\n", `## Waiting\n- ${long("title")} [lock] s1\n  waits: ${long("waits")}\n  - [ ] ${long("step")}\n- ${long("other")} [lock] s1\n  waits: the bank\n`));
