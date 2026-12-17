@@ -15,7 +15,7 @@ import { sessionBranches } from "../core/branches.ts";
 import { archivedCards, cardNoteOf, deskBoards, projectNoteOf } from "./boards.ts";
 import { closedProjectsNow, closeProject, ProjectRunning, recordReopened, reopenProject } from "./closed-projects.ts";
 import { type Agent, type BranchRow, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskBoard, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, projectName, type Question, readSavedReplies, reviewNote, type Session, type SessionBranches, type TypedInput } from "../core/model.ts";
-import { MACHINE, type MachineSources, machineWarnings } from "../core/machine.ts";
+import { heldWarnings, type HeldWarnings, MACHINE, type MachineSources, machineWarnings } from "../core/machine.ts";
 import { agentsAtLoadGate } from "../project/busy.ts";
 import { OPTIONS_TEXT_MAX, optionsText } from "../core/options.ts";
 import { liveServices } from "../core/ports.ts";
@@ -407,12 +407,8 @@ export function createDeskServer(store: Store, port: number, remote: Access["rem
   store.reviewAlertsSince([]);
   const access: Access = remote ? { port, remote } : { port };
   const unlock = new RemoteUnlock(store.paths.pin, secret);
-  let history: DeskHistory | undefined;
-  const version = () => {
-    const v = stateVersion(store, machine, clock(), history);
-    history = v.history;
-    return v;
-  };
+  let last: StateVersion | undefined;
+  const version = () => (last = stateVersion(store, machine, clock(), last));
   const feed = new StateFeed(() => version().etag, () => store.stateDirs(), { report: (problem) => store.errors.report("server", problem), ...feedOptions });
   const failures: Failures = { page: new PageErrors(store.errors), replies: new RecurringFailure() };
   const moves = new BoardMoves(store);
@@ -826,19 +822,22 @@ function page(res: ServerResponse, secret: string): void {
 const isOver = { agent: (a: Agent) => a.state === "done" || a.state === "failed", question: (q: Question) => q.status !== "open" };
 const etagOf = (value: unknown) => `"${createHash("sha256").update(JSON.stringify(value)).digest("base64url").slice(0, 22)}"`;
 
-type StateVersion = { stable: Omit<LiveState, "now">; etag: string; history: DeskHistory; now: string };
+type StateVersion = { stable: Omit<LiveState, "now">; etag: string; history: DeskHistory; machine: HeldWarnings; now: string };
 /**
  * What the page shows but the clock, and its version: the ETag ignores the clock, so an unchanged store
  * costs the page a 304. What is over goes apart (/api/history), fetched only when its version changes:
- * sent with the rest, every status-line refresh would carry it again, megabytes to a phone.
+ * sent with the rest, every status-line refresh would carry it again, megabytes to a phone. The machine's
+ * warnings are held between their refreshes (heldWarnings), so a loaded machine is not a new state at every check.
  */
-function stateVersion(store: Store, machine: MachineSources, at: Date, before?: DeskHistory): StateVersion {
-  const { now, agents, questions, ...rest } = deskState(store, at, machine);
+function stateVersion(store: Store, machine: MachineSources, at: Date, before?: StateVersion): StateVersion {
+  const { now, agents, questions, machine: fresh, ...rest } = deskState(store, at, machine);
   const over = { agents: agents.filter(isOver.agent), questions: questions.filter(isOver.question) };
   // Records are reused, frozen, while their files are unchanged: the same records are the same history, hashed once.
-  const history: DeskHistory = before && sameItems(before.agents, over.agents) && sameItems(before.questions, over.questions) ? before : { ...over, version: etagOf(over) };
-  const stable = { ...rest, agents: agents.filter((a) => !isOver.agent(a)), questions: questions.filter((q) => !isOver.question(q)), history: history.version };
-  return { stable, etag: etagOf(stable), history, now };
+  const old = before?.history;
+  const history: DeskHistory = old && sameItems(old.agents, over.agents) && sameItems(old.questions, over.questions) ? old : { ...over, version: etagOf(over) };
+  const held = heldWarnings(before?.machine, fresh, at.getTime());
+  const stable = { ...rest, machine: held.warnings, agents: agents.filter((a) => !isOver.agent(a)), questions: questions.filter((q) => !isOver.question(q)), history: history.version };
+  return { stable, etag: etagOf(stable), history, machine: held, now };
 }
 
 const sameItems = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x, i) => x === b[i]);

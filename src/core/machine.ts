@@ -38,6 +38,23 @@ export function machineWarnings(problems: string[], from: MachineSources = MACHI
   return out;
 }
 
+/** How long the state may keep showing a warning's earlier value while the same warnings last. */
+export const MACHINE_REFRESH_MS = 30_000;
+
+/** The warnings the state carries, and when their values were read. */
+export type HeldWarnings = { warnings: MachineWarning[]; at: number };
+
+/**
+ * The warnings to show at `at` (ms): the fresh ones when a warning comes or goes or its limit changes,
+ * or when the held values are MACHINE_REFRESH_MS old; else the held ones. A loaded or hot machine moves
+ * its reading at almost every check, and each move would be a new state for every page to fetch and draw.
+ */
+export function heldWarnings(before: HeldWarnings | undefined, fresh: MachineWarning[], at: number): HeldWarnings {
+  const kinds = (ws: MachineWarning[]) => ws.map((w) => `${w.reading}:${w.limit}`).join();
+  const recent = before !== undefined && at >= before.at && at - before.at < MACHINE_REFRESH_MS;
+  return recent && kinds(before.warnings) === kinds(fresh) ? before : { warnings: fresh, at };
+}
+
 /** The hottest zone's reading in m°C, or undefined without any. */
 function hottestZone(dir: string, problems: string[]): number | undefined {
   let zones: string[];

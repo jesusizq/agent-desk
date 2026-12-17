@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { HOT_C, machineWarnings, type MachineSources } from "../src/core/machine.ts";
-import { tempHome } from "./helpers.ts";
+import { HOT_C, MACHINE_REFRESH_MS, machineWarnings, type MachineSources } from "../src/core/machine.ts";
+import { serve, tempHome, testStore } from "./helpers.ts";
 
 /** A fake machine: /proc and /sys under a temporary folder, with only the files given. */
 function machine(files: { loadavg?: string; meminfo?: string; zones?: (string | null)[] }, cores = 8): MachineSources {
@@ -83,5 +83,52 @@ describe("machine health", () => {
     assert.match(problems[2] ?? "", /thermal_zone0\/temp is not in the expected format/);
     const old = warnings(machine({ meminfo: "MemTotal:       16000000 kB\nMemFree:        100 kB\n" }));
     assert.match(old.problems.join("\n"), /meminfo is not in the expected format/, "a kernel without MemAvailable says so");
+  });
+
+  it("changes the state's version when a warning comes, goes or is refreshed, not at every move of a loaded, hot machine's readings", async () => {
+    const from = machine({ loadavg: loadavg("1.00"), zones: ["50000\n"] });
+    const at = (file: string, text: string) => fs.writeFileSync(file, text);
+    const load = path.join(from.proc, "loadavg");
+    const zone = path.join(from.sys, "class", "thermal", "thermal_zone0", "temp");
+    let t = Date.parse("2026-12-17T10:00:00Z");
+    const desk = await serve(testStore(), undefined, undefined, from, undefined, undefined, () => new Date(t));
+    try {
+      const state = async () => {
+        const res = await fetch(`${desk.base}/api/state`);
+        const body = (await res.json()) as { machine: unknown[] };
+        return { etag: res.headers.get("etag") ?? "", machine: body.machine };
+      };
+      const calm = await state();
+      assert.deepEqual(calm.machine, []);
+      // The feed checks every 1.5 s: over 20 s the load and the heat move at each check.
+      at(load, loadavg("9.20"));
+      at(zone, "96000\n");
+      const hot = await state();
+      assert.notEqual(hot.etag, calm.etag, "a warning that comes is a new state at once");
+      assert.deepEqual(hot.machine, [{ reading: "load", value: 9.2, limit: 8 }, { reading: "temperature", value: 96, limit: HOT_C }]);
+      const etags = new Set<string>();
+      for (let i = 1; t + 1500 < Date.parse("2026-12-17T10:00:00Z") + MACHINE_REFRESH_MS; i++) {
+        t += 1500;
+        at(load, loadavg((9 + (i % 7) / 10).toFixed(2)));
+        at(zone, `${95000 + (i % 3) * 1000}\n`);
+        const now = await state();
+        etags.add(now.etag);
+        assert.deepEqual(now.machine, hot.machine, "the values first read stay until their refresh");
+      }
+      assert.deepEqual([...etags], [hot.etag], "the same version while the same warnings last");
+      t = Date.parse("2026-12-17T10:00:00Z") + MACHINE_REFRESH_MS;
+      at(load, loadavg("9.70"));
+      const refreshed = await state();
+      assert.notEqual(refreshed.etag, hot.etag, "refreshed once they are MACHINE_REFRESH_MS old");
+      assert.deepEqual(refreshed.machine[0], { reading: "load", value: 9.7, limit: 8 });
+      t += 1500;
+      at(zone, "60000\n");
+      const cooler = await state();
+      assert.deepEqual(cooler.machine, [{ reading: "load", value: 9.7, limit: 8 }], "a warning that goes is a new state at once");
+      at(load, loadavg("2.00"));
+      assert.deepEqual((await state()).machine, []);
+    } finally {
+      await desk.close();
+    }
   });
 });
