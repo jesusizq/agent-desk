@@ -692,8 +692,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
 
   it("shares one event stream among the tabs of a browser, handed to another tab when its tab closes", async () => {
     const noPoll = "const every = window.setInterval; window.setInterval = (fn, ms, ...rest) => (ms === 1500 ? 0 : every(fn, ms, ...rest));";
-    const tab = async () => {
-      const page = await browser.newPage(1400, 900);
+    const tab = async (of?: Page) => {
+      const page = await browser.newPage(1400, 900, { tabOf: of });
       pages.push(page);
       await page.send("Page.addScriptToEvaluateOnNewDocument", { source: noPoll });
       await page.goto(base + "/");
@@ -701,7 +701,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       return page;
     };
     const first = await tab();
-    const second = await tab();
+    const second = await tab(first);
     // The stream's lock alone: each tab holds its own lock of review changes too (review.js).
     const streams = (page: Page) => page.eval<number[]>("navigator.locks.query().then((s) => [s.held, s.pending].map((all) => all.filter((l) => l.name === 'agent-desk:events').length))");
     assert.deepEqual(await streams(second), [1, 1], "one tab holds the stream, the other waits to take it over");

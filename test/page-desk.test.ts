@@ -440,8 +440,8 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
     gitIn(switched, "switch", "-q", "--detach");
     gitIn(switched, "commit", "-q", "--allow-empty", "-m", "after the scan, on no branch");
     try {
-      await browser.send("Browser.grantPermissions", { origin: base, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
       const page = await open();
+      await page.grant(base, ["clipboardReadWrite", "clipboardSanitizedWrite"]);
       await page.click(".pv-ses", "landed work");
       await allAgents(page);
       const tags = (branch: string) => `[...document.querySelectorAll('#session .brow')].find((r) => r.querySelector('.bname').textContent === ${JSON.stringify(branch)})?.querySelectorAll('.chip')`;
@@ -557,8 +557,8 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
   it("copies a command of the session's text with a click", async () => {
     const asked = store.ask({ sessionId: "demo-pagos", kind: "waiting", text: "Shall I free the disk?" });
     store.addAfter(asked.id, "Run this, then `git worktree prune`:\n\n```\n! rm -rf build\n```");
-    await browser.send("Browser.grantPermissions", { origin: base, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
     const page = await open();
+    await page.grant(base, ["clipboardReadWrite", "clipboardSanitizedWrite"]);
     await pickQuestion(page, "payment webhooks", "Shall I free the disk?");
     await page.waitFor(STILL); // its code is clicked once in view
     await page.click(".next pre[data-copy]");

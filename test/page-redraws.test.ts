@@ -280,7 +280,7 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         const confirming = `document.querySelector('${block}.confirming')`;
         const go = `${confirming}?.querySelector('[data-key=shell-go]')`;
 
-        await browser.send("Browser.grantPermissions", { origin: base, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+        await page.grant(base, ["clipboardReadWrite", "clipboardSanitizedWrite"]);
         await page.click(`${block} .shell-cmd`);
         await page.waitFor(`document.querySelector('${block} .shell-cmd > .said')?.textContent === 'Copied'`);
         assert.equal(await page.eval<string>("navigator.clipboard.readText()"), run, "the command alone, not what the block says over it");
@@ -442,9 +442,9 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       const reply = (line: string) => store.addMessage({ sessionId: sid, from: "session", text: `Run this:\n\n\`\`\`\n${line}\n\`\`\`` });
       store.upsertSession({ id: sid, provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "cannot run its command", state: "waiting", process: { pid: process.pid, start: own.start, ancestors: [] } });
       reply("! du -sh traces");
-      await browser.send("Browser.grantPermissions", { origin: base, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
       try {
         const page = await open();
+        await page.grant(base, ["clipboardReadWrite", "clipboardSanitizedWrite"]);
         await page.click(".pv-ses", "cannot run its command");
         await page.waitFor(arrived("session"));
         await toConversation(page);

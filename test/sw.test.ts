@@ -262,8 +262,8 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
   });
 
   /**
-   * The tabs a test opened, closed when it ends: all of them share the origin's worker, caches and localStorage, and
-   * one left on the worker's "can't reach" page reloads itself every 10 s, loading the desk into a later test.
+   * The tabs a test opened, closed when it ends: one left on the worker's "can't reach" page reloads itself every 10 s,
+   * asking the one server of them all for the desk while a later test has it answer otherwise.
    */
   const tabs: Page[] = [];
   afterEach(async () => {

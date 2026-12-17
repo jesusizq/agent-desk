@@ -210,7 +210,7 @@ paint();
       assert.equal(store.getReview(r.id)?.openedAt, openedFirst, "the store keeps the round's first opening");
       // A link to it opened in a new tab is the developer's opening too.
       const linked = publish("rv-linked", "Shipping copy");
-      const tab = await browser.newPage(1400, 900);
+      const tab = await browser.newPage(1400, 900, { tabOf: page });
       pages.push(tab);
       await tab.goto(`${base}/#rv=${linked.id}`);
       await tab.waitFor(arrived("review"));
@@ -667,7 +667,11 @@ paint();
     it("shows what another window changed as a chip, and updates the page on a tap at the same place", async () => {
       const r = publish("rv-sync", "Long list", {}, reviewHtml(12, true));
       const a = await openReview("Long list");
-      const b = await openReview("Long list");
+      const b = await browser.newPage(1400, 900, { tabOf: a });
+      pages.push(b);
+      await b.goto(base + "/");
+      await b.waitFor(DRAWN);
+      await openReview("Long list", b);
       // Scroll events come with a frame drawn: only the tab in front draws.
       await a.send("Page.bringToFront");
       await a.inFrame("/review/", "scrollTo(0, (document.documentElement.scrollHeight - innerHeight) / 2), true");
@@ -1390,9 +1394,9 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
         await page.eval(`(() => { ${HOLD_RETRIES}; window.mode = "offline"; ${SAVES}; })()`);
         return page;
       }
-      /** Another tab of the same browser (one storage), its saves as `mode` says from its first script on. */
-      async function secondTab(mode: "pass" | "hang" | "offline"): Promise<Page> {
-        const page = await browser.newPage(1400, 900);
+      /** Another tab of `tabOf`'s browser (one storage), its saves as `mode` says from its first script on. */
+      async function secondTab(tabOf: Page, mode: "pass" | "hang" | "offline"): Promise<Page> {
+        const page = await browser.newPage(1400, 900, { tabOf });
         pages.push(page);
         await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.mode = ${JSON.stringify(mode)}; ${SAVES}` });
         await page.goto(base + "/");
@@ -1409,7 +1413,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
         await pick(a, "A", "choose");
         await a.waitFor(`${keeps(r.id, "A")} && document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')`);
         // Opened while the first tab lives: what that one kept is its own, never this one's to send.
-        const b = await secondTab("hang");
+        const b = await secondTab(a, "hang");
         await pick(a, "A", "choose");
         await a.waitFor(`${entries(r.id)}.some((e) => e.sending && e.ops)`);
         await a.eval("window.mode = 'pass'");
@@ -1431,7 +1435,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
         const a = await firstTab("Tab gone", ready, r.id);
         await pick(a, "A", "choose");
         await a.waitFor(`${keeps(r.id, "A")} && document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')`);
-        const b = await secondTab("offline");
+        const b = await secondTab(a, "offline");
         await openReview("Tab gone", b);
         await ready(b);
         await b.eval(HOLD_RETRIES);
@@ -1454,7 +1458,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
         assert.deepEqual(sent.filter((s) => s.id === went.id).map(({ id, sender, ops }) => ({ id, sender, ops })), [{ id: went.id, sender: went.sender, ops: went.ops }], "the change the first tab sent, once, as it went: its id and sender");
         assert.deepEqual(marks(), { groups: [{ name: "Pay button", options: [chosen("A"), discarded("B")] }, { name: "Copy", options: [chosen("1")] }] });
         // A third tab: nothing of it left to send.
-        const c = await secondTab("pass");
+        const c = await secondTab(b, "pass");
         await fetchNow(c);
         await new Promise((t) => setTimeout(t, 300));
         assert.deepEqual(await c.eval<unknown[]>("window.saves"), [], "the third tab sends nothing of it");
@@ -1472,7 +1476,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
         const aKey = await a.eval<string>(`${PARTS}.find((k) => JSON.parse(localStorage.getItem(k))[${JSON.stringify(r.id)}])`);
         const went = await a.eval<{ id: string; sender: string }>(`JSON.parse(localStorage.getItem(${JSON.stringify(aKey)}))[${JSON.stringify(r.id)}].sending`);
         // The second tab keeps a change of its own, on another review, on the device; then the storage is full.
-        const b = await secondTab("offline");
+        const b = await secondTab(a, "offline");
         await openReview("Own while full", b);
         await mine.ready(b);
         await b.eval(HOLD_RETRIES);
@@ -1526,7 +1530,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
         await pick(a, "B", "discard");
         await pick(a, "1", "choose");
         await a.waitFor(`${keeps(r.id, "A")} && ${entries(r.id)}.some((e) => e.ops?.filter((o) => o.op === "mark").length === 2)`);
-        const b = await secondTab("hang");
+        const b = await secondTab(a, "hang");
         await b.eval("window.refuseMarks = 1");
         await a.eval("window.refuseMarks = 1, window.mode = 'pass'");
         await a.eval(RUN_HELD);
@@ -1548,7 +1552,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
         await a.waitFor(`${keeps(r.id, "A")} && document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')`);
         nextRound();
         await a.waitFor("document.querySelector('.rv-sync')?.textContent.includes('A new round was published')");
-        const b = await secondTab("hang");
+        const b = await secondTab(a, "hang");
         await a.eval("window.mode = 'pass'");
         await a.eval(RUN_HELD);
         await until(() => store.earlierRoundAnswers(r.id)[0]?.late?.changes[OPTIONS_KEY]?.includes('"label":"A"') === true, "kept as round 1's late answers");

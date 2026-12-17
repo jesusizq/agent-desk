@@ -454,7 +454,7 @@ describe("page: what is being written", SKIP, () => {
     ownDesk(async (page, own) => {
       const box = `document.querySelector('${foot}')`;
       const key = `answer-${asked(own)}`;
-      const other = await browser.newPage(1400, 900);
+      const other = await browser.newPage(1400, 900, { tabOf: page });
       const elsewhere = (js: string) => other.eval(`import("/drafts.js").then((m) => void m.${js})`);
       const kept = () => page.eval<Record<string, { text: string }>>(KEPT_DRAFTS);
       /** Typed here, refused by a device with no room left, which keeps `TYPED` of it for the other tab. */
@@ -641,7 +641,7 @@ describe("page: what is being written", SKIP, () => {
   it("shows in each tab what another writes, and neither takes the other's back", () =>
     ownDesk(async (page, own) => {
       const box = `document.querySelector('${foot}')`;
-      const other = await browser.newPage(1400, 900);
+      const other = await browser.newPage(1400, 900, { tabOf: page });
       try {
         await other.goto(await page.eval<string>("location.origin + '/'"));
         await other.waitFor(DRAWN);

@@ -38,6 +38,8 @@ export class Browser {
   private readonly listeners = new Map<string, (m: Message) => void>();
   /** Waiting for a page's session to end with its tab (Page.close), by session. */
   private readonly detaching = new Map<string, () => void>();
+  /** The tabs still open in each browser context of the pages, by context. */
+  private readonly tabsIn = new Map<string, number>();
 
   private readonly proc: ChildProcess;
   private readonly ws: WebSocket;
@@ -114,7 +116,7 @@ export class Browser {
    * Closes a tab and returns once its session has ended, which Chrome does only after the page's
    * pagehide and unload handlers ran: Target.closeTarget answers before them.
    */
-  async closeTab(targetId: string, sessionId: string): Promise<void> {
+  async closeTab(targetId: string, sessionId: string, context: string): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const detached = new Promise<void>((resolve, reject) => {
       this.detaching.set(sessionId, resolve);
@@ -127,12 +129,25 @@ export class Browser {
       clearTimeout(timer);
       this.detaching.delete(sessionId);
     }
+    const left = (this.tabsIn.get(context) ?? 1) - 1;
+    if (left > 0) this.tabsIn.set(context, left);
+    else {
+      this.tabsIn.delete(context);
+      await this.send("Target.disposeBrowserContext", { browserContextId: context });
+    }
   }
 
-  async newPage(width: number, height: number): Promise<Page> {
-    const { targetId } = await this.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
+  /**
+   * A page in a browser context of its own, its origin's storage, caches and workers empty as at a first visit: a later
+   * desk of the same test file may listen on a port an earlier one had, and find what its pages left. `tabOf`: another
+   * tab of that page's context, sharing its storage.
+   */
+  async newPage(width: number, height: number, { tabOf }: { tabOf?: Page | undefined } = {}): Promise<Page> {
+    const context = tabOf?.context ?? (await this.send<{ browserContextId: string }>("Target.createBrowserContext")).browserContextId;
+    this.tabsIn.set(context, (this.tabsIn.get(context) ?? 0) + 1);
+    const { targetId } = await this.send<{ targetId: string }>("Target.createTarget", { url: "about:blank", browserContextId: context });
     const { sessionId } = await this.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
-    const page = new Page(this, sessionId, targetId);
+    const page = new Page(this, sessionId, targetId, context);
     this.listeners.set(sessionId, (m) => page.onEvent(m));
     await Promise.all(["Page.enable", "Runtime.enable", "Log.enable"].map((m) => page.send(m)));
     await page.resize(width, height);
@@ -162,11 +177,14 @@ export class Page {
   private readonly browser: Browser;
   private readonly sessionId: string;
   private readonly targetId: string;
+  /** The browser context the page's tab is in. */
+  readonly context: string;
 
-  constructor(browser: Browser, sessionId: string, targetId: string) {
+  constructor(browser: Browser, sessionId: string, targetId: string, context: string) {
     this.browser = browser;
     this.sessionId = sessionId;
     this.targetId = targetId;
+    this.context = context;
   }
 
   /**
@@ -174,11 +192,16 @@ export class Page {
    * once what it does as it goes (the errors it still sends at pagehide) is done.
    */
   close(): Promise<void> {
-    return this.browser.closeTab(this.targetId, this.sessionId);
+    return this.browser.closeTab(this.targetId, this.sessionId, this.context);
   }
 
   send<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
     return this.browser.send<T>(method, params, this.sessionId);
+  }
+
+  /** Grants `origin` the `permissions` in this page's browser context, as the developer allowing them. */
+  async grant(origin: string, permissions: string[]): Promise<void> {
+    await this.browser.send("Browser.grantPermissions", { origin, permissions, browserContextId: this.context });
   }
 
   onEvent(m: Message): void {
