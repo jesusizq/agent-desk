@@ -70,7 +70,7 @@ describe("page: the faces of Waiting's and In progress' cards", SKIP, () => {
         assert.equal(await page.eval<number>(`${first}.getBoundingClientRect().bottom - ${last}.getBoundingClientRect().top`), 1, "their frames meet on one hairline");
         const line = `${last}.querySelector('.st-fold')`;
         assert.equal(await page.eval<string>(`${line}.textContent`), "2 agentsPartial refunds · Waiting on its job: Stripe webhooksNew", "how many, their descriptions, trouble first, and the New mark");
-        assert.equal(await page.eval<string>(`${line}.querySelector('.chip.you').title`), "Both agents stopped when the session restarted, so I relaunched them.", "only the mark: the message's first line in its tooltip");
+        assert.equal(await page.eval<string>(`${line}.querySelector('.new-mark').title`), "Both agents stopped when the session restarted, so I relaunched them.", "only the mark: the message's first line in its tooltip");
         assert.equal(await page.eval<boolean>(`[${first}, ${last}].some((c) => /Bash|now:/.test(c.textContent))`), false, "no tool call on the face");
         assert.equal(await page.eval<string>(style("Partial refunds on the order page", ".st-goals", "fontSize")), "14px");
         // A click unfolds a row per agent with its time, kept through the next redraw; still no tool call.
@@ -257,6 +257,23 @@ describe("page: the faces of Waiting's and In progress' cards", SKIP, () => {
         assert.ok(await page.eval<boolean>(`${title}.scrollHeight > ${title}.clientHeight`), "cut, at the phone's width or the desk's");
         assert.equal(await page.eval<string>("getComputedStyle(document.querySelector('.pv-doing .pv-gl')).fontSize"), "14px");
       }, sessions, { phone: true }),
+    ));
+
+  it("raises a joined card under the pointer over the one it shares a line with, in Done too", () =>
+    withBoards(BOARDS, () =>
+      ownDesk(async (page) => {
+        for (const title of ["One invoice series per year", "Migration 0041: each line stores its VAT rate"]) {
+          await page.waitFor(card(title));
+          const [x, y] = await page.centre(card(title));
+          await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+          await page.waitFor(`${card(title)}.matches(':hover')`);
+          const shared = await page.eval<{ gap: number; whole: boolean }>(`(() => {
+            const el = ${card(title)}, next = el.nextElementSibling, r = el.getBoundingClientRect();
+            return { gap: next.getBoundingClientRect().top - r.bottom, whole: el.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 0.5)) };
+          })()`);
+          assert.deepEqual(shared, { gap: -1, whole: true }, `${title}: its whole frame shows`);
+        }
+      }),
     ));
 
   it("reads a session holding no card in Waiting on you by what it asks: the rounds to open first, in bold, and the session at its foot", () =>

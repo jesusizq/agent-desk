@@ -49,7 +49,7 @@ describe("page: the window of a card and its session", SKIP, () => {
       assert.deepEqual(await page.eval<string[]>(`${acts}.map((b) => b.dataset.key ?? b.getAttribute('aria-label') ?? b.textContent.trim())`), ["compact", "interrupt", "held", "Go to session", "Find in the conversation"]);
       assert.equal(await page.eval<string>("document.querySelector('#session .dhead > :last-child').getAttribute('aria-label')"), "Close", "then Close");
       assert.equal(await page.eval<boolean>(`${acts}.every((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })`), true, "in sight, nothing over them");
-      // On a computer's narrowest window they do not all fit beside the title: it keeps the width it starts from, they wrap under themselves, and Close stays by the corner.
+      // On a computer's narrowest window they sit beside the title, which keeps at least the width it starts from (260), wrapping under themselves past it, and Close stays by the corner.
       await page.resize(1241, 900);
       const head = await page.eval<{ title: number; rows: number; besideTitle: boolean; closeInCorner: boolean }>(`(() => {
         const box = (part) => document.querySelector('#session .dhead' + part).getBoundingClientRect();
@@ -57,7 +57,7 @@ describe("page: the window of a card and its session", SKIP, () => {
         const tops = new Set([...document.querySelectorAll('#session .win-acts > *')].map((a) => Math.round(a.getBoundingClientRect().top)));
         return { title: Math.round(title.width), rows: tops.size, besideTitle: acts.left >= title.right && acts.top === close.top, closeInCorner: close.top === title.top && all.right - close.right < 30 };
       })()`);
-      assert.deepEqual(head, { title: 260, rows: 2, besideTitle: true, closeInCorner: true });
+      assert.deepEqual(head, { title: 279, rows: 1, besideTitle: true, closeInCorner: true });
       await page.resize(1400, 900);
       await keepKeys(page);
       for (const [id, sent] of [["compact", { action: "compact" }], ["interrupt", { action: "interrupt" }]] as const) {
@@ -301,7 +301,7 @@ describe("page: the window of a card and its session", SKIP, () => {
         };
       })()`);
       own.updateSession("demo-pagos", (s) => ({ ...s, lastMessage: { text: "Retries are idempotent now.", at: new Date().toISOString() } }));
-      await page.waitFor("document.querySelector('.pv-card[data-title=\"Stripe webhooks\"] .chip.you')?.title === 'Retries are idempotent now.'");
+      await page.waitFor("document.querySelector('.pv-card[data-title=\"Stripe webhooks\"] .new-mark')?.title === 'Retries are idempotent now.'");
       await openCard(page, "Stripe webhooks");
       await page.waitFor("reads === 1");
       await page.eval("new Promise((done) => setTimeout(done, 300))");

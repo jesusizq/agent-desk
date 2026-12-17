@@ -19,7 +19,7 @@ import { closeFind, find, findBar, openFind, paintFind } from "./find.js";
 import { fromEnd as distanceToEnd, followPanel, NEAR_END, toEndButton } from "./follow.js";
 import { fitNewBoxes, onCardPart, onConversation, TABBED } from "./layout.js";
 import { noteVersion } from "./notes.js";
-import { dialogHead, goLink, projectMark } from "./pieces.js";
+import { dialogHead, goLink, newMark, projectMark } from "./pieces.js";
 import { projectOf } from "./projects.js";
 import { shownReplies } from "./replies.js";
 import { askAgain, markRead, seeResults } from "./seen.js";
@@ -235,7 +235,7 @@ function tabs({ s, title, at }) {
     "div",
     { class: "ptabs", role: "tablist", "aria-label": t.tabs, onkeydown: arrows },
     tab("conversation", t.conversation),
-    tab("card", [title === null ? t.session : t.card, at ? count(countOf(at.card)) : null, fresh ? h("span", { class: "chip you" }, TEXT.newLabel) : null]),
+    tab("card", [title === null ? t.session : t.card, at ? count(countOf(at.card)) : null, fresh ? newMark() : null]),
   );
 }
 

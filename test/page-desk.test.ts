@@ -81,7 +81,7 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
     await withBoards({ "web-shop": "# web-shop\n\n## Doing\n- Nightly builds [lock] report-only\n" }, async () => {
       const page = await open();
       const card = "document.querySelector('.pv-card[data-title=\"Nightly builds\"]')";
-      const mark = `${card}?.querySelector('.pv-agents .chip.you')`;
+      const mark = `${card}?.querySelector('.pv-agents .new-mark')`;
       await page.waitFor(mark);
       assert.deepEqual(await page.eval<string[]>(`[${mark}.textContent, ${mark}.title]`), ["New", "Both builds are green; 8 agents still at work."], "its New mark alone, the message in its tooltip");
       assert.equal(await page.eval<string>(`${card}.closest('.pv-col').dataset.column`), "Doing", "not in Waiting on you");

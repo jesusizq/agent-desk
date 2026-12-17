@@ -450,7 +450,7 @@ describe("page: dictation", SKIP, () => {
       async (page) => {
         await page.eval(FAKE_MIC);
         // Narrow enough that the desk's wave holds fewer bars than the most the panel's shows.
-        await page.resize(760, 900);
+        await page.resize(701, 900);
         await page.click(`#view .answer ${LIVE_ROW} button.mic`);
         await page.waitFor(inView(".dict-wave"));
         // The question's session, opened over the desk, shows the same box recording.
@@ -464,7 +464,7 @@ describe("page: dictation", SKIP, () => {
           `(async () => { const s = await import("/state.js"); s.ui.panelDrawn = ""; ${inPanel(".dict-wave")}.remove(); s.page.render(); await Promise.resolve(); return [${fitOf(inView(".dict-wave"))}, ${fitOf(inPanel(".dict-wave"))}]; })()`,
         );
         assert.deepEqual(fits, [
-          { bars: 37, clipped: 0, roomForOneMore: false },
+          { bars: 44, clipped: 0, roomForOneMore: false },
           { bars: 48, clipped: 0, roomForOneMore: false },
         ]);
         await page.eval(`${inPanel(".dict-x")}.focus()`);

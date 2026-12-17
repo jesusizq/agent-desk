@@ -903,8 +903,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     await withBoards({ "web-shop": "# web-shop\n\n## Doing\n- Read the long report [lock] come-back\n" }, async () => {
       const page = await open();
       const card = "document.querySelector('.pv-board .pv-card[data-title=\"Read the long report\"]')";
-      const unread = `${card}?.querySelector('.pv-agents .chip.you')?.textContent === 'New'`;
-      const read = `${card}?.textContent.includes('Waiting for you') && !${card}.querySelector('.chip.you')`;
+      const unread = `${card}?.querySelector('.pv-agents .new-mark')?.textContent === 'New'`;
+      const read = `${card}?.textContent.includes('Waiting for you') && !${card}.querySelector('.new-mark')`;
       await page.waitFor(unread);
       await page.click(".pv-card[data-title='Read the long report'] .pv-t > span");
       await page.waitFor(`document.querySelector('#session .win-card')?.textContent.includes('Mark unread')`);

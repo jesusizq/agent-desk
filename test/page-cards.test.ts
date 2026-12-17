@@ -98,7 +98,7 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
       "ReviewCheckout copy proposals · Round 2 · 3 of 6Continue ›",
       "Failed Checkout e2e: failed, disk full · Ran out of space while writing the Playwright traces.Dismiss",
     ], "the e2e agent's failure once: its session told of it by that failed result");
-    assert.deepEqual(await page.eval<string[]>(`[...${order}.querySelectorAll('.pv-r')].map((e) => e.querySelector('.pv-r-t').textContent + ' ' + e.querySelector('.chip').textContent)`), ["Three pay button variants New", "Checkout: before and after New"], "newest first");
+    assert.deepEqual(await page.eval<string[]>(`[...${order}.querySelectorAll('.pv-r')].map((e) => e.querySelector('.pv-r-t').textContent + ' ' + e.querySelector('.new-mark').textContent)`), ["Three pay button variants New", "Checkout: before and after New"], "newest first");
     assert.deepEqual(await page.eval<string[]>(`[...${order}.querySelectorAll('.pv-foot > *')].map((e) => e.textContent)`), ["checkout redesign · 2 agents working", "In progress"], "who it is, and the column it stays in");
     assert.equal(await page.eval<string>(`${order}.dataset.column`), "Doing", "on the board it does not move");
     // Each thing once: not repeated as a card of its own, nor In progress.

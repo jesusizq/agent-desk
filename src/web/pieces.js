@@ -25,8 +25,10 @@ export const dot = (st) => h("span", { class: `dot st-${st}`, title: TEXT.state[
 export const kindOf = (q) => (q.checkFailing ? "check" : q.kind);
 /** @param {keyof typeof TEXT.kinds} kind */
 export const badge = (kind) => h("span", { class: `badge k-${kind}` }, TEXT.kinds[kind]);
-/** The label of what the developer has not seen yet: it waits on them, so it wears the accent. @param {string} [what] its tooltip */
-export const newChip = (what) => h("span", { class: "chip you", title: what }, TEXT.newLabel);
+/** The word for what the developer has not seen yet, after a dot: it waits on them, so it wears the accent. @param {string} [what] its tooltip */
+export const newMark = (what) => h("span", { class: "new-mark", title: what }, TEXT.newLabel);
+/** A section's name and its count, the dot between them read but not drawn (style.css .head-n). @param {string} name @param {number} n */
+export const headCount = (name, n) => [name, h("span", { class: "head-n" }, h("span", { class: "sr-only" }, " · "), String(n))];
 /** A project's name beside a small square of its colour. @param {string} name @param {string} [cls] */
 export function projectMark(name, cls = "pname") {
   const square = h("span", { class: "tag", "aria-hidden": "true" });

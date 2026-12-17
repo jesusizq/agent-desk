@@ -577,7 +577,7 @@ describe("page: the board as the page's one screen", SKIP, () => {
     const page = await open();
     assert.equal(await page.eval<number>("document.querySelectorAll('#view > .pv-page > .page > .pv > .pv-board').length"), 1, "the board is the view");
     assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('.pv-board > section.pv-col')].map((c) => c.dataset.column)"), ["Waiting", "Doing", "Todo", "Done"]);
-    const heads = await page.eval<string[]>(texts(".pv-board > section.pv-col > .pv-ch"));
+    const heads = await page.eval<string[]>(texts(".pv-board > section.pv-col .pv-ch"));
     ["Waiting on you", "In progress", "To do", "Done"].forEach((name, i) => assert.ok(heads[i]?.startsWith(name), `${heads[i]} heads ${name}`));
     assert.equal(await page.eval<boolean>("!document.querySelector('#views, #needs-pill, #strip, #q, .tabbar, .legend, .qrow, .col-sessions, .col-needs')"), true, "no views, pill, strip, search, tab bar, legend nor Needs you rows");
     const header = await page.eval<string>(`(() => { const top = document.querySelector("header.top").cloneNode(true); top.querySelector(".brand").remove(); return top.textContent; })()`);

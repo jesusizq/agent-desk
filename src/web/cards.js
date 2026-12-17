@@ -6,7 +6,7 @@ import { TEXT } from "./text.js";
 import { sessionAgents, spoken } from "./agents.js";
 import { decisionOf } from "./answer.js";
 import { firstLine, headline, stamp } from "./format.js";
-import { badge, dot, kindOf, newChip } from "./pieces.js";
+import { badge, dot, kindOf, newMark } from "./pieces.js";
 import { dismissResult, openResult } from "./result.js";
 import { reviewCardLine } from "./review.js";
 import { imageUrl } from "./server.js";
@@ -74,7 +74,7 @@ export function newResults(results) {
         { class: "pv-r", "data-key": `r-${r.id}`, title: `${r.title}\n${stamp(r.at)}`, onclick: (/** @type {Event} */ e) => (e.stopPropagation(), openResult(r)) },
         r.images[0] ? h("img", { src: imageUrl(r.images[0].id), alt: "" }) : h("span", { class: "ph" }, dot("done")),
         h("span", { class: "pv-r-t" }, r.title),
-        newChip(),
+        newMark(),
       ),
     ),
   );
@@ -86,7 +86,7 @@ export function newResults(results) {
  */
 export function newMessage(s) {
   if (!s.lastMessage || !unread(s) || (s.state !== "waiting" && !endedUnseen(s))) return null;
-  return newChip(firstLine(s.lastMessage.text));
+  return newMark(firstLine(s.lastMessage.text));
 }
 
 /** A session in a few words: its name (nameOf) and how many of its agents work. @param {string} sid */

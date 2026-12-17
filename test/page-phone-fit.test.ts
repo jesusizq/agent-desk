@@ -350,7 +350,7 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
           if (Math.abs(ink.dx) > 0.75 || Math.abs(ink.dy) > 0.75) off.push(`${view.name}: ${name} off by (${ink.dx}, ${ink.dy}) px`);
         }
       }
-      for (const kind of ["span.chip.you.pv-wait-n", "i.st-m.you", "i.st-m.done", "i.st-m.wait"]) assert.ok([...measured].some((n) => n.startsWith(kind)), `a ${kind} measured, of ${[...found].join(", ")}`);
+      for (const kind of ["span.chip.you.pv-wait-n", "i.st-m.you", "i.st-m.wait"]) assert.ok([...measured].some((n) => n.startsWith(kind)), `a ${kind} measured, of ${[...found].join(", ")}`);
       assert.deepEqual([...found].filter((n) => !measured.has(n)), [], "every kind of round mark measured somewhere");
       // A glyph drawn as text sits where its font puts it, which differs on iOS: an SVG mask sits where it is drawn.
       const problems = [...[...glyphs].map((g) => `${g}, as text`), ...new Set(off)];

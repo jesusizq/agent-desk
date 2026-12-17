@@ -110,7 +110,7 @@ const esc = (value: string) => value.replace(/[&<>"']/g, (c) => ESCAPES[c] ?? c)
 // The desk's own colours (src/web/style.css), light and dark: a test keeps them the same. Its sizes, weights and
 // corners are the desk's tokens' values at its default text size (style-rules.test.ts).
 const LOOK = `
-:root { --bg: #fff; --surface: #fff; --surface-2: #f3f4f7; --border: #e2e5eb; --border-strong: #c9ced8; --text: #161b26; --muted: #586274;
+:root { --bg: #f3f4f7; --surface: #fff; --surface-2: #f3f4f7; --border: #e2e5eb; --border-strong: #c9ced8; --text: #161b26; --muted: #586274;
   --accent: #4f46e5; --done: #1f9d4f; --stage: rgb(8 10 14 / .94); color-scheme: light; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #0f1115; --surface: #13161c; --surface-2: #1f232c; --border: #2a2f3a; --border-strong: #3c4352; --text: #e6e8ec; --muted: #9fa7b5;

@@ -2,7 +2,13 @@
    and links; the state colours each mean one state and always stand beside a word or a mark's own shape. Colours live
    here only (test/style-rules.test.ts checks it). */
 :root {
-  --bg: #fff; --surface: #fff; --surface-2: #f3f4f7; --raise: #fff; --border: #e2e5eb; --border-strong: #c9ced8;
+  --bg: #f3f4f7; --surface: #fff; --surface-2: #f3f4f7; --raise: #fff; --border: #e2e5eb; --border-strong: #c9ced8;
+  /* The board is grey lanes of white sheets: a card is told apart by its fill and a faint shadow, not a border. Only
+     Waiting on you has a lane of its own colour. */
+  --sheet: var(--surface); --accent-wash: #eef0fd; --seam: color-mix(in srgb, var(--border) 60%, var(--sheet));
+  --shadow-sheet: 0 1px 2px rgb(16 24 40 / .06), 0 0 0 1px rgb(16 24 40 / .04);
+  /* Laid over a sheet or the window, a part of it one shade under: the window's card, what a card's session does. */
+  --shade: color-mix(in srgb, var(--bg) 45%, transparent);
   --text: #161b26; --muted: #586274; --accent: #4f46e5; --accent-text: #fff;
   --todo: #0e8fcf; --blocked: #8a94a5; --doing: #ee6a1a; --done: #1f9d4f; --danger: #cc2b2b;
   /* The same in both themes: text on a state's fill, the white behind a picture, the find's current hit, a mask's opaque part */
@@ -34,6 +40,9 @@
   color-scheme: dark;
   --bg: #0f1115; --surface: #13161c; --surface-2: #1f232c; --raise: #252a33; --border: #2a2f3a; --border-strong: #3c4352;
   --text: #e6e8ec; --muted: #9fa7b5; --accent: #8a90fb; --accent-text: #0e1016;
+  /* Raised one step over the page's near-black, the same structure as in light: grey lanes, lighter sheets. */
+  --sheet: var(--surface-2); --accent-wash: #1b1e2c;
+  --shadow-sheet: 0 1px 2px rgb(0 0 0 / .4), 0 0 0 1px rgb(255 255 255 / .04);
   --todo: #40b1ec; --blocked: #7c8798; --doing: #fb8740; --done: #42c977; --danger: #ff5c55;
   --scrim: rgb(0 0 0 / .6);
   --shadow: 0 1px 2px rgb(0 0 0 / .45); --shadow-lg: 0 14px 34px rgb(0 0 0 / .55); --shadow-lift: 0 6px 12px -5px rgb(0 0 0 / .6), 0 2px 4px rgb(0 0 0 / .35);
@@ -69,8 +78,13 @@ header.top { display: flex; align-items: center; gap: 10px; padding: 8px 14px; b
 .seg button + button { border-left: 1px solid var(--border); }
 /* The choice is marked by a grey fill, not weight: a bolder label is wider and would push its neighbours. */
 .seg button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
-/* The filter takes several projects at once: each one chosen carries a tick, as a checkbox would. */
-#projects button[aria-pressed="true"]::before { content: "✓"; font-weight: 600; font-size: var(--fs-1); }
+/* The projects are tabs on the header's white, no box: each one chosen (the filter takes several) underlined in the accent. */
+#projects { border: 0; border-radius: 0; background: none; }
+#projects button + button { border-left: 0; }
+#projects button[aria-pressed="true"] { background: none; box-shadow: inset 0 -2px 0 var(--accent); }
+/* Quiet controls: the header's, and «+ Add» in To do's head, are words and icons boxed only under the pointer, open or armed. */
+:is(header.top .secondary, .pv-ch > .secondary.pv-add-open):not(:hover, [aria-expanded="true"], [aria-pressed="true"], .armed, .fired) {
+  border-color: transparent; background: none; color: var(--muted); }
 /* Header: everything keeps its size except the projects, which scroll sideways behind a fade when they do not fit. */
 :where(header.top > :not(#projects, .spacer)) { flex: none; }
 #projects { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
@@ -81,9 +95,10 @@ kbd { font: var(--fs-1) var(--mono); border: 1px solid var(--border-strong); bor
 /* Three buttons: primary, filled, for the one action a place asks for; secondary, in a border; quiet (.linkish), a word
    underlined, or an icon alone. */
 :where(button, a):is(.primary, .secondary) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 0 10px;
-  border: 1px solid var(--border-strong); border-radius: var(--r-btn); background: var(--surface); color: var(--text); font: 600 var(--fs-2) var(--sans);
+  border: 1px solid var(--border-strong); border-radius: var(--r-btn); background: var(--surface); color: var(--text); font: 400 var(--fs-2) var(--sans);
   white-space: nowrap; text-decoration: none; }
-:where(button, a).primary { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
+/* Bold only on titles, and on the one action a place asks for. */
+:where(button, a).primary { border-color: var(--accent); background: var(--accent); color: var(--accent-text); font-weight: 600; }
 :is(button, a).primary:hover { filter: brightness(1.08); }
 .linkish { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 0; color: var(--accent); font: inherit;
   text-decoration: underline; text-underline-offset: 3px; }
@@ -99,12 +114,18 @@ button.chip:hover { border-color: var(--border-strong); color: var(--text); }
 .chip.you { border-color: var(--accent); color: var(--accent); }
 .chip.link { font-family: var(--mono); }
 .chip.bad { color: var(--danger); }
+/* What the developer has not seen yet: a word after a dot, in the accent, never a label in a box. */
+.new-mark { display: inline-flex; align-items: center; gap: 5px; flex: none; font: 600 var(--fs-1) var(--sans); color: var(--accent); white-space: nowrap; }
+.new-mark::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 /* A warning informs, it needs no answer: an orange mark beside its words, not a coloured fill */
 .chip.warn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--doing); flex: none; }
 
 /* The one card: a surface in a fine border. Those that float over the page add a shadow. */
 .pv-card, .pv-ph, .pv-fold, .pv-add-f, .pv-add-list, .next, .panel-question, .rtile, .viewer, .rv-opt, .menu, .mv-bar, .boot-failed, .unlock-form {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); }
+/* On the board's grey lanes a card is a sheet: its fill and a faint shadow, its border kept but unseen, so the joins and a
+   hovered, lifted or open card keep their geometry. */
+.pv-card, .pv-ph, .pv-fold, .pv-add-f { background: var(--sheet); border-color: transparent; box-shadow: var(--shadow-sheet); }
 /* What floats over the page: raised in the dark theme, and a shadow. */
 .menu, .mv-bar, .pv-add-list { background: var(--raise); box-shadow: var(--shadow-lg); }
 /* The open question, the one thing waiting for an answer here: the card's indigo border. */
@@ -305,7 +326,8 @@ dialog.sess .dhead > .said-note { order: 3; }
 .win-parts > [hidden] { display: none; }
 .win-conv { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .win-card { overflow: auto; overscroll-behavior: contain; min-width: 0; padding: 18px 22px 24px; display: flex; flex-direction: column; gap: 22px; }
-.win-conv:not([hidden]) + .win-card { border-left: 1px solid var(--border); }
+/* Beside the conversation, the card's column sits a shade under the window's white, parted by a seam. */
+.win-conv:not([hidden]) + .win-card { border-left: 1px solid var(--seam); background: var(--shade); }
 .win-card > * { flex: none; min-width: 0; }
 .cw-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: start; }
 .cw-part > * { max-width: 100%; }
@@ -444,40 +466,50 @@ dialog.zoom { width: 100vw; height: 100vh; max-width: none; max-height: none; bo
 .pv-ses b { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* its title holds the whole name */
 .pv-ses small { font-size: var(--fs-1); color: var(--muted); }
 .pv-ses:hover b { text-decoration: underline; text-underline-offset: 3px; }
-/* The columns on the page's white, no fill of their own: a card's mark says where it stands. */
+/* The columns lie on the page's grey, no fill of their own: a card's mark says where it stands. */
 .pv-board { --col-waiting: minmax(0, 14.5fr); --col-doing: minmax(0, 12.5fr); --col-todo: minmax(0, 8fr); --col-done: minmax(0, 8fr);
-  display: grid; grid-template-columns: var(--col-waiting) var(--col-doing) var(--col-todo) var(--col-done); gap: var(--sp-4); align-items: start; }
+  display: grid; grid-template-columns: var(--col-waiting) var(--col-doing) var(--col-todo) var(--col-done); gap: 20px; align-items: start; }
 /* A column with no card takes its head's width and leaves the rest to the others, unless none has any. */
 .pv-board:has(> .pv-col:not(.bare)):has(> .pv-waiting.bare) { --col-waiting: max-content; }
 .pv-board:has(> .pv-col:not(.bare)):has(> .pv-doing.bare) { --col-doing: max-content; }
 .pv-board:has(> .pv-col:not(.bare)):has(> .pv-todo.bare) { --col-todo: max-content; }
 .pv-board:has(> .pv-col:not(.bare)):has(> .pv-done.bare) { --col-done: max-content; }
 .pv-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; }
-.pv-ch .elsewhere { margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; }
-/* A section's name over what it holds: the columns' heads and every part's, one style. */
+.pv-ch .elsewhere { margin-left: auto; font-weight: 400; }
+/* A section's name over what it holds: the columns' heads and every part's, one style, in plain words. */
 .pv-ch, .pv-sub, .cw-h, .mv-sh-l, .menu-h, .rsec h4, .qpart-n, .rv-eyebrow, .sw-h {
-  margin: 0; font: 600 var(--fs-1)/1.3 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-.pv-ch { display: flex; align-items: center; gap: 7px; padding: 2px 0 0; }
+  margin: 0; font: 600 var(--fs-2)/1.3 var(--sans); color: var(--text); }
+/* Its count beside it, quiet; the dot between them is read, not drawn (pieces.js headCount). */
+.head-n { margin-left: 8px; font-size: var(--fs-1); font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pv-ch { display: flex; align-items: center; min-height: 28px; }
+.pv-sub { margin-top: var(--sp-2); }
+/* Waiting on you, while something there needs the developer: the one lane with a colour of its own. */
+.pv-lane { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.pv-lane:has(> .pv-g) { margin: -8px -10px 0; padding: 8px 10px 10px; border-radius: var(--r-card); background: var(--accent-wash); }
+.pv-lane:has(> .pv-g) > .pv-ch { color: color-mix(in srgb, var(--accent) 72%, var(--text)); }
 .pv-g { --card-gap: 6px; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--card-gap); }
 .pv-gl, .pv-fold { display: flex; align-items: center; gap: 6px; min-width: 0; font: 600 var(--fs-1) var(--sans); text-align: left; color: inherit; cursor: pointer; }
-.pv-gl { justify-self: start; padding: 0; border: 0; background: none; font-size: var(--fs-2); }
-.pv-fold { padding: 6px 12px; }
-/* A long project name gives way too: its folded cards' titles keep a readable share of the row. */
-.pv-fold .pname { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pv-fold-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-weight: 400; }
-.pv-fold-t::before { content: "· "; }
+.pv-gl { justify-self: start; margin-top: 2px; padding: 0; border: 0; background: none; font-size: var(--fs-2); color: var(--muted); }
+/* Folded: its name over its cards' titles, which read whole for two lines before they are cut. */
+.pv-fold { flex-wrap: wrap; row-gap: 2px; padding: 10px 12px; color: var(--muted); }
+.pv-fold .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-fold-t { flex: 1 0 100%; order: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  overflow-wrap: anywhere; font: 400 var(--fs-2)/1.4 var(--sans); color: var(--text); }
+.pv-fold > .pv-wait-n { margin-left: auto; }
 .pv-fold:hover { border-color: var(--border-strong); }
 /* A counter is centred by its digits' ink, cap height to baseline (below), whatever the font's line box (iOS's differs). */
 .pv-wait-n { flex: none; display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; line-height: 1; }
 .pv-wait-n > span { text-box: trim-both cap alphabetic; }
 .pv-card { padding: var(--sp-2) var(--sp-3); min-width: 0; }
-.pv-t { display: flex; gap: 7px; align-items: flex-start; font-weight: 600; line-height: 1.35; }
+.pv-t { display: flex; gap: 7px; align-items: flex-start; font-weight: 600; line-height: 1.4; }
+/* Bold only on the titles of the work that moves: To do and Done read as plain lists. */
+:is(.pv-todo, .pv-done) .pv-card:not(.nocard) .pv-t { font-weight: 400; }
 .pv-t > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pv-t .st-prog { margin-left: 4px; white-space: nowrap; }
 /* What a card holds under its title, in line with the title past its mark. */
 :is(.pv-s, .pv-left, .pv-need, .pv-card .rv-sline, .pv-foot, .pv-res, .pv-card .st-t-tags, .pv-from) { margin: 4px 0 0 23px; }
 .pv-left { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--fs-1); color: var(--muted); }
-.pv-left b { color: var(--text); }
+.pv-left b { color: var(--text); font-weight: 400; }
 .pv-s { font-size: var(--fs-2); color: var(--muted); overflow-wrap: anywhere; }
 /* Waiting's and In progress' cards: a title and one line under it, both cut to two lines but with projects chosen. */
 .pv-title.cut, .pv-line.cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
@@ -488,9 +520,12 @@ dialog.zoom { width: 100vw; height: 100vh; max-width: none; max-height: none; bo
 .pv-t > .pv-meta:has(.st-trouble) { flex: 0 1 auto; max-width: 50%; }
 .st-stand:has(.st-trouble) { display: block; white-space: normal; text-align: left; }
 .st-stand:has(.st-trouble) > :first-child { display: inline-block; margin-right: 5px; }
-.st-stand .dot { width: 12px; height: 12px; }
-/* What the session does, under the last of its cards, edge to edge. */
-.pv-card > .pv-agents { margin: 8px calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2)); padding: 0 var(--sp-3); border-top: 1px solid var(--border); }
+/* How a session holding the card stands: a word after a small dot of its state's colour, as «New» is. */
+.st-stand .dot { width: 7px; height: 7px; background: var(--c); }
+.st-stand .dot::before { content: none; }
+/* What the session does, under the last of its cards, edge to edge on a band a shade under the sheet. */
+.pv-card > .pv-agents { margin: 8px calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2)); padding: 0 var(--sp-3); border-top: 1px solid var(--seam);
+  border-radius: 0 0 calc(var(--r-card) - 1px) calc(var(--r-card) - 1px); background: var(--shade); }
 .pv-from { color: var(--muted); overflow-wrap: anywhere; }
 .pv-card.slim { padding: 6px var(--sp-3); }
 /* To do is a list: a card is one line, its title cut (whole in its tooltip and its window) after its place, which is
@@ -499,13 +534,18 @@ dialog.zoom { width: 100vw; height: 100vh; max-width: none; max-height: none; bo
 .pv-t > .pv-n { flex: none; min-width: 1.1em; font-weight: 400; font-size: var(--fs-1); color: var(--muted); }
 .pv-t > .pv-tt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 .pv-t > .st-prog { flex: none; margin-left: 0; }
-/* In progress, the cards one session holds one after another join the same way, its line under the last. */
-.pv-card.listed + .pv-card.listed, .pv-card.joined { margin-top: calc(-1px - var(--card-gap)); border-top-left-radius: 0; border-top-right-radius: 0; }
-.pv-card.listed:has(+ .pv-card.listed), .pv-card:has(+ .pv-card.joined) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+/* In progress, the cards one session holds one after another join the same way, its line under the last; Done's
+   cards of a project read as one list too. A seam, fainter than a border, parts the joined ones. */
+.pv-card.listed + .pv-card.listed, .pv-card.joined, .pv-done .pv-card + .pv-card { margin-top: calc(-1px - var(--card-gap)); border-top-left-radius: 0; border-top-right-radius: 0; border-top-color: var(--seam); }
+.pv-card.listed:has(+ .pv-card.listed), .pv-card:has(+ .pv-card.joined), .pv-done .pv-card:has(+ .pv-card) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+/* A Done card's tick, in the colour of done, before its title. */
+.pv-done .pv-card:not(.nocard) .pv-t::before { content: ""; flex: none; width: 14px; height: 14px; margin-top: 2px; background: var(--done);
+  --mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='2'%3E%3Cpath d='M4 8.3l2.6 2.5L12 5.5'/%3E%3C/svg%3E");
+  -webkit-mask: var(--mark) center / contain no-repeat; mask: var(--mark) center / contain no-repeat; }
 /* Over the lines it joins: its whole frame shows while it is pointed at, focused, lifted or glowing. */
-.pv-card:is(.listed, .joined, :has(+ .joined)):is(:hover, :focus-visible, .mv-lifted, .mv-flash) { position: relative; z-index: 1; }
+.pv-card:is(.listed, .joined, :has(+ .joined), .pv-done *):is(:hover, :focus-visible, .mv-lifted, .mv-flash) { position: relative; z-index: 1; }
 /* «+ Add», in To do's head and a chosen project's, and its line over To do's cards. */
-.pv-add-open { min-height: 24px; padding: 0 8px; font-size: var(--fs-1); letter-spacing: 0; text-transform: none; }
+.pv-add-open { min-height: 24px; padding: 0 8px; font-size: var(--fs-1); }
 /* Higher than the words beside it, it takes none of their line's height: To do's cards start level with the other
    columns', and a project's header is as high as without it. */
 .pv-ch > .pv-add-open { margin: -5px 0 -5px auto; }
@@ -538,7 +578,7 @@ button.pv-add-p { flex: 0 1 auto; max-width: 50%; color: var(--text); font-weigh
 /* Moving cards: grabbed on a computer, from ⋯ on a phone or a touch screen, from Enter on a focused card */
 .pv-board .pv-card[data-title] { cursor: grab; }
 .pv-board .pv-card[data-title]:hover { border-color: var(--border-strong); }
-.pv-card.nocard { background: transparent; border-style: dashed; border-color: var(--border-strong); }
+.pv-card.nocard { background: transparent; border-style: dashed; border-color: var(--border-strong); box-shadow: none; }
 .pv-card.nocard .pv-t { font-weight: 400; color: var(--muted); }
 .pv-card.nocard .pv-t b { color: var(--text); font-weight: 600; }
 .pv-t > .age { flex: none; margin-left: auto; font-weight: 400; }
@@ -559,7 +599,7 @@ button.pv-add-p { flex: 0 1 auto; max-width: 50%; color: var(--text); font-weigh
 .pv-need.failed { cursor: pointer; }
 .pv-need .rdismiss, .rv-sl-go { flex: none; margin-left: 6px; }
 .pv-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: var(--fs-1); color: var(--muted); }
-.pv-foot .pv-who b { font-weight: 600; color: var(--text); }
+.pv-foot .pv-who b { font-weight: 400; color: var(--text); }
 .pv-res { display: flex; flex-wrap: wrap; gap: 6px 12px; }
 .pv-r { display: inline-grid; grid-template-columns: 44px minmax(0, auto) auto; align-items: center; gap: 6px; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; text-align: left; }
 .pv-r img, .pv-r .ph { width: 44px; height: 30px; object-fit: cover; object-position: top; border-radius: var(--r-s); border: 1px solid var(--border); }
@@ -570,7 +610,6 @@ button.pv-add-p { flex: 0 1 auto; max-width: 50%; color: var(--text); font-weigh
 .pv-card.next { padding: 12px 14px; gap: 10px; }
 .pv-card.next > .pv-head { padding-bottom: 10px; border-bottom: 1px solid var(--border); }
 .pv-card.next > .pv-head > .pv-foot, .pv-card.next > :is(.pv-need, .rv-sline, .pv-res, .pv-s) { margin-left: 0; }
-.pv-sub { margin-top: 4px; }
 .pv-board .pv-card[data-title]:not(.next) { cursor: pointer; }
 
 .pv-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -582,7 +621,7 @@ button.pv-add-p { flex: 0 1 auto; max-width: 50%; color: var(--text); font-weigh
 @media (max-width: 700px), (max-height: 500px), (pointer: coarse) { .pv-card .mv-more { display: inline-flex; } }
 /* Drawn by the style, named by its label: the card's text stays its own. */
 .mv-more::before { content: "⋯"; }
-.pv-card.mv-lifted { border-style: dashed; border-color: var(--border-strong); background: transparent; }
+.pv-card.mv-lifted { border-style: dashed; border-color: var(--border-strong); background: transparent; box-shadow: none; }
 .pv-card.mv-lifted > * { opacity: .42; }
 .pv-g.mv-dim { opacity: .32; }
 .pv-g.mv-slot { outline: 1.5px dashed color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 3px; border-radius: var(--r-card); background: color-mix(in srgb, var(--accent) 3.5%, transparent); }
@@ -786,7 +825,7 @@ mark { background: var(--border-strong); color: var(--text); border-radius: var(
 .awhat .adoing { color: var(--muted); }
 .adoing { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .arow .num { text-align: right; white-space: nowrap; }
-.branches-sec h4 .bage { font-weight: 400; text-transform: none; letter-spacing: 0; }
+.branches-sec h4 .bage { font-weight: 400; }
 .branches-sec h4 .bage.stale { color: color-mix(in srgb, var(--doing) 75%, var(--text)); }
 .brow .bmark { width: 16px; height: 16px; flex: none; color: var(--muted); }
 .brow .bname { font: 600 var(--fs-1) var(--mono); flex: 0 1 auto; min-width: 0; }
@@ -1257,13 +1296,13 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
 
 /* The window's tabs, where its two parts do not fit side by side. */
 .ptabs { flex: none; display: flex; align-items: center; gap: 4px; padding: 2px 14px 0; border-bottom: 1px solid var(--border); background: var(--surface); }
-.ptab { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; font: 600 var(--fs-2)/1.45 var(--sans); color: var(--muted); cursor: pointer; }
+.ptab { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; font: 400 var(--fs-2)/1.45 var(--sans); color: var(--muted); cursor: pointer; }
 .ptab:hover { color: var(--text); }
 .ptab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); }
 .ptab .st-prog { margin-left: 0; }
 
 /* Pieces of how work stands: a card's count, its tags, its marks, its subtasks. */
-.st-prog { margin-left: 6px; font-weight: 600; font-size: var(--fs-1); color: var(--muted); }
+.st-prog { margin-left: 6px; font-weight: 400; font-size: var(--fs-1); color: var(--muted); }
 .st-t-tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 3px; }
 /* A task's mark says where it stands: at work (dashed), waiting (a clock), on the developer (?), next (dotted), done (a tick). */
 .st-m { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; color: var(--on-fill); background: var(--c, var(--muted)); }
@@ -1398,12 +1437,11 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
   .zbar .zcaption { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 
   /* Projects: the columns one under another, each a list under its head. */
-  .pv { padding: 10px max(10px, env(safe-area-inset-right)) 16px max(10px, env(safe-area-inset-left)); }
+  .pv { padding: 12px max(14px, env(safe-area-inset-right)) 16px max(14px, env(safe-area-inset-left)); }
   .pv-heads { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .pv-ph { padding: 9px 11px; gap: 5px; }
-  .pv-board { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .pv-board { grid-template-columns: minmax(0, 1fr); gap: var(--sp-5); }
   .pv-col { background: none; padding: 0; gap: 9px; }
-  .pv-ch { font-size: var(--fs-1); color: var(--muted); padding: 0 2px; }
   .mv-host { bottom: calc(env(safe-area-inset-bottom) + 10px); width: calc(100vw - 20px); max-width: none; }
   .mv-bar { flex-wrap: wrap; row-gap: 6px; }
   .mv-bt { flex: 1 1 100%; }

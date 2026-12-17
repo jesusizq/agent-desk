@@ -32,7 +32,7 @@ export const deskSessions = {
 
 /** @param {"doing" | "left" | "wait" | "you" | "todo" | "done" | "none"} kind "left": a card In progress no running session works; "none": a session at work holding no card */
 export const mark = (kind) => h("i", { class: `st-m ${kind}`, "aria-hidden": "true" });
-/** The mark of each board column's head. @type {Record<ColumnName, "you" | "doing" | "todo" | "done">} */
+/** The mark of each board column where a card is moved to (move-menu.js). @type {Record<ColumnName, "you" | "doing" | "todo" | "done">} */
 export const HEAD_MARK = { Waiting: "you", Doing: "doing", Todo: "todo", Done: "done" };
 
 /** A card's subtasks done of all, beside its title. @param {{ done: number, total: number } | null} n countOf's */

@@ -17,13 +17,13 @@ import { lostNotices, twinMark } from "./hand-changes.js";
 import { projectMenu } from "./closed.js";
 import { ago } from "./format.js";
 import { folded, ONE_COLUMN, showWaitingElsewhere } from "./layout.js";
-import { emptyState, moreButton, projectMark } from "./pieces.js";
+import { emptyState, headCount, moreButton, projectMark } from "./pieces.js";
 import { forgetGoneFolds } from "./services.js";
 import { inToReview, latestRoundAt, roundUnopened } from "./review-rules.js";
 import { reviewCardLine } from "./review.js";
 import { moving } from "./moves.js";
 import { openMoves } from "./move-menu.js";
-import { count, deskSessions, HEAD_MARK, leftLine, lockTag, mark, pushState, runView } from "./status.js";
+import { count, deskSessions, leftLine, lockTag, mark, pushState, runView } from "./status.js";
 import { data, forgetGone, heldFor, holdsAny, inSelected, isLive, nameOf, needRank, onDesk, openItems, page, projectNames, readBoard, S, selectedItem, sessionName, ui, waitingOnYou, waitsAtTheirPace, waitsSince } from "./state.js";
 import { openCard, openSession } from "./window.js";
 import { startingChips } from "./start.js";
@@ -210,28 +210,26 @@ function column(name, projects, whole, lead) {
   const parked = name === "Waiting" ? projects.reduce((sum, p) => sum + rowsIn(p, name).filter((r) => !needsNow(r)).length, 0) : 0;
   // The filter never hides that something waits: how much, in projects it does not show, and the way to the first of it.
   const elsewhere = name === "Waiting" ? waitingOnYou().elsewhere : 0;
+  const head = h(
+    "h2",
+    { class: "pv-ch" },
+    headCount(label, n),
+    elsewhere ? h("button", { class: "linkish elsewhere", onclick: showWaitingElsewhere }, TEXT.waitingElsewhere(elsewhere)) : null,
+    name === "Todo" ? addButton() : null,
+  );
+  // Waiting on you's head and what needs the developer now share a lane (style.css .pv-lane), the board's Waiting cards under it.
+  const needs = name === "Waiting" ? projects.map((p) => group(p, name, whole, lead, "now")) : [];
   const parts =
     name === "Waiting"
-      ? [
-          ...projects.map((p) => group(p, name, whole, lead, "now")),
-          now && (parked || moving.held?.dragging) ? h("h3", { class: "pv-sub", "data-key": "parked" }, TEXT.work.counted(TEXT.projects.parked, parked)) : null,
-          ...projects.map((p) => group(p, name, whole, lead, "parked")),
-        ]
+      ? [now && (parked || moving.held?.dragging) ? h("h3", { class: "pv-sub", "data-key": "parked" }, headCount(TEXT.projects.parked, parked)) : null, ...projects.map((p) => group(p, name, whole, lead, "parked"))]
       : projects.map((p) => group(p, name, whole, lead, "all"));
   const adding = name === "Todo" ? addLine() : null;
   // With nothing under its head it gives its room to the others (style.css); a card dragged draws its place in each, which brings it back.
-  const bare = adding === null && parts.every((part) => part === null);
+  const bare = adding === null && [...needs, ...parts].every((part) => part === null);
   return h(
     "section",
     { class: `pv-col pv-${name.toLowerCase()}${bare ? " bare" : ""}`, id: `pv-col-${name}`, "data-key": `col-${name}`, "data-column": name, "aria-label": label },
-    h(
-      "h2",
-      { class: "pv-ch" },
-      mark(HEAD_MARK[name]),
-      TEXT.work.counted(label, n),
-      elsewhere ? h("button", { class: "linkish elsewhere", onclick: showWaitingElsewhere }, TEXT.waitingElsewhere(elsewhere)) : null,
-      name === "Todo" ? addButton() : null,
-    ),
+    name === "Waiting" ? h("div", { class: "pv-lane", "data-key": "lane" }, head, needs) : head,
     adding,
     parts,
     name === "Done" ? doneFoot(projects, whole) : null,
