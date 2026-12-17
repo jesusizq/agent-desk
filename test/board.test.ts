@@ -176,6 +176,16 @@ describe("board format", () => {
     assert.throws(() => addCard(p, { title: "ok", column: "Waiting", waits: "\n" }), (e: unknown) => e instanceof InputError && !(e instanceof TitleRefused) && /waits: must not be empty/.test(e.message));
   });
 
+  it("tells to retype an emoji whose joiner has no selector, and keeps the plain advice for a stray joiner", () => {
+    const p = parseBoard(EXAMPLE);
+    const heartOnFire = "\u{2764}\u{200D}\u{1F525}";
+    const head = "one line of visible text, but character 4 is U+200D, a line break, tab, control, bidi or invisible character, or a blank other than a space; ";
+    const retype = "it joins an emoji typed without its selector (U+FE0F): retype the emoji from the keyboard or pick it from the emoji picker, as without the character it splits in two";
+    assert.throws(() => addCard(p, { title: `${heartOnFire} fire`, column: "Todo" }), (e: unknown) => e instanceof TitleRefused && e.message === `title: ${head.replace("character 4", "character 2")}${retype}`);
+    assert.throws(() => addSubtask(p, "board cli", `${heartOnFire} fire`), (e: unknown) => e instanceof Error && e.message.endsWith(retype));
+    assert.throws(() => addCard(p, { title: "Pay\u{200D} button", column: "Todo" }), (e: unknown) => e instanceof TitleRefused && e.message === `title: ${head}write it without that character`);
+  });
+
   it("refuses an invisible, bidi or C1 control character in a title, subtask or waits line, saying which and where; emoji sequences are text", () => {
     const p = parseBoard(EXAMPLE);
     const hidden: [string, string][] = [["\u{200B}", "U+200B"], ["\u{00AD}", "U+00AD"], ["\u{2060}", "U+2060"], ["\u{202E}", "U+202E"], ["\u{202A}", "U+202A"], ["\u{2066}", "U+2066"], ["\u{2069}", "U+2069"], ["\u{200E}", "U+200E"], ["\u{FEFF}", "U+FEFF"], ["\u{0080}", "U+0080"], ["\u{0085}", "U+0085"], ["\u{009F}", "U+009F"], ["\u{200D}", "U+200D"], ["\u{FE0F}", "U+FE0F"], ["\u{E0041}", "U+E0041"]];

@@ -33,6 +33,16 @@ const HIDDEN_OR_EMOJI = (() => {
  */
 export const hiddenIn = (text) => [...text.matchAll(HIDDEN_OR_EMOJI)].flatMap((m) => (m[1] === undefined ? [{ at: m.index, char: m[0] }] : []));
 /**
+ * What to do about the hidden character `hidden` (as hiddenIn found it) in `text`: `fallback` (remove it), except
+ * for a ZWJ between two pictographs, an emoji typed without its selector, which removing would split in two.
+ * @param {string} text @param {{ at: number, char: string }} hidden @param {string} fallback
+ */
+export const hiddenAdvice = (text, hidden, fallback) => {
+  const pictograph = /^\p{Extended_Pictographic}$/u;
+  const joins = hidden.char === "\u200D" && pictograph.test([...text.slice(0, hidden.at)].at(-1) ?? "") && pictograph.test([...text.slice(hidden.at + 1)][0] ?? "");
+  return joins ? "it joins an emoji typed without its selector (U+FE0F): retype the emoji from the keyboard or pick it from the emoji picker, as without the character it splits in two" : fallback;
+};
+/**
  * `text` with each character hiddenIn finds replaced by `by`, the emoji it keeps whole: a text cleaned to be sent.
  * @param {string} text @param {string} [by] @returns {string}
  */

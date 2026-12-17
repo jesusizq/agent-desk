@@ -67,6 +67,12 @@ describe("a note file", () => {
     const next = withNextStep(note, "B", by(T2, "s1"));
     assert.deepEqual([next.texts.next?.text, next.at, next.rev], ["B", T1, 2]);
   });
+
+  it("tells to retype an emoji whose joiner has no selector, and keeps the plain advice for any other hidden character", () => {
+    const heartOnFire = "\u{2764}\u{200D}\u{1F525}";
+    assert.throws(() => parseNoteFile(`## Next step\nKeep ${heartOnFire} going\n`, "card", "f"), { name: "InputError", message: "f, line 2: a hidden or control character (U+200D) at column 7; it joins an emoji typed without its selector (U+FE0F): retype the emoji from the keyboard or pick it from the emoji picker, as without the character it splits in two" });
+    assert.throws(() => parseNoteFile("## Next step\nab\u{200D}cd\n", "card", "f"), { name: "InputError", message: "f, line 2: a hidden or control character (U+200D) at column 3; write it without one (tabs too)" });
+  });
 });
 
 function boardWithCard(): { root: string; id: string } {

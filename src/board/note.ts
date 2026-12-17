@@ -6,7 +6,7 @@ import { compact, fields, InputError, int, isoTime, list, optional, text } from 
 import { id } from "../core/ids.ts";
 import { readCheckoutState } from "../core/model.ts";
 import type { CheckoutState } from "../core/protocol.ts";
-import { codePointOf, hiddenIn } from "../web/input-rules.js";
+import { codePointOf, hiddenAdvice, hiddenIn } from "../web/input-rules.js";
 import { CARD_NOTE as CARD_SECTIONS, PROJECT_NOTE as PROJECT_SECTIONS } from "../web/note-rules.js";
 
 /** A section of a note: its heading in the file, and whether it is one text or a list of items. */
@@ -60,7 +60,7 @@ export function parseNoteFile(raw: string, kind: NoteKind, where: string): NoteI
   const lines = raw.replace(/^\uFEFF/, "").split(/\r?\n/);
   for (const [i, line] of lines.entries()) {
     const hidden = hiddenIn(line)[0];
-    if (hidden !== undefined) throw new InputError(`${where}, line ${i + 1}: a hidden or control character (${codePointOf(hidden.char)}) at column ${hidden.at + 1}; write it without one (tabs too)`);
+    if (hidden !== undefined) throw new InputError(`${where}, line ${i + 1}: a hidden or control character (${codePointOf(hidden.char)}) at column ${hidden.at + 1}; ${hiddenAdvice(line, hidden, "write it without one (tabs too)")}`);
     const heading = HEADING.exec(line)?.[1];
     if (heading !== undefined) {
       close(i);

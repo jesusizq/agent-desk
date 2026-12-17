@@ -3784,7 +3784,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
       write(file, [rows.turnEnd(at(3 * n)), rows.prompt(`turn ${n}`, at(3 * n + 1)), rows.said(reply, at(3 * n + 2))]);
       return handleHook(inRepo("Stop", { transcript_path: file, last_assistant_message: reply }), c);
     };
-    const why = "it has a hidden or control character (U+202E) at character 5 of its text";
+    const why = "it has a hidden or control character (U+202E) at character 5 of its text; write it without one";
     const reason = (JSON.parse(turn(1, true).stdout ?? "{}") as { reason?: string }).reason;
     assert.equal(reason, nextStepText([{ id, title: "Pay button" }], { refused: why }));
     assert.match(reason ?? "", /Its "Next step:" line was refused, so the desk wrote it into no note: it has a hidden or control character \(U\+202E\)/);

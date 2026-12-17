@@ -6,7 +6,7 @@ import { compact } from "./check.ts";
 import { compactInstructionsLine, shellSuggestionLine } from "./model.ts";
 import type { Question } from "./protocol.ts";
 import { CARD_ID } from "../web/board-rules.js";
-import { codePointOf, hiddenIn } from "../web/input-rules.js";
+import { codePointOf, hiddenAdvice, hiddenIn } from "../web/input-rules.js";
 import { boldSpans, unbold } from "../web/mark-rules.js";
 
 /** The last paragraph shown large as the question; what comes before it, as its context. */
@@ -144,7 +144,7 @@ export function nextStepIn(message: string): { step?: NextStep; refused?: string
   const said = unbold(m[2] ?? "").replace(/(?:\*\*|__)\s*$/, "").trim();
   if (said === "") return { rest: message };
   const hidden = hiddenIn(said)[0];
-  if (hidden !== undefined) return { refused: `it has a hidden or control character (${codePointOf(hidden.char)}) at character ${hidden.at + 1} of its text`, rest: message };
+  if (hidden !== undefined) return { refused: `it has a hidden or control character (${codePointOf(hidden.char)}) at character ${hidden.at + 1} of its text; ${hiddenAdvice(said, hidden, "write it without one")}`, rest: message };
   const text = said.length > NEXT_STEP_MAX ? `${said.slice(0, NEXT_STEP_MAX - 1)}…` : said;
   const card = m[1] !== undefined && CARD_ID.test(m[1]) ? m[1] : undefined;
   return { step: compact({ text, card }), rest: lines.slice(0, last).join("\n").trimEnd() };

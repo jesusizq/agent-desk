@@ -41,7 +41,7 @@ export function nextStepText(cards: readonly { id?: string; title: string }[], {
   return [
     `${NEXT_STEP_OPENING}, so the note of the card you hold cannot tell the next session where to start.`,
     ...(stray === undefined ? [] : [`Its "Next step (#${stray}): …" names a card you do not hold, so the desk wrote it into no note.`]),
-    ...(refused === undefined ? [] : [`Its "Next step:" line was refused, so the desk wrote it into no note: ${refused}. Write it without one.`]),
+    ...(refused === undefined ? [] : [`Its "Next step:" line was refused, so the desk wrote it into no note: ${refused}.`]),
     `End your reply with one line: "Next step: <where to start, and how to know it is right>"${several ? ', naming the card it goes on: "Next step (#<card id>): …"' : ""}. The desk writes it into the card's note.`,
     ...(several || stray !== undefined ? ["The cards you hold (titles quoted as written on the board):", ...cards.map((c) => `- ${c.id === undefined ? "" : `#${c.id} `}${quoted(c.title)}`)] : []),
     "If this turn's work changes nothing a next session needs, end the turn again: this is said once a turn.",

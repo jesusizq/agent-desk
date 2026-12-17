@@ -6,7 +6,7 @@ import { ID_PATTERN } from "../core/ids.ts";
 import type { LockRules } from "../core/continued.ts";
 import { BOARD_COLUMNS, type Board, type BoardView, type Card, type ColumnName, type Subtask } from "../core/protocol.ts";
 import { CARD_ID, HOLDS_LOCK, idAtEnd } from "../web/board-rules.js";
-import { codePointOf, hiddenIn, lineTrim } from "../web/input-rules.js";
+import { codePointOf, hiddenAdvice, hiddenIn, lineTrim } from "../web/input-rules.js";
 
 export type { Board, BoardView, Card, Column, ColumnName, Subtask } from "../core/protocol.ts";
 export type { LockRules } from "../core/continued.ts";
@@ -442,7 +442,7 @@ export function boardLine(value: string, where: string, Refused: new (message: s
   if (t.length > LINE_MAX) throw new Refused(`${where}: longer than ${LINE_MAX} characters; a card's details go in its notes, written in the file`);
   const blankEnds = [...t.matchAll(/^\s|\s$/gu)].map((m) => ({ at: m.index, char: m[0] }));
   const [hidden] = [...hiddenIn(t), ...blankEnds].sort((a, b) => a.at - b.at);
-  if (hidden) throw new Refused(`${where}: one line of visible text, but character ${[...t.slice(0, hidden.at)].length + 1} is ${codePointOf(hidden.char)}, a line break, tab, control, bidi or invisible character, or a blank other than a space; write it without that character`);
+  if (hidden) throw new Refused(`${where}: one line of visible text, but character ${[...t.slice(0, hidden.at)].length + 1} is ${codePointOf(hidden.char)}, a line break, tab, control, bidi or invisible character, or a blank other than a space; ${hiddenAdvice(t, hidden, "write it without that character")}`);
   return t;
 }
 

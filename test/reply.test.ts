@@ -46,7 +46,8 @@ describe("the next step a reply ends with", () => {
   it("refuses a line with a hidden character, as a note file's line is, saying which", () => {
     const read = nextStepIn("Next step: run \u202etset\u202c it");
     assert.equal(read.step, undefined);
-    assert.equal(read.refused, "it has a hidden or control character (U+202E) at character 5 of its text");
+    assert.equal(read.refused, "it has a hidden or control character (U+202E) at character 5 of its text; write it without one");
+    assert.equal(nextStepIn("Next step: keep \u2764\u200D\u{1F525} going").refused, "it has a hidden or control character (U+200D) at character 7 of its text; it joins an emoji typed without its selector (U+FE0F): retype the emoji from the keyboard or pick it from the emoji picker, as without the character it splits in two");
     assert.equal(nextStepIn("Next step: a").refused, undefined);
   });
 
