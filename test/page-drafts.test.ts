@@ -172,7 +172,8 @@ const reload = async (page: Page) => {
   await page.reloadedBy(() => page.eval("(location.hash = '', location.reload())"));
   await page.waitFor(DRAWN);
 };
-const write = (page: Page, text: string) => page.eval(`(() => { const b = document.querySelector('${foot}'); b.focus(); b.value = ${JSON.stringify(text)}; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+/** Writes `text` in the window's box and leaves it, which keeps it on the device at once (typing alone keeps it within a second). */
+const write = (page: Page, text: string) => page.eval(`(() => { const b = document.querySelector('${foot}'); b.focus(); b.value = ${JSON.stringify(text)}; b.dispatchEvent(new Event("input", { bubbles: true })); b.blur(); })()`);
 
 /** Each field that takes typing in the page's code, as «file tag», a file's second one of a tag «file tag 2»: boxes to tick and the files' picker take none. */
 function typingFields(): string[] {
@@ -299,6 +300,24 @@ describe("page: what is being written", SKIP, () => {
           await page.waitFor(`${ready} && ${field}.value === ${JSON.stringify(TYPED)}`);
         }, prepare)));
 
+  it("tells once that a box is gone, though the question closed within a second of the last key, with no focusout on its removal", () =>
+    ownDesk(async (page, own) => {
+      const box = `document.querySelector('${foot}')`;
+      await openSession(page, SID);
+      const q = own.ask({ sessionId: SID, kind: "question", text: "Which branch, in a second?", options: ["main", "dev"], several: true });
+      await page.waitFor(`${box}?.dataset.key === 'answer-${q.id}'`);
+      await page.eval(`(addEventListener("focusout", (e) => e.stopImmediatePropagation(), true), ${box}.focus())`); // browsers that fire none as a focused box is removed
+      await page.type(TYPED);
+      own.dismiss(q.id);
+      await page.waitFor(`${box}?.dataset.key === 'message-${SID}'`);
+      await page.waitFor("document.querySelectorAll('#unsent .unsent-text').length > 0");
+      await page.eval(`(${box}.blur(), 0)`);
+      assert.ok(Object.values(await page.eval<Record<string, { told?: number }>>(KEPT_DRAFTS)).some((d) => d.told), "the notice is on the device");
+      await reload(page);
+      await page.waitFor("document.querySelectorAll('#unsent .unsent-text').length > 0");
+      assert.equal(await page.eval<boolean>("document.body.textContent.includes('under Unsent text')"), false, "not told again");
+    }, prepare));
+
   it("leaves in place what is written for a question that closed, saying so once, but neither options only picked nor what was the answer", () =>
     ownDesk(async (page, own) => {
       const box = `document.querySelector('${foot}')`;
@@ -375,6 +394,60 @@ describe("page: what is being written", SKIP, () => {
       await until(() => own.getQuestion(asked(own))?.status === "answered", "answered");
       await page.waitFor(`!document.querySelector(${JSON.stringify(field)})?.closest('.next')?.textContent.includes(${JSON.stringify(ASKED)})`);
       assert.equal(await page.eval<string>(`import("/drafts.js").then((m) => m.textOf(${JSON.stringify(key)}))`), "written over it");
+    }, prepare));
+
+  it("keeps what is typed on the device within a second, and at once as the focus leaves, the page hides or closes, a tap, another box or a send comes, exactly as typed", () =>
+    ownDesk(async (page, own) => {
+      const kept = (key: string) => `((${KEPT_DRAFTS})[${JSON.stringify(key)}]?.text ?? null)`;
+      /** Types `text` in `field` and runs `then` in the same task, so the second's wait cannot be what keeps it: what the device had before `then` and after, and what the box holds. */
+      const typeThen = (field: string, text: string, key: string, then: string) =>
+        page.eval<{ before: string | null; after: string | null; value: string }>(`(() => {
+          const box = document.querySelector(${JSON.stringify(field)});
+          box.focus();
+          box.value += ${JSON.stringify(text)};
+          box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+          const before = ${kept(key)};
+          ${then};
+          return { before, after: ${kept(key)}, value: box.value };
+        })()`);
+      const mine = `message-${SID}`;
+      await openSession(page, SID);
+      const first = await typeThen(foot, "half", mine, "");
+      assert.deepEqual(first, { before: null, after: null, value: "half" }, "a key costs the device no write");
+      await page.waitFor(`${kept(mine)} === "half"`, 3000);
+
+      const question = "#view .answer textarea";
+      const other = `(() => { const q = document.querySelector(${JSON.stringify(question)}); q.value += "x"; q.dispatchEvent(new InputEvent("input", { bubbles: true })); })()`;
+      for (const [what, then] of [
+        ["the focus leaving", "box.blur()"],
+        ["the page hidden", `Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); delete document.visibilityState`],
+        ["the page closing", `dispatchEvent(new PageTransitionEvent("pagehide"))`],
+        ["a tap or a click", `document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`],
+        ["another box typed in", other],
+      ] as const) {
+        const was = await page.eval<string>(`document.querySelector(${JSON.stringify(foot)}).value`);
+        const typed = ` ${what}`;
+        assert.deepEqual(await typeThen(foot, typed, mine, then), { before: was, after: was + typed, value: was + typed }, what);
+      }
+
+      // Reloaded at once, what the box held comes back in it to the character.
+      const exact = "  two  spaces,\n\na line, ñ and 🙂 \t";
+      const all = (await page.eval<string>(`document.querySelector(${JSON.stringify(foot)}).value`)) + exact;
+      await page.reloadedBy(() => typeThen(foot, exact, mine, "location.reload()"));
+      await page.waitFor(DRAWN);
+      await openSession(page, SID);
+      assert.equal(await page.eval<string>(`document.querySelector(${JSON.stringify(foot)}).value`), all);
+
+      // Saved by Enter, with no blur on the way, a message's change is on the device as its saving begins.
+      const edit = PLACES.find((p) => p.source === "sent.js textarea");
+      assert.ok(edit);
+      await edit.open(page);
+      await page.waitFor(`document.querySelector(${JSON.stringify(edit.field)})`);
+      const change = await page.eval<string>(`document.querySelector(${JSON.stringify(edit.field)}).dataset.draft`);
+      await page.eval(`(() => { const real = window.fetch; window.fetch = (url, init) => (String(url).endsWith("/edit") && (window.keptAtSave = ${kept(change)}), real(url, init)); })()`);
+      const saved = await typeThen(edit.field, ", then the new one", change, `box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))`);
+      await page.waitFor("document.querySelector('#session .msg.sent')?.textContent.includes('then the new one')");
+      assert.equal(await page.eval<string | null>("window.keptAtSave"), saved.value);
     }, prepare));
 
   it("keeps both what the device refused and what another tab writes to the same draft meanwhile: the newer in the box, the other once in the bell", () =>

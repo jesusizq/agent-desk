@@ -80,10 +80,16 @@ document.addEventListener(
   "input",
   (e) => {
     const at = e.target instanceof Element ? bound.get(e.target) : undefined;
-    if (at) writeDraft(at.key, /** @type {Field} */ (e.target).value, at.opens);
+    if (at) writeDraft(at.key, /** @type {Field} */ (e.target).value, at.opens, true);
   },
   true,
 );
+// What is typed is kept on the device once a second, and before whatever may send it or leave its box (a tap, a click,
+// Enter, the focus going) or end the page; a write per key costs each key a read and a write of the whole draft.
+for (const type of ["pointerdown", "focusout"]) document.addEventListener(type, keepTyped, true);
+document.addEventListener("keydown", (e) => e.key === "Enter" && keepTyped(), true);
+addEventListener("pagehide", keepTyped);
+document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && keepTyped());
 
 // ---------- Reading and writing ----------
 
@@ -98,10 +104,30 @@ export const draftsOf = (kind) => store.all().filter(([key, draft]) => key.start
 
 /** The developer sent, saved, cancelled or discarded it: the draft in its box, or the unsent text `write` (unsentDrafts). @param {string} key @param {string} [write] */
 export const dropDraft = (key, write) => store.drop(key, write);
-/** Writes a draft's text; `opens` (bindDraft) with no image is none. @param {string} key @param {string} text @param {string} [opens] */
-export function writeDraft(key, text, opens = "") {
-  if (text === opens && !imagesOf(key).length) dropDraft(key);
-  else store.write(key, { text });
+/** How long what is typed may be kept on the page only. */
+const TYPED_KEPT_MS = 1000;
+/** The draft typed and not kept on the device yet, and when it will be. */
+const typing = { key: /** @type {string | undefined} */ (undefined), timer: 0 };
+/** Keeps on the device, now, the draft typed since it last was. */
+export function keepTyped() {
+  if (typing.key === undefined) return;
+  clearTimeout(typing.timer);
+  const key = typing.key;
+  typing.key = undefined;
+  store.flush(key);
+}
+/**
+ * Writes a draft's text; `opens` (bindDraft) with no image is none. `typed`, the developer typed it: kept on the device
+ * within TYPED_KEPT_MS, at once if another draft is typed in.
+ * @param {string} key @param {string} text @param {string} [opens] @param {boolean} [typed]
+ */
+export function writeDraft(key, text, opens = "", typed = false) {
+  if (text === opens && !imagesOf(key).length) return dropDraft(key);
+  store.write(key, { text }, typed);
+  if (!typed || typing.key === key) return;
+  keepTyped();
+  typing.key = key;
+  typing.timer = setTimeout(keepTyped, TYPED_KEPT_MS);
 }
 /** @param {string} key @param {string[]} images */
 export function writeImages(key, images) {
@@ -120,5 +146,5 @@ export function draftWent(key, text, images = []) {
   if (images.length) writeImages(key, imagesOf(key).filter((id) => !images.includes(id)));
   if (now === text || (text && now.startsWith(text))) writeDraft(key, now.slice(text.length).trimStart());
 }
-/** The drafts with no box to show them now, and whether the developer is to be told of one. */
-export const unsentDrafts = () => store.unsent();
+/** The drafts with no box to show them now, and whether the developer is to be told of one: what is typed first reaches the device, where `told` is marked. */
+export const unsentDrafts = () => (keepTyped(), store.unsent());

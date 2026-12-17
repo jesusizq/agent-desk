@@ -218,11 +218,11 @@ export function draftStore({ storage, name, tab, now, keeping, standing, changed
     leaveOlder(key);
     behind.delete(key);
   }
-  /** Holds `entry` and writes it, with what the device refused before. @param {string} key @param {Entry} entry */
-  function put(key, entry) {
+  /** Holds `entry` and writes it, with what the device refused before; `later`, at the next flush. @param {string} key @param {Entry} entry @param {boolean} [later] */
+  function put(key, entry, later = false) {
     hold(key, entry);
     behind.add(key);
-    flush(key);
+    if (!later) flush(key);
   }
   /** @param {string} key */
   function flush(key) {
@@ -254,8 +254,8 @@ export function draftStore({ storage, name, tab, now, keeping, standing, changed
     const { [write ?? ""]: _, ...left } = texts;
     return { saw: sorted({ ...saw, [tab]: last }), texts: sorted(draft ? { ...left, [`${tab}.${last}`]: { ...draft, at: last } } : left) };
   }
-  /** The developer wrote: what `what` says of the draft `key`, now. @param {string} key @param {Partial<Draft>} what */
-  function write(key, what) {
+  /** The developer wrote: what `what` says of the draft `key`, now; `later` (typing), kept on the device at the next flush. @param {string} key @param {Partial<Draft>} what @param {boolean} [later] */
+  function write(key, what, later = false) {
     const was = get(key);
     const next = { text: "", images: [], about: "", at: 0, ...was, ...what };
     const { open, about } = standing(key, next);
@@ -265,7 +265,7 @@ export function draftStore({ storage, name, tab, now, keeping, standing, changed
     if (open || !sameText) delete next.told;
     if (open) saidGone.delete(key);
     const draft = { ...next, about };
-    put(key, before && sameText ? marked(entryOf(key), before, draft) : written(key, before, draft));
+    put(key, before && sameText ? marked(entryOf(key), before, draft) : written(key, before, draft), later);
   }
   /** @param {string} key @param {string} write @param {Draft} draft */
   const goneName = (key, write, draft) => (draft.aside ? `${key} ${write}` : key);
@@ -369,6 +369,7 @@ export function draftStore({ storage, name, tab, now, keeping, standing, changed
   return {
     get,
     write,
+    flush,
     drop,
     hear,
     unsent,

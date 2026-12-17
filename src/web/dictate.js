@@ -6,7 +6,7 @@ import { TEXT } from "./text.js";
 import { loadConversation } from "./conversation.js";
 import { COARSE } from "./layout.js";
 import { inform, report, sayUnderBox } from "./pieces.js";
-import { textOf, writeDraft } from "./drafts.js";
+import { keepTyped, textOf, writeDraft } from "./drafts.js";
 import { getJson, OfflineError, postForm, postJson } from "./server.js";
 import { data, metricsOf, page, S, ui } from "./state.js";
 import { HIDDEN } from "./input-rules.js";
@@ -566,8 +566,10 @@ function writeAtCaret(box, text) {
   const after = box.value.slice(end);
   const trail = after !== "" && !/^[\s.,;:!?)]/.test(after) ? " " : "";
   box.setRangeText(spaceAfter(before) + text + trail, start, end, "end");
-  // As typing does: the draft is kept and the box grows to fit (answer.js).
+  // As typing does: the draft is written and the box grows to fit (answer.js); kept on the device at once, as a take
+  // with no box is: it is no key, and may hold minutes of speech.
   box.dispatchEvent(new Event("input", { bubbles: true }));
+  keepTyped();
   // Under a finger the focus would raise the keyboard over what was just written.
   if (!COARSE.matches) box.focus();
 }
