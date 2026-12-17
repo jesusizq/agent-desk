@@ -36,6 +36,45 @@ function looseSession(own: Store): void {
   own.updateSession("demo-loose", (s) => ({ ...s, workedWithoutCardAt: new Date().toISOString() }));
 }
 
+/**
+ * The pixels at a framed picture's edge (its 1px border and the pixel around it) that change when the paper behind it
+ * goes: the paper under the rounded, anti-aliased edge shows there as a light fringe on a dark page.
+ */
+async function fringe(page: Page, img: string): Promise<number> {
+  const frame = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))";
+  await page.eval(`(${img}).scrollIntoView({ block: "center", behavior: "instant" }), (${img}).decode()`);
+  await page.waitFor(STILL);
+  await page.eval(frame);
+  const r = await page.eval<{ left: number; top: number; right: number; bottom: number }>(`(${img}).getBoundingClientRect().toJSON()`);
+  const clip = { x: Math.floor(r.left) - 2, y: Math.floor(r.top) - 2, width: Math.ceil(r.right) - Math.floor(r.left) + 4, height: Math.ceil(r.bottom) - Math.floor(r.top) + 4, scale: 1 };
+  const shot = async () => (await page.send<{ data: string }>("Page.captureScreenshot", { format: "png", clip })).data;
+  const shown = await shot();
+  await page.eval(`(${img}).style.setProperty("background", "none", "important"), ${frame}`);
+  const bare = await shot();
+  await page.eval(`(${img}).style.removeProperty("background")`);
+  return page.eval<number>(`(async () => {
+    const pixels = async (b64) => {
+      const shot = new Image();
+      shot.src = "data:image/png;base64," + b64;
+      await shot.decode();
+      const c = new OffscreenCanvas(shot.width, shot.height).getContext("2d");
+      c.drawImage(shot, 0, 0);
+      return c.getImageData(0, 0, shot.width, shot.height);
+    };
+    const [a, b] = await Promise.all([pixels(${JSON.stringify(shown)}), pixels(${JSON.stringify(bare)})]);
+    const [r, clip] = [${JSON.stringify(r)}, ${JSON.stringify(clip)}];
+    let changed = 0;
+    for (let y = 0; y < a.height; y++)
+      for (let x = 0; x < a.width; x++) {
+        const [cx, cy] = [clip.x + x + 0.5, clip.y + y + 0.5];
+        if (Math.min(Math.abs(cx - r.left), Math.abs(cx - r.right), Math.abs(cy - r.top), Math.abs(cy - r.bottom)) > 1.5) continue;
+        const i = (y * a.width + x) * 4;
+        if ([0, 1, 2].some((k) => Math.abs(a.data[i + k] - b.data[i + k]) > 8)) changed++;
+      }
+    return changed;
+  })()`);
+}
+
 describe("page: board cards carry the session that holds them", SKIP, () => {
   setupPage();
   let saved: string | undefined;
@@ -734,6 +773,17 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
       })()`);
       assert.deepEqual(overlap, [], "no line of its words runs under Dismiss");
       assert.equal(reach, true, "a finger lands on it 21 px from its centre every way");
+    }),
+  );
+
+  it("frames a result's picture with no light fringe at its rounded edges in the dark theme, on its card and in its window", () =>
+    ownDesk(async (page) => {
+      await page.eval("document.documentElement.dataset.theme = 'dark'");
+      const order = card("Order summary beside the cart");
+      await page.waitFor(`${order}?.querySelector('.pv-r img')`);
+      assert.equal(await fringe(page, `${order}.querySelector('.pv-r img')`), 0, "a result's on its card");
+      await openCard(page, "Order summary beside the cart");
+      assert.equal(await fringe(page, "document.querySelector('#session .rtile img')"), 0, "a result's in its window");
     }),
   );
 });
