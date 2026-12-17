@@ -4,7 +4,8 @@ import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { Store } from "../src/store/store.ts";
-import { arrived, browser, fetchNow, LOW_DISK, open, openDialogs, openPhone, openResultOf, ownDesk, ownPhone, pickQuestion, planWindows, sessionChipOf, setupPage, sickMachine, SKIP, STILL, store, toConversation, touch, touchPanel, underFinger, worktrees } from "./page-harness.ts";
+import { procInfo } from "../src/core/proc.ts";
+import { arrived, browser, fetchNow, LOW_DISK, open, openDialogs, openPhone, openWindowMenu, openResultOf, ownDesk, ownPhone, pickQuestion, planWindows, sessionChipOf, setupPage, sickMachine, SKIP, STILL, store, toConversation, touch, touchPanel, underFinger, worktrees } from "./page-harness.ts";
 import { serve, tempHome } from "./helpers.ts";
 import { type Page } from "./browser.ts";
 
@@ -558,22 +559,45 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
     assert.deepEqual(split, [], "no word is split across lines");
   });
 
-  it("on a touch phone, has what the window types in the terminal in one line under its title, a finger's reach each, scrolled sideways without the page", () =>
+  it("on a touch phone, has what the window can do and Close in one row at the top right, the title and its facts with Compact under it, a finger's reach each, its ⋯ opening on the screen", () =>
     ownDesk(
-      async (page) => {
+      async (page, own) => {
         await touchPanel(page);
         const acts = "document.querySelector('#session .win-acts')";
-        assert.deepEqual(await page.eval<string[]>(`[...${acts}.children].map((b) => b.dataset.key ?? b.getAttribute('aria-label') ?? b.textContent.trim())`), ["compact", "interrupt", "Go to session", "Find in the conversation"]);
-        const boxes = await page.eval<{ top: number; height: number; left: number }[]>(`[...${acts}.children].map((b) => { const r = b.getBoundingClientRect(); return { top: r.top, height: r.height, left: r.left }; })`);
-        assert.equal(new Set(boxes.map((b) => Math.round(b.top))).size, 1, "one line");
-        assert.ok(boxes.every((b) => b.height >= 44), JSON.stringify(boxes));
-        assert.equal(Math.min(...boxes.map((b) => b.left)), boxes[2]?.left, "the way to its terminal first");
-        assert.ok(await page.eval<boolean>(`${acts}.scrollWidth > ${acts}.clientWidth && document.querySelector('#session').scrollWidth <= innerWidth`), "only the line scrolls");
-        await page.tap("#session .win-acts [data-key=compact]");
-        await page.waitFor(`${acts}.querySelector('[data-key=compact]').classList.contains('armed')`);
+        const named = "(b) => (b.querySelector('.more') ?? b).getAttribute('aria-label') ?? b.textContent.trim()";
+        const inRow = `[...${acts}.querySelectorAll(':scope > button, :scope > a, :scope > .pop > .more'), document.querySelector('#session .dclose')].filter((b) => b.checkVisibility())`;
+        type Box = { top: number; bottom: number; left: number; right: number; width: number; height: number };
+        const boxes = () => page.eval<Box[]>(`${inRow}.map((b) => b.getBoundingClientRect().toJSON())`);
+        /** Drawn left to right, then down, in the order they are reached. */
+        const inOrder = (row: Box[]) => row.slice(0, -1).every((b, i, all) => i === 0 || b.top > (all[i - 1]?.top ?? 0) || b.left >= (all[i - 1]?.right ?? 0));
+        assert.deepEqual(await page.eval<string[]>(`[...${acts}.children].map(${named})`), ["Go to session", "Interrupt", "3 live sessions, 2 need you", "Find in the conversation", "Card and session"]);
+        const full = await boxes();
+        assert.ok(full.every((b) => b.height >= 44 && b.width >= 44), JSON.stringify(full));
+        assert.ok(inOrder(full) && new Set(full.map((b) => b.top)).size === 2, `all of it does not fit: a second row, no third: ${JSON.stringify(full)}`);
+        // On a phone there is no way to a terminal of the computer's: the rest fits one row with Close.
+        own.updateSession("demo-checkout", (s) => ({ ...s, terminal: "one the desk cannot open" }));
+        await page.waitFor(`!${acts}.querySelector('.win-go').checkVisibility()`);
+        const one = await boxes();
+        const title = await page.eval<Box>("document.querySelector('#session .dhead > div:first-child').getBoundingClientRect().toJSON()");
+        assert.ok(one.length === 5 && inOrder(one) && new Set(one.map((b) => b.top)).size === 1, `one row: ${JSON.stringify(one)}`);
+        assert.ok(one.every((b) => b.bottom <= title.top) && title.width === 390 - 14 - 12 && (one.at(-1)?.right ?? 0) === 390 - 12, "at the top right, the title under it across the window");
+        assert.ok(await page.eval<boolean>(`${acts}.scrollWidth <= ${acts}.clientWidth && document.querySelector('#session').scrollWidth <= innerWidth`), "nothing scrolls sideways");
+        // Compact is drawn small in its line, a finger's 44 px reach about its centre its own.
+        const compact = "document.querySelector('#session .dhead .ctx [data-key=compact]')";
+        const lands = await page.eval<boolean[]>(`(() => { const el = ${compact}; const r = el.getBoundingClientRect(); const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+          return [[0, -21], [0, 21], [0, 0]].map(([dx, dy]) => { const top = document.elementFromPoint(cx + dx, cy + dy); return !!top && el.contains(top); }); })()`);
+        assert.deepEqual(lands, [true, true, true], "a finger's reach above and below it");
+        await page.tap("#session .dhead [data-key=compact]");
+        await page.waitFor(`${compact}.classList.contains('armed')`);
+        // Its ⋯ opens on the screen, its rows a finger's height, not clipped by the row it sits in.
+        await openWindowMenu(page, true);
+        await page.waitFor(STILL); // it opens from a slightly smaller scale
+        const row = await page.eval<{ height: number; hit: boolean }>(`(() => { const b = document.querySelector('#session .menu .menu-item'); const r = b.getBoundingClientRect(); return { height: r.height, hit: b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) }; })()`);
+        assert.ok(row.height >= 44 && row.hit, JSON.stringify(row));
       },
       (own) => {
-        own.updateSession("demo-checkout", (s) => ({ ...s, tmux: { socket: "/tmp/tmux-1000/default", pane: "%1", clients: [] } }));
+        // Its process known, End session is offered: its ⋯ holds it.
+        own.updateSession("demo-checkout", (s) => ({ ...s, tmux: { socket: "/tmp/tmux-1000/default", pane: "%1", clients: [] }, process: { pid: process.pid, start: procInfo(process.pid)?.start ?? "", ancestors: [] } }));
       },
       { phone: true },
     ));

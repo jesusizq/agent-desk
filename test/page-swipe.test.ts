@@ -2,8 +2,9 @@
 // the next or previous session that needs the developer, in the order of their open questions, oldest first.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { procInfo } from "../src/core/proc.ts";
 import { type Store } from "../src/store/store.ts";
-import { arrived, ownDesk, ownPhone, setupPage, SKIP, STILL, toConversation, touch } from "./page-harness.ts";
+import { arrived, openWindowMenu, ownDesk, ownPhone, setupPage, SKIP, STILL, toConversation, touch } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const BODY = "document.querySelector('#session .session-body')";
@@ -106,6 +107,21 @@ describe("page: a session's panel swiped sideways on a phone", SKIP, () => {
     }, threeAsking);
   });
 
+  it("on a touch phone, a swipe to another session closes the ⋯ left open, which would act on that one", async () => {
+    await ownPhone(async (page) => {
+      await openPanel(page, "checkout redesign", "demo-checkout");
+      await openWindowMenu(page, true);
+      const y = await page.eval<number>("Math.round(document.querySelector('#session .chat-footer').getBoundingClientRect().top - 60)");
+      await swipe(page, [300, y], [140, y]);
+      await swipedTo(page, "demo-pagos");
+      assert.equal(await page.eval<boolean>("!!document.querySelector('#session .win-acts .more') && !document.querySelector('#session .menu')"), true);
+    }, (own) => {
+      threeAsking(own);
+      // Their processes known, each window has a ⋯ with End session.
+      for (const id of ["demo-checkout", "demo-pagos"]) own.updateSession(id, (s) => ({ ...s, process: { pid: process.pid, start: procInfo(process.pid)?.start ?? "", ancestors: [] } }));
+    });
+  });
+
   it("on a touch phone, a vertical scroll of the conversation scrolls it and stays on the session", async () => {
     await ownPhone(async (page) => {
       await openPanel(page, "checkout redesign", "demo-checkout");
@@ -123,22 +139,31 @@ describe("page: a session's panel swiped sideways on a phone", SKIP, () => {
     }, threeAsking);
   });
 
-  it("on a touch phone, a sideways swipe on the row of what it can do scrolls the row and stays on the session", async () => {
+  it("on a touch phone, a sideways swipe on a row that scrolls sideways (a wide table in a message) scrolls the row and stays on the session", async () => {
     await ownPhone(async (page) => {
       await openPanel(page, "checkout redesign", "demo-checkout");
-      const chips = "document.querySelector('#session .win-acts')";
+      const chips = "document.querySelector('#session .md-table')";
+      // At the top of the conversation: the foot (the question, the box) covers its end.
+      await page.eval(`${chips}.scrollIntoView({ block: "start", behavior: "instant" })`);
+      await page.waitFor(STILL);
       assert.ok(await page.eval<boolean>(`${chips}.scrollWidth > ${chips}.clientWidth + 20 && ${chips}.scrollLeft === 0`), "the row is cut at its end");
       const y = await page.eval<number>(`(() => { const r = ${chips}.getBoundingClientRect(); return Math.round(r.top + r.height / 2); })()`);
       await swipe(page, [300, y], [120, y]);
       await page.waitFor(`${chips}.scrollLeft > 40 && ${STILL}`);
       assert.equal(await page.eval<string>(SHOWN), "demo-checkout");
       assert.equal(await page.eval<boolean>("!document.querySelector('#session .swipe-to')"), true);
+      // The conversation back at its end, the table under its foot: a swipe on the messages changes the session.
+      await page.eval("(() => { let e = document.querySelector('#session .conversation'); while (e && !/^(auto|scroll)$/.test(getComputedStyle(e).overflowY)) e = e.parentElement; e.scrollTop = e.scrollHeight; })()");
+      await page.waitFor(STILL);
       const at = await onConversation(page);
       await swipe(page, [300, at], [140, at]);
       await page.waitFor(`${SHOWN} === 'demo-pagos'`);
     }, (own) => {
+      const row = (cells: string[]) => `| ${cells.join(" | ")} |`;
+      const columns = ["Step", "Viewport", "Pay button", "Summary", "Result", "Notes"];
+      // Before the long talk: at the conversation's end it is out of the way.
+      own.addMessage({ sessionId: "demo-checkout", from: "session", text: ["The runs so far:", "", row(columns), row(columns.map(() => "---")), row(["1", "1280 × 720", "in view", "beside the cart", "passed", "the summary stays sticky as the cart scrolls"])].join("\n"), via: "terminal" });
       threeAsking(own);
-      own.updateSession("demo-checkout", (s) => ({ ...s, tmux: { socket: "/tmp/tmux-1000/default", pane: "%1", clients: [] } }));
     });
   });
 

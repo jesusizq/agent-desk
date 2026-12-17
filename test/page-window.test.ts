@@ -10,7 +10,7 @@ import type { Store } from "../src/store/store.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 import type { Page } from "./browser.ts";
 import { tempHome } from "./helpers.ts";
-import { arrived, fetchNow, open, openCard, ownDesk, ownPhone, setupPage, SKIP, STILL, store, toCard, toConversation, until, withBoards } from "./page-harness.ts";
+import { arrived, fetchNow, open, openCard, openWindowMenu, ownDesk, ownPhone, setupPage, SKIP, STILL, store, toCard, toConversation, touch, until, withBoards } from "./page-harness.ts";
 
 const TMUX: NonNullable<Session["tmux"]> = { socket: "/tmp/tmux-1000/default", pane: "%1", clients: [] };
 /** The checkout session in tmux. */
@@ -41,15 +41,21 @@ describe("page: the window of a card and its session", SKIP, () => {
     else process.env.AGENT_DESK_BOARDS = saved;
   });
 
-  it("has /compact and Interrupt in its head as it opens, each sent by a second click", () =>
+  it("has Compact beside its context and Interrupt in its head as it opens, each sent by a second click, the card's Delete and End session in its ⋯", () =>
     ownDesk(async (page) => {
       await openCard(page, "Order summary beside the cart");
       await page.waitFor(STILL);
       const acts = "[...document.querySelectorAll('#session .win-acts > *')]";
-      assert.deepEqual(await page.eval<string[]>(`${acts}.map((b) => b.dataset.key ?? b.getAttribute('aria-label') ?? b.textContent.trim())`), ["compact", "interrupt", "held", "Go to session", "Find in the conversation"]);
+      const named = "(b) => (b.querySelector('.more') ?? b).getAttribute('aria-label') ?? b.textContent.trim()";
+      assert.deepEqual(await page.eval<string[]>(`${acts}.map(${named})`), ["Interrupt", "Go to session", "Card and session", "Find in the conversation", "3 live sessions, 2 need you"]);
+      assert.equal(await page.eval<boolean>("!!document.querySelector('#session .dhead .meta .ctx [data-key=compact]')"), true, "Compact beside the context it frees");
+      await openWindowMenu(page);
+      assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('#session .win-acts .menu button')].map((b) => b.dataset.key + (b.disabled ? ' off' : ''))"), ["delete off"], "Delete off: its session still runs");
+      await page.press("Escape");
+      await page.waitFor("!document.querySelector('#session .win-acts .menu')");
       assert.equal(await page.eval<string>("document.querySelector('#session .dhead > :last-child').getAttribute('aria-label')"), "Close", "then Close");
       assert.equal(await page.eval<boolean>(`${acts}.every((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })`), true, "in sight, nothing over them");
-      // On a computer's narrowest window they sit beside the title, which keeps at least the width it starts from (260), wrapping under themselves past it, and Close stays by the corner.
+      // On a computer's narrowest window they sit beside the title, in one row, and Close stays by the corner.
       await page.resize(1241, 900);
       const head = await page.eval<{ title: number; rows: number; besideTitle: boolean; closeInCorner: boolean }>(`(() => {
         const box = (part) => document.querySelector('#session .dhead' + part).getBoundingClientRect();
@@ -57,7 +63,7 @@ describe("page: the window of a card and its session", SKIP, () => {
         const tops = new Set([...document.querySelectorAll('#session .win-acts > *')].map((a) => Math.round(a.getBoundingClientRect().top)));
         return { title: Math.round(title.width), rows: tops.size, besideTitle: acts.left >= title.right && acts.top === close.top, closeInCorner: close.top === title.top && all.right - close.right < 30 };
       })()`);
-      assert.deepEqual(head, { title: 279, rows: 1, besideTitle: true, closeInCorner: true });
+      assert.deepEqual(head, { title: 645, rows: 1, besideTitle: true, closeInCorner: true });
       await page.resize(1400, 900);
       await keepKeys(page);
       for (const [id, sent] of [["compact", { action: "compact" }], ["interrupt", { action: "interrupt" }]] as const) {
@@ -75,6 +81,171 @@ describe("page: the window of a card and its session", SKIP, () => {
       assert.equal(await page.eval<boolean>("!!document.querySelector('#session .cw-why')"), false);
     }, typable));
 
+  it("opens the ⋯ of a card with no session whole inside the window at every width, its rows under the pointer", () =>
+    ownDesk(async (page) => {
+      await openCard(page, "Coupon field");
+      for (const width of [360, 390, 701, 768, 1000, 1240, 1400]) {
+        await page.resize(width, 900);
+        await openWindowMenu(page);
+        await page.waitFor(STILL);
+        const at = await page.eval<{ inside: boolean; hit: boolean }>(`(() => {
+          const win = document.getElementById('session').getBoundingClientRect(), menu = document.querySelector('#session .menu').getBoundingClientRect();
+          const del = document.querySelector('#session .win-del'), word = document.createRange();
+          word.selectNodeContents(del);
+          const r = word.getBoundingClientRect();
+          return { inside: menu.left >= win.left && menu.right <= win.right && menu.top >= win.top && menu.bottom <= win.bottom,
+            hit: [r.left + 1, r.right - 1].every((x) => document.elementFromPoint(x, r.top + r.height / 2) === del) };
+        })()`);
+        assert.deepEqual(at, { inside: true, hit: true }, `at ${width} px`);
+        await page.press("Escape");
+        await page.waitFor("!document.querySelector('#session .menu')");
+      }
+    }));
+
+  it("sends Compact with its instructions by two clicks at the same point, its row of instructions and its question never moving it, at every width", () =>
+    ownDesk(async (page, own) => {
+      await openCard(page, "Order summary beside the cart");
+      await keepKeys(page);
+      const texts = ["keep the next steps.", "keep the decisions on the order summary, the e2e failure and what is left to answer."];
+      assert.deepEqual(texts.map((t) => t.length), [20, 84]);
+      let n = 0;
+      for (const width of [720, 768, 900, 1000, 1240, 1241, 1400]) {
+        await page.resize(width, 900);
+        for (const text of texts) {
+          own.updateSession("demo-checkout", (s) => ({ ...s, compactInstructions: { text, at: new Date(Date.now() + n).toISOString() } }));
+          await page.waitFor(`${key("compact")}?.title === ${JSON.stringify(`/compact ${text}`)} && ${STILL}`);
+          const point = await page.centre(key("compact"));
+          const left = await page.eval<number[]>(`(() => { const r = ${key("compact")}.getBoundingClientRect(); return [r.left, r.top]; })()`);
+          await page.clickAt(...point);
+          await page.waitFor(`${key("compact")}.classList.contains('armed')`);
+          assert.deepEqual(await page.eval<number[]>(`(() => { const r = ${key("compact")}.getBoundingClientRect(); return [r.left, r.top]; })()`), left, `it stays where it was, at ${width} px with ${text.length} characters`);
+          await page.clickAt(...point);
+          await page.waitFor(`window.sentKeys.length === ${++n}`);
+          assert.deepEqual(await page.eval("window.sentKeys.at(-1)"), { action: "compact", instructions: text });
+        }
+      }
+    }, typable));
+
+  it("sends Interrupt by two clicks at the same point at every width, its question never moving it", () =>
+    ownDesk(async (page) => {
+      await openCard(page, "Order summary beside the cart");
+      await keepKeys(page);
+      let n = 0;
+      for (const touched of [false, true]) {
+        await page.send("Emulation.setEmulatedMedia", { features: touched ? [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] : [] });
+        for (const width of touched ? [320, 360, 390] : [390, 1000, 1241, 1400]) {
+          await page.resize(width, 900);
+          await page.waitFor(`!${key("interrupt")}.classList.contains('fired') && ${STILL}`);
+          const [left, y] = await page.eval<[number, number]>(`(() => { const r = ${key("interrupt")}.getBoundingClientRect(); return [r.left + 1, r.y + r.height / 2]; })()`);
+          await page.clickAt(left, y);
+          await page.waitFor(`${key("interrupt")}.classList.contains('armed')`);
+          assert.equal(await page.eval<number>(`${key("interrupt")}.getBoundingClientRect().left + 1`), left, `at ${width} px`);
+          assert.deepEqual(await page.eval<string[]>(`[${key("interrupt")}.innerText, ${key("interrupt")}.getAttribute('aria-label')]`), ["Interrupt?", "Send Interrupt?"], "drawn short, said in full");
+          await page.clickAt(left, y);
+          await page.waitFor(`window.sentKeys.length === ${++n}`);
+        }
+      }
+    }, typable));
+
+  it("sends Interrupt by two clicks at the same point while Compact asks, whose row of instructions goes at the first", () =>
+    ownDesk(async (page) => {
+      await openCard(page, "Order summary beside the cart");
+      await keepKeys(page);
+      let n = 0;
+      for (const [width, height] of [[720, 900], [1000, 900], [1240, 900], [1400, 900], [390, 844], [568, 320], [844, 390]] as const) {
+        await page.resize(width, height);
+        await page.waitFor(`!${key("interrupt")}.classList.contains('fired') && ${STILL}`);
+        const at = `(() => { const r = ${key("interrupt")}.getBoundingClientRect(); return [r.left, r.top]; })()`;
+        const before = await page.eval<number[]>(at);
+        await page.eval(`${key("compact")}.click()`);
+        await page.waitFor("document.querySelector('#session .compact-with')");
+        assert.deepEqual(await page.eval<number[]>(at), before, `Compact asking moves nothing, at ${width} px`);
+        const point = await page.centre(key("interrupt"));
+        await page.clickAt(...point);
+        await page.waitFor(`${key("interrupt")}.classList.contains('armed') && !document.querySelector('#session .compact-with')`);
+        await page.clickAt(...point);
+        await page.waitFor(`window.sentKeys.length === ${++n}`);
+        assert.deepEqual(await page.eval("window.sentKeys.at(-1)"), { action: "interrupt" });
+      }
+    }, (own) => {
+      typable(own);
+      own.updateSession("demo-checkout", (s) => ({ ...s, compactInstructions: { text: "keep the decisions on the order summary, the e2e failure and what is left to answer.", at: new Date().toISOString() } }));
+    }));
+
+  it("on a phone, reads whole what Compact types with it while it asks, for as long as that takes, told once to a screen reader", () => {
+    const short = "keep the decisions on the order summary, the e2e failure and what is left to answer";
+    const long = `${"keep every decision and its reason, ".repeat(40)}and the last word`;
+    return ownPhone(
+      async (page, own) => {
+        await page.resize(360, 780);
+        await openCard(page, "Order summary beside the cart");
+        await page.waitFor(STILL);
+        const row = "document.querySelector('#session .compact-with')";
+        /** The nodes of the accessibility tree that say the instructions, by their role and the property that does. */
+        const told = async (text: string) => {
+          const { nodes } = (await page.send("Accessibility.getFullAXTree")) as { nodes: { ignored: boolean; role?: { value: string }; name?: { value: string }; description?: { value: string } }[] };
+          return nodes.filter((x) => !x.ignored && x.role?.value !== "InlineTextBox").flatMap((x) => (["name", "description"] as const).filter((k) => x[k]?.value.includes(text)).map((k) => `${x.role?.value} ${k}`));
+        };
+        assert.deepEqual(await told(short), ["button description"], "before the first tap, the button's own description");
+        await page.tap("#session .dhead [data-key=compact]");
+        await page.waitFor(row);
+        assert.deepEqual(await told(short), ["StaticText name"], "asking, the row");
+        const whole = `(() => { const el = ${row}, text = document.createRange(); text.selectNodeContents(el); const box = el.getBoundingClientRect();
+          const lines = [...text.getClientRects()];
+          return { says: el.textContent, full: box.width >= innerWidth - 40, inWindow: box.left >= 0 && box.right <= innerWidth && lines.every((l) => l.left >= box.left && l.right <= box.right + 1),
+            bounded: box.bottom <= innerHeight / 2, rest: el.scrollHeight - el.clientHeight - el.scrollTop, faded: el.dataset.cut ?? '' }; })()`;
+        assert.deepEqual(await page.eval(whole), { says: `with: ${short}`, full: true, inWindow: true, bounded: true, rest: 0, faded: "" });
+
+        own.updateSession("demo-checkout", (s) => ({ ...s, compactInstructions: { text: long, at: new Date().toISOString() } }));
+        await page.waitFor(`!${row} && ${key("compact")}.title.length > 1000`);
+        await page.tap("#session .dhead [data-key=compact]");
+        await page.waitFor(`${row}?.dataset.cut === 'end'`);
+        const first = await page.eval<{ says: string; inWindow: boolean; bounded: boolean; rest: number }>(whole);
+        assert.ok(first.says === `with: ${long}` && first.inWindow && first.bounded && first.rest > 0, `long, it is bounded and says there is more: ${JSON.stringify({ ...first, says: first.says.length })}`);
+        const left = await page.eval<number>("import('/state.js').then((m) => m.ui.armed.until - Date.now())");
+        assert.ok(left > 50_000 && left <= 60_000, `it asks for as long as they take to read (76 s), never over a minute: ${left} ms left`);
+        const [x, y] = await page.centre(row);
+        await touch(page, "touchStart", [[x, y]]);
+        for (let i = 1; i <= 20; i++) await touch(page, "touchMove", [[x, y - i * 35]]);
+        await touch(page, "touchEnd", []);
+        await page.waitFor(`${row}.dataset.cut === 'start'`);
+        assert.equal(await page.eval<number>(`(() => { const el = ${row}; return Math.round(el.scrollHeight - el.clientHeight - el.scrollTop); })()`), 0, "a finger scrolls to the last word");
+      },
+      (own) => {
+        typable(own);
+        own.updateSession("demo-checkout", (s) => ({ ...s, compactInstructions: { text: short, at: new Date().toISOString() } }));
+      },
+    );
+  });
+
+  it("takes back End session's question as its ⋯ closes, and closes the ⋯ as the window shows another session", () =>
+    ownDesk(async (page) => {
+      await page.eval("(() => { window.ended = 0; const real = window.fetch; window.fetch = (route, init) => String(route).endsWith('/end') ? (window.ended++, Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }))) : real(route, init); })()");
+      const end = "document.querySelector('#session .menu [data-key=end]')";
+      const gone = "!document.querySelector('#session .menu')";
+      const askToEnd = async () => {
+        await openWindowMenu(page);
+        assert.equal(await page.eval<boolean>(`${end}.classList.contains('armed')`), false, "opened, it asks nothing yet");
+        await page.eval(`${end}.click()`);
+        await page.waitFor(`${end}.classList.contains('armed')`);
+      };
+      await openCard(page, "Order summary beside the cart");
+      await askToEnd();
+      await page.press("Escape");
+      await page.waitFor(gone);
+      await askToEnd();
+      await page.click("#session .win-card h4");
+      await page.waitFor(gone);
+      await askToEnd();
+      await page.eval("import('/window.js').then((m) => m.openSession('demo-iva'))");
+      await page.waitFor("document.querySelector('#session h3').textContent.startsWith('Per-line VAT rounding')");
+      assert.equal(await page.eval<boolean>(gone), true, "the ⋯ does not stay open on another session");
+      assert.equal(await page.eval("import('/state.js').then((m) => [m.ui.menu, m.ui.armed].join())"), ",", "nor what a row of it asked");
+      assert.equal(await page.eval<number>("window.ended"), 0, "and nothing ended");
+    }, (own) => {
+      for (const id of ["demo-checkout", "demo-iva"]) own.updateSession(id, (s) => ({ ...s, process: { pid: process.pid, start: procInfo(process.pid)?.start ?? "", ancestors: [] } }));
+    }));
+
   it("offers none of them outside tmux, and says why the desk cannot type there", () =>
     ownDesk(async (page, own) => {
       await openCard(page, "Order summary beside the cart");
@@ -86,6 +257,42 @@ describe("page: the window of a card and its session", SKIP, () => {
       own.updateSession("demo-checkout", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
       await page.waitFor(`!${key("compact")} && !${key("interrupt")} && document.querySelector('#session .dhead .meta').textContent.includes('Left just now')`);
     }));
+
+  it("takes the row of what Compact types away with its button, though its question still waits", () =>
+    ownDesk(async (page, own) => {
+      await openCard(page, "Order summary beside the cart");
+      const row = "document.querySelector('#session .compact-with')";
+      for (const stop of [(s: Session): Session => { const { tmux: _, ...rest } = s; return rest; }, (s: Session): Session => ({ ...s, state: "ended", endedAt: new Date().toISOString() })]) {
+        typable(own);
+        own.updateSession("demo-checkout", (s) => ({ ...s, compactInstructions: { text: "keep the next steps ".repeat(60), at: new Date().toISOString() } }));
+        await page.waitFor(`${key("compact")}?.title.length > 1000`);
+        await page.eval(`${key("compact")}.click()`);
+        await page.waitFor(row);
+        own.updateSession("demo-checkout", stop);
+        await page.waitFor(`!${key("compact")}`);
+        assert.deepEqual(await page.eval(`import('/state.js').then((m) => [${row} === null, m.ui.armed?.until > Date.now()])`), [true, true]);
+      }
+    }));
+
+  it("keeps the focus on its ⋯, on a row of its open menu and on the search as it goes from one column to more and back", () =>
+    ownDesk(async (page) => {
+      await openCard(page, "Order summary beside the cart");
+      for (const [control, inMenu] of [["#session .win-acts .more", false], ["#session .menu [data-key=end]", true], ["#session .find-open", false]] as const) {
+        for (const [from, to] of [[1000, 600], [600, 1000]] as const) {
+          /** Drawn for the width: on one column the ⋯ ends the row. */
+          const drawn = (width: number) => `document.querySelector('#session .win-acts > :last-child').matches('.pop') === ${width <= 700} && ${STILL}`;
+          await page.resize(from, 900);
+          await page.waitFor(drawn(from));
+          if (inMenu) await openWindowMenu(page);
+          await page.eval(`document.querySelector('${control}').focus()`);
+          await page.resize(to, 900);
+          await page.waitFor(drawn(to));
+          assert.equal(await page.eval<boolean>(`document.activeElement === document.querySelector('${control}')`), true, `${control}, from ${from} to ${to} px`);
+          if (inMenu) await page.press("Escape");
+          await page.waitFor("!document.querySelector('#session .menu')");
+        }
+      }
+    }, (own) => void own.updateSession("demo-checkout", (s) => ({ ...s, process: { pid: process.pid, start: procInfo(process.pid)?.start ?? "", ancestors: [] } }))));
 
   it("offers the keys of a dialog only while the session has one open", () =>
     ownDesk(async (page, own) => {
@@ -382,11 +589,11 @@ describe("page: the window of a card and its session", SKIP, () => {
       await until(() => unseen() === 0, "seen");
     }));
 
-  it("gives the command its context calls for to copy only where no button of its head types it", () =>
+  it("gives the command its context calls for to copy only where no button beside it types it", () =>
     ownDesk(async (page) => {
       const ctx = "document.querySelector('#session .dhead .ctx')";
       await openCard(page, "Order summary beside the cart");
-      assert.deepEqual(await page.eval(`[${ctx}.textContent, ${ctx}.querySelector('.warn:not(.mini)').tagName, !!${ctx}.querySelector('.mini.warn')]`), ["Context 84%", "SPAN", true]);
+      assert.deepEqual(await page.eval(`[${ctx}.querySelector('.chip').textContent, ${ctx}.querySelector('.warn:not(.mini)').tagName, !!${ctx}.querySelector('.mini.warn'), ${ctx}.querySelector('[data-key=compact]').getAttribute('aria-label')]`), ["Context 84%", "SPAN", true, "Compact"]);
       assert.match(await page.eval<string>(`${ctx}.querySelector('.chip').title`), /A good moment to compact, between two tasks: \/compact$/);
     }, (own) => {
       typable(own);
@@ -417,8 +624,8 @@ describe("page: the window of a card and its session", SKIP, () => {
         const lines = "(() => { const h = document.querySelector('#session h3'); return Math.round(h.clientHeight / parseFloat(getComputedStyle(h).lineHeight)); })()";
         assert.equal(await page.eval<number>(lines), 3);
         assert.equal(await page.eval<string>("document.querySelector('#session h3 > span').title"), long);
-        await toCard(page);
-        assert.equal(await page.eval<boolean>("[...document.querySelectorAll('#session .win-card .cw-why')].some((p) => p.checkVisibility() && p.textContent === 'End session stops its process, as closing its terminal would.')"), true);
+        await openWindowMenu(page, true);
+        assert.equal(await page.eval<boolean>("[...document.querySelectorAll('#session .menu .menu-why > small')].some((p) => p.checkVisibility() && p.textContent === 'End session stops its process, as closing its terminal would.')"), true, "under End, in its ⋯");
       }, (own) => void own.updateSession("demo-checkout", (s) => ({ ...s, process: { pid: process.pid, start: procInfo(process.pid)?.start ?? "", ancestors: [] } }))));
   });
 });

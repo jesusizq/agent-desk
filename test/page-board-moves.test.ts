@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { tempHome, withoutIds } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { arrived, browser, DRAWN, fetchNow, loggedErrors, openCard, pages, RECORD, setupPage, SKIP, STILL, store, base, takeErrors } from "./page-harness.ts";
+import { arrived, browser, DRAWN, fetchNow, loggedErrors, openCard, openWindowMenu, pages, RECORD, setupPage, SKIP, STILL, store, base, takeErrors } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 import { BoardMoves } from "../src/server/board-moves.ts";
 
@@ -512,6 +512,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     await stub(page, busy, busy, busy, busy);
     for (const [i, [title, del]] of ([["Saved cards", true], ["Coupon field", true], ["Price formatting per locale", false], ["Remove the old cart drawer (4f2a9c1)", false]] as const).entries()) {
       await openCard(page, title);
+      await openWindowMenu(page);
       await page.click(`#session .win-acts ${del ? ".win-del" : ".win-arch"}`);
       await sent(5 + i);
     }
@@ -1054,6 +1055,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     const page = await openBoard();
     const before = shopFile();
     await openCard(page, "Saved cards");
+    await openWindowMenu(page);
     assert.deepEqual(await page.eval(`[${del}.textContent, ${del}.disabled, document.querySelector('#session .win-held')]`), ["Delete", false, null]);
     await stub(page, { hold: true });
     await page.eval("window.holdState = true"); // the desk's answer lands first: the board it wrote is read after it
@@ -1081,6 +1083,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     // In any column, a card whose session runs no more: In progress, held by one the desk does not know.
     await openCard(page, "Cart rebase on the new summary");
     await pinClock(page);
+    await openWindowMenu(page);
     await page.click("#session .win-acts .win-del");
     await page.waitFor(`${barText}.includes('Cart rebase')`);
     assert.equal(await page.eval(barText), 'Deleted "Cart rebase on the new summary". No session held it: nobody is told.Undo30 s');
@@ -1092,6 +1095,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     const page = await openBoard();
     await openCard(page, "Saved cards");
     await stub(page, { hold: true });
+    await openWindowMenu(page);
     await page.click("#session .win-acts .win-del");
     await page.waitFor("window.held.length === 1");
     await page.send("Animation.enable");
@@ -1128,6 +1132,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     fs.writeFileSync(path.join(root, "web-shop", "board.md"), SHOP_BOARD.replace("- Saved cards\n", "- Saved cards [lock] demo-late\n"));
     const page = await openBoard();
     await openCard(page, "Stripe webhooks");
+    await openWindowMenu(page);
     const why = "A session is working on it";
     // Its tooltip and its description; written beside it too on this page, where nothing hovers (headless Chrome finds no pointer).
     const off = await page.eval(`(() => {
@@ -1141,6 +1146,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     assert.deepEqual(await moves(page), [], "nothing sent");
     // A session takes the card after the page read the desk: the page still offers Delete, and the desk refuses.
     await openCard(page, "Saved cards");
+    await openWindowMenu(page);
     assert.equal(await page.eval(`${del}.disabled`), false, "held by a session the desk does not know: free");
     await page.eval("window.holdState = true");
     store.upsertSession({ id: "demo-late", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "late taker", state: "working" });
@@ -1165,6 +1171,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     const press = async (...answer: Parameters<typeof stub>[1][]) => {
       await openCard(page, "Saved cards");
       await stub(page, ...answer);
+      await openWindowMenu(page);
       await page.click("#session .win-acts .win-del");
     };
     await press({ status: 400, body: { error: '2 cards are titled "Saved cards"; rename one in the file' } });
@@ -1211,9 +1218,11 @@ describe("page: the developer's edits of a board", SKIP, () => {
     const page = await openBoard();
     const before = shopFile();
     await openCard(page, "Saved cards");
+    await openWindowMenu(page);
     assert.equal(await page.eval(arch), null, "only a Done card's window offers it");
     await page.eval("document.querySelector('#session .dclose').click()");
     await openCard(page, "Price formatting per locale");
+    await openWindowMenu(page);
     assert.deepEqual(await page.eval(`[${arch}.textContent, ${arch}.disabled, document.querySelector('#session .win-acts .win-del')?.textContent]`), ["Archive", false, "Delete"]);
     await stub(page, { hold: true });
     await pinClock(page);
@@ -1242,6 +1251,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     const page = await openBoard();
     const before = shopFile();
     await openCard(page, "Price formatting per locale");
+    await openWindowMenu(page);
     await page.click("#session .win-acts .win-arch");
     await page.waitFor(`${barText}.includes('Archived "')`);
     // The notices cannot be listed: those told of the card are not given it back, after the files are written.
@@ -1320,6 +1330,7 @@ describe("page: the developer's edits of a board", SKIP, () => {
     fs.writeFileSync(path.join(root, "invoices-api", "archive.md"), "- A card before any column\n");
     const page = await openBoard();
     await openCard(page, "Price formatting per locale");
+    await openWindowMenu(page);
     const off = await page.eval("[...document.querySelectorAll('#session .win-held > button')].map((b) => [b.textContent, b.disabled, b.title, b.getAttribute('aria-describedby')])");
     assert.deepEqual(off, [["Archive", true, "A session is working on it", "win-held-why"], ["Delete", true, "A session is working on it", "win-held-why"]], "one reason for both");
     await page.eval("document.querySelector('#session .dclose').click()");

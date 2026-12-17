@@ -90,6 +90,12 @@ export const delivered = (text: string) => `[...document.querySelectorAll('#sess
 /** The desk's first data drawn: the board, no longer the placeholder. */
 export const DRAWN = "document.querySelector('.pv-page:not([aria-busy])')";
 
+/** Opens the ⋯ of the session window open, which holds its card's Archive and Delete and End session, by a click or a tap. */
+export async function openWindowMenu(page: Page, touch = false): Promise<void> {
+  await (touch ? page.tap("#session .win-acts .more") : page.click("#session .win-acts .more"));
+  await page.waitFor("document.querySelector('#session .win-acts .menu[data-drawn]')");
+}
+
 /** The desk loaded at a window size, its data drawn. */
 export async function open(width = 1400, height = 900): Promise<Page> {
   const page = await browser.newPage(width, height);

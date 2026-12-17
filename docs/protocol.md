@@ -581,9 +581,10 @@ progress, or Done once over; the column heads count board cards only. A click on
 the window on it, as every way to a session does (its name, how it stands, "Open session", "Its session
 ended"; `src/web/window.js`): nearly the
 whole screen on a computer, all of it on a phone. Its head has the card's title and subtasks done (the
-session's name when it holds no card), its project and column, how the session stands and its context, and
-what the desk types in its terminal while it can (`/compact`, Interrupt), Go
-to session, find and close. At the left, the session's conversation, what it asks at its foot to answer
+session's name when it holds no card), its project and column, how the session stands and its context, with
+Compact (`/compact`) beside it while the desk can type in its terminal, and in a row (on a phone over the
+title, at its right) Interrupt, Go to session, a ⋯ with the card's Archive and Delete and End session, find,
+the live sessions and Close. At the left, the session's conversation, what it asks at its foot to answer
 there, or the box to write to it (`src/web/chat.js`); at the right, the card (`src/web/card-part.js`): its
 note and links, what it waits for, its session's reviews and failures, its subtasks, the agents not
 finished, the first eight until unfolded, trouble first (all of them on a time axis, with their flow and branches, on demand), live previews, results and

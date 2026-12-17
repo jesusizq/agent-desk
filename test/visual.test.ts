@@ -11,7 +11,7 @@ import { readOptionsReview, renderOptionsPage } from "../src/cli/review-options.
 import { Store } from "../src/store/store.ts";
 import { Browser, findChrome, type Page } from "./browser.ts";
 import { LONG_ASK, serve, tempHome } from "./helpers.ts";
-import { allAgents, arrived, DRAWN, sickMachine, STILL, toCard, toConversation } from "./page-harness.ts";
+import { allAgents, arrived, DRAWN, openWindowMenu, sickMachine, STILL, toCard, toConversation } from "./page-harness.ts";
 import { DOCS_BOARD, giveIds, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 import { sessionStarter } from "../src/server/start.ts";
 import { fakeStart } from "./fake-start.ts";
@@ -899,6 +899,7 @@ describe("what the page looks like", { skip: skipped() }, () => {
   /** The web shop's "Saved cards" deleted from its window, with nothing chosen: the bar says so. */
   async function deleteCard(page: Page, phone = false): Promise<void> {
     await openWindow(page, "Saved cards");
+    await openWindowMenu(page, phone);
     await (phone ? page.tap("#session .win-acts .win-del") : page.click("#session .win-acts .win-del"));
     await page.waitFor(`document.querySelector('#move-bar .mv-bar')?.textContent.includes('Deleted') && !document.getElementById('session').open && ${STILL}`);
   }

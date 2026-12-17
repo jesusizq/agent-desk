@@ -211,32 +211,33 @@ export function runnableShell(s, view, redraw) {
 }
 
 /**
- * A button that acts only on a second click within 3 s, so a stray click does nothing. Armed in
+ * A button that acts only on a second click within a few seconds (`askMs`), so a stray click does nothing. Armed in
  * `ui`, not in the button: what shows it redraws as the session changes.
- * @param {{ key: string, id: string, text: string, ask: string, act: () => Promise<unknown>, redraw: () => void, cls?: string, title?: string, idle?: import("./dom.js").Child, sentAt?: string, done?: string }} b
- * `key`: one per record and action; `ask`: the armed button's question; `redraw`: draws what shows it;
+ * @param {{ key: string, id: string, text: string, ask: string, act: () => Promise<unknown>, redraw: () => void, askName?: string, cls?: string, title?: string, idle?: import("./dom.js").Child, sentAt?: string, done?: string, askMs?: number }} b
+ * `key`: one per record and action; `ask`: the armed button's question; `askName`: it said in full to a screen reader, when drawn short; `redraw`: draws what shows it;
  * `idle`: what it shows unarmed, when not `text` (which stays its accessible name); `sentAt`: when
- * what it sends was sent already, marked on it; `done`: what it says once it went, when not "Sent"
+ * what it sends was sent already, marked on it; `done`: what it says once it went, when not "Sent"; `askMs`: how
+ * long it waits for the confirming click
  */
-export function armedButton({ key, id, text, ask, act, redraw, cls = "secondary", title, idle, sentAt, done = TEXT.control.fired.sent }) {
-  const armed = () => ui.armed?.key === key && ui.armed.until > Date.now();
+export function armedButton({ key, id, text, ask, askName = ask, act, redraw, cls = "secondary", title, idle, sentAt, done = TEXT.control.fired.sent, askMs = ARM_MS }) {
   /** @param {Event} e */
   const click = (e) => {
-    if (!armed()) {
-      const until = Date.now() + ARM_MS;
-      ui.armed = { key, until };
+    if (!isArmed(key)) {
+      const until = Date.now() + askMs;
+      ui.armed = { key, until, inMenu: e.currentTarget instanceof Element && e.currentTarget.closest(".menu[data-drawn]") !== null };
       setTimeout(() => {
         if (ui.armed?.until !== until) return;
         ui.armed = null;
         redraw();
-      }, ARM_MS);
+      }, askMs);
       return redraw();
     }
     ui.armed = null;
-    // Under the row of the window's head or a project's header, when it is one of their actions: a note inside would scroll away with them, or go with the header's menu.
-    fire(key, act, redraw, e.currentTarget instanceof Element ? (e.currentTarget.closest(".win-acts, .pv-ph") ?? e.currentTarget) : null);
+    // Under a session window's head (its facts line or its row of actions) or a project's header, when it is one of their
+    // actions: a note inside would scroll away with them, or go with the header's menu.
+    fire(key, act, redraw, e.currentTarget instanceof Element ? (e.currentTarget.closest("dialog.sess .dhead > *, .pv-ph") ?? e.currentTarget) : null);
   };
-  const on = armed();
+  const on = isArmed(key);
   const fired = ui.fired?.key === key ? ui.fired.state : null;
   const said = fired === "sent" ? done : fired ? TEXT.control.fired[fired] : "";
   // Every label shares one cell, so a tap changes the words, not the button's width under the pointer.
@@ -245,7 +246,8 @@ export function armedButton({ key, id, text, ask, act, redraw, cls = "secondary"
     {
       class: `${cls} arm${on ? " armed" : ""}${fired ? ` fired ${fired}` : ""}`,
       "data-key": id,
-      "aria-label": fired ? said : on ? ask : sentAt ? `${text} · ${TEXT.control.sentMarkHint(stamp(sentAt))}` : text,
+      style: `--ask-for: ${askMs}ms`,
+      "aria-label": fired ? said : on ? askName : sentAt ? `${text} · ${TEXT.control.sentMarkHint(stamp(sentAt))}` : text,
       "aria-busy": fired === "sending" ? "true" : null,
       title,
       onclick: fired === "sending" ? null : click,
@@ -259,6 +261,8 @@ export function armedButton({ key, id, text, ask, act, redraw, cls = "secondary"
     ),
   );
 }
+/** Whether the control `key` names waits for its confirming click. @param {string} key */
+const isArmed = (key) => ui.armed?.key === key && ui.armed.until > Date.now();
 /** How long a confirmed control shows how it went. */
 const FIRED_MS = 2500;
 
@@ -308,53 +312,59 @@ export function forgetButton(s, redraw) {
 
 /**
  * A tmux key of the fixed list as a button, sent after its confirming click.
- * @param {Session} s @param {() => void} redraw @param {string} action @param {string} text @param {{ ask?: string, title?: string }} [how]
+ * @param {Session} s @param {() => void} redraw @param {string} action @param {string} text
+ * @param {{ ask?: string, title?: string, cls?: string, idle?: import("./dom.js").Child }} [how]
  */
-const keyButton = (s, redraw, action, text, { ask = TEXT.control.confirm(text), title } = {}) =>
-  armedButton({ key: `${s.id} ${action}`, id: action, text, ask, title, redraw, act: () => post(`/api/sessions/${s.id}/keys`, { action }) });
+const keyButton = (s, redraw, action, text, { ask = TEXT.control.confirm(text), title, cls, idle } = {}) =>
+  armedButton({ key: `${s.id} ${action}`, id: action, text, ask, askName: TEXT.control.confirm(text), title, redraw, cls, idle, act: () => post(`/api/sessions/${s.id}/keys`, { action }) });
 
 /**
- * What the desk types into a live session's terminal at the developer's word, each after a confirming click:
- * /compact and Interrupt. None when the desk cannot type there (cannotType).
- * @param {Session} s @param {Metrics | undefined} m @param {() => void} redraw redraws what shows them
+ * /compact, typed into a live session's terminal after a confirming click: a small button beside the context it frees
+ * (contextGauge). With the instructions the session suggested it types them too, read whole in compactWith's row while
+ * it asks, for as long as they take to read, up to ASK_MAX_MS; the server types them only while they are still these. None when the desk
+ * cannot type there (cannotType).
+ * @param {Session} s @param {() => void} redraw redraws what shows it
  */
-export function typedCommands(s, m, redraw) {
+export function compactButton(s, redraw) {
   if (cannotType(s)) return null;
-  // With the instructions the session suggested, the button shows the start of what it types; the
-  // server types them only while they are still these.
+  const t = TEXT.control;
   const instructions = s.compactInstructions?.text ?? "";
   const compacted = sentOf(s, "compact");
   // A bare /compact is marked after any: the instructions are dropped once the context is compacted.
-  const compactSentAt = compacted && (!instructions || compacted.text === instructions) ? compacted.at : undefined;
-  const cls = "secondary mono";
-  const compactKey = instructions
-    ? armedButton({
-        key: `${s.id} compact ${s.compactInstructions?.at}`,
-        id: "compact",
-        text: TEXT.control.compactWith(instructions),
-        ask: TEXT.control.confirm("/compact"),
-        title: `/compact ${instructions}`,
-        idle: h("span", { class: "compact-with" }, h("span", {}, "/compact"), h("span", { class: "compact-preview" }, instructions)),
-        act: () => post(`/api/sessions/${s.id}/keys`, { action: "compact", instructions }),
-        redraw,
-        cls,
-        sentAt: compactSentAt,
-      })
-    : armedButton({ key: `${s.id} compact`, id: "compact", text: "/compact", ask: TEXT.control.confirm("/compact"), redraw, cls, sentAt: compactSentAt, act: () => post(`/api/sessions/${s.id}/keys`, { action: "compact" }) });
-  return [compactKey, keyButton(s, redraw, "interrupt", TEXT.control.interrupt, { title: TEXT.control.interruptHint })];
+  const sentAt = compacted && (!instructions || compacted.text === instructions) ? compacted.at : undefined;
+  const ask = t.confirm("/compact");
+  const key = compactKey(s);
+  const how = { key, id: "compact", ask, idle: t.compact, redraw, cls: "secondary compact arm-swap", sentAt };
+  // The tooltip says the instructions, to a screen reader too, until their row does: never both.
+  const button = instructions
+    ? armedButton({ ...how, text: t.compactWith, title: isArmed(key) ? undefined : `/compact ${instructions}`, askMs: Math.min(ASK_MAX_MS, ARM_MS + instructions.length * READ_MS_PER_CHAR), act: () => post(`/api/sessions/${s.id}/keys`, { action: "compact", instructions }) })
+    : armedButton({ ...how, text: t.compact, title: "/compact", act: () => post(`/api/sessions/${s.id}/keys`, { action: "compact" }) });
+  // The room its widest label takes is held from the start: asking, it neither wraps its line nor leaves the pointer.
+  return h("span", { class: "compact-room" }, button, h("span", { class: "arm-lbl", "aria-hidden": "true" }, h("span", {}, t.compact, sentAt ? sentMark(sentAt) : null), h("span", {}, ask)));
 }
+/** New instructions need their own two clicks. @param {Session} s */
+const compactKey = (s) => `${s.id} compact ${s.compactInstructions?.at ?? ""}`;
+
+/** The instructions Compact types with it, whole, in a row of their own under the window's head while its button asks; null otherwise. @param {Session} s */
+export const compactWith = (s) =>
+  s.compactInstructions && !cannotType(s) && isArmed(compactKey(s)) ? h("span", { class: "compact-with", "data-key": "compact-with", "data-fade": "y" }, TEXT.control.compactHint(s.compactInstructions.text)) : null;
+
+/** Interrupt: Esc typed into a live session's terminal after a confirming click, a quiet word whose question is no wider, so the row it is in never wraps under the pointer; none when the desk cannot type there. @param {Session} s @param {() => void} redraw */
+export const interruptButton = (s, redraw) =>
+  cannotType(s) ? null : keyButton(s, redraw, "interrupt", TEXT.control.interrupt, { ask: TEXT.control.confirmShort(TEXT.control.interrupt), title: TEXT.control.interruptHint, cls: "secondary quiet", idle: [icon("stop"), TEXT.control.interrupt] });
 
 /**
- * How full the session's context is, and what its state calls for now (suggest.js) with why; the command to copy only where
- * no button beside it types it (typedCommands). Null when neither is known. @param {Session} s @param {Metrics | undefined} m
+ * How full the session's context is, and what its state calls for now (suggest.js) with why, `compact` beside it; the
+ * command to copy only where no button beside it types it (compactButton). Null when none of them is there.
+ * @param {Session} s @param {Metrics | undefined} m @param {import("./dom.js").Child} [compact] compactButton's
  */
-export function contextGauge(s, m) {
+export function contextGauge(s, m, compact = null) {
   const live = isLive(s);
   const cold = live && coldResume(m) !== undefined;
   const suggestion = suggestionOf(m, live);
   const percent = m?.contextPercent;
-  if (!m || (percent === undefined && !suggestion && !cold)) return null;
-  return h("span", { class: "ctx" }, percent === undefined ? null : bar(percent), cold ? continueNew(s, m) : suggestion ? suggested(s, m, suggestion) : TEXT.context(percent ?? 0));
+  if (!m || (percent === undefined && !suggestion && !cold)) return compact ? h("span", { class: "ctx" }, compact) : null;
+  return h("span", { class: "ctx" }, percent === undefined ? null : bar(percent), cold ? continueNew(s, m) : suggestion ? suggested(s, m, suggestion) : TEXT.context(percent ?? 0), compact);
 }
 
 /**
@@ -389,13 +399,17 @@ export function dialogKeys(s, redraw) {
   return h("div", { class: "row wt-actions" }, h("span", { class: "faint" }, TEXT.control.dialog), keys.map(({ action, text }) => keyButton(s, redraw, action, text, { ask: TEXT.control.confirmShort(text) })));
 }
 
-/** Ending a live session's process, after a confirming click; none while its process is not known. @param {Session} s @param {() => void} redraw */
+/** Ending a live session's process, after a confirming click, a row of its window's menu; none while its process is not known. @param {Session} s @param {() => void} redraw */
 export function endButton(s, redraw) {
   if (!s.process?.start || !isLive(s)) return null;
   const t = TEXT.control;
-  return armedButton({ key: `${s.id} end`, id: "end", text: t.end, ask: t.endConfirm, act: () => post(`/api/sessions/${s.id}/end`, {}), redraw, cls: "secondary danger", done: t.ending });
+  return armedButton({ key: `${s.id} end`, id: "end", text: t.end, ask: t.endConfirm, act: () => post(`/api/sessions/${s.id}/end`, {}), redraw, cls: "menu-item danger", done: t.ending });
 }
 const ARM_MS = 3000;
+/** What reading a confirmation takes, about 240 words a minute. */
+const READ_MS_PER_CHAR = 50;
+/** The longest a control stays one click away from acting, however long what it sends is. */
+const ASK_MAX_MS = 60_000;
 
 /**
  * The command that opens the session's terminal from another one (an SSH client on a phone). The

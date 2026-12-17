@@ -361,7 +361,8 @@ describe("page: every phone view fits its screen, upright and on its side", SKIP
   it("on a phone, keeps a scroll area's faded end through a redraw that changes nothing", async () => {
     const page = await longPhone(390, 844);
     await session(LONG.title)(page);
-    const cut = "document.querySelector('#session .win-acts').dataset.cut";
+    // A wide table in one of its messages, which scrolls sideways.
+    const cut = "document.querySelector('#session .md-table').dataset.cut";
     await page.waitFor(`${cut} === 'end'`);
     // The panel's own redraw (renderPanel skips one that would draw the same), which morphs the row in place.
     const redrawn = await page.eval<string | undefined>(`import("/window.js").then(async (m) => {

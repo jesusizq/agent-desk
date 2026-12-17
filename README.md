@@ -258,12 +258,14 @@ settings instead:
 Sessions started either way from then on take what the desk types; one already running outside tmux
 does not.
 
-A session in tmux can be typed to from its window. The buttons in its head send `/compact` and Escape
-(**Interrupt**) to the session's terminal; while it has a dialog open, those under **Session** send 1–5 and
-Enter, which answer the dialogs that only the terminal can answer. Each button asks for a second click before it sends anything, then says on
-itself whether it went, and why not under it. When the
+A session in tmux can be typed to from its window. In its head, **Compact**, beside how full the context
+is, sends `/compact` to the session's terminal, and **Interrupt** sends Escape; while it has a dialog
+open, the buttons under **Session** send 1–5 and Enter, which answer the dialogs that only the terminal
+can answer. Each button asks for a second click before it sends anything, then says on itself whether it
+went, and why not under it. When the
 session suggested instructions for its compaction (a code block of its reply that starts with
-`/compact `), the `/compact` button shows their start and types them after `/compact`, as one line
+`/compact `), **Compact** shows all of them under the window's head while it asks, for as long as they
+take to read, a minute at most, and types them after `/compact`, as one line
 without control characters, in pieces of at most 400 characters (a prompt takes a longer burst as a
 paste, which Enter would send to the model instead of running `/compact`) and with a space last (it
 closes a file menu a last `@word` opens); with none, it types `/compact` alone.

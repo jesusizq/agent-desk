@@ -13,22 +13,22 @@ import { deskSessions } from "./status.js";
 /** @typedef {import("./board-status.js").Placed} Placed */
 
 /**
- * The acts of the window of a card of `project` that take it off the board: «Archive» on a Done card, and «Delete»;
- * each closes the window (`closes`), then acts. Off while a session still running holds the card: that session would
- * go on working a card the board no longer has. Why is their tooltip and their description, one text written beside
- * them only where nothing hovers (style.css).
+ * The acts of the window of a card of `project` that take it off the board, rows of its ⋯: «Archive» on a Done card,
+ * and «Delete»; each closes the window (`closes`), then acts. Off while a session still running holds the card: that
+ * session would go on working a card the board no longer has. Why is their tooltip and their description, one text
+ * written under them.
  * @param {string} project @param {Placed} at @param {() => void} closes
  */
 export function cardActs(project, at, closes) {
   const t = TEXT.deletes;
   const acts = [
-    ...(at.column === "Done" ? [{ key: "archive", text: TEXT.archive.archive, cls: "secondary win-arch", act: () => archiveCard(project, at.card) }] : []),
-    { key: "delete", text: t.delete, cls: "secondary danger win-del", act: () => deleteCard(project, at) },
+    ...(at.column === "Done" ? [{ key: "archive", text: TEXT.archive.archive, cls: "menu-item win-arch", act: () => archiveCard(project, at.card) }] : []),
+    { key: "delete", text: t.delete, cls: "menu-item danger win-del", act: () => deleteCard(project, at) },
   ];
   if (at.card.lock !== undefined && deskSessions.live(at.card.lock))
     return h(
       "span",
-      { class: "win-held", "data-key": "held" },
+      { class: "win-held menu-why", "data-key": "held" },
       acts.map((a) => h("button", { class: a.cls, "data-key": a.key, disabled: true, title: t.held, "aria-describedby": "win-held-why" }, a.text)),
       h("small", { id: "win-held-why" }, t.held),
     );

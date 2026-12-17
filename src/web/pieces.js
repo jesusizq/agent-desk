@@ -439,30 +439,40 @@ export function headerMenu(buttonId, menuId, fill) {
   return () => show(false);
 }
 
-/** Opens the drawn menu `key` names, or closes the one open, taking back what an item of it was armed for. @param {string | null} key */
-function setMenu(key) {
-  if (key === null && ui.armed?.key.startsWith(`${ui.menu} `)) ui.armed = null;
+/** What draws the drawn menu open: the page, or what draws itself and holds it (drawnMenu's `draw`). */
+let drawsMenu = () => page.render();
+/** Forgets the drawn menu open, and what a row of it was armed for: opened again, one click would already confirm it. */
+export function forgetMenu() {
+  ui.menu = null;
+  if (ui.armed?.inMenu) ui.armed = null;
+}
+/** Opens the drawn menu `key` names, or closes the one open; `draw` draws it, and closes it later. @param {string | null} key @param {() => void} [draw] */
+function setMenu(key, draw = drawsMenu) {
+  forgetMenu();
   ui.menu = key;
-  page.render();
+  drawsMenu = draw;
+  draw();
 }
 /**
- * A menu drawn with what it belongs to (a project's header), as a header's: its button and, while it is
- * open (`ui.menu`, so a redraw keeps it), its rows under it; a click anywhere else or Escape closes it.
+ * A menu drawn with what it belongs to (a project's header, a window's head), as a header's: its button and, while it
+ * is open (`ui.menu`, so a redraw keeps it), its rows under it; a click anywhere else or Escape closes it. `draw` draws
+ * what holds it, the page unless that draws itself (a window, which puts off the page's redraws while it is touched).
  * @param {string} key one per menu @param {string} name what its button says to a screen reader
- * @param {(close: () => void) => Child} rows its rows, an action of which closes it with `close`
+ * @param {(close: () => void) => Child} rows its rows, an action of which closes it with `close` @param {() => void} [draw]
  */
-export function drawnMenu(key, name, rows) {
+export function drawnMenu(key, name, rows, draw = () => page.render()) {
   const open = ui.menu === key;
   return h(
     "span",
-    { class: "pop" },
-    h("button", { class: "secondary more", title: name, "aria-label": name, "aria-expanded": String(open), onclick: () => setMenu(open ? null : key) }),
-    open ? h("div", { class: "menu", "data-drawn": "" }, rows(() => setMenu(null))) : null,
+    // Keyed: drawn at another place of its row (one column or more), its button keeps the focus.
+    { class: "pop", "data-key": `menu-${key}` },
+    h("button", { class: "secondary more", title: name, "aria-label": name, "aria-expanded": String(open), onclick: () => setMenu(open ? null : key, draw) }),
+    open ? h("div", { class: "menu", "data-drawn": "" }, rows(() => setMenu(null, draw))) : null,
   );
 }
 /** Forgets the drawn menu left open once the page draws its anchor no more (its project closed from another device): no Escape is spent on it, and it does not come back open with its anchor. */
 export function forgetGoneMenu() {
-  if (ui.menu !== null && !document.querySelector(".menu[data-drawn]")) ui.menu = null;
+  if (ui.menu !== null && !document.querySelector(".menu[data-drawn]")) forgetMenu();
 }
 closesAway(
   () => {
@@ -470,5 +480,6 @@ closesAway(
     const menu = document.querySelector(".menu[data-drawn]");
     return { menu, button: menu?.previousElementSibling ?? null };
   },
-  () => setMenu(null),
+  // Once the click that closes it has done its own work: a redraw within it would undo what it changes (a box it ticks).
+  () => setTimeout(() => ui.menu !== null && setMenu(null)),
 );

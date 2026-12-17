@@ -11,15 +11,15 @@ import { editShows, titleEdit } from "./card-edits.js";
 import { cardPart } from "./card-part.js";
 import { cardActs } from "./deletes.js";
 import { chat } from "./chat.js";
-import { contextGauge, typedCommands } from "./control.js";
+import { compactButton, compactWith, contextGauge, endButton, interruptButton } from "./control.js";
 import { loadConversation, notSent } from "./conversation.js";
 import { keepTake, shownMic } from "./dictate.js";
 import { draftsOf } from "./drafts.js";
 import { closeFind, find, findBar, openFind, paintFind } from "./find.js";
 import { fromEnd as distanceToEnd, followPanel, NEAR_END, toEndButton } from "./follow.js";
-import { fitNewBoxes, onCardPart, onConversation, TABBED } from "./layout.js";
+import { fitNewBoxes, onCardPart, onConversation, ONE_COLUMN, TABBED } from "./layout.js";
 import { noteVersion } from "./notes.js";
-import { dialogHead, goLink, newMark, projectMark } from "./pieces.js";
+import { dialogHead, drawnMenu, forgetMenu, goLink, newMark, projectMark } from "./pieces.js";
 import { projectOf } from "./projects.js";
 import { shownReplies } from "./replies.js";
 import { askAgain, markRead, seeResults } from "./seen.js";
@@ -72,6 +72,8 @@ export function openSession(sid) {
 /** @param {Shown} next */
 function show(next) {
   closeWindows(d); // one of them over it would hide it
+  // Left open, its ⋯ would act on the session and the card shown next.
+  forgetMenu();
   if (!d.open) {
     nearby = [];
     place = null;
@@ -79,6 +81,7 @@ function show(next) {
   if (!d.open || shownSession() !== next.sid) {
     ui.panelAsk = null;
     ui.confirmShell = null;
+    ui.armed = null;
     closeFind();
   }
   ui.shown = next;
@@ -134,6 +137,8 @@ d.addEventListener("close", () => {
   closeFind();
   ui.shown = null;
   ui.focusAfter = null;
+  // Its ⋯ left open does not come back open with the next window: its rows stay in the closed dialog, unseen.
+  if (ui.menu === WINDOW_MENU) forgetMenu();
   const now = boardCards();
   const card = nearby.map((id) => now.find((c) => cardId(c) === id)).find((c) => c !== undefined);
   nearby = [];
@@ -157,40 +162,51 @@ function focusNextBox() {
 
 /**
  * Where the card is and its id, how its session stands (since when it left a card In progress, as the board says
- * it), and how full the session's context is. @param {Now} w
+ * it), and how full the session's context is, Compact beside it. @param {Now} w
  */
 function where({ project, s, at, unreadable }) {
   const t = TEXT.window;
   const left = s !== undefined && at?.column === "Doing" && at.card.lock === s.id ? leftSince(s) : null;
   const stands = s === undefined ? null : !isLive(s) ? (left ? TEXT.work.left(ago(left)) : s.state === "ended" ? TEXT.projects.stands.ended : TEXT.gone) : asksOf(s.id).length ? h("span", { class: "win-asks" }, t.waitsAnswer) : standWord(s);
   const id = at?.card.id;
-  const says = [projectMark(project), at ? TEXT.projects.columns[at.column] : unreadable !== null ? t.boardUnread : t.noCard, id === undefined ? null : h("span", { class: "win-id num" }, `#${id}`), stands, s ? contextGauge(s, metricsOf(s.id)) : null].filter((x) => x !== null);
+  const says = [projectMark(project), at ? TEXT.projects.columns[at.column] : unreadable !== null ? t.boardUnread : t.noCard, id === undefined ? null : h("span", { class: "win-id num" }, `#${id}`), stands, s ? contextGauge(s, metricsOf(s.id), compactButton(s, draw)) : null].filter((x) => x !== null);
   // Each with the dot after it, so a line that wraps starts with words.
   return says.map((x, i) => h("span", { class: "win-fact" }, x, i < says.length - 1 ? h("span", { class: "sep" }, "·") : null));
 }
 
 /**
  * Its head: where the card is, its title (a card's, a click away from renaming it: card-edits.js), and what acts
- * on its session and on its card («Archive», «Delete»: deletes.js). @param {Now} w
+ * on its session and on its card: Interrupt, the way to its terminal, its ⋯ (moreMenu), the search and the live
+ * sessions' switcher, which shows another conversation without going back to the board. On a phone the ⋯ ends
+ * their row, beside Close. What Compact types goes under it all: shown or gone, it moves none of them. @param {Now} w
  */
 function head(w) {
   const { project, s, at } = w;
   const name = w.title ?? (s ? sessionName(s) : "");
   // Whole in its tooltip: a phone cuts a long one.
   const title = at ? titleEdit({ project, at, redraw: draw, renamed: (to) => renamed(project, at, to) }, count(countOf(at.card))) : h("span", { title: name }, codePointMarks(name));
-  const acts =
-    s || at
-      ? h(
-          "div",
-          { class: "win-acts", "data-fade": "x", "data-key": "acts" },
-          s ? typedCommands(s, metricsOf(s.id), draw) : null,
-          at ? cardActs(w.project, at, () => d.close()) : null,
-          s ? goLink(s, "secondary win-go", icon("go"), TEXT.goTo) : null,
-          s ? h("button", { class: "secondary find-open", title: TEXT.find.open, "aria-label": TEXT.find.open, "aria-pressed": String(find.open), onclick: () => (find.open ? (closeFind(), draw()) : findIn()) }, icon("search")) : null,
-        )
-      : null;
-  // On a session, the live sessions' switcher: another session's conversation without going back to the board.
-  return dialogHead(d, where(w), title, acts, s ? switcherButton("win-sw") : null);
+  return dialogHead(d, where(w), title, s || at ? h("div", { class: "win-acts", "data-key": "acts" }, ...(s ? sessionActs(s, moreMenu(w)) : [moreMenu(w)])) : null, s ? compactWith(s) : null);
+}
+/** What acts on its session, with its ⋯ (`more`), in the order they are drawn and reached. @param {Session} s @param {Child} more */
+function sessionActs(s, more) {
+  const interrupt = interruptButton(s, draw);
+  const go = goLink(s, "secondary win-go", icon("go"), TEXT.goTo);
+  const search = h("button", { class: "secondary find-open", "data-key": "find", title: TEXT.find.open, "aria-label": TEXT.find.open, "aria-pressed": String(find.open), onclick: () => (find.open ? (closeFind(), draw()) : findIn()) }, icon("search"));
+  const sessions = switcherButton("win-sw");
+  return ONE_COLUMN.matches ? [go, interrupt, sessions, search, more] : [interrupt, go, more, search, sessions];
+}
+
+/** The key of its ⋯ (pieces.js drawnMenu). */
+const WINDOW_MENU = "window";
+/**
+ * Its ⋯: what takes the card off the board («Archive», «Delete»: deletes.js), which closes the window too, and ending
+ * the session (control.js endButton), a row each; none while it holds neither. @param {Now} w
+ */
+function moreMenu({ project, s, at }) {
+  const end = s ? endButton(s, draw) : null;
+  if (!at && !end) return null;
+  // What End does is written under it, not only in a tooltip: a finger has none.
+  return drawnMenu(WINDOW_MENU, TEXT.window.more, (close) => [at ? cardActs(project, at, () => (close(), d.close())) : null, end ? h("span", { class: "menu-why" }, end, h("small", {}, TEXT.control.endHint)) : null], draw);
 }
 
 const TABS = /** @type {const} */ (["conversation", "card"]);
@@ -305,7 +321,7 @@ function draw() {
   takeKept();
   return true;
 }
-TABBED.addEventListener("change", () => d.open && ui.shown && drawPart());
+for (const layout of [TABBED, ONE_COLUMN]) layout.addEventListener("change", () => d.open && ui.shown && drawPart());
 
 /** Whether a session's conversation has been fetched, as its body says. @param {string} sid */
 const fetched = (sid) => (ui.conversations.has(sid) ? "yes" : "no");
@@ -429,7 +445,8 @@ function hear(s) {
 function shows({ project, s, title, at, unreadable }) {
   // The card's note: a write from a file changes no board, only the version the note is read at.
   const note = at?.card.id === undefined ? null : noteVersion(project, at.card.id, s?.turnEndedAt);
-  const always = [project, title, at, unreadable, note, ui.panelTab, TABBED.matches, editShows(), Math.floor(Date.now() / 60_000)]; // the minute: times shown as "for 5 min"
+  // Its ⋯ open (moreMenu), drawn by draw() as it opens and closes, and kept by a later draw.
+  const always = [project, title, at, unreadable, note, ui.panelTab, TABBED.matches, editShows(), ui.menu === WINDOW_MENU, Math.floor(Date.now() / 60_000)]; // the minute: times shown as "for 5 min"
   if (!s) return JSON.stringify(always);
   const mine = (/** @type {{ sessionId: string }} */ x) => x.sessionId === s.id;
   return JSON.stringify([

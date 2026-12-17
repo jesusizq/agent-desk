@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { execFileSync } from "node:child_process";
 import { Store } from "../src/store/store.ts";
-import { arrived, base, browser, DRAWN, open, openCard, openPhone, ownDesk, pages, pickQuestion, setupPage, showOnBoard, SKIP, STILL, store, toCard, toConversation, underFinger, withBoards } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, open, openCard, openPhone, openWindowMenu, ownDesk, pages, pickQuestion, setupPage, showOnBoard, SKIP, STILL, store, toCard, toConversation, underFinger, withBoards } from "./page-harness.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { serve, tempHome } from "./helpers.ts";
 import { type Page } from "./browser.ts";
@@ -209,6 +209,8 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         await page.waitFor("document.querySelector('#session .mini.warn')");
         assert.equal(await page.eval<boolean>("bar === document.querySelector('#session .mini i')"), true, "the same bar");
         assert.equal(await page.eval<boolean>("bar.getAnimations().some((a) => a.transitionProperty === 'width')"), true, "its width slides");
+        // End session, in the window's ⋯: the menu stays open through the redraw, and so does the question.
+        await openWindowMenu(page);
         await page.click("#session .danger");
         const armed = await page.eval<string>("document.querySelector('#session .danger').innerText");
         assert.notEqual(armed, "End session", "the first click asks for a second");
@@ -616,7 +618,7 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       }
     });
 
-    it("shows on the /compact button the start of the instructions the session suggested, as plain text, and disarms it when they change", async () => {
+    it("says under the facts, while Compact asks, the instructions the session suggested, whole and as plain text, and disarms it when they change", async () => {
       const own = procInfo(process.pid);
       assert.ok(own?.start);
       const at = new Date().toISOString();
@@ -627,24 +629,24 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         await page.click(".pv-ses", "suggests a compaction");
         const button = "document.querySelector('#session [data-key=compact]')";
         await page.waitFor(button);
-        assert.equal(await page.eval<string>(`${button}.innerText`), "/compact", "no suggestion: /compact alone");
+        assert.deepEqual(await page.eval<string[]>(`[${button}.innerText, ${button}.title, ${button}.closest('.ctx') ? 'beside the context' : 'elsewhere']`), ["Compact", "/compact", "beside the context"], "no suggestion: Compact alone");
 
+        const hint = "document.querySelector('#session .dhead .compact-with')";
         store.updateSession("suggests", (s) => ({ ...s, compactInstructions: { text: long, at } }));
-        await page.waitFor(`${button}.querySelector('.compact-preview')`);
-        assert.equal(await page.eval<string>(`${button}.querySelector('.compact-preview').textContent`), long, "as text, its markup shown, never drawn");
-        assert.equal(await page.eval<number>(`${button}.querySelectorAll('b').length`), 0);
-        assert.equal(await page.eval<string>(`${button}.title`), `/compact ${long}`, "all of it on hover");
-        const clipped = await page.eval<{ shown: number; whole: number; width: number }>(`(() => { const p = ${button}.querySelector('.compact-preview'); return { shown: p.clientWidth, whole: p.scrollWidth, width: ${button}.getBoundingClientRect().width }; })()`);
-        assert.ok(clipped.whole > clipped.shown && clipped.width < 400, `only its start, in a button of ${clipped.width}px`);
+        await page.waitFor(`${button}.title === ${JSON.stringify(`/compact ${long}`)}`); // all of it on hover
+        assert.equal(await page.eval<boolean>(`${hint} === null`), true, "said only while it asks");
 
         // What the second click sends, kept here: this session's pane is no real one.
         await page.eval(`(() => { window.sentKeys = []; const real = window.fetch; window.fetch = (route, init) => String(route).endsWith('/keys') ? (window.sentKeys.push(JSON.parse(init.body)), Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }))) : real(route, init); })()`);
         await page.click("#session [data-key=compact]");
         const armedAt = Date.now();
         assert.equal(await page.eval<string>(`${button}.getAttribute('aria-label')`), "Send /compact?", "the first click asks for a second");
+        assert.equal(await page.eval<string>(`${hint}.textContent`), `with: ${long}`, "as text, its markup shown, never drawn");
+        assert.equal(await page.eval<number>(`${hint}.querySelectorAll('b').length`), 0);
+        assert.equal(await page.eval<boolean>(`(() => { const p = ${hint}; return p.checkVisibility() && p.scrollWidth <= p.clientWidth && p.scrollHeight <= p.clientHeight; })()`), true, "all of it in sight, wrapped");
         store.updateSession("suggests", (s) => ({ ...s, compactInstructions: { text: "keep only the next steps", at: new Date(Date.parse(at) + 1000).toISOString() } }));
-        await page.waitFor(`${button}.querySelector('.compact-preview')?.textContent === 'keep only the next steps'`);
-        assert.equal(await page.eval<boolean>(`${button}.classList.contains('armed')`), false, "new instructions need their own two clicks");
+        await page.waitFor(`${button}.title === '/compact keep only the next steps'`);
+        assert.equal(await page.eval<boolean>(`${button}.classList.contains('armed') || ${hint} !== null`), false, "new instructions need their own two clicks");
         assert.ok(Date.now() - armedAt < 3000, "disarmed by the change, before its 3 s ran out");
 
         await page.click("#session [data-key=compact]");
@@ -660,8 +662,8 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         await page.eval(`${button}.click()`);
         await page.waitFor(`${button}.classList.contains('failed')`);
         assert.equal(await page.eval<string>(`${button}.innerText`), "Not sent");
-        const row = "document.querySelector('#session .win-acts')";
-        await page.waitFor(`${row}.nextElementSibling?.matches('.said-note.bad') && ${row}.nextElementSibling.textContent.includes('the pane is gone')`);
+        // Under the window's head, as for its other controls: a note in the line of facts would push them aside.
+        await page.waitFor("[...document.querySelectorAll('#session .dhead > .said-note.bad')].some((n) => n.textContent.includes('the pane is gone'))");
         await page.press("Escape");
       } finally {
         store.updateSession("suggests", (s) => ({ ...s, state: "ended" }));

@@ -82,8 +82,9 @@ header.top { display: flex; align-items: center; gap: 10px; padding: 8px 14px; b
 #projects { border: 0; border-radius: 0; background: none; }
 #projects button + button { border-left: 0; }
 #projects button[aria-pressed="true"] { background: none; box-shadow: inset 0 -2px 0 var(--accent); }
-/* Quiet controls: the header's, and «+ Add» in To do's head, are words and icons boxed only under the pointer, open or armed. */
-:is(header.top .secondary, .pv-ch > .secondary.pv-add-open):not(:hover, [aria-expanded="true"], [aria-pressed="true"], .armed, .fired) {
+/* Quiet controls (the header's, «+ Add» in To do's head, a session window's Interrupt and icons): words and icons boxed
+   only under the pointer, open or armed; Go to session keeps its box. */
+:is(header.top .secondary, .pv-ch > .secondary.pv-add-open, .secondary.quiet, #session .dhead :is(.find-open, .more, .dclose, .win-sw)):not(:hover, [aria-expanded="true"], [aria-pressed="true"], .armed, .fired) {
   border-color: transparent; background: none; color: var(--muted); }
 /* Header: everything keeps its size except the projects, which scroll sideways behind a fade when they do not fit. */
 :where(header.top > :not(#projects, .spacer)) { flex: none; }
@@ -194,8 +195,8 @@ button.chip:hover { border-color: var(--border-strong); color: var(--text); }
 .svc-name { display: inline-block; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
 .s-svcs .show-more { font-size: var(--fs-1); }
 @media (prefers-reduced-motion: no-preference) { .s-live.late { animation: rv-rise var(--dur-2) var(--ease-out); } }
-.ctx { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-1); color: var(--muted); }
-.mini { width: 54px; height: 4px; border-radius: var(--r-label); background: var(--border); overflow: hidden; }
+.ctx { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-1); color: var(--muted); }
+.mini { flex: none; width: 54px; height: 4px; border-radius: var(--r-label); background: var(--border); overflow: hidden; }
 .mini i, .bar i { display: block; height: 100%; background: var(--done); border-radius: var(--r-label); }
 .mini.warn i, .bar.warn i { background: var(--doing); }
 .links { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: var(--fs-1); }
@@ -297,28 +298,29 @@ dialog.sess .dhead > div:first-child { display: flex; flex-direction: column-rev
 dialog.sess .dhead h3 { margin: 0; line-height: 1.35; overflow-wrap: anywhere; }
 dialog.sess .dhead > .spacer { display: none; }
 dialog.sess .dhead .meta { flex-wrap: wrap; gap: 3px 6px; margin-top: 3px; }
-.win-fact { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+dialog.sess .dhead .ctx { flex-wrap: wrap; }
+.win-fact { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .win-asks { color: var(--accent); }
-.win-acts { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.win-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; min-width: 0; }
 .win-acts > * { flex: none; }
-.win-acts .mono { font-family: var(--mono); font-size: var(--fs-1); }
-/* «Delete» off, a session still running holding the card: why is its tooltip, and written beside it only where nothing hovers (hover: none, below). */
-.win-held { display: inline-flex; }
-.win-held > small { display: none; }
-dialog.sess .dhead :is(.find-open, .dclose) { width: 34px; padding: 0; }
+/* A row of a menu with why under it: «Delete» off while a session still running holds the card, what End does. */
+.menu-why { display: grid; }
+.menu .menu-why > small { grid-column: 1; padding: 0 8px 6px; }
+dialog.sess .dhead :is(.find-open, .dclose, .more) { width: 34px; padding: 0; }
 /* Why one of them failed goes under them all (control.js). */
 dialog.sess .dhead > .said-note { order: 3; }
-/* Not enough room for the title beside them: its Close by it, they under both. */
-@media (max-width: 1240px) and (min-height: 501px) {
+/* Where the head is a grid (a wide window, a short screen). */
+dialog.sess .dhead > .win-acts { grid-column: 2; }
+dialog.sess .dhead > .dclose { grid-column: 3; }
+/* Not enough room for the title beside them: its Close by it, they under both; a lone ⋯ (no session) has it. */
+@media (min-width: 701px) and (max-width: 1240px) and (min-height: 501px) {
   dialog.sess .dhead > .dclose { order: 1; }
-  dialog.sess .dhead > .win-acts { order: 2; flex: 0 0 100%; }
+  dialog.sess:not([data-solo]) .dhead > .win-acts { order: 2; flex: 0 0 100%; }
 }
 /* Room for the title beside them: they take what the title can spare of the width it starts from (above), then a
    second line of their own, and Close stays by the window's corner. */
 @media (min-width: 1241px) and (min-height: 501px) {
   dialog.sess .dhead { display: grid; grid-template-columns: minmax(260px, 1fr) auto auto; }
-  dialog.sess .dhead > .win-acts { grid-column: 2; justify-content: flex-end; }
-  dialog.sess .dhead > .dclose { grid-column: 3; }
 }
 /* Its two parts side by side, or the one its tabs show (layout.js TABBED). */
 .win-parts { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 28vw, 520px); grid-template-rows: minmax(0, 1fr); }
@@ -688,18 +690,10 @@ dialog.sw-sheet.anchored { width: 460px; max-width: calc(100vw - 16px); max-heig
 .sw-t { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .sw-w { font-size: var(--fs-1); color: var(--muted); white-space: nowrap; }
 .sw-row.needs .sw-w { color: var(--accent); font-weight: 600; }
-@media (min-width: 1241px) and (min-height: 501px) {
-  dialog.sess .dhead:has(> .win-sw) { grid-template-columns: minmax(260px, 1fr) auto auto auto; }
-  dialog.sess .dhead > .win-sw { grid-column: 3; }
-  dialog.sess .dhead:has(> .win-sw) > .dclose { grid-column: 4; }
-}
-@media (max-width: 1240px) and (min-height: 501px) { dialog.sess .dhead > .win-sw { order: 1; } }
 @media (max-width: 700px), (max-height: 500px) {
   /* Its mark and count only, in the header and the window. */
   .sw-open .sw-lbl { display: none; }
-  /* At the end of the row of what acts on the session, which scrolls in what it leaves: the title keeps its line's width. */
-  dialog.sess .dhead > .win-acts { flex: 1 1 calc(100% - 96px); }
-  dialog.sess .dhead > .win-sw { order: 2; margin-left: auto; padding: 0 10px; }
+  .win-acts > .win-sw { padding: 0 10px; }
   dialog.sw-sheet { padding: 4px 8px max(22px, env(safe-area-inset-bottom)); border-bottom: 0; }
   .sw-handle { display: block; width: 100%; height: 22px; padding: 0; border: 0; background: none; }
   .sw-handle::before { content: ""; display: block; width: 40px; height: 4px; margin: 0 auto; border-radius: var(--r-label); background: var(--border-strong); }
@@ -837,8 +831,8 @@ mark { background: var(--border-strong); color: var(--text); border-radius: var(
 .bgone { margin-top: 6px; font-size: var(--fs-1); }
 
 /* A scroll area marked data-fade fades at the edge that hides more (layout.js sets data-cut): down, a list;
-   sideways, a wide table or agents' flow, and on a phone the projects, the window's actions, the options, the saved
-   replies and a draft's images. */
+   sideways, a wide table or agents' flow, and on a phone the projects, the options, the saved replies and a draft's
+   images. */
 [data-cut] { --fade-dir: to bottom; --fade-a: 0px; --fade-b: 0px;
   --fade: linear-gradient(var(--fade-dir), transparent, var(--mask) var(--fade-a), var(--mask) calc(100% - var(--fade-b)), transparent);
   -webkit-mask-image: var(--fade); mask-image: var(--fade); }
@@ -1096,10 +1090,16 @@ dialog[open]::backdrop { background: var(--scrim); backdrop-filter: blur(2px); }
 /* Ending a session cannot be undone: set apart, in the colour of what stops. */
 .wt-actions .danger { color: var(--danger); }
 /* A control that asks for a second click: both labels in one cell, so its width never changes; armed, it is
-   filled and a line runs out over the 3 s it waits (ARM_MS in control.js). */
+   filled and a line runs out over the time it waits (--ask-for, control.js). */
 .arm { position: relative; overflow: hidden; }
-.compact-with { display: inline-flex; gap: 6px; max-width: min(34ch, 62vw); }
-.compact-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-weight: 400; }
+/* Compact, beside the context it frees: a small grey button in the room its widest label takes, held unseen
+   (control.js), so it stays where it is when it asks. */
+.compact-room { flex: none; display: inline-grid; justify-items: start; align-items: center; }
+.compact-room > * { grid-area: 1 / 1; }
+.compact-room > .arm-lbl { visibility: hidden; padding: 0 9px; font-weight: 600; }
+button.secondary.compact { flex: none; min-height: 24px; padding: 0 8px; border-color: transparent; border-radius: calc(var(--r-btn) - 2px); background: var(--surface-2); font: 600 var(--fs-1) var(--sans); }
+/* What it types with it, all of it, while it asks, under the whole head so it moves nothing there: long, it scrolls and its edge fades. */
+dialog.sess .dhead > .compact-with { order: 4; flex: 0 0 100%; grid-column: 1 / -1; color: var(--muted); font-size: var(--fs-1); max-height: min(30vh, 16em); overflow-y: auto; overscroll-behavior: contain; white-space: normal; overflow-wrap: anywhere; }
 .arm-lbl { display: inline-grid; }
 .arm-lbl > * { grid-area: 1 / 1; justify-self: center; align-self: center; }
 .arm .arm-ask, .arm.armed .arm-idle { visibility: hidden; }
@@ -1115,14 +1115,14 @@ dialog[open]::backdrop { background: var(--scrim); backdrop-filter: blur(2px); }
 :is(button.secondary, button.chip).arm.fired.failed { background: color-mix(in srgb, var(--danger) 10%, var(--surface)); border-color: var(--danger); color: var(--danger); }
 /* Two labels of very different widths (an icon, then a question): one shows at a time, and the control grows
    away from the pointer, its far edge held by what follows it. */
-.arm.arm-swap .arm-lbl, .arm.arm-swap .arm-idle { display: inline-flex; align-items: center; gap: 6px; }
+.arm.arm-swap .arm-lbl, .arm.arm-swap .arm-idle, .arm-idle:has(> .i) { display: inline-flex; align-items: center; gap: 6px; }
 .arm.arm-swap .arm-ask, .arm.arm-swap.armed .arm-idle { display: none; }
 .arm.arm-swap.armed .arm-ask { display: inline; }
 :is(button.secondary, button.chip).arm.armed { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 /* Forget on a session's card, under what it said: small, it only takes the card off the desk. */
 button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); border-color: var(--danger); color: var(--accent-text); }
 .arm.armed::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: currentColor; opacity: .55; transform-origin: left; }
-@media (prefers-reduced-motion: no-preference) { .arm.armed::after { animation: arm-out 3s linear forwards; } }
+@media (prefers-reduced-motion: no-preference) { .arm.armed::after { animation: arm-out var(--ask-for) linear forwards; } }
 @keyframes arm-out { to { transform: scaleX(0); } }
 /* The shell command a session asked the developer to run, always whole; asked to run, it shows a
    confirmation in its place. A double tap on it must not zoom the page. Both keep the same edge under
@@ -1408,9 +1408,8 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
     padding: 12px max(14px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
   .status { gap: 2px 14px; font-size: var(--fs-1); }
   .status .mini { width: 40px; }
-  /* The window: its title and Close, then what it can do in one line that scrolls sideways, the way to its terminal first. */
-  dialog.sess .dhead > .win-acts { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
-  .win-acts > .win-go { order: -1; }
+  /* A session window's facts wrap, so nothing is cut: Compact's finger reach past its line stays its own (a clip would take it). */
+  dialog.sess .dhead .meta { overflow: visible; }
   dialog.sess .dhead h3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .ptabs { padding-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right)); }
   .session-body { --pad-l: max(14px, env(safe-area-inset-left)); --pad-r: max(14px, env(safe-area-inset-right)); padding-top: 12px; gap: 10px; }
@@ -1487,6 +1486,13 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
   .dhead > div:first-child { flex-basis: calc(100% - 60px); }
   .dhead > .dclose { order: 1; }
   .dhead > :is(a, button):not(.dclose) { order: 2; }
+  /* The session window's: what it can do and Close at the top right, a second row only for what does not fit, then its
+     title and facts, the window's whole width. Typing, what it can do gives its line (data-keyboard) and the title goes by Close. */
+  dialog.sess .dhead > .win-acts { flex: 1 1 0; position: relative; }
+  :root:not([data-keyboard]) dialog.sess .dhead:has(> .win-acts) > div:first-child { order: 2; flex-basis: 100%; }
+  /* Its ⋯'s menu hangs from the whole row, no wider: on the narrowest phones too it is whole. */
+  #session .win-acts .pop { position: static; }
+  #session .win-acts .menu { max-width: 100%; }
 }
 
 /* Landscape: one header line (the product's name, projects scrolling, the menus) and a one-line dialog head. */
@@ -1496,8 +1502,8 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
   .dhead { flex-wrap: nowrap; padding-block: max(6px, env(safe-area-inset-top)) 6px; }
   .dhead h3 { font-size: var(--fs-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   dialog.sess .dhead h3 { display: block; }
-  dialog.sess .dhead:not(:has(> .said-note)) { flex-wrap: nowrap; }
-  dialog.sess .dhead > .win-acts { flex: 0 1 auto; max-width: 45%; }
+  /* Columns, so what comes under them (why one failed, what Compact types) moves none of them. */
+  dialog.sess .dhead { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(55%) auto; }
   .ptab { padding-block: 5px; }
 }
 /* Short screen (landscape, or a phone with its keyboard up; layout.js sets the attribute): the answer box stays
@@ -1540,9 +1546,12 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
   .keys-only, .mouse-only, .answer .opts button kbd, .go-link kbd, .zbar .zfine { display: none; }
   .touch-only { display: inline; }
   .links a { display: inline-block; padding-block: 12px; margin-block: -10px; }
-  /* The command beside the context keeps its line's height, a finger's reach around it in an invisible margin. */
-  .ctx > .chip { position: relative; min-height: 24px; overflow: visible; }
-  .ctx > .chip::after { content: ""; position: absolute; inset: -10px 0; }
+  /* The command beside the context, and Compact, keep their line's height, a finger's reach around them in an invisible
+     margin (::before on Compact: its ::after is the countdown of a confirming click). */
+  .ctx > .chip, .compact-room > .secondary.compact { position: relative; min-height: 24px; min-width: 0; overflow: visible; }
+  .ctx > .chip::after, .compact-room > .secondary.compact::before { content: ""; position: absolute; inset: -11px 0; } /* 44 px with their 1 px borders */
+  /* Compact ends the head's facts, right over the window's tabs: room enough that the two reaches do not meet. */
+  .ctx > .compact-room { margin-block: 4px; }
   /* In a row that scrolls, which would clip a margin outside it. */
   .replies > .chip { min-height: 36px; }
   /* «+ Add» stays within the line of its head, as the command beside the context does: a finger's reach around it. */
@@ -1557,13 +1566,7 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
 /* No hover: what hover reveals is shown, and a tap does not leave a card lifted. */
 @media (hover: none) {
   /* Off this machine the link to the terminal is disabled, and its reason lives in a tooltip touch never shows. */
-  .dhead :is(a, button)[disabled] { display: none; }
-  /* «Delete» off says why beside it, not in a tooltip, the two in one dashed frame. */
-  .dhead .win-held > button[disabled] { display: inline-flex; }
-  .win-held { align-items: center; gap: 8px; padding-right: 10px; border: 1px dashed var(--border-strong); border-radius: var(--r-btn); }
-  /* Its frame is the button's own height: the head is as high with it as without. */
-  .win-held > button { margin-block: -1px; border-color: transparent; background: none; }
-  .win-held > small { display: inline; font-size: var(--fs-1); color: var(--muted); white-space: nowrap; }
+  .dhead :is(a, button)[disabled]:not(.menu-item) { display: none; }
 }
 .rtiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .rtile { width: 100%; display: flex; flex-direction: column; gap: 3px; padding: 6px 6px 8px; text-align: left; transition: border-color var(--dur-2), box-shadow var(--dur-2), background-color var(--dur-2), transform var(--dur-1) var(--ease-out); }
@@ -1647,12 +1650,16 @@ header.top { container: top / inline-size; position: relative; }
 .menu-item:not([disabled]):hover { background: var(--surface-2); }
 .menu-item[disabled] { color: var(--muted); cursor: not-allowed; }
 .menu-item small { grid-column: 1; }
+/* A menu row that asks for a second click reads from the left, as the others. */
+.menu-item.arm .arm-lbl > * { justify-self: start; }
 @media (pointer: coarse) { .menu-item { min-height: 44px; } }
 /* The ⋯ a drawn menu hangs from (pieces.js drawnMenu); a project's is as wide as its one item. */
 .more { min-height: 26px; width: 32px; padding: 0; color: var(--muted); }
 .more::before { content: "⋯"; }
 /* Taller than the header's first line, it takes none of its height: the line stays as tall as its words, and its menu opens as far under it as a header's. */
 .pv-ph .more { margin-block: -4px; }
+/* In a window's head, as high as the buttons beside it (a finger's on a touch screen: the pointer rule outweighs this). */
+:where(dialog.sess .dhead) .more { min-height: 30px; }
 .pv-ph .menu { top: calc(100% + 10px); width: max-content; min-width: 190px; max-width: min(280px, calc(100vw - 32px)); }
 /* The projects closed (closed.js): the filter's last entry, faint, and their list under it, turned to the side it fits on. */
 .pop[hidden] { display: none; }

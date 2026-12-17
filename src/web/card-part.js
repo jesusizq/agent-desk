@@ -8,7 +8,7 @@ import { countOf } from "./board-status.js";
 import { cardPassed } from "./board-rules.js";
 import { subtasksEdit, waitsEdit } from "./card-edits.js";
 import { otherNeeds } from "./cards.js";
-import { attachLine, cannotType, dialogKeys, endButton, forgetButton } from "./control.js";
+import { attachLine, cannotType, dialogKeys, forgetButton } from "./control.js";
 import { ago, duration, gb } from "./format.js";
 import { moreButton, planGauge } from "./pieces.js";
 import { mergedOf, openProject, projectOf } from "./projects.js";
@@ -125,7 +125,6 @@ function sessionPart(s, named, redraw) {
   const branch = m?.branch ?? checkout?.branch;
   const windows = m?.planWindows ?? [];
   const blocked = isLive(s) ? cannotType(s) : null;
-  const end = endButton(s, redraw);
   const facts = [
     m?.model && [m.model, m.effort].filter(Boolean).join(" · "),
     cacheLine(m),
@@ -154,11 +153,8 @@ function sessionPart(s, named, redraw) {
       "div",
       { class: "wt-actions" },
       s.lastMessage && (isLive(s) || s.endedAsking) ? h("button", { class: "secondary", title: TEXT.markUnreadHint, onclick: () => markUnread(s) }, icon("unread"), TEXT.markUnread) : null,
-      end,
       forgetButton(s, redraw),
     ),
-    // Beside it, not its tooltip: a finger has none.
-    end ? h("p", { class: "cw-why" }, TEXT.control.endHint) : null,
   ];
 }
 

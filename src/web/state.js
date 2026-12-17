@@ -154,7 +154,7 @@ export const ui = {
   /** @type {string | null} a question that arrived in the open window, to draw coming in */ panelArrival: null,
   /** @type {Map<string, number>} questions answered from the desk, shown answered on their card until then */ resolved: new Map(),
   /** @type {string | null} a question answered with the keys, on the board or in the window: the box that takes its place there takes the focus */ focusAfter: null,
-  /** @type {{ key: string, until: number } | null} the session control waiting for its confirming click */ armed: null,
+  /** @type {{ key: string, until: number, inMenu: boolean } | null} the session control waiting for its confirming click, and whether it is a row of the drawn menu open */ armed: null,
   /** @type {string | null} the key of the menu drawn open (pieces.js drawnMenu) */ menu: null,
   /** @type {{ key: string, state: "sending" | "sent" | "failed" } | null} the session control just confirmed, until its outcome has shown */ fired: null,
   /** @type {{ key: string, at: number } | null} the shell command whose confirmation is open, and since when it is on screen (performance.now() in the frame after the one that drew it; Infinity until then) */ confirmShell: null,

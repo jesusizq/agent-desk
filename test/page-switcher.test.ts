@@ -185,9 +185,9 @@ describe("page: the quick switcher of live sessions", SKIP, () => {
       await page.tap(".sw-row", "checkout redesign");
       await page.waitFor(onConversationOf("demo-checkout"));
       assert.equal(await page.eval<boolean>(underFinger("document.querySelector('#session .chat-footer .send')")), true, "the composer's Send is not covered");
-      // The window hides the page's header: the switcher is in its head, at the end of the row under the title, under Close.
-      const [sw, close] = await page.eval<[Box, Box]>("[document.querySelector('#session .win-sw').getBoundingClientRect().toJSON(), document.querySelector('#session .dclose').getBoundingClientRect().toJSON()]");
-      assert.ok(sw.top >= close.bottom && Math.abs(sw.right - close.right) < 2, `under Close: ${JSON.stringify([sw, close])}`);
+      // The window hides the page's header: the switcher is in its head, in the row at the top right that Close ends.
+      const [sw, close, title] = await page.eval<[Box, Box, Box]>("['.win-sw', '.dclose', '.dhead > div:first-child'].map((s) => document.querySelector('#session ' + s).getBoundingClientRect().toJSON())");
+      assert.ok(sw.right <= close.left && sw.bottom <= title.top, `over the title, before Close: ${JSON.stringify([sw, close, title])}`);
       await page.tap("#session .win-sw");
       await page.waitFor(arrived("switcher"));
       await page.tap(".sw-row", "VAT rounding");

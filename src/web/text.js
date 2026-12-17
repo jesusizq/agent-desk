@@ -252,14 +252,17 @@ export const TEXT = {
     close: "Close the search",
   },
   control: {
+    compact: "Compact",
+    /** What /compact types with it, said under the facts while Compact asks. @param {string} instructions */
+    compactHint: (instructions) => `with: ${instructions}`,
     interrupt: "Interrupt",
     interruptHint: "Sends Esc to its terminal: it stops what it is doing and waits for you",
     dialog: "Dialog option:",
     attach: "Open its terminal from another one, over SSH too:",
     /** @param {string} what */
     confirm: (what) => `Send ${what}?`,
-    /** The accessible name of /compact with the session's suggested instructions. @param {string} instructions */
-    compactWith: (instructions) => `/compact with the session's suggested instructions: ${instructions.length > 200 ? `${instructions.slice(0, 199).replace(/[\ud800-\udbff]$/, "")}…` : instructions}`,
+    /** The accessible name of /compact with instructions; its tooltip, then their own row, say which. */
+    compactWith: "/compact with the session's suggested instructions",
     /** What a confirmed control shows on itself: on its way, then how it went. */
     fired: { sending: "Sending…", sent: "Sent", failed: "Not sent" },
     /** The mark of a command the desk already typed, until the session's next turn ends. @param {string} when */
@@ -289,7 +292,7 @@ export const TEXT = {
       waiting: "The session is not waiting for you",
       checking: "Its checks are still running",
     },
-    /** A key short enough that "Send" would double its button. @param {string} what */
+    /** A key short enough that "Send" would double its button, and what is asked by its own name. @param {string} what */
     confirmShort: (what) => `${what}?`,
     end: "End session",
     endConfirm: "End the session?",
@@ -677,6 +680,8 @@ export const TEXT = {
     noCard: "No card",
     boardUnread: "Its board can't be read",
     waitsAnswer: "Waits for your answer",
+    /** The name of its ⋯, which holds what takes the card off the board and ending the session. */
+    more: "Card and session",
     waitsFor: "Waits for",
     /** @param {string[]} dates a deadline the card carries, already past */
     datePassed: (dates) => `${dates.map((d) => `"${d}"`).join(", ")}: ${dates.length === 1 ? "this date has" : "these dates have"} passed`,

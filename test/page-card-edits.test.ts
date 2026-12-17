@@ -10,7 +10,7 @@ import { editCard } from "../src/board/board.ts";
 import { BoardMoves } from "../src/server/board-moves.ts";
 import { tempHome, withoutIds } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { arrived, base, browser, DRAWN, openCard, pages, RECORD, setupPage, SKIP, STILL, store, takeErrors } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, openCard, openWindowMenu, pages, RECORD, setupPage, SKIP, STILL, store, takeErrors } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const SHOTS = process.env.CARD_EDIT_SHOTS;
@@ -161,6 +161,7 @@ describe("page: a card changed in its window", SKIP, () => {
   it("a card a running session holds is changed all the same, its Delete off: a tick and an untick, each said with its session told", async () => {
     const page = await openBoard();
     await openCard(page, "Stripe webhooks");
+    await openWindowMenu(page);
     assert.equal(await page.eval(`${win}.querySelector('.win-acts .win-del').disabled`), true, "Delete stays off");
     const tick = `${row("Idempotent retries")}.querySelector('.cw-tick')`;
     assert.equal(await page.eval(`${tick}.checked`), false);
@@ -368,6 +369,7 @@ describe("page: a card changed in its window", SKIP, () => {
     try {
       const page = await openBoard();
       await openCard(page, "Stripe webhooks");
+      await openWindowMenu(page);
       assert.equal(await page.eval(`${win}.querySelector('.win-acts .win-del').disabled`), false, "in Todo, no session holds it");
       await page.click("#session h3 .cw-ed");
       await retype(page, "Stripe webhooks, later");
