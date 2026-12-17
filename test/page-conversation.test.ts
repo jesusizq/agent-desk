@@ -252,6 +252,32 @@ describe("page: the window's conversation", SKIP, () => {
     );
   });
 
+  it("shows an attached image once decoded, and a redraw does not hide it again", async () => {
+    await ownDesk(
+      async (page) => {
+        await page.eval("location.hash = '#s=pictures'");
+        await page.waitFor(arrived("session"));
+        await toConversation(page);
+        const img = "document.querySelector('#session .msg-imgs img')";
+        await page.waitFor(`${img}?.complete && !${img}.hasAttribute('data-decoding')`);
+        // A redraw morphs a fresh picture, still being decoded, into the one on the page: the page's stays as it is.
+        const kept = await page.eval<boolean>(`(async () => {
+          const { patch, shownDecoded, h } = await import("/dom.js");
+          const live = ${img};
+          const row = live.parentElement;
+          patch(row, [...row.children].map((c) => (c === live ? shownDecoded(h("img", { src: live.getAttribute("src"), alt: live.alt })) : c.cloneNode(true))));
+          return ${img} === live && !live.hasAttribute("data-decoding") && getComputedStyle(live).visibility === "visible";
+        })()`);
+        assert.ok(kept, "the picture on the page keeps showing through a redraw");
+      },
+      (own) => {
+        own.upsertSession({ id: "pictures", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "sent pictures", state: "waiting" });
+        const png = fs.readFileSync(path.join(import.meta.dirname, "../scripts/demo-images/pay-button-a.png"));
+        own.addMessage({ sessionId: "pictures", from: "developer", text: "Like this", via: "desk", images: [own.addImage(png)] });
+      },
+    );
+  });
+
   it("shows an attached image the desk deleted as «Image deleted» in the conversation, the size of a thumbnail", async () => {
     const gone: string[] = [];
     await ownDesk(

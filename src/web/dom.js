@@ -8,6 +8,9 @@ import { increasing } from "./runs.js";
 /** @typedef {Leaf | Leaf[] | (Leaf | Leaf[] | (Leaf | Leaf[])[])[]} Child */
 /** @typedef {Record<string, string | number | boolean | null | undefined | EventListener>} Attrs */
 
+/** The mark of a picture not yet decoded (style.css hides what has it). */
+const DECODING = "data-decoding";
+
 /**
  * @template {keyof HTMLElementTagNameMap} K
  * @param {K} tag @param {Attrs} [attrs] @param {Child[]} kids
@@ -18,6 +21,19 @@ export function h(tag, attrs, ...kids) {
   setAttrs(el, attrs ?? {});
   append(el, kids);
   return el;
+}
+
+/**
+ * Chrome paints the paper under a picture until a decode finds it opaque, and does not repaint then: `box` is shown only
+ * once its pictures (itself when none is given) are decoded, so its rounded edges never keep the paper's fringe. A picture
+ * that fails to decode shows broken, as without the wait. A redraw (patch) leaves the mark as the kept element has it.
+ * @template {HTMLElement} E @param {E} box @param {HTMLImageElement[]} imgs @returns {E}
+ */
+export function shownDecoded(box, ...imgs) {
+  box.setAttribute(DECODING, "");
+  const pictures = /** @type {HTMLImageElement[]} */ (imgs.length ? imgs : [box]);
+  void Promise.allSettled(pictures.map((img) => img.decode())).then(() => box.removeAttribute(DECODING));
+  return box;
 }
 
 /**
@@ -210,7 +226,7 @@ function move(parent, node, anchor) {
 }
 
 // A scroll area's cut edges are measured by layout.js (markCut), not drawn: a redraw keeps them.
-const PAGE_OWN = new Set(["data-cut"]);
+const PAGE_OWN = new Set(["data-cut", DECODING]);
 // A text field's value is the developer's, and its height follows what is typed (layout.js fits it).
 const FIELD_OWN = new Set(["value", "style", ...PAGE_OWN]);
 

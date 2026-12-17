@@ -374,6 +374,8 @@ dialog.sess:has(> .mv-host .mv-bar) .win-card { padding-bottom: 96px; }
 .vimgs img { max-width: 100%; max-height: 520px; border-radius: var(--r-s); border: 1px solid var(--border); background: var(--paper); cursor: zoom-in; }
 .vimgs figcaption { font-size: var(--fs-1); color: var(--muted); margin-top: 4px; }
 .cmp { width: fit-content; max-width: 100%; margin: 0 auto; }
+/* A picture waits hidden for its decode (dom.js shownDecoded). */
+[data-decoding] { visibility: hidden; }
 /* Before and after: a drag sideways moves the divider, its round handle too; a click zooms the side clicked. */
 .compare { position: relative; user-select: none; -webkit-user-select: none; touch-action: pan-y; cursor: zoom-in; }
 .compare img { display: block; max-height: 520px; max-width: 100%; border-radius: var(--r-s); border: 1px solid var(--border); background: var(--paper); -webkit-user-drag: none; }

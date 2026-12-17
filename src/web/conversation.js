@@ -1,6 +1,6 @@
 // @ts-check
 // A session's conversation: fetched, drawn as a chat, and what is sent to it on its way.
-import { boxesOf, h, icon, mdBlocks } from "./dom.js";
+import { boxesOf, h, icon, mdBlocks, shownDecoded } from "./dom.js";
 import { LIVE_ROW } from "./answer-parts.js";
 import { TEXT } from "./text.js";
 import { hm } from "./format.js";
@@ -379,7 +379,7 @@ export function attachedImages(ids) {
     ids.map((id) =>
       ui.deletedImages.has(id)
         ? h("span", { class: "img-gone" }, TEXT.imageDeleted)
-        : h("img", { src: imageUrl(id), alt: TEXT.attachedImage, onclick: () => zoom(gallery, kept.indexOf(id)), onerror: () => checkDeleted(id) }),
+        : shownDecoded(h("img", { src: imageUrl(id), alt: TEXT.attachedImage, onclick: () => zoom(gallery, kept.indexOf(id)), onerror: () => checkDeleted(id) })),
     ),
   );
 }

@@ -1,6 +1,6 @@
 // @ts-check
 // A result's window: its summary, its pictures side by side or compared with a slider.
-import { dialog, h, icon, md } from "./dom.js";
+import { dialog, h, icon, md, shownDecoded } from "./dom.js";
 import { TEXT } from "./text.js";
 import { firstLine, stamp } from "./format.js";
 import { badge, dialogHead, dot, goLink, localLink, where } from "./pieces.js";
@@ -93,7 +93,7 @@ export function openResult(r, { markSeen = true } = {}) {
       tools,
       mode === "slider" && before && after
         ? compareView(before, after, gallery)
-        : h("div", { class: `vimgs${before && after ? " pair" : ""}` }, imgs.map(({ src, cap }, i) => h("figure", {}, h("img", { src, alt: cap, onclick: () => zoom(gallery, i) }), cap ? h("figcaption", {}, cap) : null))),
+        : h("div", { class: `vimgs${before && after ? " pair" : ""}` }, imgs.map(({ src, cap }, i) => h("figure", {}, shownDecoded(h("img", { src, alt: cap, onclick: () => zoom(gallery, i) })), cap ? h("figcaption", {}, cap) : null))),
     );
   };
   const gallery = imgs.map(({ src, cap }) => ({ src, caption: cap ? `${r.title} · ${cap}` : r.title }));
@@ -130,10 +130,7 @@ function compareView(a, b, gallery) {
   const handle = h("div", { class: "handle", role: "slider", tabindex: 0, "aria-label": `${a.cap} / ${b.cap}`, "aria-valuemin": 0, "aria-valuemax": 100 }, icon("chev", "i back"), icon("chev"));
   const line = h("div", { class: "line" }, handle);
   const box = h("div", { class: "compare" }, bottom, top, line);
-  // Chrome paints the paper under a picture until a decode finds it opaque, and does not repaint then: shown only once
-  // decoded, its rounded edges never keep the paper's fringe. One that fails to decode shows broken, as without the wait.
-  box.style.visibility = "hidden";
-  void Promise.allSettled([bottom.decode(), top.decode()]).then(() => (box.style.visibility = ""));
+  shownDecoded(box, bottom, top);
   let at = 50;
   /** @param {number} v */
   const set = (v) => {
