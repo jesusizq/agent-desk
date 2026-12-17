@@ -146,7 +146,8 @@ export async function openResultOf(page: Page, title: string): Promise<void> {
   const r = store.listResults().find((x) => x.title === title);
   assert.ok(r, `the demo has a result "${title}"`);
   await page.eval(`location.hash = "#r=${r.id}"`);
-  await page.waitFor(arrived("result"));
+  // A before and after shows once both its pictures are decoded.
+  await page.waitFor(`${arrived("result")} && (document.querySelector('#result .compare')?.checkVisibility({ visibilityProperty: true }) ?? true)`);
 }
 /** A phone with a touch screen. */
 export async function openPhone(): Promise<Page> {

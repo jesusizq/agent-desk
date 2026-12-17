@@ -525,7 +525,8 @@ describe("what the page looks like", { skip: skipped() }, () => {
         const r = desks.busy.store.listResults().find((x) => x.title === "Checkout: before and after");
         assert.ok(r, "the demo has its before and after");
         await page.eval(`location.hash = "#r=${r.id}"`);
-        await page.waitFor(`${arrived("result")} && document.querySelector('#result .compare img')?.complete`);
+        // The compare shows once both its pictures are decoded.
+        await page.waitFor(`${arrived("result")} && document.querySelector('#result .compare')?.checkVisibility({ visibilityProperty: true })`);
       },
     }),
     {

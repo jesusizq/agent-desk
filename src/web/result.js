@@ -125,10 +125,15 @@ export function openResult(r, { markSeen = true } = {}) {
 
 /** @param {{ src: string, cap: string }} a @param {{ src: string, cap: string }} b @param {Picture[]} gallery */
 function compareView(a, b, gallery) {
+  const bottom = h("img", { src: a.src, alt: a.cap, draggable: "false" });
   const top = h("img", { src: b.src, alt: b.cap, class: "top", draggable: "false" });
   const handle = h("div", { class: "handle", role: "slider", tabindex: 0, "aria-label": `${a.cap} / ${b.cap}`, "aria-valuemin": 0, "aria-valuemax": 100 }, icon("chev", "i back"), icon("chev"));
   const line = h("div", { class: "line" }, handle);
-  const box = h("div", { class: "compare" }, h("img", { src: a.src, alt: a.cap, draggable: "false" }), top, line);
+  const box = h("div", { class: "compare" }, bottom, top, line);
+  // Chrome paints the paper under a picture until a decode finds it opaque, and does not repaint then: shown only once
+  // decoded, its rounded edges never keep the paper's fringe. One that fails to decode shows broken, as without the wait.
+  box.style.visibility = "hidden";
+  void Promise.allSettled([bottom.decode(), top.decode()]).then(() => (box.style.visibility = ""));
   let at = 50;
   /** @param {number} v */
   const set = (v) => {
