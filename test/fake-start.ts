@@ -72,7 +72,8 @@ else if (command === "start-command") {
     socket,
     projects,
     setup: { starters: adaptersIn(bin), projects, tmux: { socket } },
-    runs: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as Run) : []),
+    // A read can see part of a run's line while its tool still writes it: only a line its newline ended is a run.
+    runs: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").slice(0, -1).map((l) => JSON.parse(l) as Run) : []),
     tmux,
     close: async () => {
       // kill-server returns before the server and its windows' tools have ended, and a tool still starting writes
