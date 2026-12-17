@@ -57,4 +57,8 @@ agent updates, and answering means finding the right terminal and scrolling back
   their Tailscale tailnet when they enable it. The one exception, opt-in: a locked phone is told how
   many questions and review rounds not opened yet wait through its push service (Apple's, Google's or Mozilla's), encrypted for the phone and with no content. Its data lives outside every project repository.
 - **Never writes into the projects it follows** (no state files, no rules files, no commits).
+- **State, not a diary.** What the desk keeps of a project (its board, each card and its note) says
+  how things stand now: a write replaces what changed, never appends to it, and no date already
+  past, commit hash, round count or who-said-what stands in it. How it got there is in git, the
+  archive and the desk's own audit, which no session is given as context.
 - **Calm.** Only what needs the user is loud; everything else is one glance away.
