@@ -83,11 +83,11 @@ export function gatedIn(dirs: readonly string[], sessions: readonly LiveProcess[
  * running the load gate, by name: they wait for the machine's load. `checkouts`: every checkout of
  * the project, so that a process is placed in the deepest one, as `busy` places it.
  */
-export function agentsAtLoadGate(session: LiveProcess | undefined, rows: readonly BranchRow[], checkouts: readonly string[]): string[] {
+export function agentsAtLoadGate(session: LiveProcess | undefined, rows: readonly BranchRow[], checkouts: readonly string[]): NonNullable<BranchRow["agent"]>[] {
   const candidates = rows.filter((r): r is BranchRow & { agent: NonNullable<BranchRow["agent"]>; path: string } => r.agent?.state === "working" && r.path !== undefined && r.status === "found");
   if (!session || candidates.length === 0) return [];
   const gated = gatedIn(checkouts, [session]);
-  return candidates.filter((r) => gated.has(r.path)).map((r) => r.agent.name);
+  return candidates.filter((r) => gated.has(r.path)).map((r) => r.agent);
 }
 
 type LiveProcess = { pid: number; start?: string };

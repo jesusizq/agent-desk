@@ -234,6 +234,7 @@ function readProcess(value: unknown, where: string): SessionProcess {
     pid: pid(f.pid, `${where}.pid`),
     start: optional(f.start, `${where}.start`, label),
     ancestors: list(f.ancestors, `${where}.ancestors`, pid, 64),
+    since: optional(f.since, `${where}.since`, isoTime),
   });
 }
 

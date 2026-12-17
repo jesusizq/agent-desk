@@ -696,6 +696,62 @@ describe("server", () => {
     own.updateSession("ended", ({ endedAt: _ended, ...s }) => ({ ...s, state: "waiting" }));
     assert.deepEqual(of("ended").map(([, state]) => state), ["working", "failed", "done", "waiting"]);
   });
+
+  it("keeps at work the agents an ended session left running while a later session of its process runs, and stops them once none does", () => {
+    // A provider that starts a new conversation in the same process (/clear): the agents run on.
+    const own = testStore();
+    const alive = { pid: process.pid, start: procInfo(process.pid)?.start ?? "", ancestors: [] };
+    own.upsertSession({ id: "old", provider: "Test", project: { name: "shop", dir: "/work/shop" }, process: alive });
+    own.upsertAgent("old", "early", { state: "done" });
+    for (const name of ["busy", "later"]) own.upsertAgent("old", name, { state: "working" });
+    const early = own.listAgents("old").find((a) => a.name === "early")?.endedAt ?? "";
+    own.updateSession("old", (s) => ({ ...s, state: "ended", endedAt: early }));
+    const cleared = new Date(Date.parse(early) + 1).toISOString(); // the test store's clock moves on a second each write
+    own.upsertSession({ id: "new", provider: "Test", project: { name: "shop", dir: "/work/shop" }, startedAt: cleared, process: alive });
+    own.upsertAgent("old", "later", { state: "done" });
+    const states = () => deskState(own, new Date(), QUIET_MACHINE).agents.map((a) => [a.name, a.state]).sort();
+    // Row 2 and 3: at work, then done, under the live session; row 4: the one over before stays (agent-rules.test.ts).
+    assert.deepEqual(states(), [["busy", "working"], ["early", "done"], ["later", "done"]], "not stopped: its process still runs it");
+    // Row 6: the later session ended too, its process alive.
+    own.updateSession("new", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
+    assert.deepEqual(states(), [["busy", "idle"], ["early", "done"], ["later", "done"]]);
+    // Row 7: the process dead, the later session gone without an end.
+    own.updateSession("new", ({ endedAt: _e, ...s }) => ({ ...s, state: "working", process: { pid: 2 ** 31 - 1, start: "1", ancestors: [] } }));
+    own.updateSession("old", (s) => ({ ...s, process: { pid: 2 ** 31 - 1, start: "1", ancestors: [] } }));
+    assert.deepEqual(states(), [["busy", "idle"], ["early", "done"], ["later", "done"]]);
+    // Row 5: no later session of its process.
+    own.updateSession("old", (s) => ({ ...s, process: alive }));
+    assert.deepEqual(states(), [["busy", "idle"], ["early", "done"], ["later", "done"]]);
+    assert.deepEqual(own.listAgents("new"), [], "records never move");
+  });
+
+  it("keeps at work the agent a cleared-into session left running once the session it cleared resumes back into the process", () => {
+    // cc-1 cleared into cc-2, cc-2 launched one, then cc-1 resumed in the same process (in-process /resume).
+    const own = testStore();
+    const alive = { pid: process.pid, start: procInfo(process.pid)?.start ?? "", ancestors: [] };
+    const shop = { provider: "Test", project: { name: "shop", dir: "/work/shop" }, process: alive };
+    own.upsertSession({ id: "cc-1", ...shop });
+    own.updateSession("cc-1", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
+    own.upsertSession({ id: "cc-2", ...shop });
+    own.upsertAgent("cc-2", "sleeper", { state: "working", process: { pid: alive.pid, start: alive.start } });
+    own.updateSession("cc-2", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
+    own.upsertSession({ id: "cc-1", ...shop });
+    own.updateSession("cc-1", ({ endedAt: _e, ...s }) => ({ ...s, state: "working" }));
+    assert.deepEqual(deskState(own, new Date(), QUIET_MACHINE).agents.map((a) => [a.sessionId, a.name, a.state]), [["cc-2", "sleeper", "working"]]);
+  });
+
+  it("stops an agent whose own process died under its session gone on in another, and keeps the one its new process runs (round 3, B1)", () => {
+    // Resumed in P2 after P1 died: what P1 ran is over, though its session runs; the adapter settles the record at
+    // the session's next turn.
+    const own = testStore();
+    const p2 = { pid: process.pid, start: procInfo(process.pid)?.start ?? "", ancestors: [] };
+    own.upsertSession({ id: "cc-1", provider: "Test", project: { name: "shop", dir: "/work/shop" }, process: p2 });
+    own.upsertAgent("cc-1", "in-p1", { state: "working", process: { pid: 2 ** 31 - 1, start: "1" } });
+    own.upsertAgent("cc-1", "in-p2", { state: "working", process: { pid: p2.pid, start: p2.start } });
+    const state = deskState(own, new Date(), QUIET_MACHINE);
+    assert.deepEqual(state.agents.map((a) => [a.name, a.state]).sort(), [["in-p1", "idle"], ["in-p2", "working"]]);
+    assert.deepEqual(own.listAgents("cc-1").map((a) => a.state), ["working", "working"], "the record is the adapter's to settle");
+  });
 });
 
 describe("saved replies", () => {
@@ -1312,6 +1368,11 @@ describe("agents waiting for the machine", () => {
     const gate = waitingScript("load-gate.sh");
     const build = waitingScript("build.sh");
     const own = testStore();
+    // An earlier session of the same process (/clear) left an agent of the same name running, shown under "orch":
+    // only the agent of the checkout at the gate waits, keyed by the session holding it, not by where it shows.
+    own.upsertSession({ id: "before", provider: "Test", project: { name: "shop", dir: main }, process: { pid: process.pid, start: me.start, ancestors: [] } });
+    own.upsertAgent("before", "gated", { goal: "Same name, no checkout" });
+    own.updateSession("before", (s) => ({ ...s, state: "ended" }));
     // This test's process stands for the session: what it starts through a shell is its work.
     own.upsertSession({ id: "orch", provider: "Test", project: { name: "shop", dir: main }, process: { pid: process.pid, start: me.start, ancestors: [] } });
     own.upsertAgent("orch", "gated", { goal: "Gated agent", worktree: nested });
@@ -1332,7 +1393,7 @@ describe("agents waiting for the machine", () => {
     const waiting = () => {
       const state = deskState(own, new Date(), QUIET_MACHINE);
       assert.deepEqual(state.problems, []);
-      return state.agents.filter((a) => a.waitingFor === "machine-load").map((a) => a.name).sort();
+      return state.agents.filter((a) => a.waitingFor === "machine-load").map((a) => (a.sessionId === "orch" ? a.name : `${a.sessionId}/${a.name}`)).sort();
     };
     assert.deepEqual(waiting(), []);
     const started = [await runScript(build, beside), await runScript(gate, over)];

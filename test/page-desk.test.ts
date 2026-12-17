@@ -325,7 +325,7 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
     const progress = await page.eval<Record<string, string | null>>(
       "Object.fromEntries([...document.querySelectorAll('#session .atimeline .atrack[data-key]')].map((t) => [t.dataset.key, t.querySelector('.aprog')?.textContent ?? null]))",
     );
-    assert.deepEqual(progress, { "bar-tests": "212/340", "bar-edit": null, "bar-audit": "9/14", "bar-deps": null, "bar-pages": "9/14" });
+    assert.deepEqual(progress, { "bar-timeline/tests": "212/340", "bar-timeline/edit": null, "bar-timeline/audit": "9/14", "bar-timeline/deps": null, "bar-timeline/pages": "9/14" });
     // Every bar on the same axis: tracks one width and place, an open bar ending at now, the earliest starting first.
     const tracks = await page.eval<{ key: string; left: number; width: number; start: number; end: number }[]>(`[...document.querySelectorAll('#session .atimeline .atrack')].map((t) => {
       const r = t.getBoundingClientRect(); const b = t.querySelector('.abar')?.getBoundingClientRect();
@@ -335,12 +335,12 @@ describe("page: questions, agents, branches, warnings", SKIP, () => {
     const bars = tracks.filter((t) => t.key !== "axis");
     const right = (tracks[0]?.left ?? 0) + (tracks[0]?.width ?? 0);
     assert.ok(bars.every((t) => Math.abs(t.end - right) <= 1), "an agent at work runs to now, the axis' end");
-    assert.equal(bars.toSorted((a, b) => a.start - b.start)[0]?.key, "bar-tests", "the agent started first starts furthest left");
+    assert.equal(bars.toSorted((a, b) => a.start - b.start)[0]?.key, "bar-timeline/tests", "the agent started first starts furthest left");
     // A live update keeps the bar's element and changes only what changed.
-    await page.eval("window.keptBar = document.querySelector('#session .atrack[data-key=\"bar-audit\"] .abar')");
+    await page.eval("window.keptBar = document.querySelector('#session .atrack[data-key=\"bar-timeline/audit\"] .abar')");
     store.upsertAgent("timeline", "audit", { activity: "Running axe on 14 pages (10/14)" });
-    await page.waitFor("document.querySelector('#session .atrack[data-key=\"bar-audit\"] .aprog')?.textContent === '10/14'");
-    assert.equal(await page.eval<boolean>("window.keptBar === document.querySelector('#session .atrack[data-key=\"bar-audit\"] .abar')"), true, "the same bar, updated in place");
+    await page.waitFor("document.querySelector('#session .atrack[data-key=\"bar-timeline/audit\"] .aprog')?.textContent === '10/14'");
+    assert.equal(await page.eval<boolean>("window.keptBar === document.querySelector('#session .atrack[data-key=\"bar-timeline/audit\"] .abar')"), true, "the same bar, updated in place");
     await page.press("Escape");
   });
 

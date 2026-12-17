@@ -6,7 +6,7 @@ import { panelShowsAsks, showQuestion } from "./layout.js";
 import { openResult } from "./result.js";
 import { openReview } from "./review.js";
 import { roundKey } from "./review-rules.js";
-import { data, failedUnseen, itemKey, itemOf, label, needsYou, projectOpen, reviewSource, S, ui } from "./state.js";
+import { data, failedUnseen, itemKey, itemOf, label, needsYou, projectOpen, reviewSource, S, shownIn, ui } from "./state.js";
 import { openSession } from "./window.js";
 
 /** @typedef {import("../core/protocol.ts").Question} Question */
@@ -84,7 +84,7 @@ function noticeFailures() {
     const [kind, a, b] = key.split(" ");
     const result = kind === "r" ? data.results.find((r) => r.id === a) : undefined;
     const agent = kind === "a" ? data.agents.find((x) => x.sessionId === a && x.name === b) : undefined;
-    const sid = result?.sessionId ?? agent?.sessionId ?? "";
+    const sid = result?.sessionId ?? (agent ? shownIn(agent) : "");
     if (!inOpenProject(sid)) continue;
     const what = result?.title ?? agent?.goal ?? agent?.name ?? "";
     chime();

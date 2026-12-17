@@ -77,7 +77,12 @@ export function sessionFinished(s: Pick<Session, "state" | "process">): boolean 
  * `live`, the ids of those still running (not `sessionFinished`). A lock whose holder is not among them has ended.
  */
 export function lockRules(sessions: readonly Pick<Session, "id" | "state" | "process" | "continuedAs">[]): LockRules {
-  return { live: new Set(sessions.filter((s) => !sessionFinished(s)).map((s) => s.id)), holder: lockHolders(sessions) };
+  return { live: liveSessions(sessions), holder: lockHolders(sessions) };
+}
+
+/** The ids of `sessions` still running (not `sessionFinished`). */
+export function liveSessions(sessions: readonly Pick<Session, "id" | "state" | "process">[]): Set<string> {
+  return new Set(sessions.filter((s) => !sessionFinished(s)).map((s) => s.id));
 }
 
 /**

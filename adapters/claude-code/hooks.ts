@@ -20,7 +20,7 @@ import { boardsRoot, isBoardProject, projectBoard } from "../../src/board/file.t
 import { type AgentFields, NOTICES_HOOK_WAIT_MS, plainWaiting, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
 import { publishOpenedPages } from "./pages.ts";
 import { inHandoffs, refreshResumes, resumesIdOf, sweepStaleResumes } from "./resumes.ts";
-import { agentProcess, ranIn, sameProcess } from "../../src/web/agent-rules.js";
+import { agentProcess, aliveOnce, ranIn, sameProcess } from "../../src/web/agent-rules.js";
 import { boldSpans, unbold } from "../../src/web/mark-rules.js";
 import { readTally, type Tally, tallyTranscript } from "./usage.ts";
 
@@ -352,6 +352,7 @@ const CLAUDE_CODE_INPUT = { marks: [">", "❯"], rule: "─", commands: ["/", "!
 function register(input: Common, ctx: HookContext): void {
   const title = optional(input.raw.session_title, "hook input.session_title", (v, w) => text(v, w, 200));
   const proc = ctx.sessionProcess();
+  const source = optional(input.raw.source, "hook input.source", (v, w) => text(v, w, 100));
   const terminal = ctx.env.TERM_PROGRAM;
   // Where the session runs inside tmux changes only when the terminal attaches or detaches.
   const tmux = ["SessionStart", "UserPromptSubmit", "Stop"].includes(input.event) ? ctx.tmuxLocation?.() : undefined;
@@ -371,6 +372,7 @@ function register(input: Common, ctx: HookContext): void {
       terminal: (terminal === "tmux" ? tmux && outerTerminal(tmux.clients) : terminal) || undefined,
       tmux,
     }),
+    { began: input.event === "SessionStart" && !bySubAgent(input) && source !== "compact" },
   );
   if (input.permissionMode) ctx.store.mergeMetrics({ sessionId: input.sessionId, permissionMode: input.permissionMode });
 }
@@ -1174,9 +1176,10 @@ function settleAgents(input: Common, ctx: HookContext, problems: string[], runni
  */
 function settleOwnNotRunning(store: Store, sessionId: string, running: RunningTasks | undefined, here: ProcessId | undefined): void {
   const own = store.getSession(sessionId);
+  const alive = aliveOnce(isAlive);
   for (const agent of store.listAgents(sessionId)) {
-    const ran = agentProcess(agent, own).process;
-    if (!OPEN.has(agent.state) || ran?.start === undefined || sameProcess({ process: ran }, { process: here }) || isAlive(ran.pid, ran.start)) continue;
+    const ran = agentProcess(agent, own);
+    if (!OPEN.has(agent.state) || sameProcess(ran, { process: here }) || alive(ran) !== false) continue;
     store.updateAgent(sessionId, agent.name, { state: "done", activity: NOT_SEEN_RUNNING }, (a) => OPEN.has(a.state) && a.ref === agent.ref);
   }
   settleNotRunning(store, sessionId, running, true, (a) => (here === undefined ? agentProcess(a, own).process?.start === undefined : sameProcess(agentProcess(a, own), { process: here })));

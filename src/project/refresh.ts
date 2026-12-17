@@ -3,9 +3,10 @@ import * as path from "node:path";
 import { sessionBranches } from "../core/branches.ts";
 import type { ProjectScan, Session } from "../core/model.ts";
 import { liveServices } from "../core/ports.ts";
-import { sessionFinished } from "../core/proc.ts";
+import { liveSessions, sessionFinished } from "../core/proc.ts";
 import type { StatusInput } from "../core/status.ts";
 import type { Store } from "../store/store.ts";
+import { ranIn, shownUnder } from "../web/agent-rules.js";
 import { projectId, scanProject } from "./scan.ts";
 
 export type Refresh = {
@@ -42,8 +43,9 @@ function agentBranches(store: Store, dir: string, problems: string[]): string[] 
 
 /**
  * Where a session's work stands now: its project's git read again (sizes left for the background
- * scan), or, when git cannot be read, the last scan with the reason; and its agents, open questions,
- * local servers and its project's reviews.
+ * scan), or, when git cannot be read, the last scan with the reason; and its agents (those shown under it, read from
+ * the sessions that ran in any process it ran in, now or before: ranIn, shownUnder), open questions, local servers
+ * and its project's reviews.
  */
 export async function sessionStatus(store: Store, session: Session, timeoutMs: number | undefined, problems: string[]): Promise<StatusInput> {
   const dir = session.project.dir;
@@ -55,10 +57,13 @@ export async function sessionStatus(store: Store, session: Session, timeoutMs: n
     gitError = (error as Error).message;
     scan = store.getProjectScan(projectId(dir));
   }
-  const agents = store.listAgents(session.id, problems);
+  const processes = [session.process, ...(session.formerProcesses ?? [])].map((process) => ({ process }));
+  const kin = [session, ...store.listSessions(problems).filter((s) => s.id !== session.id && processes.some((p) => ranIn(s, p)))];
+  const shownIn = shownUnder(kin, liveSessions(kin));
+  const agents = kin.flatMap((s) => store.listAgents(s.id, problems)).filter((a) => shownIn(a) === session.id);
   return {
     session,
-    branches: sessionBranches(session, agents, scan),
+    branches: sessionBranches(session, agents, scan, shownIn),
     ...(gitError === undefined ? {} : { gitError }),
     agents,
     questions: store.openQuestions(session.id, problems),

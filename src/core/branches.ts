@@ -8,11 +8,12 @@ import type { Agent, BranchRow, BranchState, ProjectScan, Session, SessionBranch
  * the other checkouts of the project. A checkout already merged, clean and with nothing working in it
  * is counted in `hidden` rather than shown, unless an agent's row names it. A finished agent whose
  * branch or checkout is gone (integrated and deleted) is history, counted in `gone`: "branch not found"
- * is shown only for an agent still open, where it is a problem. Undefined without a scan.
+ * is shown only for an agent still open, where it is a problem. Undefined without a scan. The session's agents
+ * are those `shownIn` gives it (shownUnder, src/web/agent-rules.js).
  */
-export function sessionBranches(session: Session, agents: readonly Agent[], scan: ProjectScan | undefined): SessionBranches | undefined {
+export function sessionBranches(session: Session, agents: readonly Agent[], scan: ProjectScan | undefined, shownIn: (a: Agent) => string): SessionBranches | undefined {
   if (!scan) return undefined;
-  const own = agents.filter((a) => a.sessionId === session.id && (a.worktree !== undefined || a.branch !== undefined)).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  const own = agents.filter((a) => shownIn(a) === session.id && (a.worktree !== undefined || a.branch !== undefined)).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const used = new Set<Worktree>();
   const here = session.project.worktree === undefined ? undefined : path.resolve(session.project.worktree);
   const at = (w: Worktree) => here !== undefined && (here === path.resolve(w.path) || here.startsWith(`${path.resolve(w.path)}/`));
@@ -53,7 +54,7 @@ function holding(worktrees: readonly Worktree[], folder: string): Worktree | und
   return inside.sort((a, b) => b.path.length - a.path.length)[0];
 }
 
-const agentOf = (a: Agent) => ({ name: a.name, ...(a.goal ? { goal: a.goal } : {}), state: a.state });
+const agentOf = (a: Agent) => ({ sessionId: a.sessionId, name: a.name, ...(a.goal ? { goal: a.goal } : {}), state: a.state });
 
 function fromCheckout(w: Worktree, agent: Agent | undefined, session: boolean): BranchRow {
   const { bytes: _b, sizedAt: _s, ...state } = w;

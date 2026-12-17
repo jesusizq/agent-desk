@@ -27,7 +27,7 @@ import { switcherButton } from "./switcher.js";
 import { renderStatusOver, statusShows } from "./server.js";
 import { count } from "./status.js";
 import { ago } from "./format.js";
-import { asksOf, data, heldFor, isLive, leftSince, metricsOf, needsYou, page, S, sessionName, shownSession, ui } from "./state.js";
+import { asksOf, data, heldFor, isLive, leftSince, metricsOf, needsYou, page, S, sessionName, shownAgents, shownSession, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("./board-status.js").Placed} Placed */
@@ -433,7 +433,7 @@ function shows({ project, s, title, at, unreadable }) {
     always,
     s,
     metricsOf(s.id),
-    data.agents.filter(mine),
+    shownAgents(s.id),
     asksOf(s.id),
     data.reviews.filter(mine),
     data.branches.filter(mine),

@@ -10,6 +10,11 @@ export type SessionProcess = {
   start?: string;
   /** Parent, grandparent… of `pid`, nearest first. An editor extension finds its terminal among them. */
   ancestors: number[];
+  /**
+   * When the session began running in this process (the store sets it when the process changes): of the sessions
+   * of one process, the one that began there last is the one it runs on with.
+   */
+  since?: string;
 };
 
 /** A process told apart from one that reuses its pid: its pid and the start time the OS reports. */
@@ -558,8 +563,8 @@ export type ProjectScan = {
 
 /** Where one branch of a session's work stands: an agent's checkout or branch, or a checkout of its project. */
 export type BranchRow = {
-  /** The agent that works or worked on it, by record name. */
-  agent?: { name: string; goal?: string; state: AgentState };
+  /** The agent that works or worked on it: the session holding its record, and its name there. */
+  agent?: { sessionId: string; name: string; goal?: string; state: AgentState };
   branch?: string;
   /** The checkout's folder; absent for a branch checked out nowhere. */
   path?: string;

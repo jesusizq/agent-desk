@@ -11,6 +11,7 @@ import { slug } from "../src/core/ids.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { reviewStatus } from "../src/core/model.ts";
 import { inToReview } from "../src/web/review-rules.js";
+import { shownUnder } from "../src/web/agent-rules.js";
 import type { Store } from "../src/store/store.ts";
 import { boldSpans } from "../src/web/mark-rules.js";
 import { LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, running, tempHome, testStore, toShow } from "./helpers.ts";
@@ -91,7 +92,7 @@ describe("Claude Code hooks", () => {
     assert.deepEqual(s?.project, { name: "shop", dir: "/work/shop" });
     assert.equal(s?.terminal, "vscode");
     assert.equal(s?.title, "checkout");
-    assert.deepEqual(s?.process, SESSION_PROCESS);
+    assert.deepEqual(s?.process, { ...SESSION_PROCESS, since: s?.startedAt });
     assert.equal(s?.state, "waiting");
     const context = JSON.parse(out.stdout ?? "{}").hookSpecificOutput.additionalContext as string;
     assert.match(context, /agent-desk result/);
@@ -1964,6 +1965,37 @@ describe("background agents left running at /clear", () => {
     assert.deepEqual([refs(store, "cc-1"), refs(store, "cc-2"), refs(store, "cc-3")], [[["a-1", "done"], ["a-2", "working"]], [["a-3", "done"]], []]);
   });
 
+  it("shows at work, under the old id resumed back into its process, the agent the id it cleared into left running", () => {
+    // /clear into cc-2, which launches a-3 in the background, then `/resume cc-1` in the same process: cc-1 began
+    // running there again after a-3 started, so a-3, held by the ended cc-2, is cc-1's to show and its process runs it.
+    const { store, live } = cleared();
+    handleHook(as("cc-2", "SubagentStart", { agent_id: "a-3", agent_type: "general-purpose" }), live);
+    handleHook(as("cc-2", "SessionEnd", { reason: "resume" }), live);
+    handleHook(as("cc-1", "SessionStart", { source: "resume" }), live);
+    handleHook(as("cc-1", "PostToolUse", { agent_id: "a-3", tool_name: "Bash", tool_input: { command: "sleep 60" } }), live);
+    const sessions = store.listSessions();
+    const of = shownUnder(sessions, new Set(sessions.filter((s) => s.state !== "ended").map((s) => s.id)));
+    const desk = deskState(store, new Date(), QUIET_MACHINE).agents.map((a) => [a.ref, of(a), a.state]);
+    assert.deepEqual(desk, [["a-1", "cc-1", "working"], ["a-2", "cc-1", "working"], ["a-3", "cc-1", "working"]]);
+    assert.deepEqual(refs(store, "cc-2"), [["a-3", "working"]], "records never move");
+  });
+
+  it("shows at work, under the old id resumed back, the agent the id it cleared into left running when the old id's end was lost", () => {
+    // cc-1 never ended (its SessionEnd was lost) and its process did not change, yet `/resume cc-1` began it running
+    // there again after a-3 started: the provider's SessionStart says so.
+    const store = testStore();
+    const live: HookContext = { ...ctx(store), sessionProcess: () => PROC };
+    handleHook(as("cc-1", "SessionStart", { source: "startup" }), live);
+    handleHook(as("cc-2", "SessionStart", { source: "clear" }), live);
+    handleHook(as("cc-2", "SubagentStart", { agent_id: "a-3", agent_type: "general-purpose" }), live);
+    handleHook(as("cc-2", "SessionEnd", { reason: "resume" }), live);
+    handleHook(as("cc-1", "SessionStart", { source: "resume" }), live);
+    handleHook(as("cc-1", "PostToolUse", { agent_id: "a-3", tool_name: "Bash", tool_input: { command: "sleep 60" } }), live);
+    const sessions = store.listSessions();
+    const of = shownUnder(sessions, new Set(sessions.filter((s) => s.state !== "ended").map((s) => s.id)));
+    assert.deepEqual(deskState(store, new Date(), QUIET_MACHINE).agents.map((a) => [a.ref, of(a), a.state]), [["a-3", "cc-1", "working"]]);
+  });
+
   it("settles each other session of the process on its own, and names the one whose agents cannot be read", () => {
     const { store, live } = cleared();
     handleHook(as("cc-2", "SubagentStart", { agent_id: "a-3", agent_type: "general-purpose" }), live);
@@ -1981,6 +2013,11 @@ describe("background agents left running at /clear", () => {
     const live: HookContext = { ...ctx(store), sessionProcess: () => PROC };
     handleHook(as("cc-1", "SubagentStart", { agent_id: "a-1", agent_type: "general-purpose" }), live);
     handleHook(as("cc-2", "SessionStart", { source: "clear" }), live);
+    handleHook(as("cc-2", "Stop", { last_assistant_message: "Started.", background_tasks: running("a-1") }), live);
+    // Shown where it is settled: under the session that took over the process, not on cc-1, which looks alive.
+    const sessions = store.listSessions();
+    const of = shownUnder(sessions, new Set(sessions.map((s) => s.id)));
+    assert.deepEqual(deskState(store, new Date(), QUIET_MACHINE).agents.map((a) => [a.ref, of(a), a.state]), [["a-1", "cc-2", "working"]]);
     handleHook(as("cc-2", "Stop", { last_assistant_message: "Done.", background_tasks: [] }), live);
     assert.deepEqual([store.getSession("cc-1")?.state, store.listAgents("cc-1").map((a) => [a.ref, a.state, a.activity])], ["working", [["a-1", "done", "Not seen running"]]]);
   });

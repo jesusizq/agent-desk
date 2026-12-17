@@ -10,11 +10,12 @@ import type { Agent, ProjectScan, Session } from "../src/core/model.ts";
 import { branchLine, fitText, statusLines } from "../src/core/status.ts";
 import { deskHelper, runsLoadGate } from "../src/project/busy.ts";
 import { branchRef, GitError } from "../src/project/git.ts";
-import { refreshScan } from "../src/project/refresh.ts";
+import { refreshScan, sessionStatus } from "../src/project/refresh.ts";
 import { scanProject } from "../src/project/scan.ts";
 import { isCode } from "../src/store/fsx.ts";
 import { Store } from "../src/store/store.ts";
-import { gitIn, landedRepo, tempHome } from "./helpers.ts";
+import { procInfo } from "../src/core/proc.ts";
+import { gitIn, landedRepo, tempHome, testStore } from "./helpers.ts";
 
 const ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 const git = (dir: string, ...args: string[]) => execFileSync("git", ["-C", dir, ...args], { env: ENV }).toString();
@@ -47,6 +48,8 @@ function repo() {
 
 const NOW = new Date().toISOString();
 const sessionIn = (dir: string): Session => ({ id: "s9", provider: "Test", project: { name: "shop", dir, worktree: dir }, state: "working", startedAt: NOW, updatedAt: NOW });
+/** The agents a session shows are those its records hold (shownUnder, with no session of its process ended). */
+const held = (a: Agent) => a.sessionId;
 
 describe("git state of a project's checkouts", () => {
   it("reads branch, commits ahead and behind, uncommitted files, last commit, detached heads and merged ones", async () => {
@@ -110,7 +113,7 @@ describe("git state of a project's checkouts", () => {
     const again = await scanProject(main, undefined, new Date(), { sizes: false, branches: ["agent/parked"] });
     const parked = again.branches?.find((b) => b.name === "agent/parked");
     assert.deepEqual([parked?.exists, parked?.merged, parked?.cherryPicked, parked?.ahead], [true, true, true, 0]);
-    const row = (w: string) => sessionBranches(sessionIn(main), [{ sessionId: "s9", name: "a", worktree: w, state: "done", after: [], startedAt: NOW, updatedAt: NOW }], again)?.rows[1];
+    const row = (w: string) => sessionBranches(sessionIn(main), [{ sessionId: "s9", name: "a", worktree: w, state: "done", after: [], startedAt: NOW, updatedAt: NOW }], again, held)?.rows[1];
     const line = (w: string) => {
       const r = row(w);
       assert.ok(r);
@@ -182,7 +185,7 @@ describe("git state of a project's checkouts", () => {
       return [w?.upstream, w?.unpushed, w?.noUpstream];
     };
     assert.deepEqual(of("main"), [undefined, undefined, true], "the main branch has no upstream yet");
-    const first = sessionBranches(sessionIn(main), [], scan)?.rows[0];
+    const first = sessionBranches(sessionIn(main), [], scan, held)?.rows[0];
     assert.ok(first);
     assert.match(branchLine(first, main, new Date()), / · no upstream · /);
     gitIn(main, "push", "-q", "-u", "origin", "main", "agent/partly");
@@ -196,7 +199,7 @@ describe("git state of a project's checkouts", () => {
     assert.deepEqual(of("main"), ["origin/main", 2, undefined]);
     assert.deepEqual(of("agent/partly"), ["origin/agent/partly", undefined, undefined], "its upstream is gone");
     assert.deepEqual(of("agent/picked"), [undefined, undefined, true]);
-    const rows = sessionBranches(sessionIn(main), [], scan)?.rows ?? [];
+    const rows = sessionBranches(sessionIn(main), [], scan, held)?.rows ?? [];
     const line = (dir: string) => {
       const r = rows.find((x) => x.path === dir);
       assert.ok(r, dir);
@@ -208,7 +211,7 @@ describe("git state of a project's checkouts", () => {
     gitIn(main, "push", "-q", "origin", "main");
     scan = await scanProject(main, undefined, new Date(), { sizes: false });
     assert.deepEqual(of("main"), ["origin/main", 0, undefined]);
-    const pushed = sessionBranches(sessionIn(main), [], scan)?.rows[0];
+    const pushed = sessionBranches(sessionIn(main), [], scan, held)?.rows[0];
     assert.ok(pushed);
     assert.doesNotMatch(branchLine(pushed, main, new Date()), /pushed|upstream/, "all pushed: nothing to say");
   });
@@ -460,7 +463,7 @@ describe("a session's branches", () => {
       agent("plain", { startedAt: at(5) }),
       { ...agent("other", { branch: "agent/one" }), sessionId: "s2" },
     ];
-    const b = sessionBranches(session, agents, scan);
+    const b = sessionBranches(session, agents, scan, held);
     assert.ok(b);
     assert.deepEqual(
       b.rows.map((r) => [r.agent?.name ?? "-", r.branch, r.status]),
@@ -470,12 +473,12 @@ describe("a session's branches", () => {
     assert.equal(b.hidden, 1, "the old merged, clean, idle checkout is counted, not shown");
     assert.equal(b.gone, 2, "finished agents whose branch or checkout is gone are counted, not shown; an open one's missing branch is");
     assert.equal(b.checkedAt, scan.measuredAt);
-    assert.equal(sessionBranches(session, agents, undefined), undefined);
+    assert.equal(sessionBranches(session, agents, undefined, held), undefined);
   });
 
   it("words them for the session, cut to a bound at a line's end", () => {
     const now = new Date(at(15));
-    const b = sessionBranches(session, [agent("one", { worktree: "/p/shop/.claude/worktrees/one", goal: "First" }), agent("old", { branch: "agent/old-one", state: "done" })], scan);
+    const b = sessionBranches(session, [agent("one", { worktree: "/p/shop/.claude/worktrees/one", goal: "First" }), agent("old", { branch: "agent/old-one", state: "done" })], scan, held);
     const lines = statusLines({ session, branches: b, agents: [agent("one", { goal: "First", state: "blocked" })], questions: [], services: [], reviews: [], now });
     assert.equal(lines[0], "Branches (git read 5 min ago; compared with main):");
     assert.equal(lines[2], "- agent one (working) · agent/one · .claude/worktrees/one · 2 ahead, 1 behind · 3 changed files · last «One» 10 min ago · in use: vitest");
@@ -487,6 +490,39 @@ describe("a session's branches", () => {
     assert.ok(cut.length <= 1000);
     assert.ok(cut.endsWith("\n… (cut)"));
     assert.equal(fitText(["short"], 1000, "… (cut)"), "short");
+  });
+
+  it("tells a live session the agents an ended session of its process left running, with their branches, and not the ones over before it", async () => {
+    // /clear: a new conversation in the same process, the old one's background agents running on.
+    const store = testStore();
+    const dir = path.join(fs.realpathSync(tempHome()), "shop");
+    fs.mkdirSync(dir);
+    gitIn(dir, "init", "-q", "-b", "main");
+    gitIn(dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first");
+    gitIn(dir, "branch", "agent/busy");
+    const proc = { pid: process.pid, start: procInfo(process.pid)?.start ?? "", ancestors: [] };
+    const project = { name: "shop", dir };
+    store.upsertSession({ id: "old", provider: "Test", project, process: proc });
+    store.upsertAgent("old", "early", { state: "done", goal: "Over before" });
+    store.upsertAgent("old", "busy", { state: "working", goal: "Still running", branch: "agent/busy" });
+    store.updateSession("old", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
+    // Another that went on in another process (resumed elsewhere) and ended there: its agent runs on in this one.
+    store.upsertSession({ id: "moved", provider: "Test", project, process: proc });
+    store.addAgent("moved", "far", { state: "working", goal: "Runs here", process: { pid: proc.pid, start: proc.start } });
+    store.upsertSession({ id: "moved", provider: "Test", project, process: { pid: 1, start: "elsewhere", ancestors: [] } });
+    store.updateSession("moved", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
+    store.upsertSession({ id: "new", provider: "Test", project, process: proc });
+    const status = async (id: string) => {
+      const problems: string[] = [];
+      const input = await sessionStatus(store, store.getSession(id) as Session, undefined, problems);
+      assert.deepEqual(problems, []);
+      return { agents: input.agents.map((a) => a.name), rows: input.branches?.rows.flatMap((r) => (r.agent ? [r.agent.name] : [])), lines: statusLines(input) };
+    };
+    const live = await status("new");
+    assert.deepEqual([live.agents.toSorted(), live.rows], [["busy", "far"], ["busy"]]);
+    assert.ok(live.lines.some((l) => l.startsWith("- busy (working") && l.includes("Still running")), live.lines.join("\n"));
+    assert.deepEqual((await status("old")).agents, ["early"], "the ended session keeps what was over before");
+    assert.deepEqual((await status("moved")).agents, [], "the agent it left running in its first process shows under that process's live session");
   });
 });
 

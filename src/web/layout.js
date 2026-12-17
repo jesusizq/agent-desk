@@ -3,7 +3,7 @@
 // that hide more, the keyboard over the page.
 import { closeWindows, topDialog } from "./dom.js";
 import { LIVE_ROW } from "./answer-parts.js";
-import { addProject, goToQuestion, howMany, inSelected, itemKey, needRank, openItems, page, S, selectedItem, shownSession, ui, waiting } from "./state.js";
+import { addProject, goToQuestion, howMany, inSelected, itemKey, needRank, openItems, page, S, selectedItem, shownIn, shownSession, ui, waiting } from "./state.js";
 
 /** @typedef {import("./state.js").Waiting} Waiting */
 
@@ -86,7 +86,7 @@ export function showQuestion(sessionId, key) {
  */
 function showFirst({ questions, reviews, failures, failedAgents }) {
   /** @type {Map<string, string | undefined>} each session in `w`, with its project */
-  const projects = new Map([...questions, ...failures, ...failedAgents].map((x) => [x.sessionId, S(x.sessionId)?.project.name]));
+  const projects = new Map([...questions, ...failures].map((x) => x.sessionId).concat(failedAgents.map(shownIn)).map((id) => [id, S(id)?.project.name]));
   for (const r of reviews) projects.set(r.sessionId, r.project.name);
   const ranked = [...projects.keys()].flatMap((id) => {
     const rank = needRank(id);

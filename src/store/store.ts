@@ -400,10 +400,13 @@ export class Store {
   }
 
   /**
-   * Creates the session or merges `fields` into it; a process given is running now, so it is no longer gone, and
-   * the one it ran in before, both with a start time and not the same, joins its `formerProcesses`.
+   * Creates the session or merges `fields` into it; a process given is running now, so it is no longer gone. A
+   * process other than the one recorded, or the same one once the session had ended there (resumed in the process
+   * it ran in), is stamped with when the session began running in it (`since`); only a process other than the one
+   * recorded, both with a start time, makes the one it ran in before join its `formerProcesses`. `began` says the
+   * provider knows the session began running now, as when it resumes in the process it never left.
    */
-  upsertSession(input: NewSession): Session {
+  upsertSession(input: NewSession, options: { readonly began?: boolean } = {}): Session {
     const file = this.paths.session(input.id);
     return withLock(file, () => {
       const at = this.stamp();
@@ -411,12 +414,14 @@ export class Store {
       const was = current?.process;
       const now = input.process;
       const stays = was !== undefined && now !== undefined && was.pid === now.pid && was.start === now.start;
+      const began = !stays || current?.state === "ended" || options.began === true;
       const left = was?.start !== undefined && now?.start !== undefined && !stays ? { pid: was.pid, start: was.start } : undefined;
       const kept = (p: ProcessId) => !sameProcess({ process: p }, input) && (left === undefined || !sameProcess({ process: p }, { process: left }));
       const next = readSession(
         compact({
           ...current,
           ...input,
+          process: now === undefined ? was : { ...now, since: now.since ?? (began ? at : was?.since) },
           formerProcesses: left === undefined ? current?.formerProcesses : [...(current?.formerProcesses ?? []).filter(kept), left].slice(-FORMER_PROCESSES_KEPT),
           goneSince: now === undefined ? (input.goneSince ?? current?.goneSince) : undefined,
           state: input.state ?? current?.state ?? "working",

@@ -10,6 +10,7 @@ export type StatusInput = {
   branches: SessionBranches | undefined;
   /** Why git could not be read now, when it could not. */
   gitError?: string;
+  /** The agents shown under the session (shownUnder, src/web/agent-rules.js), whichever session holds their records. */
   agents: readonly Agent[];
   questions: readonly Question[];
   services: readonly Service[];
@@ -35,7 +36,7 @@ export function statusLines(input: StatusInput): string[] {
     out.push(`Branches: none read for ${dir}${input.gitError ? ` (${oneLine(input.gitError, 200)})` : ""}`);
   }
   if (branches && input.gitError) out.push(`  (git could not be read now, so this is the last scan: ${oneLine(input.gitError, 200)})`);
-  const open = input.agents.filter((a) => a.sessionId === session.id && (OPEN.has(a.state) || a.state === "failed"));
+  const open = input.agents.filter((a) => OPEN.has(a.state) || a.state === "failed");
   if (open.length) {
     out.push("Agents not finished:");
     out.push(...capped(open.map((a) => `- ${a.name} (${a.state}${a.state === "failed" ? "" : `, ${since(a.startedAt, now)}`})${a.goal && a.goal !== a.name ? `: ${oneLine(a.goal, 100)}` : ""}${a.activity && !a.activityIsCall ? ` · ${oneLine(a.activity, 100)}` : ""}${a.after.length ? ` · after ${a.after.join(", ")}` : ""}`), SHOWN.agents, "agents"));

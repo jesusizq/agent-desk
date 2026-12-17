@@ -5,6 +5,7 @@ import * as path from "node:path";
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, it } from "node:test";
 import { Store } from "../src/store/store.ts";
+import { procInfo } from "../src/core/proc.ts";
 import type { Review } from "../src/core/protocol.ts";
 import { shownOf, tempHome } from "./helpers.ts";
 import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
@@ -140,6 +141,36 @@ describe("page: the board", SKIP, () => {
       await page.waitFor(arrived("session"));
       assert.ok((await page.eval<string[]>(texts("#session .win-fact"))).some((t) => t.startsWith("Left 2 d ago")));
       assert.equal(await page.eval<number>("document.querySelectorAll('#session .working-now, #session .live').length"), 0);
+    }));
+
+  it("draws the agents a session left running when its process went on with another (/clear) under that live session, and back as unfinished once the process dies", () =>
+    ownDesk(async (page, own) => {
+      const card = ".pv-doing .pv-card[data-title='Stripe webhooks']";
+      await page.waitFor(`document.querySelector(${JSON.stringify(`${card} .pv-agents`)})`);
+      const open = own.listAgents("demo-pagos").filter((a) => a.state !== "done");
+      assert.ok(open.length > 0, "the demo's session has agents at work");
+      const alive = { pid: process.pid, start: procInfo(process.pid)?.start ?? "", ancestors: [] };
+      own.updateSession("demo-pagos", (s) => ({ ...s, state: "ended", endedAt: new Date(Date.now() - 2 * 24 * 3_600_000).toISOString(), process: alive }));
+      own.upsertSession({ id: "pagos-cleared", provider: "Test", project: own.getSession("demo-pagos")?.project ?? { name: "web-shop", dir: "/" }, title: "after the clear", state: "waiting", process: alive });
+      // The card its lock names is left, with nothing said unfinished: those agents work for the live session.
+      await page.waitFor(`document.querySelector(${JSON.stringify(`${card} .pv-left`)})`);
+      assert.deepEqual(await page.eval<string[]>(texts(`${card} .pv-left > *`)), ["Left 2 d ago"]);
+      const agentsOf = (id: string) => page.eval<string[]>(`import("/agents.js").then((m) => m.sessionAgents(${JSON.stringify(id)}).filter((a) => a.state !== "done").map((a) => a.name).sort())`);
+      assert.deepEqual([await agentsOf("pagos-cleared"), await agentsOf("demo-pagos")], [open.map((a) => a.name).sort(), []]);
+      // Its window lists them, at work as recorded (not stopped with the ended session).
+      await page.eval(`import("/window.js").then(({ openSession }) => openSession("pagos-cleared"))`);
+      await page.waitFor(arrived("session"));
+      const rows = "[...document.querySelectorAll('#session .win-card .arow[data-key^=agent-]')].map((r) => r.dataset.key.slice(r.dataset.key.indexOf('/') + 1)).sort()";
+      await page.waitFor(`${rows}.length > 0`);
+      assert.deepEqual(await page.eval<string[]>(rows), open.map((a) => a.name).sort());
+      assert.ok((await page.eval<number>("document.querySelectorAll('#session .win-card .arow .dot.st-working').length")) > 0, "at work");
+      await page.press("Escape");
+      await page.waitFor("!document.getElementById('session').open");
+      // Its process dead: back on the ended session, unfinished, as with no later session.
+      for (const id of ["demo-pagos", "pagos-cleared"]) own.updateSession(id, (s) => ({ ...s, process: { pid: 2 ** 31 - 1, start: "1", ancestors: [] } }));
+      await page.waitFor(`document.querySelectorAll(${JSON.stringify(`${card} .pv-left > *`)}).length === 2`);
+      assert.deepEqual(await page.eval<string[]>(texts(`${card} .pv-left > *`)), ["Left 2 d ago", `${open.length} ${open.length === 1 ? "agent" : "agents"} unfinished`]);
+      assert.deepEqual(await agentsOf("pagos-cleared"), []);
     }));
 
   it("draws no work under way for a session whose process died mid-turn, on its card or in its window", () =>

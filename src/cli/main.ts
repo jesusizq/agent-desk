@@ -401,7 +401,7 @@ const COMMANDS: Record<string, Command> = {
     if (values.json) {
       const { agents, questions, services, reviews, ...rest } = state;
       const mine = <T extends { sessionId: string }>(xs: readonly T[]) => xs.filter((x) => x.sessionId === session.id);
-      return print(JSON.stringify({ ...rest, agents: mine(agents), questions: mine(questions), services: mine(services), reviews: reviews.filter((r) => path.resolve(r.project.dir) === path.resolve(session.project.dir)), problems }, null, 2));
+      return print(JSON.stringify({ ...rest, agents, questions: mine(questions), services: mine(services), reviews: reviews.filter((r) => path.resolve(r.project.dir) === path.resolve(session.project.dir)), problems }, null, 2));
     }
     print(`Where session ${session.title === undefined ? session.id : `${JSON.stringify(session.title)} (${session.id})`} stands in ${session.project.name} (${session.project.dir}), ${stamp(state.now.toISOString())}:`);
     print(statusLines(state).join("\n"));

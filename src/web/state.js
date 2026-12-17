@@ -1,5 +1,6 @@
 // @ts-check
 // What the page knows: the desk's state as last fetched, the page's own state, and the lookups on them.
+import { shownUnder } from "./agent-rules.js";
 import { stoppedAt } from "./board-status.js";
 import { PROJECTS_KEY } from "./dom.js";
 import { color, distinctColors } from "./format.js";
@@ -60,9 +61,16 @@ export const secret = document.querySelector('meta[name="agent-desk-secret"]')?.
 export let data = { sessions: [], questions: [], agents: [], results: [], services: [], metrics: [], seen: undefined, problems: [], now: new Date().toISOString(), gone: [], listening: [], checking: [], awaited: [], undelivered: [], disk: [], machine: [], planForecasts: [], projects: [], resumes: [], reviews: [], reviewAlertsSince: "", branches: [], boards: [], closedProjects: [], noCard: [], build: "" };
 /** @type {Map<string, string>} */
 let projectColors = new Map();
+/** @type {(a: Agent) => string} */
+let shownOf = (a) => a.sessionId;
+/** The session agent `a` shows under, as the server's state does (shownUnder): its card counts and lists it. @param {Agent} a */
+export const shownIn = (a) => shownOf(a);
+/** The agents shown under session `sid` (shownIn), in the state's order. @param {string} sid */
+export const shownAgents = (sid) => data.agents.filter((a) => shownOf(a) === sid);
 /** @param {DeskState} next */
 export function setData(next) {
   data = next;
+  shownOf = shownUnder(next.sessions, new Set(next.sessions.filter(isLive).map((s) => s.id)));
   // Projects keep their colour as new ones arrive: the oldest session of each decides its turn.
   const firstSeen = new Map();
   for (const s of [...next.sessions].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) if (!firstSeen.has(s.project.name)) firstSeen.set(s.project.name, s.startedAt);
@@ -163,7 +171,7 @@ function toldByResults(s) {
   const known = toldOf.get(s);
   if (known) return known;
   const since = s.turnEndedAt === undefined ? -Infinity : Date.parse(s.turnEndedAt);
-  const failures = data.agents.filter((a) => a.sessionId === s.id && a.state === "failed" && Date.parse(failedAt(a)) > since).map((a) => ({ at: Date.parse(failedAt(a)), a }));
+  const failures = shownAgents(s.id).filter((a) => a.state === "failed" && Date.parse(failedAt(a)) > since).map((a) => ({ at: Date.parse(failedAt(a)), a }));
   const results = data.results.filter((r) => r.sessionId === s.id && r.status === "failed").map((r) => ({ at: Date.parse(r.at), a: undefined }));
   // At the same time, the failure comes first: the result tells of it.
   const events = [...failures, ...results].sort((x, y) => x.at - y.at || (x.a ? -1 : 0) - (y.a ? -1 : 0));
@@ -191,7 +199,7 @@ function toldByResults(s) {
  * @param {Agent} a
  */
 export const failedUnseen = (a) => {
-  const s = S(a.sessionId);
+  const s = S(shownIn(a));
   if (a.state !== "failed" || s === undefined) return false;
   const at = Date.parse(failedAt(a));
   if (s.turnEndedAt !== undefined && at <= Date.parse(s.turnEndedAt)) return false;
@@ -204,7 +212,7 @@ export const failedUnseen = (a) => {
  * @param {Session} s
  */
 export function readUpTo(s) {
-  const failed = onDesk(s) ? [] : data.agents.filter((a) => a.sessionId === s.id && failedUnseen(a)).map(failedAt);
+  const failed = onDesk(s) ? [] : shownAgents(s.id).filter(failedUnseen).map(failedAt);
   const times = [...(s.lastMessage && unread(s) ? [s.lastMessage.at] : []), ...failed].map(Date.parse);
   return times.length ? Math.max(...times) : null;
 }
@@ -373,7 +381,7 @@ export function heldFor(sid) {
     items: itemsOf(asksOf(sid)),
     reviews: data.reviews.filter((r) => r.sessionId === sid && inToReview(r)),
     failures: fresh.filter((r) => r.status === "failed"),
-    failedAgents: data.agents.filter((a) => a.sessionId === sid && failedUnseen(a)),
+    failedAgents: shownAgents(sid).filter(failedUnseen),
     results: fresh.filter((r) => r.status !== "failed"),
   };
 }
@@ -436,7 +444,7 @@ export function waiting(shown) {
     questions: data.questions.filter((q) => q.status === "open" && here(project(q.sessionId))),
     reviews: data.reviews.filter((r) => needsYou(r) && here(r.project.name)).sort(byLatestRound),
     failures: newFailures().filter((r) => here(project(r.sessionId))),
-    failedAgents: unseenFailedAgents().filter((a) => here(project(a.sessionId))),
+    failedAgents: unseenFailedAgents().filter((a) => here(project(shownIn(a)))),
   };
 }
 /** @typedef {ReturnType<typeof waiting>} Waiting */

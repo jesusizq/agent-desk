@@ -14,12 +14,12 @@ import { planForecasts } from "../core/limits.ts";
 import { sessionBranches } from "../core/branches.ts";
 import { archivedCards, deskBoards } from "./boards.ts";
 import { closedProjectsNow, closeProject, ProjectRunning, recordReopened, reopenProject } from "./closed-projects.ts";
-import { type Agent, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskBoard, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, projectName, type Question, readSavedReplies, reviewNote, type Session, type SessionBranches, type TypedInput } from "../core/model.ts";
+import { type Agent, type BranchRow, COMPACT_INSTRUCTIONS_MAX, DICTATION_PROMPT_MAX, type DeskBoard, type DeskCommand, type DeskHistory, type DeskState, type DiskWarning, imageIds, type LiveState, type ProjectScan, projectName, type Question, readSavedReplies, reviewNote, type Session, type SessionBranches, type TypedInput } from "../core/model.ts";
 import { MACHINE, type MachineSources, machineWarnings } from "../core/machine.ts";
 import { agentsAtLoadGate } from "../project/busy.ts";
 import { OPTIONS_TEXT_MAX, optionsText } from "../core/options.ts";
 import { liveServices } from "../core/ports.ts";
-import { endProcess, sessionFinished } from "../core/proc.ts";
+import { endProcess, isAlive, liveSessions, sessionFinished } from "../core/proc.ts";
 import { stoppedAt } from "../web/board-status.js";
 import { DICTATION_BODY_MAX, DICTATION_SECONDS_MAX, DictationError, NO_SPEECH, NOT_INSTALLED, ON_DEMAND, readDictation, readWav, type SpeechEngine } from "./dictation.ts";
 import { NO_PIN, Push, subscription } from "./push.ts";
@@ -30,6 +30,7 @@ import { BoardChanged, BoardLineError, CardIdTwice, CardLocked, heldBy, LineRefu
 import { BoardMissing, isBoardProject } from "../board/file.ts";
 import { type BoardEditKind, BoardMoves, BoardWritten, isBoardEdit } from "./board-moves.ts";
 import { BOARD_TEXT_BODY_LIMIT, boardFileOf, reviewOf } from "./board-file.ts";
+import { agentProcess, aliveOnce, shownUnder } from "../web/agent-rules.js";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "../web/image-rules.js";
 import { SEEN_IDS_MAX, SHELL_LINE_MAX } from "../web/input-rules.js";
 import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
@@ -98,6 +99,7 @@ const STATIC: Record<string, string> = {
   "/moves.js": "text/javascript; charset=utf-8",
   "/move-waits.js": "text/javascript; charset=utf-8",
   "/board-rules.js": "text/javascript; charset=utf-8",
+  "/agent-rules.js": "text/javascript; charset=utf-8",
   "/move-menu.js": "text/javascript; charset=utf-8",
   "/drag.js": "text/javascript; charset=utf-8",
   "/services.js": "text/javascript; charset=utf-8",
@@ -151,19 +153,22 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
   // From the records the snapshot read: a second read would report each unreadable file twice.
   const held = heldOf(snap.sessions, snap.questions, now.getTime());
   const heard = snap.sessions.map((s) => [s.id, store.listeners(s.id, snap.problems)] as const);
+  const live = liveSessions(snap.sessions);
+  const shownIn = shownUnder(snap.sessions, live);
   const branches = snap.sessions.flatMap((s) => {
-    if (sessionFinished(s)) return [];
+    if (!live.has(s.id)) return [];
     const scan = snap.projects.find((p) => path.resolve(p.dir) === path.resolve(s.project.dir));
-    const shown = sessionBranches(s, snap.agents, scan);
+    const shown = sessionBranches(s, snap.agents, scan, shownIn);
     return shown && scan ? [{ s, scan, shown }] : [];
   });
   const everyBoard = deskBoards(snap.sessions, snap.problems, store.boardLosses(snap.problems));
   const closedProjects = closedNow(store.closedProjects(snap.problems), snap.sessions, everyBoard);
   const boards = everyBoard.filter((b) => !closedProjects.some((p) => p.name === b.project));
-  const gated = new Set(branches.flatMap(({ s, scan, shown }) => atLoadGate(s, shown, scan, snap.problems).map((name) => `${s.id}/${name}`)));
+  // Keyed by the session holding each record: a session's branches may show agents of several (shownIn).
+  const gated = new Set(branches.flatMap(({ s, scan, shown }) => atLoadGate(s, shown, scan, snap.problems).map((a) => `${a.sessionId}/${a.name}`)));
   return {
     ...snap,
-    agents: stoppedWithSession(gated.size === 0 ? snap.agents : snap.agents.map((a) => (gated.has(`${a.sessionId}/${a.name}`) ? { ...a, waitingFor: "machine-load" as const } : a)), snap.sessions),
+    agents: stoppedWithSession(gated.size === 0 ? snap.agents : snap.agents.map((a) => (gated.has(`${a.sessionId}/${a.name}`) ? { ...a, waitingFor: "machine-load" as const } : a)), snap.sessions, live, shownIn),
     services: liveServices(snap.services, snap.sessions, snap.problems),
     // The page shows what was said around a question only while it is open; the history needs no more.
     questions: snap.questions.filter((q) => !held.has(q.id)).map((q) => (q.status === "open" ? q : questionAlone(q))),
@@ -188,13 +193,18 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
 }
 
 /**
- * A session that ended, or whose process is gone, runs no agent: one its record still says at work is given
- * as idle, stopped when its session was (when that is known), so nothing draws it as work under way. Its
- * record stays as the adapter left it: resumed, the session's agents are its adapter's to settle.
+ * An agent shown under a session that ended, or whose process is gone, or whose own process is gone, runs no more:
+ * one its record still says at work is given as idle, stopped when its session was (when that is known), so nothing
+ * draws it as work under way. An ended session's agent its process still runs shows under that process's live
+ * session (shownIn), at work. Its record stays as the adapter left it: resumed, the session's agents are its
+ * adapter's to settle.
  */
-function stoppedWithSession(agents: Agent[], sessions: readonly Session[]): Agent[] {
-  const stopped = new Map(sessions.filter(sessionFinished).map((s) => [s.id, stoppedAt(s)]));
-  const cut = (a: Agent) => stopped.has(a.sessionId) && (a.state === "working" || a.state === "waiting");
+function stoppedWithSession(agents: Agent[], sessions: readonly Session[], live: ReadonlySet<string>, shownIn: (a: Agent) => string): Agent[] {
+  const stopped = new Map(sessions.filter((s) => !live.has(s.id)).map((s) => [s.id, stoppedAt(s)]));
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const alive = aliveOnce(isAlive);
+  const ranOut = (a: Agent) => alive(agentProcess(a, byId.get(a.sessionId))) === false;
+  const cut = (a: Agent) => (a.state === "working" || a.state === "waiting") && (stopped.has(shownIn(a)) || ranOut(a));
   if (!agents.some(cut)) return agents;
   return agents.map((a) => {
     if (!cut(a)) return a;
@@ -229,7 +239,7 @@ function questionAlone(q: Question): Question {
 }
 
 /** The session's agents waiting at the load gate, read from its process tree at each state, since a scan is too rare for a wait. */
-function atLoadGate(s: Session, shown: SessionBranches, scan: ProjectScan, problems: string[]): string[] {
+function atLoadGate(s: Session, shown: SessionBranches, scan: ProjectScan, problems: string[]): NonNullable<BranchRow["agent"]>[] {
   try {
     return agentsAtLoadGate(s.process, shown.rows, scan.worktrees.map((w) => w.path));
   } catch (error) {

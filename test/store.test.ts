@@ -185,6 +185,30 @@ describe("the processes sessions and agents ran in", () => {
   const P2 = { pid: 5151, start: "18000", ancestors: [9] };
   const shop = { provider: "Test", project: { name: "shop", dir: "/work/shop" } };
 
+  it("stamps when a session began running in its process, kept until it runs in another or runs again there after its end", () => {
+    const store = testStore();
+    const since = () => store.getSession("s1")?.process?.since;
+    const first = store.upsertSession({ id: "s1", ...shop, process: P1 });
+    assert.equal(since(), first.startedAt);
+    store.upsertSession({ id: "s1", ...shop, process: P1 });
+    store.upsertSession({ id: "s1", ...shop });
+    assert.equal(since(), first.startedAt, "the same process, or none given: it began there when it did");
+    store.updateSession("s1", (s) => ({ ...s, state: "ended" }));
+    store.upsertSession({ id: "s1", ...shop });
+    assert.equal(since(), first.startedAt, "ended, no process given: it did not run again");
+    const back = store.upsertSession({ id: "s1", ...shop, process: P1 });
+    assert.deepEqual([since(), back.formerProcesses], [back.updatedAt, undefined], "ended, then running in the process it had (resumed there): it began there anew, moving nowhere");
+    store.updateSession("s1", (s) => ({ ...s, state: "working" }));
+    store.upsertSession({ id: "s1", ...shop, process: P1 });
+    assert.equal(since(), back.updatedAt, "running on there");
+    const moved = store.upsertSession({ id: "s1", ...shop, process: P2 });
+    assert.equal(since(), moved.updatedAt);
+    const { start: _start, ...noStart } = P2;
+    const unknown = store.upsertSession({ id: "s1", ...shop, process: noStart });
+    store.upsertSession({ id: "s1", ...shop, process: noStart });
+    assert.deepEqual([since(), store.getSession("s1")?.formerProcesses], [unknown.updatedAt, [{ pid: P1.pid, start: P1.start }]], "a process without a start time: P2 is not recorded as left");
+  });
+
   it("keeps the processes a session ran in before, latest last, without repeats, and at most 8", () => {
     const store = testStore();
     const at = (n: number) => ({ pid: 100 + n, start: String(n), ancestors: [] });

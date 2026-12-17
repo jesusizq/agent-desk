@@ -5,7 +5,7 @@ import { TEXT } from "./text.js";
 import { ago, hm } from "./format.js";
 import { dot } from "./pieces.js";
 import { openProject } from "./projects.js";
-import { agentOf, asksOf, compactingNow, data, inTurn, turnAtWork, waitingOn } from "./state.js";
+import { agentOf, asksOf, compactingNow, data, inTurn, shownAgents, turnAtWork, waitingOn } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Agent} Agent */
@@ -127,8 +127,8 @@ export function agentsTrouble(left) {
   const text = [failed.length ? t.failed(failed.length) : "", blocked.length ? t.blocked(blocked.length) : "", stuck.length ? t.stuck(stuck.length) : ""].filter(Boolean).join(" · ");
   return text ? { text, tip: [...new Set([...failed, ...blocked, ...stuck])].map(agentWords).join("\n") } : null;
 }
-/** @param {string} sid */
-export const sessionAgents = (sid) => data.agents.filter((a) => a.sessionId === sid).sort((a, b) => ATTENTION.indexOf(a.state) - ATTENTION.indexOf(b.state));
+/** The agents shown under session `sid` (shownAgents), trouble first. @param {string} sid */
+export const sessionAgents = (sid) => shownAgents(sid).sort((a, b) => ATTENTION.indexOf(a.state) - ATTENTION.indexOf(b.state));
 /** An agent at work: working, or waiting on a job of its own. @param {Agent} a */
 export const agentAtWork = (a) => a.state === "working" || a.state === "waiting";
 /** The session's agents not finished (a failed, blocked or idle one included), trouble first. @param {string} sid */
@@ -238,7 +238,7 @@ function agentBar(a, x) {
   bar.style.width = `${(((end - start) / (x.to - x.from)) * 100).toFixed(2)}%`;
   return h(
     "span",
-    { class: "atrack", "data-key": `bar-${a.name}` },
+    { class: "atrack", "data-key": `bar-${a.sessionId}/${a.name}` },
     x.ticks.map((t) => {
       const line = h("span", { class: "agrid" });
       line.style.left = along(x, t);
@@ -269,7 +269,7 @@ export function agentRows(rows, { axis, words = false } = {}) {
       const doing = doingLine(a, words);
       return h(
         "div",
-        { class: `arow${a.state === "failed" ? " failed" : ""}`, title: tip(a), "data-key": `agent-${a.name}` },
+        { class: `arow${a.state === "failed" ? " failed" : ""}`, title: tip(a), "data-key": `agent-${a.sessionId}/${a.name}` },
         h(
           "span",
           { class: "awhat" },
@@ -287,8 +287,9 @@ export function agentRows(rows, { axis, words = false } = {}) {
 
 /** Dependencies as a left-to-right flow; only drawn when the session reported any. @param {Session} s */
 function flowGraph(s) {
-  const as = data.agents.filter((a) => a.sessionId === s.id).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
-  if (!as.some((a) => a.after.some((n) => agentOf(s.id, n)))) return null;
+  // Shown under it, they may be of several sessions (shownIn): each names those it builds on in its own.
+  const as = shownAgents(s.id).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  if (!as.some((a) => a.after.some((n) => agentOf(a.sessionId, n)))) return null;
   /** @type {Map<Agent, number>} */
   const depth = new Map();
   /** @param {Agent} a @returns {number} */
@@ -296,7 +297,7 @@ function flowGraph(s) {
     const known = depth.get(a);
     if (known !== undefined) return known;
     depth.set(a, 0); // a cycle ends here instead of looping
-    const parents = a.after.map((n) => agentOf(s.id, n)).filter(/** @returns {b is Agent} */ (b) => b !== undefined);
+    const parents = a.after.map((n) => agentOf(a.sessionId, n)).filter(/** @returns {b is Agent} */ (b) => b !== undefined);
     const d = Math.max(0, ...parents.map((b) => deep(b) + 1));
     depth.set(a, d);
     return d;
@@ -321,7 +322,7 @@ function flowGraph(s) {
   svg.append(defs);
   for (const a of as) {
     for (const n of a.after) {
-      const b = agentOf(s.id, n);
+      const b = agentOf(a.sessionId, n);
       const p = b && pos.get(b);
       const q = pos.get(a);
       if (!b || !p || !q) continue;
@@ -388,7 +389,7 @@ export function branchesPart(s) {
 /** A checkout or branch: its name with its state, whose it is and its last commit, and how far it is from the base. @param {Session} s @param {BranchRow} r @param {string | undefined} base */
 function branchRow(s, r, base) {
   const t = TEXT.branches;
-  const agent = r.agent ? agentOf(s.id, r.agent.name) : undefined;
+  const agent = r.agent ? agentOf(r.agent.sessionId, r.agent.name) : undefined;
   const mark = agent ? agentDot(agent, true) : icon("branch", "i bmark");
   const name = r.branch ?? (r.head ? t.detached(r.head.slice(0, 7)) : "?");
   const who = [r.agent ? (r.agent.goal ?? r.agent.name) : r.main ? t.main : r.path ? shortPath(r.path) : "", r.session ? t.you : ""].filter(Boolean).join(" · ");
