@@ -9,7 +9,9 @@ import { asksOf, data, isLive, shownSession, ui } from "./state.js";
 import { stamp } from "./format.js";
 import { COARSE } from "./layout.js";
 import { SHELL_LINE_MAX, shellLineProblem } from "./input-rules.js";
-import { suggestionOf } from "./suggest.js";
+import { coldResume, suggestionOf } from "./suggest.js";
+import { cardCarrying } from "./board-status.js";
+import { openStart } from "./start.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").Metrics} Metrics */
@@ -313,7 +315,7 @@ const keyButton = (s, redraw, action, text, { ask = TEXT.control.confirm(text), 
 
 /**
  * What the desk types into a live session's terminal at the developer's word, each after a confirming click:
- * /compact, the command its adapter says starts it afresh, and Interrupt. None when the desk cannot type there (cannotType).
+ * /compact and Interrupt. None when the desk cannot type there (cannotType).
  * @param {Session} s @param {Metrics | undefined} m @param {() => void} redraw redraws what shows them
  */
 export function typedCommands(s, m, redraw) {
@@ -339,14 +341,7 @@ export function typedCommands(s, m, redraw) {
         sentAt: compactSentAt,
       })
     : armedButton({ key: `${s.id} compact`, id: "compact", text: "/compact", ask: TEXT.control.confirm("/compact"), redraw, cls, sentAt: compactSentAt, act: () => post(`/api/sessions/${s.id}/keys`, { action: "compact" }) });
-  // What its adapter says starts the session afresh (a handoff), when it is not /compact itself; the server types it only while it is still this one.
-  const fresh = m?.coldResume?.command;
-  const freshSent = sentOf(s, "fresh");
-  const freshKey =
-    fresh && fresh !== "/compact"
-      ? armedButton({ key: `${s.id} fresh ${fresh}`, id: "fresh", text: fresh, ask: TEXT.control.confirm(fresh), title: TEXT.control.freshHint, redraw, cls, sentAt: freshSent?.text === fresh ? freshSent.at : undefined, act: () => post(`/api/sessions/${s.id}/keys`, { action: "fresh", command: fresh }) })
-      : null;
-  return [compactKey, freshKey, keyButton(s, redraw, "interrupt", TEXT.control.interrupt, { title: TEXT.control.interruptHint })];
+  return [compactKey, keyButton(s, redraw, "interrupt", TEXT.control.interrupt, { title: TEXT.control.interruptHint })];
 }
 
 /**
@@ -354,18 +349,32 @@ export function typedCommands(s, m, redraw) {
  * no button beside it types it (typedCommands). Null when neither is known. @param {Session} s @param {Metrics | undefined} m
  */
 export function contextGauge(s, m) {
-  const suggestion = suggestionOf(m, isLive(s));
+  const live = isLive(s);
+  const cold = live && coldResume(m) !== undefined;
+  const suggestion = suggestionOf(m, live);
   const percent = m?.contextPercent;
-  if (!m || (percent === undefined && !suggestion)) return null;
-  return h("span", { class: "ctx" }, percent === undefined ? null : bar(percent), suggestion ? suggested(s, m, suggestion) : TEXT.context(percent ?? 0));
+  if (!m || (percent === undefined && !suggestion && !cold)) return null;
+  return h("span", { class: "ctx" }, percent === undefined ? null : bar(percent), cold ? continueNew(s, m) : suggestion ? suggested(s, m, suggestion) : TEXT.context(percent ?? 0));
+}
+
+/**
+ * Over a cold cache on a large context: «Continue in a new session», the start window in the session's project with
+ * the card it holds written as its message ("go on with #<id>"), so the new session takes the card from its note.
+ * @param {Session} s @param {Metrics} m
+ */
+function continueNew(s, m) {
+  const project = s.project.name;
+  const held = cardCarrying(data.boards.find((b) => b.project === project), s.id)?.card;
+  const card = held === undefined ? undefined : { project, title: held.title, ...(held.id === undefined ? {} : { id: held.id }) };
+  return h("button", { class: "chip warn", "data-key": "continue-new", title: TEXT.continueNewHint(m), "aria-haspopup": "dialog", onclick: () => openStart(card === undefined ? { project } : { project, card }) }, TEXT.continueNew(m));
 }
 
 /** @param {Session} s @param {Metrics} m @param {import("../core/protocol.ts").Suggestion} suggestion */
 function suggested(s, m, suggestion) {
   const { reason, command } = suggestion;
-  const says = TEXT.suggestSays(suggestion, m);
+  const says = TEXT.context(m.contextPercent ?? 0);
   const why = TEXT.suggest[reason](m);
-  if (!cannotType(s) && (command === "/compact" || command === m.coldResume?.command)) return h("span", { class: "chip warn", title: `${why} ${command}` }, says);
+  if (!cannotType(s) && command === "/compact") return h("span", { class: "chip warn", title: `${why} ${command}` }, says);
   return h("button", { class: "chip warn", title: why, onclick: (/** @type {Event} */ e) => e.currentTarget instanceof Element && copy(command, e.currentTarget) }, icon("copy"), `${says} · ${command}`);
 }
 

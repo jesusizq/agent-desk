@@ -18,7 +18,6 @@ const usd = (v) => (v > 0 && v < 0.005 ? "<$0.01" : `$${v.toFixed(2)}`);
 /** @param {number} n */
 const tokens = (n) => `${n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : n} tokens`;
 /** @typedef {import("../core/protocol.ts").Metrics} Metrics */
-/** @typedef {import("../core/protocol.ts").Suggestion} Suggestion */
 /** What resuming over a cold cache costs: its price when known, else the tokens it rewrites. @param {Metrics} m */
 const resuming = (m) => (m.coldResume?.costUsd !== undefined ? `≈ ${usd(m.coldResume.costUsd)}` : `rewrites ${tokens(m.contextTokens ?? 0)}`);
 const DICTATE_HOW = "tap, speak, then tap ✓; the text goes in the box, not sent";
@@ -75,8 +74,10 @@ export const TEXT = {
   reminder: (where) => `Still waiting for you: ${where}`,
   /** @param {string} what @param {string} where */
   failedAlert: (what, where) => `Failed in ${where}: ${what}`,
-  /** Why a command is suggested, in two words. @param {Suggestion} s @param {Metrics} m */
-  suggestSays: (s, m) => (s.reason === "cache-cold" ? `Cold cache ${resuming(m)}` : contextAt(m.contextPercent ?? 0)),
+  /** The chip over a cold cache on a large context: a new session goes on from the card's note. @param {Metrics} m */
+  continueNew: (m) => `Cold cache ${resuming(m)} · Continue in a new session`,
+  /** @param {Metrics} m */
+  continueNewHint: (m) => `Its prompt cache has expired: resuming writes its whole context to the cache again (${resuming(m)}). A new session going on from its card's note costs less.`,
   /** @param {string} label @param {number} v @param {string} at when it resets, as a clock time */
   planChip: (label, v, at) => `${label} limit ${Math.round(v)}%${at ? ` · resets ${at}` : ""}`,
   kinds: { question: "Question", permission: "Permission", waiting: "Your turn", check: "Check failing", dismissed: "Dismissed", result: "Result", failed: "Failed", review: "Review" },
@@ -265,7 +266,6 @@ export const TEXT = {
     sentMark: (when) => `Sent ${when}`,
     /** @param {string} when */
     sentMarkHint: (when) => `Already sent from the desk (${when}): it shows until the session's next turn ends`,
-    freshHint: "Starts the session afresh as its tool does it (a handoff to load in a new conversation)",
     shellRun: "Run in its terminal…",
     shellClickTwice: "or double-click the command",
     shellTapTwice: "or tap the command twice",
@@ -608,8 +608,8 @@ export const TEXT = {
     card: "Card",
     continueLabel: "Continue",
     continueHint: "a new session takes this card",
-    /** @param {string} title */
-    continueWith: (title) => `Go on with the card «${title}» of the board: read it first, then take it.`,
+    /** What a new session that takes a card is told: its id when it has one, the desk's way to name it. @param {string} title @param {string} [id] */
+    continueWith: (title, id) => (id === undefined ? `Go on with the card «${title}» of the board: read it first, then take it.` : `go on with #${id}`),
     /** @param {string} name */
     resumeOne: (name) => `Or resume one of ${name}`,
     /** @param {string} t how long ago, as `ago` says it */
@@ -1114,8 +1114,6 @@ export const TEXT = {
   suggest: {
     /** @param {Metrics} m */
     "context-full": (m) => `Context at ${Math.round(m.contextPercent ?? 0)}%. A good moment to compact, between two tasks:`,
-    /** @param {Metrics} m */
-    "cache-cold": (m) => `Its prompt cache has expired: resuming writes its whole context to the cache again (${resuming(m)}). Starting afresh costs less:`,
   },
   openLive: "Open live",
   /** @param {string} where */

@@ -571,18 +571,17 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
       async (page) => {
         await touchPanel(page);
         const acts = "document.querySelector('#session .win-acts')";
-        assert.deepEqual(await page.eval<string[]>(`[...${acts}.children].map((b) => b.dataset.key ?? b.getAttribute('aria-label') ?? b.textContent.trim())`), ["compact", "fresh", "interrupt", "Go to session", "Find in the conversation"]);
+        assert.deepEqual(await page.eval<string[]>(`[...${acts}.children].map((b) => b.dataset.key ?? b.getAttribute('aria-label') ?? b.textContent.trim())`), ["compact", "interrupt", "Go to session", "Find in the conversation"]);
         const boxes = await page.eval<{ top: number; height: number; left: number }[]>(`[...${acts}.children].map((b) => { const r = b.getBoundingClientRect(); return { top: r.top, height: r.height, left: r.left }; })`);
         assert.equal(new Set(boxes.map((b) => Math.round(b.top))).size, 1, "one line");
         assert.ok(boxes.every((b) => b.height >= 44), JSON.stringify(boxes));
-        assert.equal(Math.min(...boxes.map((b) => b.left)), boxes[3]?.left, "the way to its terminal first");
+        assert.equal(Math.min(...boxes.map((b) => b.left)), boxes[2]?.left, "the way to its terminal first");
         assert.ok(await page.eval<boolean>(`${acts}.scrollWidth > ${acts}.clientWidth && document.querySelector('#session').scrollWidth <= innerWidth`), "only the line scrolls");
         await page.tap("#session .win-acts [data-key=compact]");
         await page.waitFor(`${acts}.querySelector('[data-key=compact]').classList.contains('armed')`);
       },
       (own) => {
         own.updateSession("demo-checkout", (s) => ({ ...s, tmux: { socket: "/tmp/tmux-1000/default", pane: "%1", clients: [] } }));
-        own.mergeMetrics({ sessionId: "demo-checkout", coldResume: { command: "/ahorro:handoff" } });
       },
       { phone: true },
     ));

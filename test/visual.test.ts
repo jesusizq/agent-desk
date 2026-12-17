@@ -164,11 +164,10 @@ describe("what the page looks like", { skip: skipped() }, () => {
     ] as const) activity.addMessage({ sessionId: "demo-checkout", ...m });
     activity.addMessage({ sessionId: "demo-checkout", from: "session", text: "The e2e run failed: the **disk is full**. See what the traces take:\n\n```\n! du -sh test-results/traces\n```" });
     // The busy desk with all the window can show: five local servers on the checkout session, two shown and the rest
-    // folded; two sessions in tmux, their adapter's way to start afresh, and instructions suggested for /compact.
+    // folded; two sessions in tmux, and instructions suggested for /compact.
     const withServers = demoStore();
     for (const id of ["demo-checkout", "demo-iva"]) {
       withServers.updateSession(id, (s) => ({ ...s, tmux: { socket: "/tmp/tmux-1000/default", pane: "%3", clients: [] } }));
-      withServers.mergeMetrics({ sessionId: id, coldResume: { command: "/ahorro:handoff" } });
     }
     withServers.updateSession("demo-iva", (s) => ({ ...s, compactInstructions: { text: "keep the rounding decision and the credit note test", at: NOW } }));
     for (const [name, port] of [["next dev", 3000], ["python3 -m http.server", 8000], ["@storybook/cli dev", 6007]] as const) {

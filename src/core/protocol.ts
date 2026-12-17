@@ -168,7 +168,7 @@ export const COMPACTION_TRIGGERS = ["manual", "auto"] as const;
 export type CompactionTrigger = (typeof COMPACTION_TRIGGERS)[number];
 
 /** The tmux actions that type a command, marked on their button once the desk sent them. */
-export const DESK_COMMANDS = ["compact", "fresh", "shell"] as const;
+export const DESK_COMMANDS = ["compact", "shell"] as const;
 export type DeskCommand = (typeof DESK_COMMANDS)[number];
 
 export type CheckReopened = { times: number; reason: string; at: string };
@@ -388,19 +388,14 @@ export type Service = {
   detected?: boolean;
 };
 
-/**
- * Why a command is suggested: the context is nearly full (`context-full`), or the prompt cache has
- * expired on a large context, so resuming rewrites all of it to the cache (`cache-cold`, decided by
- * the page as time passes, from `Metrics.coldResume`).
- */
-export const SUGGESTION_REASONS = ["context-full", "cache-cold"] as const;
+/** Why a command is suggested: the context is nearly full (`context-full`). */
+export const SUGGESTION_REASONS = ["context-full"] as const;
 export type Suggestion = { reason: (typeof SUGGESTION_REASONS)[number]; command: string };
 /**
- * What resuming a session costs once its prompt cache has expired: the command that starts its work
- * afresh instead, and what writing its whole context back to the cache costs at its model's price,
- * when its adapter knows that price.
+ * What resuming a session costs once its prompt cache has expired: what writing its whole context
+ * back to the cache costs at its model's price, when its adapter knows that price.
  */
-export type ColdResume = { command: string; costUsd?: number };
+export type ColdResume = { costUsd?: number };
 
 export type PlanWindow = { label: string; percent: number; resetsAt?: string };
 /**

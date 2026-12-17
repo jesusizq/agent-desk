@@ -267,11 +267,9 @@ session suggested instructions for its compaction (a code block of its reply tha
 without control characters, in pieces of at most 400 characters (a prompt takes a longer burst as a
 paste, which Enter would send to the model instead of running `/compact`) and with a space last (it
 closes a file menu a last `@word` opens); with none, it types `/compact` alone.
-When the session's adapter names another command that starts the session afresh (for Claude Code,
-`/ahorro:handoff` with the `ahorro` plugin on), a button with that command types it and Enter. The
-server types it only when it is one slash command without arguments and still the one the page
-showed, with a space last: typed alone, the command leaves Claude Code's command menu open, listing
-`/ahorro:handoff-load` too, and the space closes it, so Enter sends the line as typed.
+Over a cold prompt cache on a large context, the chip beside the context offers «Continue in a new
+session» instead of resuming: the start window, in the session's project, with the card it holds
+written as the message (`go on with #<card id>`), so the new session takes the card from its note.
 When the reply that ended the session's turn asks the developer to run a shell command (a code block
 of one line starting with `! `, the terminal's shell prefix; the last one when the reply holds
 several), that code block of its reply in the conversation can be run: a double click on it (two taps on a phone), or "Run in its terminal…" under

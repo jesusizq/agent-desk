@@ -8,7 +8,7 @@ import { type ErrorLog, keepCrashes, reasonOf, sayOnStderr } from "../../src/sto
 import { storeHome } from "../../src/store/paths.ts";
 import { Store } from "../../src/store/store.ts";
 import { deliverWhileWorking, guardBoardWrite, handleHook, type HookOutput, readHookInput, recordHandoff, transcriptOf, waitForAnswer, waitForDialog, waitForPermission } from "./hooks.ts";
-import { freshCommand, metricsFromStatusLine, sessionNameFromStatusLine, settingsFile } from "./statusline.ts";
+import { metricsFromStatusLine, sessionNameFromStatusLine, settingsFile } from "./statusline.ts";
 import { InputError } from "../../src/core/check.ts";
 import { readStartCommandRequest } from "../../src/core/start.ts";
 import { startCommand, startOffer, toolPath } from "./start.ts";
@@ -121,10 +121,7 @@ async function main(argv: string[], store: Store, doing: Doing): Promise<void> {
     const original = separator < 0 ? [] : rest.slice(separator + 1);
     try {
       const status = JSON.parse(input) as unknown;
-      const problems: string[] = [];
-      const fresh = freshCommand(settingsFile(process.env, os.homedir()), problems);
-      for (const p of problems) sayOnStderr(p); // an unreadable settings file: said where it is read, not a failure of this run
-      const metrics = store.mergeMetrics(metricsFromStatusLine(status, fresh));
+      const metrics = store.mergeMetrics(metricsFromStatusLine(status));
       const name = sessionNameFromStatusLine(status);
       const session = name ? store.getSession(metrics.sessionId) : undefined;
       if (name && session && session.title !== name) store.updateSession(session.id, (s) => ({ ...s, title: name }));

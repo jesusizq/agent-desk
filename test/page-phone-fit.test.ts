@@ -32,7 +32,7 @@ function seedLong(): { review: string; result: string; images: string[]; questio
   store.upsertSession({ id: sid, provider: "Claude Code", project: { name: LONG.project, dir: `/home/demo/Projects/${LONG.project}` }, title: LONG.title, terminal: "tmux", startedAt: ago(200), takesMessagesWhileWorking: true });
   // All the window can do: what the desk types in its terminal too.
   store.updateSession(sid, (s) => ({ ...s, tmux: { socket: "/tmp/tmux-1000/default", pane: "%1", clients: [] }, compactInstructions: { text: "keep the plan, the decisions and what the reviewer still asks for", at: new Date().toISOString() } }));
-  store.mergeMetrics({ sessionId: sid, model: "Opus 5.5", effort: "xhigh", branch: "feature/very-long-branch-name-for-the-mobile-review-redesign-2026", contextPercent: 93, costUsd: 18.7, coldResume: { command: "/ahorro:handoff" } });
+  store.mergeMetrics({ sessionId: sid, model: "Opus 5.5", effort: "xhigh", branch: "feature/very-long-branch-name-for-the-mobile-review-redesign-2026", contextPercent: 93, costUsd: 18.7 });
   const states = [undefined, "done", "failed", "waiting", "blocked", undefined, "done", "failed"] as const;
   states.forEach((state, i) =>
     store.upsertAgent(sid, `agent-${i}-with-an-unusually-long-name`, {

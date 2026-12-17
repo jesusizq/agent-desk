@@ -2644,7 +2644,7 @@ describe("status line", () => {
       planWindows: [{ label: "5 h", percent: 42, resetsAt: new Date(1_800_000_000_000).toISOString() }, { label: "7 d", percent: 61 }],
       cacheExpiresAt: "2026-10-28T11:03:00.000Z",
       suggestion: { reason: "context-full", command: "/compact" },
-      coldResume: { command: "/compact", costUsd: 172_000 * 5 / 1e6 },
+      coldResume: { costUsd: 172_000 * 5 / 1e6 },
     });
   });
 
@@ -2667,7 +2667,7 @@ describe("status line", () => {
     assert.equal(new Store(home).listMetrics()[0]?.contextPercent, 12);
   });
 
-  it("still records the metrics when Claude Code's settings cannot be read, suggesting /compact over a cold cache and saying why", async () => {
+  it("records the metrics without reading Claude Code's settings, even when they cannot be read", async () => {
     const home = tempHome();
     const config = tempHome();
     fs.writeFileSync(path.join(config, "settings.json"), '{"enabledPlugins": {"ahorro@mods": tr');
@@ -2678,8 +2678,8 @@ describe("status line", () => {
     await new Promise((r) => child.on("exit", r));
     const { Store } = await import("../src/store/store.ts");
     const metrics = new Store(home).listMetrics()[0];
-    assert.deepEqual([metrics?.contextPercent, metrics?.coldResume?.command], [12, "/compact"]);
-    assert.match(stderr, /settings\.json: not valid JSON/);
+    assert.deepEqual([metrics?.contextPercent, metrics?.coldResume], [12, {}]);
+    assert.equal(stderr, "", "the settings are not read for it any more");
   });
 });
 

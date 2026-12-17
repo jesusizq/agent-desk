@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import { compactSuggestionIn, latestCompactSuggestion, shellSuggestionIn } from "../src/core/reply.ts";
 import { handleHook, type HookContext, readHookInput, recordHandoff, waitForAnswer } from "../adapters/claude-code/hooks.ts";
-import { COMPACT_INSTRUCTIONS_MAX, compactInstructionsLine, readSession, shellSuggestionLine } from "../src/core/model.ts";
+import { COMPACT_INSTRUCTIONS_MAX, compactInstructionsLine, readMetrics, readSession, shellSuggestionLine } from "../src/core/model.ts";
 import { SHELL_LINE_MAX, type ShellLineProblem, shellLineProblem } from "../src/web/input-rules.js";
 import { TMUX_ACTIONS, tmuxKeys } from "../src/core/tmux.ts";
 import type { Store } from "../src/store/store.ts";
@@ -208,12 +208,12 @@ describe("suggested compact instructions", () => {
     assert.throws(() => tmuxKeys("enter", "keep it"), /only \/compact takes instructions, not enter/);
   });
 
-  it("leave the session to a command that starts it afresh, typed only when it is one slash command", () => {
-    assert.deepEqual(tmuxKeys("fresh", "/ahorro:handoff"), [["-l", "--", "/ahorro:handoff "], ["Enter"]], "a space last: it closes the command menu, which also lists /ahorro:handoff-load");
-    assert.deepEqual(tmuxKeys("fresh", "/clear"), [["-l", "--", "/clear "], ["Enter"]]);
-    for (const bad of ["", "/", "ahorro:handoff", "/ahorro:handoff now", "/ahorro:handoff;", "/a\nb", "/x\x1b[2J", "/Handoff", "/a:b:c"]) {
-      assert.throws(() => tmuxKeys("fresh", bad), /is not one slash command without arguments; nothing was sent/, JSON.stringify(bad));
-    }
+  it("read a record written while the desk had a key that typed a fresh command, dropping what only it used", () => {
+    const at = "2026-11-20T10:00:00.000Z";
+    const session = { id: "cc-1", provider: "Claude Code", project: { name: "shop", dir: "/work/shop" }, state: "waiting", startedAt: at, updatedAt: at };
+    assert.deepEqual(readSession({ ...session, deskSent: { fresh: { text: "/ahorro:handoff", at }, compact: { text: "", at } } }).deskSent, { compact: { text: "", at } });
+    assert.throws(() => readSession({ ...session, deskSent: { other: { text: "", at } } }), /deskSent: "other" is not one of compact, shell/);
+    assert.deepEqual(readMetrics({ sessionId: "cc-1", at, coldResume: { command: "/ahorro:handoff", costUsd: 1.2 } }).coldResume, { costUsd: 1.2 });
   });
 
   it("ask the developer for a shell command: the last one-line `! ` block of the reply that ends the turn, exactly as written", async () => {

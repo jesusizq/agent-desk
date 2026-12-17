@@ -38,7 +38,7 @@ const STARTING_KEPT_MS = 5 * 60_000;
  * What the window holds: what can be started (being read, read, or why not), where, the search typed while the
  * list is open, the conversation to resume, the card it goes on with, the model and effort chosen, and the id of
  * this opening's start, so a start posted again starts nothing more.
- * @type {{ options: { kind: "reading" } | { kind: "read", options: Options } | { kind: "failed", why: string }, where: Where | null, listing: boolean, query: string, resume: string | null, pastAll: boolean, card: { project: string, title: string } | null, model: string, effort: string, startId: string, opening: number }}
+ * @type {{ options: { kind: "reading" } | { kind: "read", options: Options } | { kind: "failed", why: string }, where: Where | null, listing: boolean, query: string, resume: string | null, pastAll: boolean, card: { project: string, title: string, id?: string } | null, model: string, effort: string, startId: string, opening: number }}
  */
 const view = { options: { kind: "reading" }, where: null, listing: false, query: "", resume: null, pastAll: false, card: null, model: "", effort: "", startId: "", opening: 0 };
 
@@ -59,7 +59,7 @@ function continuable(rest) {
   return board.columns.some((c) => (c.name === "Doing" || c.name === "Waiting") && c.cards.some((card) => card.title === at[2]));
 }
 const keyOf = () => draftKey(view.card ? `card:${view.card.project}/${view.card.title}` : "new");
-const continueText = () => (view.card ? TEXT.start.continueWith(view.card.title) : "");
+const continueText = () => (view.card ? TEXT.start.continueWith(view.card.title, view.card.id) : "");
 /** What the box holds: its draft, else the text it opens on (a box emptied by hand holds nothing). */
 const messageOf = () => draftOf(keyOf())?.text ?? continueText();
 
@@ -81,14 +81,14 @@ export function startHereButton(project, close) {
   return h("button", { class: "menu-item", "data-key": "start-here", "aria-haspopup": "dialog", onclick: () => (close(), openStart({ project })) }, TEXT.start.here);
 }
 
-/** «Continue» on a card no live session holds: a new session that takes it, its message written. @param {string} project @param {string} title */
-export function continueButton(project, title) {
-  return h("div", { class: "wt-actions", "data-key": "continue" }, h("button", { class: "secondary", "aria-haspopup": "dialog", onclick: () => openStart({ project, card: { project, title } }) }, TEXT.start.continueLabel), h("small", { class: "muted" }, TEXT.start.continueHint));
+/** «Continue» on a card no live session holds: a new session that takes it, its message written. @param {string} project @param {{ title: string, id?: string }} card */
+export function continueButton(project, { title, id }) {
+  return h("div", { class: "wt-actions", "data-key": "continue" }, h("button", { class: "secondary", "aria-haspopup": "dialog", onclick: () => openStart({ project, card: { project, title, ...(id === undefined ? {} : { id }) } }) }, TEXT.start.continueLabel), h("small", { class: "muted" }, TEXT.start.continueHint));
 }
 
 /**
  * Opens the window: on `project` when one is given or the filter holds only one, on its card for «Continue».
- * @param {{ project?: string, card?: { project: string, title: string } }} how
+ * @param {{ project?: string, card?: { project: string, title: string, id?: string } }} how
  */
 export function openStart({ project, card }) {
   closeWindows(d);

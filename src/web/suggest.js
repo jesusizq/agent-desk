@@ -10,8 +10,8 @@
 export const COLD_CONTEXT = { tokens: 150_000, percent: 50 };
 
 /**
- * What resuming the session would cost, when its prompt cache has expired on a large context and its
- * adapter said what starts afresh instead; undefined otherwise.
+ * What resuming the session would cost, when its prompt cache has expired on a large context: the desk then
+ * offers a new session that goes on from its card (control.js); undefined otherwise.
  * @param {Metrics | undefined} m @param {number} [now]
  * @returns {ColdResume | undefined}
  */
@@ -22,13 +22,12 @@ export function coldResume(m, now = Date.now()) {
 }
 
 /**
- * The command to suggest: starting afresh over a cold cache comes first, then what its adapter
- * suggested (compacting a full context). None for a session that ended or whose process is gone:
+ * The command to suggest: what its adapter suggested (compacting a full context), but over a cold cache, where a
+ * new session is offered instead (coldResume). None for a session that ended or whose process is gone:
  * nothing can run it there. @param {Metrics | undefined} m @param {boolean} live @param {number} [now]
  * @returns {Suggestion | undefined}
  */
 export function suggestionOf(m, live, now = Date.now()) {
-  if (!live) return undefined;
-  const cold = coldResume(m, now);
-  return cold ? { reason: "cache-cold", command: cold.command } : m?.suggestion;
+  if (!live || coldResume(m, now)) return undefined;
+  return m?.suggestion;
 }

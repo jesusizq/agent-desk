@@ -67,7 +67,6 @@ const literal = (text: string) => ["-l", "--", text] as const;
 /** The keys the desk may send a session, by name; nothing else can be sent. */
 export const TMUX_ACTIONS = {
   compact: [literal("/compact"), ["Enter"]],
-  fresh: [], // the command the session's adapter named (FRESH_COMMAND), typed by tmuxKeys
   shell: [], // the shell command the session's last reply asked for (shellSuggestionLine), typed by tmuxKeys
   interrupt: [["Escape"]],
   enter: [["Enter"]],
@@ -86,23 +85,12 @@ export type TmuxAction = keyof typeof TMUX_ACTIONS;
 const TYPED_CHUNK = 400;
 
 /**
- * What starts a session afresh, as its adapter names it (`/compact`, `/ahorro:handoff`): one slash
- * command and no arguments, so typing it can type nothing else.
- */
-export const FRESH_COMMAND = /^\/[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)?$/;
-
-/**
  * The keys of an action. `compact` may carry the instructions the session suggested for its
  * compaction, typed as one line after `/compact` (compactInstructionsLine), so they can type no other
- * key; without them it is `/compact` alone. `fresh` carries the command that starts the session
- * afresh; `shell`, the `! ` shell command the session's last reply asked for. A typed line ends in a space, which closes a completion menu its last word opened (an
+ * key; without them it is `/compact` alone. `shell` carries the `! ` shell command the session's last reply asked for. A typed line ends in a space, which closes a completion menu its last word opened (an
  * `@file`, the command menu), so Enter sends it instead of picking from that menu.
  */
 export function tmuxKeys(action: TmuxAction, text = ""): readonly (readonly string[])[] {
-  if (action === "fresh") {
-    if (!FRESH_COMMAND.test(text)) throw new Error(`${JSON.stringify(text.slice(0, 80))} is not one slash command without arguments; nothing was sent`);
-    return [literal(`${text} `), ["Enter"]];
-  }
   if (action === "shell") {
     if (text === "" || shellSuggestionLine(text) !== text) throw new Error(`${JSON.stringify(text.slice(0, 80))} is not one line starting with "! " that types nothing but itself; nothing was sent`);
     return [...typedChunks(`${text} `).map(literal), ["Enter"]];
@@ -136,7 +124,7 @@ function typedChunks(text: string): string[] {
 export type PaneOwner = { pid: number; start: string; ancestors: readonly number[] };
 
 /** The actions that type a line and Enter: typed after text already in the input line, both would go as one prompt. */
-const TYPES_A_LINE: ReadonlySet<TmuxAction> = new Set(["compact", "fresh", "shell"]);
+const TYPES_A_LINE: ReadonlySet<TmuxAction> = new Set(["compact", "shell"]);
 
 /** Why no key is sent while keys would not reach the session (keysGo). */
 const NOT_REACHED: Record<Exclude<KeysGo, "session">, string> = {

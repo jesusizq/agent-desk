@@ -13,10 +13,9 @@ import { tempHome } from "./helpers.ts";
 import { arrived, fetchNow, open, openCard, ownDesk, ownPhone, setupPage, SKIP, STILL, store, toCard, toConversation, until, withBoards } from "./page-harness.ts";
 
 const TMUX: NonNullable<Session["tmux"]> = { socket: "/tmp/tmux-1000/default", pane: "%1", clients: [] };
-/** The checkout session in tmux, whose adapter says how to start it afresh. */
+/** The checkout session in tmux. */
 function typable(own: Store): void {
   own.updateSession("demo-checkout", (s) => ({ ...s, tmux: TMUX }));
-  own.mergeMetrics({ sessionId: "demo-checkout", coldResume: { command: "/ahorro:handoff" } });
 }
 /** A conversation several screens long on the checkout session. */
 function longTalk(own: Store): void {
@@ -42,12 +41,12 @@ describe("page: the window of a card and its session", SKIP, () => {
     else process.env.AGENT_DESK_BOARDS = saved;
   });
 
-  it("has /compact, the command that starts afresh and Interrupt in its head as it opens, each sent by a second click", () =>
+  it("has /compact and Interrupt in its head as it opens, each sent by a second click", () =>
     ownDesk(async (page) => {
       await openCard(page, "Order summary beside the cart");
       await page.waitFor(STILL);
       const acts = "[...document.querySelectorAll('#session .win-acts > *')]";
-      assert.deepEqual(await page.eval<string[]>(`${acts}.map((b) => b.dataset.key ?? b.getAttribute('aria-label') ?? b.textContent.trim())`), ["compact", "fresh", "interrupt", "held", "Go to session", "Find in the conversation"]);
+      assert.deepEqual(await page.eval<string[]>(`${acts}.map((b) => b.dataset.key ?? b.getAttribute('aria-label') ?? b.textContent.trim())`), ["compact", "interrupt", "held", "Go to session", "Find in the conversation"]);
       assert.equal(await page.eval<string>("document.querySelector('#session .dhead > :last-child').getAttribute('aria-label')"), "Close", "then Close");
       assert.equal(await page.eval<boolean>(`${acts}.every((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })`), true, "in sight, nothing over them");
       // On a computer's narrowest window they do not all fit beside the title: it keeps the width it starts from, they wrap under themselves, and Close stays by the corner.
@@ -61,7 +60,7 @@ describe("page: the window of a card and its session", SKIP, () => {
       assert.deepEqual(head, { title: 260, rows: 2, besideTitle: true, closeInCorner: true });
       await page.resize(1400, 900);
       await keepKeys(page);
-      for (const [id, sent] of [["compact", { action: "compact" }], ["fresh", { action: "fresh", command: "/ahorro:handoff" }], ["interrupt", { action: "interrupt" }]] as const) {
+      for (const [id, sent] of [["compact", { action: "compact" }], ["interrupt", { action: "interrupt" }]] as const) {
         const before = await page.eval<number>("window.sentKeys.length");
         await page.click(`#session .dhead [data-key=${id}]`);
         await page.waitFor(`${key(id)}.classList.contains('armed')`);
@@ -79,11 +78,11 @@ describe("page: the window of a card and its session", SKIP, () => {
   it("offers none of them outside tmux, and says why the desk cannot type there", () =>
     ownDesk(async (page, own) => {
       await openCard(page, "Order summary beside the cart");
-      assert.equal(await page.eval<number>("document.querySelectorAll('#session :is([data-key=compact], [data-key=fresh], [data-key=interrupt], [data-key^=option-], .attach)').length"), 0);
+      assert.equal(await page.eval<number>("document.querySelectorAll('#session :is([data-key=compact], [data-key=interrupt], [data-key^=option-], .attach)').length"), 0);
       assert.match(await page.eval<string>("document.querySelector('#session .win-card .cw-why').textContent"), /^This session is not in tmux, so the desk cannot type into it\. Start the session inside tmux/);
       // Moved into tmux, they come; ended, they go again, with no reason needed: it says it left its card In progress.
       typable(own);
-      await page.waitFor(`${key("compact")} && ${key("fresh")} && ${key("interrupt")} && !document.querySelector('#session .cw-why')`);
+      await page.waitFor(`${key("compact")} && ${key("interrupt")} && !document.querySelector('#session .cw-why')`);
       own.updateSession("demo-checkout", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString() }));
       await page.waitFor(`!${key("compact")} && !${key("interrupt")} && document.querySelector('#session .dhead .meta').textContent.includes('Left just now')`);
     }));

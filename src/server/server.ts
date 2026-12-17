@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import { compact, fields, InputError, int, list, oneOf, optional, text } from "../core/check.ts";
-import { FRESH_COMMAND, type PaneOwner, pasteIntoPane, sendTmuxAction, TMUX_ACTIONS, type TmuxAction } from "../core/tmux.ts";
+import { type PaneOwner, pasteIntoPane, sendTmuxAction, TMUX_ACTIONS, type TmuxAction } from "../core/tmux.ts";
 import { type InputLine, inputLine, type Screen, type TypeIn, untypable } from "../core/typing.ts";
 import { ID_PATTERN, id, sendId } from "../core/ids.ts";
 import { closedNow } from "../core/closed.ts";
@@ -362,7 +362,7 @@ const ACTIONS: Record<string, Action> = {
     const shown = optional(f.instructions, "instructions", (v, w) => text(v, w, COMPACT_INSTRUCTIONS_MAX)) ?? "";
     if (shown !== "" && action !== "compact") throw new InputError(`only compact takes instructions, not ${action}`);
     const shownCommand = optional(f.command, "command", (v, w) => text(v, w, SHELL_LINE_MAX)) ?? "";
-    if (shownCommand !== "" && action !== "fresh" && action !== "shell") throw new InputError(`only fresh and shell take a command, not ${action}`);
+    if (shownCommand !== "" && action !== "shell") throw new InputError(`only shell takes a command, not ${action}`);
     const s = store.getSession(target);
     const pane = livePane(s);
     if (!s || !pane) throw new InputError("this session does not run in a live tmux pane; use its terminal");
@@ -385,15 +385,8 @@ const ACTIONS: Record<string, Action> = {
       store.updateSession(target, (rest) => sentFromDesk(rest, "shell", asked));
       return { sent: action };
     }
-    const command = action === "fresh" ? (store.getMetrics(target)?.coldResume?.command ?? "") : "";
-    if (action === "fresh" && !FRESH_COMMAND.test(command)) {
-      throw new InputError(`this session's adapter names no single slash command that starts it afresh (${JSON.stringify(command.slice(0, 80))}); nothing was sent`);
-    }
-    if (shownCommand !== command) {
-      throw new InputError("the command that starts this session afresh changed since the page showed it; nothing was sent, look at the button again");
-    }
-    sendTmuxAction(pane.tmux, pane.owner, action, action === "fresh" ? command : instructions, judgeOf(s.typedInput));
-    if (action === "compact" || action === "fresh") store.updateSession(target, (rest) => sentFromDesk(rest, action, action === "fresh" ? command : instructions));
+    sendTmuxAction(pane.tmux, pane.owner, action, instructions, judgeOf(s.typedInput));
+    if (action === "compact") store.updateSession(target, (rest) => sentFromDesk(rest, action, instructions));
     return { sent: action };
   },
   "sessions/end": (store, target) => {

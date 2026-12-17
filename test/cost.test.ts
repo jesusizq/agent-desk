@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import { handleHook, type HookContext, readHookInput } from "../adapters/claude-code/hooks.ts";
 import { costOf } from "../adapters/claude-code/prices.ts";
-import { freshCommand, metricsFromStatusLine } from "../adapters/claude-code/statusline.ts";
+import { metricsFromStatusLine } from "../adapters/claude-code/statusline.ts";
 import { readTally, tallyTranscript } from "../adapters/claude-code/usage.ts";
 import type { Metrics, Suggestion } from "../src/core/model.ts";
 import type { Store } from "../src/store/store.ts";
@@ -213,51 +213,26 @@ describe("cold resume", () => {
   const status = (extra: Record<string, unknown>) => ({ session_id: "cc-1", cwd: "/nonexistent", model: { id: "claude-opus-5-5", display_name: "Opus 5.5" }, context_window: { used_percentage: 17.2, total_input_tokens: 172_000 }, ...extra });
 
   it("says what rewriting the whole context to the cache costs, at the price of the cache's lifetime", () => {
-    near(metricsFromStatusLine(status({}), "/compact").coldResume?.costUsd, 0.86);
-    near(metricsFromStatusLine(status({ prompt_cache: { ttl: "1h", expires_at: 1_800_000_000 } }), "/compact").coldResume?.costUsd, 172_000 * 8 / 1e6);
-    assert.deepEqual(metricsFromStatusLine(status({ model: { id: "claude-nonexistent-model-1" } }), "/ahorro:handoff").coldResume, { command: "/ahorro:handoff" }, "no price: only the command");
-    assert.deepEqual(metricsFromStatusLine(status({ prompt_cache: { ttl: "2h" } })).coldResume, { command: "/compact" }, "a lifetime with no price");
+    near(metricsFromStatusLine(status({})).coldResume?.costUsd, 0.86);
+    near(metricsFromStatusLine(status({ prompt_cache: { ttl: "1h", expires_at: 1_800_000_000 } })).coldResume?.costUsd, 172_000 * 8 / 1e6);
+    assert.deepEqual(metricsFromStatusLine(status({ model: { id: "claude-nonexistent-model-1" } })).coldResume, {}, "no price");
+    assert.deepEqual(metricsFromStatusLine(status({ prompt_cache: { ttl: "2h" } })).coldResume, {}, "a lifetime with no price");
   });
 
-  it("starts afresh with a handoff when the plugin that writes one is enabled, else compacts", () => {
-    const dir = tempHome();
-    const settings = path.join(dir, "settings.json");
-    const problems: string[] = [];
-    assert.equal(freshCommand(settings, problems), "/compact", "no settings file");
-    fs.writeFileSync(settings, JSON.stringify({ enabledPlugins: { "ahorro@ahorro": true, "other@x": true } }));
-    assert.equal(freshCommand(settings, problems), "/ahorro:handoff");
-    fs.writeFileSync(settings, JSON.stringify({ enabledPlugins: { "ahorro@ahorro": false, "ahorro-extra@x": true } }));
-    assert.equal(freshCommand(settings, problems), "/compact", "disabled, or another plugin's name");
-    assert.deepEqual(problems, []);
-  });
-
-  it("compacts when the settings cannot be read, also caught mid-write, and says why", () => {
-    const dir = tempHome();
-    const settings = path.join(dir, "settings.json");
-    fs.writeFileSync(settings, '{"enabledPlugins": {"ahorro@ahorro": tr');
-    const problems: string[] = [];
-    assert.equal(freshCommand(settings, problems), "/compact");
-    assert.equal(freshCommand(dir, problems), "/compact", "a folder in its place");
-    assert.equal(problems.length, 2);
-    assert.match(problems[0] ?? "", /settings\.json: not valid JSON/);
-    assert.match(problems[1] ?? "", /could not be read/);
-  });
-
-  it("suggests starting afresh once the cache has expired on a context of 150k tokens or half its window, as time passes, only to a live session", async () => {
+  it("over a cache expired on a context of 150k tokens or half its window, as time passes, suggests no command to a live session: the page offers a new session there", async () => {
     const at = Date.parse("2026-11-18T12:00:00Z");
-    const suggest = (await import(path.join(import.meta.dirname, "../src/web/suggest.js"))) as { suggestionOf: (m: Metrics | undefined, live: boolean, now?: number) => Suggestion | undefined };
+    const suggest = (await import(path.join(import.meta.dirname, "../src/web/suggest.js"))) as { suggestionOf: (m: Metrics | undefined, live: boolean, now?: number) => Suggestion | undefined; coldResume: (m: Metrics | undefined, now?: number) => unknown };
     const full: Suggestion = { reason: "context-full", command: "/compact" };
     const m = (contextTokens: number, contextPercent: number, cacheExpiresAt = "2026-11-18T11:59:59Z"): Metrics =>
-      ({ sessionId: "cc-1", at: "2026-11-18T11:00:00Z", contextTokens, contextPercent, cacheExpiresAt, suggestion: full, coldResume: { command: "/ahorro:handoff", costUsd: 1.2 } });
-    const cold = { reason: "cache-cold", command: "/ahorro:handoff" };
-    assert.deepEqual(suggest.suggestionOf(m(150_000, 15), true, at), cold);
+      ({ sessionId: "cc-1", at: "2026-11-18T11:00:00Z", contextTokens, contextPercent, cacheExpiresAt, suggestion: full, coldResume: { costUsd: 1.2 } });
+    const cold = (x: Metrics, now = at) => suggest.coldResume(x, now) !== undefined && suggest.suggestionOf(x, true, now) === undefined;
+    assert.ok(cold(m(150_000, 15)));
     assert.deepEqual(suggest.suggestionOf(m(149_999, 15), true, at), full, "below both thresholds: what the adapter suggested");
-    assert.deepEqual(suggest.suggestionOf(m(100_000, 50), true, at), cold, "half of a 200k window");
+    assert.ok(cold(m(100_000, 50)), "half of a 200k window");
     assert.deepEqual(suggest.suggestionOf(m(99_800, 49.9), true, at), full);
     assert.deepEqual(suggest.suggestionOf(m(400_000, 40, "2026-11-18T12:00:01Z"), true, at), full, "the cache still warm");
-    assert.deepEqual(suggest.suggestionOf(m(400_000, 40, "2026-11-18T12:00:01Z"), true, at + 1000), cold, "the same metrics, a second later");
-    assert.equal(suggest.suggestionOf({ sessionId: "cc-1", at: "2026-11-18T11:00:00Z", contextTokens: 400_000, cacheExpiresAt: "2026-11-18T11:00:00Z" }, true, at), undefined, "an adapter that offers no command");
-    assert.equal(suggest.suggestionOf(m(400_000, 40), false, at), undefined, "a session that ended or whose process is gone: nothing can run the command there");
-    assert.equal(suggest.suggestionOf(m(40_000, 90), false, at), undefined, "not even compacting a full context");
+    assert.ok(cold(m(400_000, 40, "2026-11-18T12:00:01Z"), at + 1000), "the same metrics, a second later");
+    assert.equal(suggest.coldResume({ sessionId: "cc-1", at: "2026-11-18T11:00:00Z", contextTokens: 400_000, cacheExpiresAt: "2026-11-18T11:00:00Z" }, at), undefined, "an adapter that reads no cache");
+    assert.equal(suggest.suggestionOf(m(40_000, 90), false, at), undefined, "a session that ended or whose process is gone: nothing can run the command there");
   });
 });

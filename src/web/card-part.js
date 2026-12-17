@@ -57,7 +57,7 @@ export function cardPart({ project, s, title, at, unreadable }, redraw) {
     results.length ? part(t.results(results.length), h("div", { class: "rtiles" }, results.map(resultTile)), "results") : null,
     s ? part(t.session, sessionPart(s, title !== null, redraw), "session") : card ? part(t.session, h("p", { class: "muted" }, card.lock === undefined ? t.noSession : TEXT.work.sessionEnded), "session") : null,
     // A card at work that no live session holds: a new session can take it.
-    card && at && (at.column === "Doing" || at.column === "Waiting") && !(s && isLive(s)) ? continueButton(project, card.title) : null,
+    card && at && (at.column === "Doing" || at.column === "Waiting") && !(s && isLive(s)) ? continueButton(project, card) : null,
   ];
 }
 

@@ -309,7 +309,7 @@ describe("server", () => {
   it("sends terminal keys only from the allow-list, and only to a session in a live tmux pane", async () => {
     const bad = await post("/api/sessions/s1/keys", { action: "rm -rf /" });
     assert.equal(bad.status, 400);
-    assert.match(((await bad.json()) as { error: string }).error, /action: expected one of compact, fresh, shell, interrupt/);
+    assert.match(((await bad.json()) as { error: string }).error, /action: expected one of compact, shell, interrupt/);
     const noTmux = await post("/api/sessions/s1/keys", { action: "compact" });
     assert.equal(noTmux.status, 400);
     assert.match(((await noTmux.json()) as { error: string }).error, /does not run in a live tmux pane/);
@@ -332,7 +332,7 @@ describe("server", () => {
       assert.equal((await post("/api/sessions/tm1/keys", { action: "compact" })).status, 200, "no suggestion: /compact alone");
       const bare = "/compact\r";
       await received(bare);
-      const deskSent = (command: "compact" | "fresh" | "shell") => store.getSession("tm1")?.deskSent?.[command];
+      const deskSent = (command: "compact" | "shell") => store.getSession("tm1")?.deskSent?.[command];
       assert.equal(deskSent("compact")?.text, "", "marked as sent, so the page does not send it twice");
 
       // What the session wrote, kept as its adapter keeps it: one line, whatever it held.
@@ -354,22 +354,8 @@ describe("server", () => {
       assert.equal(suggested, "keep the plan then run [2J this; kill-server", "one line: no Enter, Ctrl-C, Escape or trailing ';' for tmux to drop");
       assert.equal(t.tmux("list-panes", "-t", t.first, "-F", "#{pane_dead}").trim(), "0", "the pane's process and the tmux server live on");
 
-      // The command its adapter says starts the session afresh, typed only while it is the one the page showed.
-      assert.equal((await post("/api/sessions/tm1/keys", { action: "fresh" })).status, 400, "no adapter named one");
-      store.mergeMetrics({ sessionId: "tm1", coldResume: { command: "/ahorro:handoff" } });
-      for (const shown of [undefined, "", "/clear"]) {
-        const stale = await post("/api/sessions/tm1/keys", { action: "fresh", ...(shown === undefined ? {} : { command: shown }) });
-        assert.equal(stale.status, 400, `shown ${JSON.stringify(shown)}`);
-        assert.match(((await stale.json()) as { error: string }).error, /changed since the page showed it; nothing was sent/);
-      }
-      assert.equal((await post("/api/sessions/tm1/keys", { action: "enter", command: "/ahorro:handoff" })).status, 400, "only fresh and shell take a command");
-      store.mergeMetrics({ sessionId: "tm1", coldResume: { command: "/x; kill-server" } });
-      assert.equal((await post("/api/sessions/tm1/keys", { action: "fresh", command: "/x; kill-server" })).status, 400, "an adapter's command with more than itself is never typed");
-      store.mergeMetrics({ sessionId: "tm1", coldResume: { command: "/ahorro:handoff" } });
-      assert.equal((await post("/api/sessions/tm1/keys", { action: "fresh", command: "/ahorro:handoff" })).status, 200);
-      const fresh = `${compacted}/ahorro:handoff \r`;
-      await received(fresh);
-      assert.equal(deskSent("fresh")?.text, "/ahorro:handoff");
+      assert.equal((await post("/api/sessions/tm1/keys", { action: "enter", command: "/ahorro:handoff" })).status, 400, "only shell takes a command");
+      assert.equal((await post("/api/sessions/tm1/keys", { action: "fresh" })).status, 400, "no fresh key any more: a cold cache offers a new session on the page");
       assert.equal(deskSent("shell"), undefined, "a refused request marks nothing");
 
       // A shell command the session's last reply asked for: typed only while it is the one shown and the session waits, then gone.
@@ -391,7 +377,7 @@ describe("server", () => {
         assert.match(((await stale.json()) as { error: string }).error, /changed or is gone since the page showed it; nothing was sent/);
       }
       assert.equal((await post("/api/sessions/tm1/keys", { action: "shell", command: run })).status, 200);
-      const shelled = `${fresh}${run} \r`;
+      const shelled = `${compacted}${run} \r`;
       await received(shelled);
       assert.equal(store.getSession("tm1")?.shellSuggestion, undefined, "sent once: a second tap types nothing");
       assert.equal(deskSent("shell")?.text, run);
@@ -420,8 +406,7 @@ describe("server", () => {
     const at = new Date().toISOString();
     try {
       await t.session("held", pane, heldOut, { state: "waiting", compactInstructions: { text: "keep the plan", at }, shellSuggestion: { text: run, at } });
-      t.store.mergeMetrics({ sessionId: "held", coldResume: { command: "/ahorro:handoff" } });
-      for (const body of [{ action: "compact", instructions: "keep the plan" }, { action: "fresh", command: "/ahorro:handoff" }, { action: "shell", command: run }, { action: "option-1" }]) {
+      for (const body of [{ action: "compact", instructions: "keep the plan" }, { action: "shell", command: run }, { action: "option-1" }]) {
         const refused = await t.post("/api/sessions/held/keys", body);
         assert.equal(refused.status, 400, JSON.stringify(body));
         assert.match(((await refused.json()) as { error: string }).error, /input line holds text .*nothing was sent, clear that line/);
@@ -429,7 +414,7 @@ describe("server", () => {
       assert.equal(t.store.getSession("held")?.shellSuggestion?.text, run, "kept: refused before its first key");
       assert.equal(t.store.getSession("held")?.deskSent, undefined, "nothing marked as sent");
       t.store.updateSession("held", ({ typedInput: _input, ...s }) => s);
-      const undescribed = await t.post("/api/sessions/held/keys", { action: "fresh", command: "/ahorro:handoff" });
+      const undescribed = await t.post("/api/sessions/held/keys", { action: "compact", instructions: "keep the plan" });
       assert.equal(undescribed.status, 400, "no input line described: no line typed");
       assert.match(((await undescribed.json()) as { error: string }).error, /cannot see its terminal's input line empty/);
       await new Promise((r) => setTimeout(r, 200));
@@ -454,10 +439,9 @@ describe("server", () => {
     const run = "! echo ran";
     try {
       await t.session("copy", t.first, out, { state: "waiting", shellSuggestion: { text: run, at: new Date().toISOString() } });
-      t.store.mergeMetrics({ sessionId: "copy", coldResume: { command: "/ahorro:handoff" } });
       t.tmux("copy-mode", "-t", t.first);
       for (const action of Object.keys(TMUX_ACTIONS)) {
-        const body = action === "fresh" ? { action, command: "/ahorro:handoff" } : action === "shell" ? { action, command: run } : { action };
+        const body = action === "shell" ? { action, command: run } : { action };
         const refused = await t.post("/api/sessions/copy/keys", body);
         assert.equal(refused.status, 400, action);
         assert.match(((await refused.json()) as { error: string }).error, /in a mode of tmux .*nothing was sent/, action);

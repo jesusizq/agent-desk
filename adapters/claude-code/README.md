@@ -81,12 +81,8 @@ The status line's session name, when Claude Code has one, becomes the session's 
 When the context passes 80 %, the metrics carry a suggestion to run `/compact`, shown beside
 the context in the head of the session's window (to copy, where no button there types it). They also carry what resuming costs once the prompt cache has expired
 (`coldResume`): the context's tokens at the model's cache-write price for the cache's lifetime
-(`prompt_cache.ttl`), and the command that starts afresh: `/ahorro:handoff` when the `ahorro` plugin
-is on in `enabledPlugins` of Claude Code's user settings (`settings.json` in `CLAUDE_CONFIG_DIR`,
-else in the home folder's `.claude`, read only), else `/compact`, also when that file cannot be read
-or is not valid JSON (caught mid-write, say), which the status line reports on stderr while it still
-records the rest of the metrics. The page suggests it once the cache has expired on a large context,
-and a session in tmux gets a button that types it (see the desk's README, *Send keys to a session*).
+(`prompt_cache.ttl`). Once the cache has expired on a large context, the page offers a new session
+that goes on with the card the session holds instead (see the desk's README, *Send keys to a session*).
 
 ## Cost
 

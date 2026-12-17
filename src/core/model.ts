@@ -156,7 +156,8 @@ function readTurnRefusal(value: unknown, where: string): NonNullable<Session["tu
 
 function readDeskSent(value: unknown, where: string): Session["deskSent"] {
   const f = fields(value, where);
-  const unknown = Object.keys(f).find((k) => !(DESK_COMMANDS as readonly string[]).includes(k));
+  // The fresh key the desk no longer has: what it sent is dropped from a record written before.
+  const unknown = Object.keys(f).find((k) => k !== "fresh" && !(DESK_COMMANDS as readonly string[]).includes(k));
   if (unknown !== undefined) throw new InputError(`${where}: ${JSON.stringify(unknown)} is not one of ${DESK_COMMANDS.join(", ")}`);
   const sent = (v: unknown, w: string) => {
     const s = fields(v, w);
@@ -467,7 +468,8 @@ export function readMetrics(value: unknown, where = "metrics"): Metrics {
 
 function readColdResume(value: unknown, where: string): ColdResume {
   const f = fields(value, where);
-  return compact({ command: label(f.command, `${where}.command`), costUsd: optional(f.costUsd, `${where}.costUsd`, (v, w) => num(v, w, 0)) });
+  // A `command` written before the desk offered a new session instead (the fresh key) is no longer read.
+  return compact({ costUsd: optional(f.costUsd, `${where}.costUsd`, (v, w) => num(v, w, 0)) });
 }
 
 function readSuggestion(value: unknown, where: string): Suggestion {

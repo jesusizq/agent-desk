@@ -653,32 +653,13 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
         await page.waitFor("window.sentKeys.length > 0");
         assert.deepEqual(await page.eval<unknown>("window.sentKeys"), [{ action: "compact", instructions: "keep only the next steps" }], "the instructions it showed, for the server to check");
 
-        // What its adapter says starts it afresh gets a button of its own, unless that is /compact itself.
-        const fresh = "document.querySelector('#session [data-key=fresh]')";
-        store.mergeMetrics({ sessionId: "suggests", coldResume: { command: "/compact" } });
-        await page.waitFor(`${button}.isConnected && !${fresh}`);
-        store.mergeMetrics({ sessionId: "suggests", coldResume: { command: "/ahorro:handoff" } });
-        await page.waitFor(fresh);
-        assert.equal(await page.eval<string>(`${fresh}.innerText`), "/ahorro:handoff");
-        await page.click("#session [data-key=fresh]");
-        assert.equal(await page.eval<string>(`${fresh}.getAttribute('aria-label')`), "Send /ahorro:handoff?", "the first click asks for a second");
-        await page.eval(`${fresh}.click()`);
-        await page.waitFor("window.sentKeys.length > 1");
-        assert.deepEqual(await page.eval<unknown>("window.sentKeys.at(-1)"), { action: "fresh", command: "/ahorro:handoff" }, "the command it showed, for the server to check");
-        // Each tap shows on the button: armed, then sent, then back to itself.
-        await page.waitFor(`${fresh}.classList.contains('sent')`);
-        assert.equal(await page.eval<string>(`${fresh}.getAttribute('aria-label')`), "Sent");
-        await page.waitFor(`${fresh}.getAttribute('aria-label') === '/ahorro:handoff' && !${fresh}.classList.contains('fired')`);
-        store.updateSession("suggests", (s) => ({ ...s, deskSent: { fresh: { text: "/ahorro:handoff", at: new Date().toISOString() } } })); // as the server records it
-        await page.waitFor(`${fresh}.querySelector('.sent-mark')`);
-        assert.match(await page.eval<string>(`${fresh}.getAttribute('aria-label')`), /^\/ahorro:handoff · Already sent from the desk/, "it keeps saying it was sent until the session's next turn ends");
-        assert.equal(await page.eval<boolean>(`!!${button}.querySelector('.sent-mark')`), false, "only on the command sent");
         // A refused send says so on the button, and why right under it.
         await page.eval(`(() => { const stub = window.fetch; window.fetch = (route, init) => String(route).endsWith('/keys') ? Promise.resolve(new Response(JSON.stringify({ error: 'the pane is gone' }), { status: 400, headers: { 'Content-Type': 'application/json' } })) : stub(route, init); })()`);
-        await page.click("#session [data-key=fresh]");
-        await page.eval(`${fresh}.click()`);
-        await page.waitFor(`${fresh}.classList.contains('failed')`);
-        assert.equal(await page.eval<string>(`${fresh}.innerText`), "Not sent");
+        await page.waitFor(`!${button}.classList.contains('fired')`);
+        await page.click("#session [data-key=compact]");
+        await page.eval(`${button}.click()`);
+        await page.waitFor(`${button}.classList.contains('failed')`);
+        assert.equal(await page.eval<string>(`${button}.innerText`), "Not sent");
         const row = "document.querySelector('#session .win-acts')";
         await page.waitFor(`${row}.nextElementSibling?.matches('.said-note.bad') && ${row}.nextElementSibling.textContent.includes('the pane is gone')`);
         await page.press("Escape");
@@ -687,13 +668,13 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
       }
     });
 
-    it("shows each agent's cost beside its tokens and their sum over them all, and over a large context's cold cache what resuming costs, with the command that starts afresh", async () => {
+    it("shows each agent's cost beside its tokens and their sum over them all, and over a large context's cold cache what resuming costs, offering a new session that goes on with its card", async () => {
       const project = { name: "web-shop", dir: "/home/demo/Projects/web-shop" };
       store.upsertSession({ id: "cold", provider: "Test", project, title: "cold cache session", state: "waiting" });
       store.upsertAgent("cold", "pay", { goal: "Fix pay", state: "done", tokens: 1_200_000, costUsd: 1.5 });
       store.upsertAgent("cold", "cart", { goal: "Fix cart", state: "done", tokens: 40_000, costUsd: 0.25 });
       store.upsertAgent("cold", "copy", { goal: "Fix copy", state: "done", tokens: 900, costUsd: 0.002 });
-      store.mergeMetrics({ sessionId: "cold", contextTokens: 180_000, contextPercent: 18, cacheExpiresAt: new Date(Date.now() - 60_000).toISOString(), coldResume: { command: "/ahorro:handoff", costUsd: 1.44 } });
+      store.mergeMetrics({ sessionId: "cold", contextTokens: 180_000, contextPercent: 18, cacheExpiresAt: new Date(Date.now() - 60_000).toISOString(), coldResume: { costUsd: 1.44 } });
       // The session holds a card on its project's board, whose detail says how it runs.
       try {
         await withBoards({ "web-shop": "# web-shop\n\n## Doing\n- Warm the cache [lock] cold\n" }, async () => {
@@ -702,14 +683,21 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
           // Once in the window: beside its context, in its head.
           const chip = "document.querySelector('#session .dhead .chip.warn')";
           await page.waitFor(chip);
-          assert.equal(await page.eval<string>(`${chip}.textContent`), "Cold cache ≈ $1.44 · /ahorro:handoff");
-          assert.match(await page.eval<string>(`${chip}.title`), /prompt cache has expired.*≈ \$1\.44/);
+          assert.equal(await page.eval<string>(`${chip}.textContent`), "Cold cache ≈ $1.44 · Continue in a new session");
+          assert.match(await page.eval<string>(`${chip}.title`), /prompt cache has expired.*≈ \$1\.44.*A new session going on from its card's note costs less/);
           const agents = "document.querySelector('#session [data-key=agents]')";
           assert.equal(await page.eval<string>(`${agents}.querySelector('.cw-h').textContent`), "Agents · 3");
           await page.click("#session [data-key=agents] > .linkish", "All 3 on a time axis · $1.75");
           await page.waitFor(`${agents}.querySelectorAll('.arow[data-key^=agent-]').length === 3`);
           assert.deepEqual((await page.eval<string[]>(`[...${agents}.querySelectorAll('.arow[data-key^=agent-]')].map((r) => r.title)`)).sort(), ["1.2M tokens · $1.50", "40k tokens · $0.25", "900 tokens · <$0.01"], "a cheap agent never reads as free");
           assert.match(await page.eval<string>("document.querySelector('#session .cw-facts').textContent"), /cache expired, resuming ≈ \$1\.44/);
+          // It opens the start window on the card it holds, its message written to take it.
+          await page.eval(`${chip}.click()`);
+          await page.waitFor("document.getElementById('start-session').open && document.querySelector('#start-session textarea')?.value.includes('Warm the cache')");
+          await page.press("Escape");
+          await page.waitFor("!document.getElementById('start-session').open");
+          await openCard(page, "Warm the cache");
+          await page.waitFor(chip);
           // A small context resumes cheaply: nothing to suggest.
           store.mergeMetrics({ sessionId: "cold", contextTokens: 40_000, contextPercent: 4 });
           await page.waitFor(`!${chip} && document.querySelector('#session .dhead .meta').textContent.endsWith('Context 4%')`);
