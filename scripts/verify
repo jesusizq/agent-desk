@@ -4,7 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 npm run --silent check
 log="$(mktemp -t agent-desk-verify.XXXXXX.log)"
-if npm test --silent >"$log" 2>&1; then
+# The Stop hook gives this run 540 s: wait for a busy machine one minute at most (scripts/test.sh).
+if TEST_GATE_WAIT="${TEST_GATE_WAIT:-60}" npm test --silent >"$log" 2>&1; then
   grep -E '^ℹ (tests|pass|fail)' "$log"
   rm -f "$log"
 else

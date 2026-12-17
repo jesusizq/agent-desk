@@ -33,4 +33,6 @@ step() {
 }
 
 step check
+# The remote drops a push held open past ~6 min: the suite waits for a busy machine one minute at most here.
+export TEST_GATE_WAIT="${TEST_GATE_WAIT:-60}"
 step test

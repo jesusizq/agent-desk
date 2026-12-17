@@ -12,6 +12,16 @@ const LAUNCH_MS = 30_000;
 // A person's double click or double tap: inside any page's window for one (the desk's narrowest is 320 ms).
 const CLICK_GAP_MS = 80;
 const PRESS_MS = 10;
+// Outside scripts/test.sh (which waits once for the whole run), a test file's first browser waits for the
+// machine to have room, so agents running test files by hand never pile browsers on a saturated machine.
+let gated = process.env.AGENT_DESK_GATED === "1";
+function waitForRoom(): void {
+  if (gated) return;
+  gated = true;
+  const deadline = String(Math.floor(Date.now() / 1000) + Number(process.env.TEST_GATE_WAIT ?? 300));
+  const gate = spawnSync("bash", [path.join(import.meta.dirname, "..", "scripts", "load-gate.sh"), "--class", "heavy"], { stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, GATE_DEADLINE: deadline } });
+  if (gate.status !== 0) throw new Error(`scripts/load-gate.sh failed (exit ${gate.status ?? gate.signal}): ${gate.error?.message ?? "see its output above"}`);
+}
 
 /** The Chrome to run, or null when this machine has none (the page tests are then skipped, never in CI). */
 export function findChrome(): string | null {
@@ -58,6 +68,7 @@ export class Browser {
    * hovers on (hover: none); with it, only a page under touch emulation is drawn so.
    */
   static async launch(chrome: string, { mouse = false } = {}): Promise<Browser> {
+    waitForRoom();
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), "agent-desk-chrome-"));
     // A fake audio output: each running AudioContext would hold a connection to the machine's sound server, which
     // takes 64 in all, shared with every other Chrome and the desktop. CI runners forbid the user namespaces
