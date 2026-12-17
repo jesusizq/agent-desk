@@ -203,12 +203,19 @@ export function noCardText(project: string, free: readonly FreeCard[]): string {
  */
 export function leftCardsText(project: string, left: readonly FreeCard[]): string {
   if (left.length === 0) return "";
-  return [
-    `Notice from agent-desk, written by the desk (not a message from the developer): on the board of ${project}, these cards are in Doing or Waiting with no running session working them (titles and waits lines quoted as written on the board):`,
-    ...freeCardLines(left),
-    `If this session continues one of them, take it: ${takeCard(left)}. If one is finished: agent-desk board move "<card>" Done. If one no longer applies: agent-desk board move "<card>" Todo. Otherwise leave them as they are.`,
-  ].join("\n");
+  return [`${LEFT_OPENING} on the board of ${project}, these cards are in Doing or Waiting with no running session working them (titles and waits lines quoted as written on the board):`, ...freeCardLines(left), leftCardsAsk(left)].join("\n");
 }
+
+/** leftCardsText with the cards counted, not listed, for a start's context with no room for the list; "" when there are none. */
+export function leftCardsLine(project: string, left: readonly FreeCard[]): string {
+  if (left.length === 0) return "";
+  const cards = left.length === 1 ? "1 card is" : `${left.length} cards are`;
+  return `${LEFT_OPENING} on the board of ${project}, ${cards} in Doing or Waiting with no running session working them: agent-desk board show lists them. ${leftCardsAsk(left)}`;
+}
+
+const LEFT_OPENING = "Notice from agent-desk, written by the desk (not a message from the developer):";
+const leftCardsAsk = (left: readonly FreeCard[]) =>
+  `If this session continues one of them, take it: ${takeCard(left)}. If one is finished: agent-desk board move "<card>" Done. If one no longer applies: agent-desk board move "<card>" Todo. Otherwise leave them as they are.`;
 
 /** The one line a terminal shows the developer for a notice handed to a session. */
 export function noticeLine(n: BoardNotice): string {

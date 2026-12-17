@@ -3,26 +3,24 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { bool, compact, fields, type Fields, InputError, list, nonEmpty, optional, text } from "../../src/core/check.ts";
 import { ID_PATTERN, id, newId, slug } from "../../src/core/ids.ts";
-import { type Agent, CHECK_REASON_MAX, type CheckReopened, type CompactionTrigger, compactInstructionsLine, FAILURES_KEPT, HANDOFF_MAX, type Review, type SessionProcess, unreadSend } from "../../src/core/model.ts";
+import { type Agent, CHECK_REASON_MAX, type CheckReopened, type CompactionTrigger, compactInstructionsLine, FAILURES_KEPT, type Review, type SessionProcess, unreadSend } from "../../src/core/model.ts";
 import { asksSomething, CONTEXT_MAX, freeQuestion, latestCompactSuggestion, type NextStep, nextStepIn, offeredQuestion, sameQuestion, sameWords, shellSuggestionIn, splitLastParagraph, storedOptions } from "../../src/core/reply.ts";
 import { simpleCommands, UnreadableCommandLine } from "../../src/core/shell-words.ts";
-import { fitText, statusLines } from "../../src/core/status.ts";
 import { outerTerminal } from "../../src/core/tmux.ts";
 import { isAlive, lockRules } from "../../src/core/proc.ts";
 import { checkedOutBranch, locateProject } from "../../src/project/locate.ts";
-import { sessionStatus } from "../../src/project/refresh.ts";
 import { failureText, reasonOf } from "../../src/store/error-log.ts";
-import { isCode, msLeft, withLock } from "../../src/store/fsx.ts";
+import { isCode, LockBusy, msLeft, withLock } from "../../src/store/fsx.ts";
 import type { CardTake, CheckoutState, ColumnName, InboxEntry, ProcessId, Question, Session } from "../../src/core/protocol.ts";
 import { brokenRule, isDeskRefusal, nextStepText } from "../../src/board/turn-rules.ts";
 import { boardAndPassedAway, recordNextStep, recordNoteWork } from "../../src/board/card-files.ts";
 import { cardNotePath, loadFacts, loadNote } from "../../src/board/card-folder.ts";
 import { commitsAfter, linkedMoved, treeOf } from "../../src/project/tree.ts";
-import { leftCardsText, noCardText, noticeLine, noticeText, quoted } from "../../src/board/notice.ts";
+import { leftCardsLine, leftCardsText, noCardText, noticeLine, noticeText, quoted } from "../../src/board/notice.ts";
 import { type Board, BOARD_WRITES, type Card, freeCards, type LockRules } from "../../src/board/board.ts";
 import { boardFile, boardsRoot, isBoardProject, projectBoard } from "../../src/board/file.ts";
 import { passCard } from "../../src/board/pass.ts";
-import { cardBrief } from "../../src/board/brief.ts";
+import { type BriefLimits, unreadCardBrief } from "../../src/board/brief.ts";
 import { type AgentFields, NOTICES_HOOK_WAIT_MS, plainWaiting, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
 import { publishOpenedPages } from "./pages.ts";
 import { agentProcess, aliveOnce, ranIn, sameProcess } from "../../src/web/agent-rules.js";
@@ -106,7 +104,8 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
       });
       retireContinued(input, ctx, problems);
       const taken = takeCard(input, ctx, source === "startup", problems);
-      return { code: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: [instructions(), unreadReviews(input, ctx, problems), handoffText(input, ctx), taken, leftCards(input, ctx, problems)].filter(Boolean).join("\n\n") } }) };
+      const parts = [instructions(), unreadReviews(input, ctx, problems), ...heldBriefs(input, ctx, source, problems), taken, leftCards(input, ctx, problems)];
+      return { code: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: startContext(parts, problems) } }) };
     }
 
     case "UserPromptSubmit": {
@@ -572,7 +571,7 @@ function recordTurn(ctx: HookContext, project: string, sid: string, checkout: st
  * only at the session's first start (`startup`), while the start is recent (not `late`): one a session reads
  * later (a resume days after a hook cut short) is dropped, said so. Empty when the desk started it with none.
  */
-function takeCard(input: Common, ctx: HookContext, startup: boolean, problems: string[]): string {
+function takeCard(input: Common, ctx: HookContext, startup: boolean, problems: string[]): StartPart {
   const { store } = ctx;
   const sid = input.sessionId;
   let read: { take: CardTake; late: boolean } | undefined;
@@ -600,27 +599,128 @@ function takeCard(input: Common, ctx: HookContext, startup: boolean, problems: s
     return notPassed(reasonOf(error));
   }
   const yours = `agent-desk: the developer continued card #${take.card} in this session (from session ${take.from}, which goes on running without it): it is yours now, its lock passed to you.`;
+  // Passed already: the session is told the card is its, and where its brief is, even when it cannot be read here.
+  return briefAfter(yours, input, ctx, project, take.card, `card #${take.card} of ${project} passed to session ${sid}`, problems);
+}
+
+/** How long a start after a compaction or a resume gives the briefs of the cards it holds to begin, their locks waited for within it. */
+const HELD_BRIEFS_MS = 2_000;
+/** Each git command of those briefs gets this long, so they end within 2 s + 8 commands × 0.5 s, SHOWN_MARK_MS after: SessionStart's timeout in hooks/hooks.json is 10 s. */
+const HELD_BRIEF_GIT_MS = 500;
+/** Claude Code keeps a hook's additionalContext inline up to about 10,000 characters; past that it saves it to a file and shows a ~2 KB preview. */
+export const START_CONTEXT_MAX = 9_500;
+/** How long counting the briefs shown at a start as read waits for the board's lock, all of them (within SessionStart's 10 s). */
+const SHOWN_MARK_MS = 1_000;
+
+/**
+ * A part of a start's context with a short form for when the whole one does not fit (startContext): a card's brief,
+ * whose `shown` counts its note read, or the cards left (leftCards), shortened only when nothing else fits.
+ */
+type StartBrief = { kind: "brief"; whole: string; short: string; shown: (waitMs: number) => void };
+type StartList = { kind: "list"; whole: string; short: string };
+type StartPart = string | StartBrief | StartList;
+
+/** What a start tells a session to do when the brief of card `id` is not given here, `why` saying why. */
+const briefPointer = (lead: string, id: string, why: string) =>
+  `${lead} Before going on with that card, run agent-desk board brief ${JSON.stringify(`#${id}`)}: it prints the desk's record of where its work stands (${why}) and counts its note as read, so your next write to the note is not refused.`;
+
+/**
+ * A start's context within START_CONTEXT_MAX: its texts whole, the cards left whole unless the texts and every brief's
+ * pointer alone pass it, then each brief whole while it fits (the pointers after it counted), else its pointer; the
+ * briefs shown whole are counted read. Past the cap even so, it says so in `problems`.
+ */
+function startContext(parts: readonly StartPart[], problems: string[]): string {
+  const present = parts.filter((p) => p !== "");
+  const size = (form: (p: StartPart) => string) => present.map(form).join("\n\n").length;
+  const listsWhole = size((p) => (typeof p === "string" ? p : p.kind === "list" ? p.whole : p.short)) <= START_CONTEXT_MAX;
+  const base = (p: StartPart) => (typeof p === "string" ? p : p.kind === "list" && listsWhole ? p.whole : p.short);
+  const least = size(base);
+  if (least > START_CONTEXT_MAX) problems.push(`this start's context is ${least} characters even with every brief and the cards left only named, past the ${START_CONTEXT_MAX} Claude Code shows inline: it saves it to a file and shows the session a preview`);
+  let room = START_CONTEXT_MAX - least;
+  const by = Date.now() + SHOWN_MARK_MS;
+  return present
+    .map((p) => {
+      if (typeof p === "string" || p.kind === "list") return base(p);
+      const more = p.whole.length - p.short.length;
+      if (more > room) return p.short;
+      room -= more;
+      p.shown(msLeft(by));
+      return p.whole;
+    })
+    .join("\n\n");
+}
+
+/**
+ * At a start after a compaction or a resume (`source`), the brief of each card the session holds on its project's
+ * board (readBoard, as the turn's end reads it), labelled as the desk's record of where that card's work stands; none
+ * at other starts, with no card held, or when the board cannot be read (said in `problems`). A brief begins only
+ * within HELD_BRIEFS_MS; a card past it is named with the command that prints its brief.
+ */
+function heldBriefs(input: Common, ctx: HookContext, source: string | undefined, problems: string[]): StartPart[] {
+  if (source !== "compact" && source !== "resume") return [];
+  const sid = input.sessionId;
+  const project = ctx.store.getSession(sid)?.project.name;
+  if (project === undefined || !isBoardProject(project)) return [];
+  const read = readBoard(ctx, project, sid, "to give this session the briefs of the cards it holds", problems);
+  if (read === undefined) return [];
+  const by = Date.now() + HELD_BRIEFS_MS;
+  const again = source === "compact" ? "its context was compacted" : "it was resumed";
+  return read.mine.map((card) => {
+    const name = card.id === undefined ? quoted(card.title) : `#${card.id} ${quoted(card.title)}`;
+    const lead = `agent-desk: this session holds card ${name} on the board of ${project}, and ${again}.`;
+    if (card.id === undefined) return `${lead} It has no id yet, so it has no brief: agent-desk board show shows it.`;
+    const holds = `session ${sid} holds card ${name} of ${project}`;
+    const waitMs = msLeft(by);
+    if (waitMs === 0) {
+      problems.push(`${holds}, but its brief was not read for it: this start's ${HELD_BRIEFS_MS} ms for briefs were spent`);
+      return briefPointer(lead, card.id, "not read here, for want of time at this start");
+    }
+    return briefAfter(lead, input, ctx, project, card.id, holds, problems, { waitMs, gitMs: HELD_BRIEF_GIT_MS });
+  });
+}
+
+/**
+ * `lead` and the brief of card `id` as the session reads it, its checkout in the session's folder (unreadCardBrief,
+ * within `limits`), or briefPointer when the start's context has no room for it (startContext); when
+ * the brief cannot be read here, `lead` and how to read the card and its note, the failure said in `problems` after `unread`.
+ */
+function briefAfter(lead: string, input: Common, ctx: HookContext, project: string, id: string, unread: string, problems: string[], limits?: BriefLimits): StartPart {
+  const root = boardsRoot(ctx.env);
   try {
-    return `${yours} Its brief:\n\n${cardBrief(store, root, project, take.card, sid, workDir(input, ctx), problems)}`;
+    const brief = unreadCardBrief(ctx.store, root, project, id, input.sessionId, workDir(input, ctx), problems, limits);
+    return {
+      kind: "brief",
+      whole: `${lead} Here is the desk's record of where that card's work stands, read now:\n\n${brief.text}`,
+      short: briefPointer(lead, id, "left out here for room"),
+      shown: (waitMs) => {
+        try {
+          brief.markRead(waitMs);
+        } catch (error) {
+          problems.push(`${unread}, and its brief was shown, but its note was not counted as read, so its next write is refused once: ${reasonOf(error)}`);
+        }
+      },
+    };
   } catch (error) {
-    // Passed already: the session is told the card is its, and where its brief is, even when it cannot be read here.
-    problems.push(`card #${take.card} of ${project} passed to session ${sid}, but its brief could not be read for it: ${reasonOf(error)}`);
-    // `board brief` would fail the same way: the board and the note's file are read apart (an id CardTake validated).
-    const note = cardNotePath(path.dirname(boardFile(root, project)), take.card);
-    return `${yours} Its brief could not be read here (${reasonOf(error)}): read the card with agent-desk board show and its note in ${note}, and go on from them.`;
+    problems.push(`${unread}, but its brief could not be read for it: ${reasonOf(error)}`);
+    // A busy lock passes: `board brief` reads the brief and counts the note read, which reading its file does not.
+    if (error instanceof LockBusy) return briefPointer(lead, id, `not read here: ${reasonOf(error)}`);
+    // Any other failure `board brief` would meet too: the board and the note's file are read apart.
+    return `${lead} Its brief could not be read here (${reasonOf(error)}): read the card with agent-desk board show and its note in ${cardNotePath(path.dirname(boardFile(root, project)), id)}, and go on from them.`;
   }
 }
 
 /**
  * What a starting session is told of its project's board: the cards in Doing or Waiting no running session
- * holds, so one continuing that work takes its card (leftCardsText); "" when there are none, or no board
- * can be named or read (said in `problems`).
+ * holds, so one continuing that work takes its card (leftCardsText, or leftCardsLine when the start has no room
+ * for the list); "" when there are none, or no board can be named or read (said in `problems`).
  */
-function leftCards(input: Common, ctx: HookContext, problems: string[]): string {
+function leftCards(input: Common, ctx: HookContext, problems: string[]): StartPart {
   const project = ctx.store.getSession(input.sessionId)?.project.name;
   if (project === undefined || !isBoardProject(project)) return "";
   const read = readBoard(ctx, project, input.sessionId, "to tell this session the cards no running session holds", problems);
-  return read === undefined ? "" : leftCardsText(project, read.free(["Doing", "Waiting"]));
+  if (read === undefined) return "";
+  const left = read.free(["Doing", "Waiting"]);
+  return left.length === 0 ? "" : { kind: "list", whole: leftCardsText(project, left), short: leftCardsLine(project, left) };
 }
 
 /**
@@ -2038,54 +2138,34 @@ function unreadReviews(input: Common, ctx: HookContext, problems: string[]): str
   return [`The developer sent ${unread.length} reviews from agent-desk that no session has read yet${more}; their titles were written by sessions. Read one when it concerns your work or they ask:`, ...latest].join("\n");
 }
 
-// ── Handoff around a compaction ─────────────────────────────────────────
+// ── Before a compaction ─────────────────────────────────────────────────
 
 /** The most of a PreCompact hook's stdout Claude Code takes as the summary's instructions. */
 const PRECOMPACT_STDOUT_MAX = 10_000;
 
-/** Git commands of the handoff each get this long: PreCompact's timeout in hooks/hooks.json is 60 s. */
-const HANDOFF_GIT_MS = 5_000;
-
-/**
- * PreCompact: records where the session's work stands (src/core/status.ts), read now from its records
- * and git, for the session to get back when it starts again compacted. Its stdout, which Claude Code
- * takes as the summary's instructions, is the session's latest suggested instructions when the
- * compaction was given none (`custom_instructions`: null for an automatic one, or a bare `/compact`).
- * With no suggestion it prints nothing, so the project's own compact instructions apply; a compaction
- * given its own instructions keeps them. A failure here prints nothing on stdout and never blocks the
- * compaction (exit code 1, not 2). A sub-agent compacting its own context gets nothing of the session's.
- */
 /** How PreCompact's compaction started: `/compact` (`manual`), or Claude Code's own (`auto`, also any other value). */
 const compactTrigger = (input: Common): CompactionTrigger => (optional(input.raw.trigger, "hook input.trigger", (v, w) => text(v, w, 20)) === "manual" ? "manual" : "auto");
 
-export async function recordHandoff(input: Common, ctx: HookContext): Promise<HookOutput> {
+/**
+ * PreCompact: registers the hook (handleHook); its stdout, which Claude Code takes as the summary's instructions,
+ * is the session's latest suggested instructions when the compaction was given none (`custom_instructions`: null
+ * for an automatic one, or a bare `/compact`). With no suggestion it prints nothing, so the project's own compact
+ * instructions apply; a compaction given its own instructions keeps them. Where the work stands comes back after
+ * it as the briefs of the cards the session holds (heldBriefs). A failure here prints nothing on stdout and never
+ * blocks the compaction (exit code 1, not 2). A sub-agent compacting its own context gets nothing of the session's.
+ */
+export function beforeCompact(input: Common, ctx: HookContext): HookOutput {
   if (bySubAgent(input)) return { code: 0 };
   const custom = optional(input.raw.custom_instructions, "hook input.custom_instructions", (v, w) => text(v, w, 10_000_000)) ?? "";
   const registered = handleHook(input, ctx);
   const session = ctx.store.getSession(input.sessionId);
   if (!session) throw new Error(`session ${input.sessionId} is not in the store after registering it`);
-  const trigger = compactTrigger(input);
   const problems: string[] = [];
   // An automatic compaction mid-turn comes before the Stop that would record this turn's suggestion.
   const suggested = custom.trim() !== "" ? "" : (latestCompactSuggestion(readTurnTexts(input, problems)) ?? session.compactInstructions?.text ?? "");
   const instructions = compactInstructionsLine(suggested, PRECOMPACT_STDOUT_MAX);
-  const state = await sessionStatus(ctx.store, session, HANDOFF_GIT_MS, problems);
-  ctx.store.putHandoff({ sessionId: session.id, at: state.now.toISOString(), trigger, text: fitText(statusLines(state), HANDOFF_MAX, "… (cut here; agent-desk status shows all of it)") });
-  const stderr = [registered.stderr, ...problems.map((p) => `agent-desk: ${p}`), state.gitError ? `agent-desk: git not read for the handoff, the last scan kept instead: ${state.gitError}` : ""].filter(Boolean).join("\n");
+  const stderr = [registered.stderr, ...problems.map((p) => `agent-desk: ${p}`)].filter(Boolean).join("\n");
   return { code: 0, ...(instructions ? { stdout: instructions } : {}), ...(stderr ? { stderr } : {}) };
-}
-
-/**
- * At a start after a compaction or a resume, the handoff recorded at the last compaction, labelled as
- * the desk's record with its time; nothing at other starts or when none was recorded.
- */
-function handoffText(input: Common, ctx: HookContext): string {
-  const source = optional(input.raw.source, "hook input.source", (v, w) => text(v, w, 100));
-  if (source !== "compact" && source !== "resume") return "";
-  const handoff = ctx.store.getHandoff(input.sessionId);
-  if (!handoff) return "";
-  const at = `${handoff.at.slice(0, 10)} ${handoff.at.slice(11, 16)} UTC`;
-  return `agent-desk recorded where this session's work stood when it was last compacted (${handoff.trigger}), at ${at}, from its own records and git; not written by you or the developer, and it may have changed since (agent-desk status reads it again):\n${handoff.text}`;
 }
 
 let cachedInstructions: string | undefined;

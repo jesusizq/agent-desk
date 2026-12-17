@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { inspect } from "node:util";
-import { changedFiles, checkExcerpt, deliverWhileWorking, STALE_TURNS, guardBoardWrite, shownInTerminal, ENVELOPES_REVISED, fromAnother, handleHook, type HookContext, type HookOutput, plainSummary, waitForDialog, readablePrompt, readHookInput, stopRounds, turnCheck, turnTexts, waitForAnswer, waitForPermission } from "../adapters/claude-code/hooks.ts";
+import { changedFiles, checkExcerpt, deliverWhileWorking, STALE_TURNS, guardBoardWrite, shownInTerminal, ENVELOPES_REVISED, fromAnother, handleHook, type HookContext, START_CONTEXT_MAX, type HookOutput, plainSummary, waitForDialog, readablePrompt, readHookInput, stopRounds, turnCheck, turnTexts, waitForAnswer, waitForPermission } from "../adapters/claude-code/hooks.ts";
 import { splitLastParagraph, splitQuestion } from "../src/core/reply.ts";
 import { metricsFromStatusLine, sessionNameFromStatusLine } from "../adapters/claude-code/statusline.ts";
 import { compact } from "../src/core/check.ts";
@@ -16,15 +16,15 @@ import { shownUnder } from "../src/web/agent-rules.js";
 import { AGENT_BRIEF_MAX, NOTICES_HOOK_WAIT_MS, type Store } from "../src/store/store.ts";
 import { boldSpans } from "../src/web/mark-rules.js";
 import { gitIn, landedRepo, LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, running, tempHome, testStore, toShow, withFsMock } from "./helpers.ts";
-import { addCard, lockCard } from "../src/board/board.ts";
-import { boardFile, changeBoard, loadBoard } from "../src/board/file.ts";
+import { addCard, LINE_MAX, lockCard } from "../src/board/board.ts";
+import { boardFile, changeBoard, loadBoard, withBoardLock } from "../src/board/file.ts";
 import { cardNoteFile, loadFacts, loadNote } from "../src/board/card-folder.ts";
 import { boardAndPassedAway, writeCardNote } from "../src/board/card-files.ts";
-import { parseNoteFile } from "../src/board/note.ts";
+import { NOTE_ITEM_MAX, parseNoteFile } from "../src/board/note.ts";
 import { passCard } from "../src/board/pass.ts";
 import { nextStepText } from "../src/board/turn-rules.ts";
 import { treeOf } from "../src/project/tree.ts";
-import { leftCardsText, noCardText, noticeKey } from "../src/board/notice.ts";
+import { leftCardsLine, leftCardsText, noCardText, noticeKey } from "../src/board/notice.ts";
 import { deskState } from "../src/server/server.ts";
 
 const MAIN = path.join(import.meta.dirname, "..", "adapters", "claude-code", "main.ts");
@@ -3921,6 +3921,125 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     for (const sid of ["cc-1", "cc-3"]) handleHook(inRepo("SessionStart", sid, { source: "startup" }), c);
     return { store, root, main, id, logo, lockOf, c, inRepo, context };
   };
+
+  /** The ids of the cards of shop's board `sid` holds, in the board's order. */
+  const heldIds = (root: string, sid: string) => loadBoard(boardFile(root, "shop"), "shop").parsed.cards.filter((c) => c.card.lock === sid).map((c) => c.card.id ?? "");
+  const holdsLabel = (card: string, title: string, again: string) =>
+    `agent-desk: this session holds card #${card} "${title}" on the board of shop, and ${again}. Here is the desk's record of where that card's work stands, read now:\n\nBrief of card #${card} "${title}" on the board of shop`;
+  /** What a start tells a session holding card `card` to run when its brief is not given there, `why` saying why. */
+  const pointer = (card: string, title: string, again: string, why: string) =>
+    `agent-desk: this session holds card #${card} "${title}" on the board of shop, and ${again}. Before going on with that card, run agent-desk board brief "#${card}": it prints the desk's record of where its work stands (${why}) and counts its note as read, so your next write to the note is not refused.`;
+  const instructionsLength = fs.readFileSync(path.join(import.meta.dirname, "..", "adapters", "claude-code", "instructions.md"), "utf8").trim().length;
+
+  it("gives a session that starts again compacted or resumed the brief of each card it holds, and nothing when it holds none", () => {
+    const { store, root, logo, c, inRepo, context } = continued();
+    writeCardNote(root, "shop", logo, parseNoteFile("## Next step\nDraw the dark variant\n## State\nThe light one is done", "card", "f"), { at: new Date().toISOString(), session: "cc-3" }, running("cc-3"));
+    const compacted = context(handleHook(inRepo("SessionStart", "cc-3", { source: "compact" }), c));
+    assert.ok(compacted.includes(holdsLabel(logo, "Logo", "its context was compacted")), compacted);
+    assert.match(compacted, /Draw the dark variant/, "its note says where the work stands");
+    assert.doesNotMatch(compacted, /Pay button/, "a card another session holds is not its");
+    // Two cards held: a brief for each.
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Coupons", column: "Doing" }, { session: "cc-3", ...running("cc-3") }));
+    const coupons = heldIds(root, "cc-3").find((cardId) => cardId !== logo) ?? assert.fail("Coupons has an id");
+    const both = context(handleHook(inRepo("SessionStart", "cc-3", { source: "compact" }), c));
+    assert.equal(both.match(/^agent-desk: this session holds card /gm)?.length, 2);
+    assert.ok(both.includes(holdsLabel(logo, "Logo", "its context was compacted")) && both.includes(holdsLabel(coupons, "Coupons", "its context was compacted")));
+    // Resumed (an in-process /resume or claude --resume: both start as source "resume" under the resumed id), after its end.
+    handleHook(inRepo("SessionEnd", "cc-3", { reason: "resume" }), c);
+    const resumed = context(handleHook(inRepo("SessionStart", "cc-3", { source: "resume" }), c));
+    assert.ok(resumed.includes(holdsLabel(logo, "Logo", "it was resumed")) && resumed.includes(holdsLabel(coupons, "Coupons", "it was resumed")), resumed);
+    // Any other start: none, and a session holding no card gets none either.
+    for (const source of ["startup", "clear"]) assert.doesNotMatch(context(handleHook(inRepo("SessionStart", "cc-3", { source }), c)), /this session holds card/, source);
+    handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), c);
+    const none = handleHook(inRepo("SessionStart", "cc-2", { source: "compact" }), c);
+    assert.doesNotMatch(context(none), /this session holds card/);
+    assert.doesNotMatch(none.stderr ?? "", /brief/);
+    // An older store's compaction handoff is left unread.
+    fs.mkdirSync(store.paths.handoffsDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(store.paths.handoff("cc-3"), JSON.stringify({ sessionId: "cc-3", at: new Date().toISOString(), trigger: "auto", text: "Branches: from an older desk" }), { mode: 0o600 });
+    const withOld = handleHook(inRepo("SessionStart", "cc-3", { source: "compact" }), c);
+    assert.doesNotMatch(context(withOld), /from an older desk|when it was last compacted/);
+    assert.ok(context(withOld).includes(holdsLabel(logo, "Logo", "its context was compacted")));
+  });
+
+  it("gives the briefs of the cards it holds within its time at a start, naming those past it with the command that prints them", () => {
+    const { root, logo, c, inRepo, context } = continued();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Coupons", column: "Doing" }, { session: "cc-3", ...running("cc-3") }));
+    const [first = "", second = ""] = heldIds(root, "cc-3");
+    const titles = new Map([[logo, "Logo"]]);
+    const title = (cardId: string) => titles.get(cardId) ?? "Coupons";
+    const began = Date.now();
+    // The board's lock held all the while: the first brief waits for it its 2 s and is not read; no time is left for the second.
+    const out = withBoardLock(root, "shop", () => handleHook(inRepo("SessionStart", "cc-3", { source: "compact" }), c));
+    const took = Date.now() - began;
+    assert.ok(took >= 1900 && took < 4000, `${took} ms`);
+    const said = context(out);
+    // A busy lock passes: the session is sent to `board brief`, which counts the note read, not to the note's file.
+    const [lead, rest] = pointer(first, title(first), "its context was compacted", "WHY").split("WHY");
+    const busy = said.split("\n\n").find((part) => part.startsWith(lead ?? "")) ?? assert.fail(said);
+    assert.ok(busy.endsWith(rest ?? ""), busy);
+    assert.match(busy, /\(not read here: .*still locked after \d+ ms/);
+    assert.doesNotMatch(said, /read the card with agent-desk board show|here is the desk's record/i);
+    assert.ok(said.includes(pointer(second, title(second), "its context was compacted", "not read here, for want of time at this start")), said);
+    assert.match(said, /^agent-desk runs on this machine/, "the rest of the start's context is there");
+    assert.match(out.stderr ?? "", new RegExp(`session cc-3 holds card #${first} "${title(first)}" of shop, but its brief could not be read for it`));
+    assert.match(out.stderr ?? "", new RegExp(`session cc-3 holds card #${second} "${title(second)}" of shop, but its brief was not read for it: this start's 2000 ms for briefs were spent`));
+  });
+
+  it("gives the brief of a card the session holds under the id it continued from", () => {
+    const { store, root, main, c, inRepo, context } = continued();
+    store.upsertSession({ id: "cc-old", provider: "Claude Code", project: { name: "shop", dir: main } });
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Rebase", column: "Doing" }, { session: "cc-old", ...running("cc-old") }));
+    const rebase = heldIds(root, "cc-old")[0] ?? assert.fail("Rebase has an id");
+    store.updateSession("cc-old", (s) => ({ ...s, state: "ended", endedAt: new Date().toISOString(), continuedAs: "cc-3" }));
+    const compacted = context(handleHook(inRepo("SessionStart", "cc-3", { source: "compact" }), c));
+    assert.ok(compacted.includes(holdsLabel(rebase, "Rebase", "its context was compacted")), compacted);
+  });
+
+  it("keeps a start's context within what Claude Code shows inline, a brief past it named with the command that prints it and its note left unread", () => {
+    const { root, logo, c, inRepo, context } = continued();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Coupons", column: "Doing" }, { session: "cc-3", ...running("cc-3") }));
+    const coupons = heldIds(root, "cc-3").find((cardId) => cardId !== logo) ?? assert.fail("Coupons has an id");
+    // Written by the developer (no session): neither note counts as read by cc-3 until its brief is shown.
+    const byHand = { at: new Date().toISOString() };
+    writeCardNote(root, "shop", logo, parseNoteFile("## Next step\nDraw the dark variant", "card", "f"), byHand, running("cc-3"));
+    // Coupons' decisions alone fill what the instructions leave of the cap.
+    const item = "x".repeat(NOTE_ITEM_MAX - 20);
+    const decisions = Array.from({ length: Math.ceil((START_CONTEXT_MAX - instructionsLength) / item.length) }, (_, i) => `- ${i} ${item}`).join("\n");
+    writeCardNote(root, "shop", coupons, parseNoteFile(`## Next step\nApply the coupon at checkout\n## Decisions\n${decisions}`, "card", "f"), byHand, running("cc-3"));
+    const out = handleHook(inRepo("SessionStart", "cc-3", { source: "compact" }), c);
+    const said = context(out);
+    assert.ok(said.length <= START_CONTEXT_MAX, `${said.length} characters`);
+    assert.ok(said.includes(holdsLabel(logo, "Logo", "its context was compacted")), said);
+    assert.ok(said.includes(pointer(coupons, "Coupons", "its context was compacted", "left out here for room")), said);
+    assert.doesNotMatch(out.stderr ?? "", /past the 9500 Claude Code shows inline/);
+    assert.doesNotMatch(said, /Apply the coupon at checkout/);
+    const dir = path.dirname(boardFile(root, "shop"));
+    assert.equal(loadFacts(dir, logo).reads["cc-3"], loadNote(dir, logo)?.rev, "the brief shown counts its note read");
+    assert.equal(loadFacts(dir, coupons).reads["cc-3"], undefined, "the brief left out leaves its note unread");
+  });
+
+  it("names the cards left instead of listing them when the start has no room for the list, and says when even that is past the cap", () => {
+    const { root, logo, c, inRepo, context } = continued();
+    // Cards no running session holds, their list alone past what the instructions leave of the cap.
+    const titles = Array.from({ length: 10 }, (_, i) => `${i} ${"y".repeat(LINE_MAX - 4)}`);
+    for (const title of titles) changeBoard(root, "shop", (p) => addCard(p, { title, column: "Doing" }));
+    const left = titles.map((title) => ({ column: "Doing" as const, title }));
+    assert.ok(instructionsLength + leftCardsText("shop", left).length > START_CONTEXT_MAX, "the whole list does not fit");
+    const named = handleHook(inRepo("SessionStart", "cc-3", { source: "compact" }), c);
+    const said = context(named);
+    assert.ok(said.length <= START_CONTEXT_MAX, `${said.length} characters`);
+    assert.equal(said.split("\n\n").at(-1), leftCardsLine("shop", left));
+    assert.match(said.split("\n\n").at(-1) ?? "", /on the board of shop, 10 cards are in Doing or Waiting with no running session working them: agent-desk board show lists them\. If this session continues one of them, take it/);
+    assert.ok(said.includes(holdsLabel(logo, "Logo", "its context was compacted")), "a brief that fits is still whole");
+    assert.doesNotMatch(named.stderr ?? "", /past the 9500/);
+    // Held cards enough that their pointers alone pass the cap: every brief a pointer, the cards left named, and said.
+    for (let i = 0; i < Math.ceil((START_CONTEXT_MAX - instructionsLength) / 300); i++) changeBoard(root, "shop", (p) => addCard(p, { title: `Held ${i}`, column: "Doing" }, { session: "cc-3", ...running("cc-3") }));
+    const over = handleHook(inRepo("SessionStart", "cc-3", { source: "compact" }), c);
+    assert.match(context(over), /agent-desk board show lists them/);
+    assert.doesNotMatch(context(over), /Here is the desk's record/);
+    assert.match(over.stderr ?? "", /this start's context is \d+ characters even with every brief and the cards left only named, past the 9500 Claude Code shows inline/);
+  });
 
   it("passes the card a session was started to continue from the session that held it, which then writes to it no more", () => {
     const { store, root, main, id, logo, lockOf, c, inRepo, context } = continued();

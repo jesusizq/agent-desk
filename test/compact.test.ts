@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { compactSuggestionIn, latestCompactSuggestion, shellSuggestionIn } from "../src/core/reply.ts";
-import { handleHook, type HookContext, readHookInput, recordHandoff, waitForAnswer } from "../adapters/claude-code/hooks.ts";
+import { beforeCompact, handleHook, type HookContext, readHookInput, waitForAnswer } from "../adapters/claude-code/hooks.ts";
 import { COMPACT_INSTRUCTIONS_MAX, compactInstructionsLine, readMetrics, readSession, shellSuggestionLine } from "../src/core/model.ts";
 import { SHELL_LINE_MAX, type ShellLineProblem, shellLineProblem } from "../src/web/input-rules.js";
 import { TMUX_ACTIONS, tmuxKeys } from "../src/core/tmux.ts";
@@ -126,34 +126,34 @@ describe("suggested compact instructions", () => {
     }
   });
 
-  it("are printed by PreCompact for a compaction given none, cut to Claude Code's cap, and never once a compaction is done", async () => {
+  it("are printed by PreCompact for a compaction given none, cut to Claude Code's cap, and never once a compaction is done", () => {
     const { store, transcript, ctx, event } = setup();
     fs.writeFileSync(transcript, "");
-    const auto = () => recordHandoff(event("PreCompact", { trigger: "auto", custom_instructions: null }), ctx);
+    const auto = () => beforeCompact(event("PreCompact", { trigger: "auto", custom_instructions: null }), ctx);
 
-    const none = await auto();
+    const none = auto();
     assert.equal(none.code, 0, none.stderr);
     assert.equal(none.stdout, undefined, "no suggestion: nothing printed, the project's compact instructions apply");
-    assert.ok(store.getHandoff("cc-1"), "the handoff is recorded all the same");
+    assert.ok(!fs.existsSync(path.join(store.paths.home, "handoffs")), "and stores nothing: the cards' briefs say where the work stands after it");
 
     handleHook(event("Stop", { last_assistant_message: block(`/compact ${HOSTILE}`) }), ctx);
-    assert.equal((await auto()).stdout, HOSTILE_LINE);
-    assert.equal((await recordHandoff(event("PreCompact", { trigger: "manual", custom_instructions: null }), ctx)).stdout, HOSTILE_LINE, "a bare /compact typed in the terminal");
+    assert.equal(auto().stdout, HOSTILE_LINE);
+    assert.equal(beforeCompact(event("PreCompact", { trigger: "manual", custom_instructions: null }), ctx).stdout, HOSTILE_LINE, "a bare /compact typed in the terminal");
     for (const custom of ["keep the plan", HOSTILE_LINE]) {
-      const own = await recordHandoff(event("PreCompact", { trigger: "manual", custom_instructions: custom }), ctx);
+      const own = beforeCompact(event("PreCompact", { trigger: "manual", custom_instructions: custom }), ctx);
       assert.equal(own.stdout, undefined, `a compaction with its own instructions (${custom.slice(0, 13)}) gets no others`);
     }
 
     handleHook(event("Stop", { last_assistant_message: block(`/compact ${"keep every decision; ".repeat(1000)}`) }), ctx);
-    const long = (await auto()).stdout ?? "";
+    const long = auto().stdout ?? "";
     assert.ok(long.length <= COMPACT_INSTRUCTIONS_MAX && long.startsWith("keep every decision; keep"), `${long.length} characters`);
 
     // An automatic compaction mid-turn: the turn's suggestion is not on the session yet, and it is the latest.
     fs.writeFileSync(transcript, line({ type: "user", message: { content: "go on" } }) + said(block("/compact from this very turn")) + line({ type: "user", message: { content: [{ type: "tool_result" }] } }));
-    assert.equal((await auto()).stdout, "from this very turn");
+    assert.equal(auto().stdout, "from this very turn");
 
     // A sub-agent compacting its own context fires both hooks with the session's id and transcript.
-    const sub = await recordHandoff(event("PreCompact", { trigger: "auto", custom_instructions: null, agent_id: "a1" }), ctx);
+    const sub = beforeCompact(event("PreCompact", { trigger: "auto", custom_instructions: null, agent_id: "a1" }), ctx);
     assert.deepEqual(sub, { code: 0 }, "a sub-agent's summary keeps its own task, not the session's suggestion");
     store.updateSession("cc-1", (s) => ({ ...s, state: "working" as const }));
     const kept = instructionsOf(store);
@@ -164,7 +164,7 @@ describe("suggested compact instructions", () => {
     handleHook(event("SessionStart", { source: "compact" }), ctx);
     // The compaction summary starts the transcript again: what came before it is the compacted context.
     fs.appendFileSync(transcript, line({ type: "system", subtype: "compact_boundary" }) + line({ type: "user", isCompactSummary: true, message: { content: "This session is being continued…" } }));
-    assert.equal((await auto()).stdout, undefined, "an old suggestion never compacts the context that followed it");
+    assert.equal(auto().stdout, undefined, "an old suggestion never compacts the context that followed it");
     handleHook(event("Stop", { last_assistant_message: "Continued." }), ctx);
     assert.equal(instructionsOf(store), undefined, "nor comes back at the next end of a turn");
   });
@@ -184,6 +184,7 @@ describe("suggested compact instructions", () => {
       });
     assert.deepEqual(await run({ trigger: "auto", custom_instructions: null }), { code: 0, stdout: "keep the plan and the decisions" });
     assert.deepEqual(await run({ trigger: "manual", custom_instructions: "my own" }), { code: 0, stdout: "" });
+    assert.deepEqual(await run({ session_id: "../x", trigger: "auto", custom_instructions: null }), { code: 1, stdout: "" }, "a broken input exits 1, never 2, which would block the compaction");
   });
 
   it("are typed after /compact as one line, by the compact action only", () => {
@@ -340,12 +341,12 @@ describe("a compaction of the session's context", () => {
   const compacting = (store: Store) => store.getSession("cc-1")?.compacting;
   const marks = (store: Store) => store.listMessages("cc-1").filter((m) => m.compaction).map((m) => m.compaction?.trigger ?? "unknown");
 
-  it("asked for while the session waits, shows it at work from PreCompact until it starts again compacted, then marks the conversation and waits", async () => {
+  it("asked for while the session waits, shows it at work from PreCompact until it starts again compacted, then marks the conversation and waits", () => {
     const { store, transcript, ctx, event } = setup();
     fs.writeFileSync(transcript, "");
     handleHook(event("Stop", { last_assistant_message: "Done." }), ctx);
     assert.equal(store.getSession("cc-1")?.state, "waiting");
-    await recordHandoff(event("PreCompact", { trigger: "manual", custom_instructions: "" }), ctx);
+    beforeCompact(event("PreCompact", { trigger: "manual", custom_instructions: "" }), ctx);
     assert.equal(compacting(store)?.trigger, "manual");
     assert.ok(!Number.isNaN(Date.parse(compacting(store)?.since ?? "")));
     assert.equal(store.getSession("cc-1")?.state, "waiting", "its state, which decides how the desk delivers to it, is left as it was");
@@ -355,33 +356,33 @@ describe("a compaction of the session's context", () => {
     assert.equal(store.getSession("cc-1")?.state, "waiting");
   });
 
-  it("started by the provider mid-turn, leaves the session at work once done", async () => {
+  it("started by the provider mid-turn, leaves the session at work once done", () => {
     const { store, transcript, ctx, event } = setup();
     fs.writeFileSync(transcript, "");
     handleHook(event("UserPromptSubmit", { prompt: "refactor the store" }), ctx);
     assert.equal(store.getSession("cc-1")?.state, "working");
-    await recordHandoff(event("PreCompact", { trigger: "auto", custom_instructions: null }), ctx);
+    beforeCompact(event("PreCompact", { trigger: "auto", custom_instructions: null }), ctx);
     assert.equal(compacting(store)?.trigger, "auto");
     handleHook(event("SessionStart", { source: "compact" }), ctx);
     assert.equal(store.getSession("cc-1")?.state, "working", "the turn goes on after an automatic compaction: not waiting");
     assert.deepEqual([compacting(store), marks(store)], [undefined, ["auto"]]);
   });
 
-  it("that never ends (cancelled, failed, or its session gone) stops showing at the session's next turn, end of turn, end or start", async () => {
+  it("that never ends (cancelled, failed, or its session gone) stops showing at the session's next turn, end of turn, end or start", () => {
     for (const next of ["UserPromptSubmit", "Stop", "SessionEnd", "SessionStart"]) {
       const { store, transcript, ctx, event } = setup();
       fs.writeFileSync(transcript, "");
-      await recordHandoff(event("PreCompact", { trigger: "manual", custom_instructions: "" }), ctx);
+      beforeCompact(event("PreCompact", { trigger: "manual", custom_instructions: "" }), ctx);
       assert.ok(compacting(store), next);
       handleHook(event(next, next === "UserPromptSubmit" ? { prompt: "go on" } : next === "Stop" ? { last_assistant_message: "Done." } : next === "SessionStart" ? { source: "resume" } : {}), ctx);
       assert.deepEqual([compacting(store), marks(store)], [undefined, []], `${next}: no longer compacting, and nothing compacted`);
     }
   });
 
-  it("of a sub-agent's own context is not the session's", async () => {
+  it("of a sub-agent's own context is not the session's", () => {
     const { store, transcript, ctx, event } = setup();
     fs.writeFileSync(transcript, "");
-    await recordHandoff(event("PreCompact", { trigger: "auto", custom_instructions: null, agent_id: "a1" }), ctx);
+    beforeCompact(event("PreCompact", { trigger: "auto", custom_instructions: null, agent_id: "a1" }), ctx);
     handleHook(event("SessionStart", { source: "compact", agent_id: "a1" }), ctx);
     assert.deepEqual([compacting(store), marks(store)], [undefined, []]);
   });

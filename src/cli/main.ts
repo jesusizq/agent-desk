@@ -422,7 +422,7 @@ const COMMANDS: Record<string, Command> = {
     const { sessionStatus } = await import("../project/refresh.ts");
     const { statusLines } = await import("../core/status.ts");
     const problems: string[] = [];
-    const state = await sessionStatus(store, session, undefined, problems);
+    const state = await sessionStatus(store, session, problems);
     for (const problem of problems) warn("status", `skipped an unreadable record: ${problem}`);
     if (values.json) {
       const { agents, questions, services, reviews, ...rest } = state;

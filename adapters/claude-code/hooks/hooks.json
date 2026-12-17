@@ -170,7 +170,7 @@
           {
             "type": "command",
             "command": "agent-desk-claude hook",
-            "timeout": 60
+            "timeout": 10
           }
         ]
       }

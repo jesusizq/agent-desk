@@ -7,7 +7,7 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import { sessionBranches } from "../src/core/branches.ts";
 import type { Agent, ProjectScan, Session } from "../src/core/model.ts";
-import { branchLine, fitText, statusLines } from "../src/core/status.ts";
+import { branchLine, statusLines } from "../src/core/status.ts";
 import { deskHelper, runsLoadGate } from "../src/project/busy.ts";
 import { branchRef, GitError } from "../src/project/git.ts";
 import { refreshScan, sessionStatus } from "../src/project/refresh.ts";
@@ -485,11 +485,6 @@ describe("a session's branches", () => {
     assert.ok(lines.includes("Agents not finished:"));
     assert.ok(lines.includes("  (1 finished agent's branch is gone, integrated or deleted; not listed)"));
     assert.ok(!lines.some((l) => l.includes("agent/old-one")));
-    const many = Array.from({ length: 100 }, (_, i) => `line ${i} ${"x".repeat(50)}`);
-    const cut = fitText(many, 1000, "… (cut)");
-    assert.ok(cut.length <= 1000);
-    assert.ok(cut.endsWith("\n… (cut)"));
-    assert.equal(fitText(["short"], 1000, "… (cut)"), "short");
   });
 
   it("tells a live session the agents an ended session of its process left running, with their branches, and not the ones over before it", async () => {
@@ -514,7 +509,7 @@ describe("a session's branches", () => {
     store.upsertSession({ id: "new", provider: "Test", project, process: proc });
     const status = async (id: string) => {
       const problems: string[] = [];
-      const input = await sessionStatus(store, store.getSession(id) as Session, undefined, problems);
+      const input = await sessionStatus(store, store.getSession(id) as Session, problems);
       assert.deepEqual(problems, []);
       return { agents: input.agents.map((a) => a.name), rows: input.branches?.rows.flatMap((r) => (r.agent ? [r.agent.name] : [])), lines: statusLines(input) };
     };

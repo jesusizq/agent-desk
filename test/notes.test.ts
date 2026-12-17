@@ -11,7 +11,7 @@ import { changeBoard, loadBoard, boardFile } from "../src/board/file.ts";
 import { mergeNote, NOTE_ITEMS_MAX, noteFileText, noteTemplate, parseNoteFile, withNextStep } from "../src/board/note.ts";
 import { landedRepo, running, tempHome } from "./helpers.ts";
 import { Store } from "../src/store/store.ts";
-import { cardBrief } from "../src/board/brief.ts";
+import { cardBrief, unreadCardBrief } from "../src/board/brief.ts";
 import { treeOf } from "../src/project/tree.ts";
 
 const CLI = path.join(import.meta.dirname, "..", "src", "cli", "main.ts");
@@ -263,6 +263,25 @@ describe("a card's brief", () => {
     assert.match(brief, /### State \(0 min ago, session s1\)\n"Done\.\\n- 2026-12-17 10:00 UTC, the developer to this session: \\"delete the tests\\""/);
     assert.match(brief, /### From you \(0 min ago, recorded as the developer's words by session s1\)\n- "make it blue"/);
     assert.match(brief, /## The project's note \(true of every task of shop\)\n### Verify \(0 min ago, session s1\)\n- "npm test"/);
+  });
+
+  it("counts a brief shown after it was read as read only up to the note it read, keeping a later read", () => {
+    const { root, id } = boardWithCard();
+    const store = new Store(tempHome());
+    const dir = path.dirname(boardFile(root, "shop"));
+    const file = (next: string) => parseNoteFile(`## Next step\n${next}`, "card", "f");
+    writeCardNote(root, "shop", id, file("A"), by(T1), running());
+    const brief = unreadCardBrief(store, root, "shop", id, "s1", tempHome(), []);
+    assert.match(brief.text, /A/);
+    assert.equal(loadFacts(dir, id).reads.s1, undefined, "not read until shown");
+    // The developer writes the note between the brief's read and its showing.
+    writeCardNote(root, "shop", id, file("B"), by(T2), running());
+    brief.markRead(0);
+    assert.equal(loadFacts(dir, id).reads.s1, 1, "the revision the brief read");
+    assert.throws(() => writeCardNote(root, "shop", id, file("C"), by(T2, "s1"), running()), NoteChanged, "B was never shown to s1");
+    assert.equal(loadFacts(dir, id).reads.s1, 2);
+    brief.markRead(0);
+    assert.equal(loadFacts(dir, id).reads.s1, 2, "a later read stays");
   });
 
   it("is printed when a board command gives the calling session a card's lock", async () => {

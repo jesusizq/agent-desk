@@ -22,7 +22,6 @@ import {
   type Metrics,
   type MessageAuthor,
   type ConversationEntry,
-  type Handoff,
   type CardTake,
   type ClosedProject,
   type ProjectScan,
@@ -45,7 +44,6 @@ import {
   readSavedReplies,
   type PlanWindow,
   readConversationEntry,
-  readHandoff,
   readCardTake,
   readProjectScan,
   readQuestion,
@@ -3476,20 +3474,6 @@ export class Store {
 
   listProjectScans(problems?: string[]): ProjectScan[] {
     return this.readAll(this.paths.projectsDir, readProjectScan, problems);
-  }
-
-  // ── Handoffs ──────────────────────────────────────────────────────────
-
-  putHandoff(handoff: Handoff): Handoff {
-    const next = readHandoff(handoff);
-    writeJson(this.paths.handoff(next.sessionId), next);
-    return next;
-  }
-
-  getHandoff(sessionId: string): Handoff | undefined {
-    const file = this.paths.handoff(sessionId);
-    const raw = readJson(file);
-    return raw === undefined ? undefined : readHandoff(raw, file);
   }
 
   // ── Cards passed to a started session ───────────────────────────────────

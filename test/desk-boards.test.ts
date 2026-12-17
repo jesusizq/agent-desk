@@ -462,7 +462,7 @@ describe("project boards in the desk's state", () => {
 describe("who may change a board", () => {
   // Only the CLI and the desk's edits of a board (one module, at the developer's action) write boards; the rest of
   // the desk and the adapters read them, tell their refusals apart and keep notices. Names outside this list are refused by default.
-  const READS = new Set(["BOARDS_ROOT_MARK", "boardView", "boardFile", "archiveFile", "boardLabel", "boardsRoot", "projectBoard", "isBoardProject", "loadBoard", "loadArchive", "cutMarks", "cardSha", "AmbiguousName", "BoardChanged", "BoardMissing", "CardLocked", "LineRefused", "TitleRefused", "TitleTaken", "heldBy", "heldToday", "freeCards", "BOARD_WRITES", "UnknownName", "noticeLine", "noticeText", "noCardText", "leftCardsText", "NO_CARD_OPENING"]);
+  const READS = new Set(["BOARDS_ROOT_MARK", "boardView", "boardFile", "archiveFile", "boardLabel", "boardsRoot", "projectBoard", "isBoardProject", "loadBoard", "loadArchive", "cutMarks", "cardSha", "AmbiguousName", "BoardChanged", "BoardMissing", "CardLocked", "LineRefused", "TitleRefused", "TitleTaken", "heldBy", "heldToday", "freeCards", "BOARD_WRITES", "UnknownName", "noticeLine", "noticeText", "noCardText", "leftCardsText", "leftCardsLine", "NO_CARD_OPENING"]);
   const WRITERS = ["src/cli/", "src/board/", "src/server/board-moves.ts"];
 
   // The store keeps the desk's notices of moved cards (src/board/notice.ts) with these, which touch no board.
@@ -475,8 +475,9 @@ describe("who may change a board", () => {
   // card the session holds, and the work since that note (src/board/card-files.ts), under the board's lock.
   for (const name of ["recordNextStep", "recordNoteWork"]) READS.add(name);
   // The one lock an adapter writes: at a session's start, the card the developer continued in it («Continue in a new
-  // session») passes to it from its holder (src/board/pass.ts), under the board's lock; and that card's brief.
-  for (const name of ["passCard", "cardBrief"]) READS.add(name);
+  // session») passes to it from its holder (src/board/pass.ts), under the board's lock; and that card's brief, as the
+  // briefs of the cards a session holds at a compacted or resumed start, each note counted read once its brief is shown.
+  for (const name of ["passCard", "unreadCardBrief"]) READS.add(name);
   // A card's note, facts and when its note was written, read (src/board/card-folder.ts), where its note is, the board with
   // whether a pass took a card from a session during its turn (src/board/card-files.ts, one read under the board's lock), and a text quoted as the desk quotes it.
   for (const name of ["loadFacts", "loadNote", "noteStamps", "cardNotePath", "boardAndPassedAway", "quoted"]) READS.add(name);

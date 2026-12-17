@@ -7,7 +7,7 @@ import { tmuxLocation } from "../../src/core/tmux.ts";
 import { type ErrorLog, keepCrashes, reasonOf, sayOnStderr } from "../../src/store/error-log.ts";
 import { storeHome } from "../../src/store/paths.ts";
 import { Store } from "../../src/store/store.ts";
-import { deliverWhileWorking, guardBoardWrite, handleHook, type HookOutput, readHookInput, recordHandoff, transcriptOf, waitForAnswer, waitForDialog, waitForPermission } from "./hooks.ts";
+import { deliverWhileWorking, guardBoardWrite, handleHook, type HookOutput, readHookInput, beforeCompact, transcriptOf, waitForAnswer, waitForDialog, waitForPermission } from "./hooks.ts";
 import { metricsFromStatusLine, sessionNameFromStatusLine, settingsFile } from "./statusline.ts";
 import { InputError } from "../../src/core/check.ts";
 import { readStartCommandRequest } from "../../src/core/start.ts";
@@ -62,7 +62,7 @@ async function main(argv: string[], store: Store, doing: Doing): Promise<void> {
   if (command === "hook") {
     const hook = read();
     const ctx = { store, env: process.env, sessionProcess: () => sessionProcess(), startScan: (dir: string) => startScan(store.errors, dir), tmuxLocation: () => tmuxLocation(process.env) };
-    if (hook.event === "PreCompact") finish(await recordHandoff(hook, ctx), store.errors);
+    if (hook.event === "PreCompact") finish(beforeCompact(hook, ctx), store.errors);
     const out = handleHook(hook, ctx);
     if (hook.event === "PermissionRequest" && (out.questionId || out.dialog)) {
       const stop = new AbortController();

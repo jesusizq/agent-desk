@@ -14,7 +14,6 @@ export type Refresh = {
   sizes: boolean;
   /** While another scan of the project runs: `skip` reads nothing, `read` reads git without storing (that scan stores its own). */
   whenBusy: "skip" | "read";
-  timeoutMs?: number;
 };
 
 /**
@@ -27,7 +26,7 @@ export async function refreshScan(store: Store, dir: string, how: Refresh, probl
   if (!release && how.whenBusy === "skip") return undefined;
   try {
     const sessions = store.listSessions(problems).flatMap((s) => (s.process && !sessionFinished(s) ? [s.process] : []));
-    const scan = await scanProject(dir, store.getProjectScan(id), new Date(), { sizes: how.sizes, branches: agentBranches(store, dir, problems), sessions, ...(how.timeoutMs === undefined ? {} : { timeoutMs: how.timeoutMs }) });
+    const scan = await scanProject(dir, store.getProjectScan(id), new Date(), { sizes: how.sizes, branches: agentBranches(store, dir, problems), sessions });
     return { scan: release ? store.putProjectScan(scan) : scan, stored: release !== undefined };
   } finally {
     release?.();
@@ -47,12 +46,12 @@ function agentBranches(store: Store, dir: string, problems: string[]): string[] 
  * the sessions that ran in any process it ran in, now or before: ranIn, shownUnder), open questions, local servers
  * and its project's reviews.
  */
-export async function sessionStatus(store: Store, session: Session, timeoutMs: number | undefined, problems: string[]): Promise<StatusInput> {
+export async function sessionStatus(store: Store, session: Session, problems: string[]): Promise<StatusInput> {
   const dir = session.project.dir;
   let scan: ProjectScan | undefined;
   let gitError: string | undefined;
   try {
-    scan = (await refreshScan(store, dir, { sizes: false, whenBusy: "read", ...(timeoutMs === undefined ? {} : { timeoutMs }) }, problems))?.scan;
+    scan = (await refreshScan(store, dir, { sizes: false, whenBusy: "read" }, problems))?.scan;
   } catch (error) {
     gitError = (error as Error).message;
     scan = store.getProjectScan(projectId(dir));

@@ -46,8 +46,9 @@ function refuseHeldNote(at: CardAt, writer: BoardWriter): void {
   }
 }
 
+/** Counts revision `rev` of a note read by `session`; a later one it read already stays (a brief's read is counted after it). */
 const markRead = (dir: string, cardId: string, session: string | undefined, rev: number): void => {
-  if (session !== undefined) changeFacts(dir, cardId, (f) => (f.reads[session] === rev ? f : { ...f, reads: { ...f.reads, [session]: rev } }));
+  if (session !== undefined) changeFacts(dir, cardId, (f) => ((f.reads[session] ?? 0) >= rev ? f : { ...f, reads: { ...f.reads, [session]: rev } }));
 };
 
 export type NoteWritten = { card?: { id: string; title: string }; note: Note; said: string[] };
@@ -96,14 +97,21 @@ export function removeProjectNoteItem(root: string, project: string, key: string
   });
 }
 
-/** The card `ref` names, its note and facts, the note counted as read by `session` (a brief, or the note printed). */
-export function readCard(root: string, project: string, ref: string, session: string | undefined): { at: CardAt; id: string; note: Note | undefined; facts: CardFacts; dir: string } {
+/** The card `ref` names, its note and facts, the note counted as read by `session` (a brief, or the note printed); `lock` as withBoardLock takes it. */
+export function readCard(root: string, project: string, ref: string, session: string | undefined, lock: { waitMs?: number } = {}): { at: CardAt; id: string; note: Note | undefined; facts: CardFacts; dir: string } {
   return withBoardLock(root, project, (dir, parsed) => {
     const at = cardWithId(parsed, ref);
     const note = loadNote(dir, at.card.id);
     if (note !== undefined) markRead(dir, at.card.id, session, note.rev);
     return { at, id: at.card.id, note, facts: loadFacts(dir, at.card.id), dir };
-  });
+  }, lock);
+}
+
+/** Counts revision `rev` of card `cardId`'s note as read by `session` (a brief of it shown later than it was read), while the card is on the board. */
+export function markNoteRead(root: string, project: string, cardId: string, session: string, rev: number, lock: { waitMs?: number } = {}): void {
+  withBoardLock(root, project, (dir, parsed) => {
+    if (parsed.cards.some((c) => c.card.id === cardId)) markRead(dir, cardId, session, rev);
+  }, lock);
 }
 
 /**

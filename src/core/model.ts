@@ -32,7 +32,6 @@ import {
   type ConversationEntry,
   type InboxEntry,
   type BranchState,
-  type Handoff,
   type CardTake,
   type ClosedProject,
   type ProjectScan,
@@ -595,16 +594,6 @@ function readBranchState(value: unknown, where: string): BranchState {
   });
 }
 
-export function readHandoff(value: unknown, where = "handoff"): Handoff {
-  const f = fields(value, where);
-  return {
-    sessionId: id(f.sessionId, `${where}.sessionId`),
-    at: isoTime(f.at, `${where}.at`),
-    trigger: oneOf(COMPACTION_TRIGGERS)(f.trigger, `${where}.trigger`),
-    text: text(f.text, `${where}.text`, HANDOFF_MAX),
-  };
-}
-
 /** A card passed to a session the desk starts (CardTake), as the store keeps it. */
 export function readCardTake(value: unknown, where = "card take"): CardTake {
   const f = fields(value, where);
@@ -612,9 +601,6 @@ export function readCardTake(value: unknown, where = "card take"): CardTake {
   if (!CARD_ID.test(card)) throw new InputError(`${where}.card: expected a card's id, got ${JSON.stringify(card)}`);
   return { sessionId: id(f.sessionId, `${where}.sessionId`), project: projectName(f.project, `${where}.project`), card, from: id(f.from, `${where}.from`), at: isoTime(f.at, `${where}.at`) };
 }
-
-/** The most a handoff says, in characters: what a compacted session reads first stays short. */
-export const HANDOFF_MAX = 3000;
 
 export function readSeen(value: unknown, where = "seen"): Seen {
   return { since: isoTime(fields(value, where).since, `${where}.since`) };

@@ -1,5 +1,5 @@
 // A session's branches: its agents' checkouts and branches, and its project's other checkouts, as the
-// project's last scan read them. Pure: the page, `agent-desk status` and the handoff show the same rows.
+// project's last scan read them. Pure: the page and `agent-desk status` show the same rows.
 import * as path from "node:path";
 import type { Agent, BranchRow, BranchState, ProjectScan, Session, SessionBranches, Worktree } from "./protocol.ts";
 

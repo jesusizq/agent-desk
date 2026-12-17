@@ -1,6 +1,5 @@
 // Where a session's work stands, as plain text for the session itself: its branches and agents, what it
-// asked the developer, its local servers and its project's open reviews. `agent-desk status` prints it
-// live; the handoff before a compaction records it.
+// asked the developer, its local servers and its project's open reviews, as `agent-desk status` prints it.
 import * as path from "node:path";
 import { type Agent, type BranchRow, type Question, type Review, reviewStatus, type Service, type Session, type SessionBranches } from "./model.ts";
 import { inToReview } from "../web/review-rules.js";
@@ -83,23 +82,6 @@ function pushLine(r: Pick<BranchRow, "main" | "upstream" | "unpushed" | "noUpstr
   if (r.unpushed !== undefined) return r.unpushed > 0 ? `${r.unpushed} not pushed to ${r.upstream}` : undefined;
   if (r.upstream !== undefined) return `upstream ${r.upstream} gone`;
   return r.noUpstream && r.main ? "no upstream" : undefined;
-}
-
-/** Joins lines and cuts them at `max` characters, at a line's end, saying so. */
-export function fitText(lines: readonly string[], max: number, cutNote: string): string {
-  const whole = lines.join("\n");
-  if (whole.length <= max) return whole;
-  const room = max - cutNote.length - 1;
-  const kept: string[] = [];
-  let used = 0;
-  for (const line of lines) {
-    if (used + line.length + 1 > room) break;
-    kept.push(line);
-    used += line.length + 1;
-  }
-  // A single line longer than the room is cut inside it.
-  if (kept.length === 0) kept.push(whole.slice(0, room));
-  return [...kept, cutNote].join("\n");
 }
 
 /** "<1 min", "12 min", "3 h", "2 d": how long before `now`. */

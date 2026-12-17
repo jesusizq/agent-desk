@@ -47,6 +47,7 @@ export class StorePaths {
   sessionNotices(sessionId: string) { return this.inside(this.noticesDir, id(sessionId, "session id")); }
   notice(sessionId: string, key: string) { return this.inside(this.sessionNotices(sessionId), `${id(key, "notice key")}.json`); }
   get projectsDir() { return path.join(this.home, "projects"); }
+  /** Retired: an older store's compaction handoffs, left unread, each removed with its session (sessionParts). */
   get handoffsDir() { return path.join(this.home, "handoffs"); }
   handoff(sessionId: string) { return this.inside(this.handoffsDir, `${id(sessionId, "session id")}.json`); }
   /** The card each session the desk started is to take at its first SessionStart (CardTake), by the new session's id. */

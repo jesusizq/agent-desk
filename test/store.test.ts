@@ -1102,6 +1102,9 @@ describe("archive", () => {
     stop();
     store.upsertAgent("old", "worker", { goal: "x" });
     store.updateSession("old", (s) => ({ ...s, state: "ended", endedAt: new Date(now).toISOString() }));
+    // An older store's compaction handoff, no longer read, goes with its session.
+    fs.mkdirSync(store.paths.handoffsDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(store.paths.handoff("old"), JSON.stringify({ sessionId: "old", at: new Date(now).toISOString(), trigger: "auto", text: "Branches: none" }), { mode: 0o600 });
     now = Date.parse("2026-03-15T00:00:00.000Z");
     const openQ = store.ask({ sessionId: "live", kind: "question", text: "Still open?" });
     const old = Date.parse("2026-01-01T00:00:00.000Z") / 1000;
@@ -1118,6 +1121,7 @@ describe("archive", () => {
     assert.equal(store.imageFile(oldR.images[0]?.id ?? ""), undefined);
     assert.equal(store.getSession("old"), undefined);
     assert.deepEqual(store.listAgents("old"), []);
+    assert.deepEqual([fs.existsSync(store.paths.handoff("old")), fs.existsSync(store.paths.archived(store.paths.handoff("old")))], [false, true]);
     assert.equal(store.getQuestion(openQ.id)?.status, "open");
     assert.ok(store.getSession("live"));
   });

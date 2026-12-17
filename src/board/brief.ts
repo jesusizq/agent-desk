@@ -5,11 +5,11 @@
 // developer's instruction. Printed when a session takes a card's lock, and by `agent-desk board brief`.
 import { continuedFrom } from "../core/continued.ts";
 import type { Agent, CheckoutState, ConversationEntry, Question, Session } from "../core/protocol.ts";
-import { commitsAfter, treeOf } from "../project/tree.ts";
+import { commitsAfter, TREE_TIMEOUT_MS, treeOf } from "../project/tree.ts";
 import { reasonOf } from "../store/error-log.ts";
 import type { Store } from "../store/store.ts";
 import type { CardAt } from "./board.ts";
-import { readCard } from "./card-files.ts";
+import { markNoteRead, readCard } from "./card-files.ts";
 import { type CardFacts, type Holder, loadNote } from "./card-folder.ts";
 import { CARD_NOTE, type Note, type NoteEntry, NOTE_ITEM_MAX, NOTE_TEXT_MAX, PROJECT_NOTE, sectionStamp } from "./note.ts";
 
@@ -154,12 +154,15 @@ export function briefText(p: BriefParts): string {
   return out.join("\n");
 }
 
+/** How long a brief waits for the board's lock (`waitMs`) and gives each git command (`gitMs`); unset, their defaults. */
+export type BriefLimits = { waitMs?: number; gitMs?: number };
+
 /** The checkout of `dir` read now, with the commits since `from` (a note's tip); a string saying why when git fails. */
-export function checkoutSince(dir: string, from: string | undefined): BriefParts["checkout"] {
+export function checkoutSince(dir: string, from: string | undefined, gitMs = TREE_TIMEOUT_MS): BriefParts["checkout"] {
   try {
-    const tree = treeOf(dir);
+    const tree = treeOf(dir, undefined, gitMs);
     if (tree === undefined) return undefined;
-    const commitsSinceNote = from === undefined ? undefined : commitsAfter(dir, from);
+    const commitsSinceNote = from === undefined ? undefined : commitsAfter(dir, from, gitMs);
     return commitsSinceNote === undefined ? { tree } : { tree, commitsSinceNote };
   } catch (error) {
     return reasonOf(error);
@@ -168,10 +171,28 @@ export function checkoutSince(dir: string, from: string | undefined): BriefParts
 
 /**
  * The brief of the card `ref` names on `project`'s board, as `me` reads it (its note counted as read), the
- * checkout read in `dir`. Git and the store are read outside the board's lock.
+ * checkout read in `dir`, within `limits`. Git and the store are read outside the board's lock.
  */
-export function cardBrief(store: Store, root: string, project: string, ref: string, me: string | undefined, dir: string, problems: string[]): string {
-  const read = readCard(root, project, ref, me);
+export function cardBrief(store: Store, root: string, project: string, ref: string, me: string | undefined, dir: string, problems: string[], { gitMs, ...lock }: BriefLimits = {}): string {
+  return briefOf(store, project, readCard(root, project, ref, me, lock), me, dir, problems, gitMs);
+}
+
+/**
+ * cardBrief, its note not counted as read yet: `markRead` counts it (markNoteRead, waiting `waitMs` for the board's
+ * lock), for a caller that decides after reading the brief whether to show it. One not shown leaves the note unread.
+ */
+export function unreadCardBrief(store: Store, root: string, project: string, ref: string, me: string, dir: string, problems: string[], { gitMs, ...lock }: BriefLimits = {}): { text: string; markRead: (waitMs: number) => void } {
+  const read = readCard(root, project, ref, undefined, lock);
+  const rev = read.note?.rev;
+  return {
+    text: briefOf(store, project, read, me, dir, problems, gitMs),
+    markRead: (waitMs) => {
+      if (rev !== undefined) markNoteRead(root, project, read.id, me, rev, { waitMs });
+    },
+  };
+}
+
+function briefOf(store: Store, project: string, read: ReturnType<typeof readCard>, me: string | undefined, dir: string, problems: string[], gitMs: number | undefined): string {
   const sessions = new Map(store.listSessions(problems).map((s) => [s.id, s]));
   return briefText({
     project,
@@ -187,7 +208,7 @@ export function cardBrief(store: Store, root: string, project: string, ref: stri
     questions: store.listQuestions(problems),
     agents: (sid) => store.listAgents(sid, problems),
     agentBrief: (sid, launch) => store.agentBrief(sid, launch),
-    checkout: checkoutSince(dir, read.note?.tree?.tip),
+    checkout: checkoutSince(dir, read.note?.tree?.tip, gitMs),
   });
 }
 

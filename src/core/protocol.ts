@@ -611,9 +611,6 @@ export type BranchRow = {
  */
 export type SessionBranches = { sessionId: string; projectId: string; baseBranch?: string; checkedAt: string; rows: BranchRow[]; hidden: number; gone: number };
 
-/** The mechanical half of a session's handoff, recorded by its adapter before its context is compacted. */
-export type Handoff = { sessionId: string; at: string; trigger: CompactionTrigger; text: string };
-
 /**
  * A card passed to a session the desk starts («Continue in a new session» of session `from`): written at the
  * start under the id the desk gives the new session (`sessionId`), taken at its first SessionStart, when the
