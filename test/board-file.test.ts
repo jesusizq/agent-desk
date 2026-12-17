@@ -111,6 +111,61 @@ describe("the review of a board's whole text", () => {
     assert.deepEqual(reviewFile(handWritten, handWritten, known, []).changes, [], "a card written without an id gets one at any write: no change of the save");
     assert.deepEqual(reviewFile(handWritten, parseBoard("## Todo\n- Search #b2c3d4\n- Written by hand\n- Written by hand\n"), known, []).changes, [{ kind: "new", title: "Written by hand", column: "Todo", line: 4 }], "one more of its title is new");
   });
+  it("knows a card written without an id by its title: deleted when no line has it, as one with an id is, kept when one in another column does", () => {
+    const hand = parseBoard("## Doing\n- Hand card [lock] s1\n\n## Todo\n- Search #b2c3d4\n- Loose idea\n");
+    const without = parseBoard("## Doing\n\n## Todo\n- Search #b2c3d4\n");
+    assert.deepEqual(reviewFile(hand, without, known, []).changes, [
+      { kind: "deleted", title: "Hand card", column: "Doing", lock: "s1" },
+      { kind: "deleted", title: "Loose idea", column: "Todo" },
+    ]);
+    assert.deepEqual(fileText(hand, without, known, [], () => "e5f6a7").gone.map((g) => g.card.title), ["Hand card", "Loose idea"], "the save deletes them, so a lock on one is judged");
+    const moved = parseBoard("## Doing\n- Loose idea\n\n## Todo\n- Search #b2c3d4\n- Hand card [lock] s1\n");
+    assert.deepEqual(reviewFile(hand, moved, known, []).changes, [], "each still on a line of the text, in another column");
+    assert.deepEqual(fileText(hand, moved, known, [], () => "e5f6a7").gone, []);
+    const twins = parseBoard("## Doing\n- Loose idea\n\n## Todo\n- Loose idea\n");
+    assert.deepEqual(reviewFile(twins, parseBoard("## Doing\n\n## Todo\n- Loose idea\n"), known, []).changes, [{ kind: "deleted", title: "Loose idea", column: "Doing" }], "of two with one title, the one left in its column is kept");
+  });
+  it("pairs a card written without an id before asking of it, by its title as the board compares titles, its lock and column first", () => {
+    const give = () => "e5f6a7";
+    const both = parseBoard("## Doing\n- Search [lock] s1\n\n## Todo\n- Search #b2c3d4\n");
+    const kept = parseBoard("## Doing\n- Search [lock] s1\n\n## Todo\n");
+    assert.deepEqual(reviewFile(both, kept, known, []), { questions: [], changes: [{ kind: "deleted", id: "b2c3d4", title: "Search", column: "Todo" }] }, "the card without an id is still there: no id is lost on it");
+    assert.deepEqual(fileText(both, kept, known, [], give).gone.map((g) => g.card.id), ["b2c3d4"]);
+    const hand = parseBoard("## Todo\n- Loose idea\n");
+    const foreign = parseBoard("## Todo\n- Loose idea #f0f0f0\n");
+    const asked = [{ kind: "foreign", id: "f0f0f0", title: "Loose idea", line: 2 }];
+    assert.deepEqual(reviewFile(hand, foreign, known, []), { questions: asked, changes: [] }, "unanswered, it may be the card");
+    assert.deepEqual(reviewFile(hand, foreign, known, [{ line: 2, id: "f0f0f0", answer: "remove" }]).changes, [], "its id gone, it is the card");
+    assert.deepEqual(fileText(hand, foreign, known, [{ line: 2, id: "f0f0f0", answer: "remove" }], give).gone, []);
+    assert.deepEqual(reviewFile(hand, foreign, known, [{ line: 2, id: "f0f0f0", answer: "title" }]).changes, [{ kind: "new", title: "Loose idea", column: "Todo", line: 2 }, { kind: "deleted", title: "Loose idea", column: "Todo" }], "the id part of its title, it is another card");
+    assert.deepEqual(reviewFile(hand, parseBoard("## Todo\n- loose idea\n"), known, []).changes, [], "a title that looks the same");
+    const locked = parseBoard("## Doing\n- Loose idea [lock] s1\n\n## Todo\n- Loose idea\n");
+    const movedLocked = parseBoard("## Doing\n\n## Todo\n- Loose idea [lock] s1\n");
+    assert.deepEqual(reviewFile(locked, movedLocked, known, []).changes, [{ kind: "deleted", title: "Loose idea", column: "Todo" }], "of two, the one with its lock is kept, in any column");
+    assert.deepEqual(fileText(locked, movedLocked, known, [], give).gone.map((g) => g.card.lock), [undefined]);
+    const held = parseBoard("## Doing\n- Foo #a1b2c3 [lock] s1\n\n## Todo\n- Foo\n");
+    const idDropped = parseBoard("## Doing\n- Foo [lock] s1\n\n## Todo\n");
+    const lost = { kind: "lost", id: "a1b2c3", title: "Foo", line: 2 };
+    assert.deepEqual(reviewFile(held, idDropped, known, []).questions, [lost], "a card under an id now on no line fits it better than the one without an id: asked");
+    const keeps = [{ line: 2, id: "a1b2c3", answer: "id" as const }];
+    assert.deepEqual(reviewFile(held, idDropped, known, keeps).changes, [{ kind: "deleted", title: "Foo", column: "Todo" }], "it keeps its id: the one without an id is deleted");
+    assert.deepEqual(fileText(held, idDropped, known, keeps, give).gone.map((g) => [g.column, g.card.id]), [["Todo", undefined]]);
+    const tie = parseBoard("## Doing\n- Foo #a1b2c3 [lock] s1\n- Foo [lock] s2\n");
+    assert.deepEqual(reviewFile(tie, parseBoard("## Doing\n- Foo\n"), known, []).questions, [lost], "as close as the one without an id: asked, which deletes nothing");
+    assert.deepEqual(reviewFile(tie, parseBoard("## Doing\n- Foo\n"), known, []).changes, [], "while it is asked, the held one without an id is not shown deleted");
+    const two = parseBoard("## Doing\n- Foo #a1b2c3\n- Foo #b2c3d4 [lock] s2\n\n## Todo\n- Foo\n");
+    const heldKept = parseBoard("## Doing\n- Foo [lock] s2\n\n## Todo\n");
+    assert.deepEqual(reviewFile(two, heldKept, known, []).questions, [{ kind: "lost", id: "b2c3d4", title: "Foo", line: 2 }], "the closest vanished id is the one asked");
+    assert.deepEqual(reviewFile(two, heldKept, known, [{ line: 2, id: "b2c3d4", answer: "id" }]).changes.map((c) => [c.kind, "id" in c ? c.id : undefined]), [["deleted", "a1b2c3"], ["deleted", undefined]]);
+    const many = parseBoard("## Doing\n- Foo #a1b2c3 [lock] s1\n- Foo [lock] s2\n\n## Todo\n- Foo #b2c3d4\n- Foo\n");
+    const manyAfter = parseBoard("## Doing\n- Foo [lock] s2\n- Foo [lock] s1\n\n## Todo\n- Foo\n");
+    assert.deepEqual(reviewFile(many, manyAfter, known, []).questions, [{ kind: "lost", id: "a1b2c3", title: "Foo", line: 3 }, { kind: "lost", id: "b2c3d4", title: "Foo", line: 6 }], "each line asked of the id closest to it");
+    const bothIds = [{ line: 3, id: "a1b2c3", answer: "id" as const }, { line: 6, id: "b2c3d4", answer: "id" as const }];
+    assert.deepEqual(reviewFile(many, manyAfter, known, bothIds).changes, [{ kind: "deleted", title: "Foo", column: "Todo" }], "each keeps its id: the Todo one without an id is deleted, the held one kept");
+    const notTodo = [{ line: 3, id: "a1b2c3", answer: "id" as const }, { line: 6, id: "b2c3d4", answer: "new" as const }];
+    assert.deepEqual(reviewFile(many, manyAfter, known, notTodo).changes, [{ kind: "deleted", id: "b2c3d4", title: "Foo", column: "Todo" }], "not #b2c3d4: it is the Todo one without an id, not a new card");
+    assert.deepEqual(fileText(many, manyAfter, known, notTodo, give).gone.map((g) => g.card.id), ["b2c3d4"]);
+  });
   it("lists what only «Edit file» changes: subtasks or cards put in another order, other lines, a lock taken off or put on", () => {
     const after = parseBoard(`## Doing
 - Pay button #a1b2c3
@@ -290,6 +345,30 @@ describe("«Edit file» and a hand change's notice, on the desk's server", () =>
     assert.equal(refused.status, 423);
     assert.match(refused.body.error ?? "", /^"Pay button" is locked by session s1, which is still running/);
     assert.equal(raw(), before);
+  });
+
+  it("refuses to delete in the text a card written without an id that a session still running holds, and reviews its delete as an id's", async () => {
+    fs.writeFileSync(file(), raw().replace("## Doing\n", "## Doing\n- Hand card [lock] s1\n"));
+    const before = raw();
+    const text = before.replace("- Hand card [lock] s1\n", "");
+    const review = await ok("file-review", { base: before, text, choices: [] });
+    assert.deepEqual(review, { questions: [], changes: [{ kind: "deleted", title: "Hand card", column: "Doing", lock: "s1" }] });
+    const refused = await answer(await post("file", { sha: boardSha(before), text, choices: [] }));
+    assert.equal(refused.status, 423);
+    assert.match(refused.body.error ?? "", /^"Hand card" is locked by session s1, which is still running/);
+    assert.equal(raw(), before);
+  });
+
+  it("saves a text deleting a card whose title a held card written without an id carries, that card kept", async () => {
+    fs.writeFileSync(file(), raw().replace("## Doing\n", "## Doing\n- Search [lock] s1\n"));
+    const before = raw();
+    const search = parseBoard(before).cards.find((c) => c.card.title === "Search" && c.card.id !== undefined)?.card.id ?? assert.fail("no Search with an id");
+    const text = before.replace(`- Search #${search}\n`, "");
+    const review = await ok("file-review", { base: before, text, choices: [] });
+    assert.deepEqual(review, { questions: [], changes: [{ kind: "deleted", id: search, title: "Search", column: "Todo" }] });
+    await ok("file", { sha: boardSha(before), text, choices: [] });
+    const now = parseBoard(raw()).cards.filter((c) => c.card.title === "Search");
+    assert.deepEqual(now.map((c) => [c.column, c.card.lock, c.card.id === search]), [["Doing", "s1", false]]);
   });
 
   it("lets the developer choose which of two cards keeps the id a hand copy put on both, the text otherwise unchanged", async () => {

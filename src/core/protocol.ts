@@ -768,13 +768,14 @@ export type FileQuestion =
  * locked or unlocked (`locks`, the sessions its lines named before and after), put elsewhere among the cards of its
  * column (`reordered`), or with other lines changed (`lines`: notes, links, its subtasks' order, the lines' form);
  * `new`, a card that gets its id at the save; `back`, one carrying an id the board gave that no line of the text read
- * carries; `deleted`, a card of the text read whose lines are gone. `lock`: the session its lines name.
+ * carries; `deleted`, a card of the text read whose lines are gone (`id` absent for one written without). `lock`: the
+ * session its lines name.
  */
 export type FileChange =
   | { kind: "changed"; id: string; title: string; from: ColumnName; to: ColumnName; edits: CardChange[]; lock?: string; locks?: { was?: string; now?: string }; reordered?: true; lines?: true }
   | { kind: "new"; title: string; column: ColumnName; line: number }
   | { kind: "back"; id: string; title: string; column: ColumnName; line: number }
-  | { kind: "deleted"; id: string; title: string; column: ColumnName; lock?: string };
+  | { kind: "deleted"; id?: string; title: string; column: ColumnName; lock?: string };
 
 /** What saving the text does (`changes`, in the text's order, the deleted last) and what it asks first (`questions`). */
 export type FileReview = { changes: FileChange[]; questions: FileQuestion[] };

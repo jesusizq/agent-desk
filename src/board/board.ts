@@ -416,7 +416,7 @@ function cardFor(parsed: ParsedBoard, ref: CardRef): CardAt {
 const LISTED = 30;
 
 /** Two titles that look the same: equal but for case and emoji variation selectors (U+FE0E, U+FE0F), which draw the same text. */
-const lookKey = (title: string): string => title.replace(/[\uFE0E\uFE0F]/g, "").toLowerCase();
+export const lookKey = (title: string): string => title.replace(/[\uFE0E\uFE0F]/g, "").toLowerCase();
 
 function pick<T>(items: readonly T[], ref: string, name: (item: T) => string, what: string, label: (item: T) => string): T {
   const want = lineTrim(ref);

@@ -316,8 +316,12 @@ function side() {
   );
 }
 
-/** What saving does, a line per card. @param {FileChange[]} changes */
-const changeList = (changes) => h("ul", { class: "plain bf-changes" }, changes.map((c, i) => h("li", { class: "bf-c", "data-key": `c-${i}-${"id" in c ? c.id : c.title}` }, h("code", { class: "bf-id" }, "id" in c ? `#${c.id}` : TEXT.boardFile.newTag), h("span", {}, codePointMarks(changeText(c))))));
+/** What saving does, a line per card; a card deleted that was written without an id shows none. @param {FileChange[]} changes */
+const changeList = (changes) =>
+  h("ul", { class: "plain bf-changes" }, changes.map((c, i) => {
+    const id = c.kind === "new" ? undefined : c.id;
+    return h("li", { class: "bf-c", "data-key": `c-${i}-${id ?? c.title}` }, id === undefined && c.kind !== "new" ? null : h("code", { class: "bf-id" }, id === undefined ? TEXT.boardFile.newTag : `#${id}`), h("span", {}, codePointMarks(changeText(c))));
+  }));
 
 /** One card's line of what saving does. @param {FileChange} c */
 function changeText(c) {

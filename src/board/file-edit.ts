@@ -3,7 +3,7 @@
 // never given by the board asks first, each answered by the developer, never by the desk.
 import { fields, InputError, int, list, oneOf, text } from "../core/check.ts";
 import { type CardChange, FILE_ANSWERS, type FileAnswer, type FileChange, type FileChoice, type FileQuestion, type FileReview } from "../core/protocol.ts";
-import { BOARD_MAX_CHARS, boardText, cardIdOf, type ParsedBoard, parseBoard, retitled, type Retitle } from "./board.ts";
+import { BOARD_MAX_CHARS, boardText, cardIdOf, lookKey, type ParsedBoard, parseBoard, retitled, type Retitle } from "./board.ts";
 import { cardChanges } from "./diff.ts";
 import { increasing } from "../web/runs.js";
 
@@ -132,21 +132,60 @@ function compare(before: ParsedBoard, after: ParsedBoard, { given, archived }: F
   const isForeign = (id: string) => given !== undefined && !given.has(id);
   const had = grouped(before.cards, (c) => c.card.id);
 
-  // A card written without an id, whose title a card of the text read had under an id now on no line: each title
-  // lowered once, the ids it had looked up by it.
+  // The ids of the text read now on no line, by the titles their cards had (lookKey, as the board compares titles); a
+  // card of the text written without an id and with one of those titles is asked whether it lost that id.
   const vanished = new Map<string, string[]>();
   for (const [id, cards] of had) {
     if (carriers.has(id)) continue;
-    for (const key of new Set(cards.map((b) => b.card.title.toLowerCase()))) vanished.set(key, [...(vanished.get(key) ?? []), id]);
+    for (const key of new Set(cards.map((b) => lookKey(b.card.title)))) vanished.set(key, [...(vanished.get(key) ?? []), id]);
   }
   const paired = new Set<string>();
   const lostOf = new Map<At, { id: string; title: string }>();
-  for (const c of after.cards) {
-    if (c.card.id !== undefined) continue;
-    const id = vanished.get(c.card.title.toLowerCase())?.find((v) => !paired.has(v));
-    if (id === undefined) continue;
+  const ask = (c: At, id: string): void => {
     paired.add(id);
     lostOf.set(c, { id, title: had.get(id)?.[0]?.card.title ?? c.card.title });
+  };
+  // How alike a card of the text read is to one of the text: the first that holds, the closest; the last always does.
+  const tiers = [(was: At, now: At) => was.card.lock === now.card.lock && was.column === now.column, (was: At, now: At) => was.card.lock === now.card.lock, (was: At, now: At) => was.column === now.column, () => true];
+  const tierOf = (was: At, now: At): number => tiers.findIndex((alike) => alike(was, now));
+  /** The vanished id not asked of yet whose card looks the same as `now` and is closest to it, within tier `bound`. */
+  const closestLost = (now: At, bound: number): string | undefined => {
+    const key = lookKey(now.card.title);
+    let closest: { id: string; tier: number } | undefined;
+    for (const id of vanished.get(key) ?? []) {
+      if (paired.has(id)) continue;
+      const tier = Math.min(...(had.get(id) ?? []).filter((was) => lookKey(was.card.title) === key).map((was) => tierOf(was, now)));
+      if (tier <= bound && (closest === undefined || tier < closest.tier)) closest = { id, tier };
+    }
+    return closest?.id;
+  };
+
+  // A card written without an id is known by its title only (lookKey): each of the text read is a card of the text
+  // that looks the same, the one with its lock and column first, unless a card under a vanished id fits that one as
+  // well or better, which is asked first (asking deletes nothing); it gets its id at any write (changeBoard): no change
+  // of this save. One left over is deleted, so a rename of one is a delete and a new card, refused while held.
+  const bare = grouped(before.cards, (c) => (c.card.id === undefined ? lookKey(c.card.title) : undefined));
+  const take = (now: At, alike: (was: At, now: At) => boolean): boolean => {
+    const left = bare.get(lookKey(now.card.title)) ?? [];
+    const i = left.findIndex((was) => alike(was, now));
+    return i !== -1 && left.splice(i, 1).length === 1;
+  };
+  const takeAlike = (now: At): boolean => tiers.some((alike) => take(now, alike));
+  const bareOf = new Set<At>();
+  for (const [t, alike] of tiers.entries()) {
+    for (const c of after.cards) {
+      if (c.card.id !== undefined || bareOf.has(c) || lostOf.has(c)) continue;
+      const key = lookKey(c.card.title);
+      if (!(bare.get(key) ?? []).some((was) => alike(was, c))) continue;
+      const lost = closestLost(c, t);
+      if (lost !== undefined) ask(c, lost);
+      else if (take(c, alike)) bareOf.add(c);
+    }
+  }
+  for (const c of after.cards) {
+    if (c.card.id !== undefined || bareOf.has(c) || lostOf.has(c)) continue;
+    const id = closestLost(c, tiers.length);
+    if (id !== undefined) ask(c, id);
   }
 
   const questions: FileQuestion[] = [];
@@ -197,23 +236,22 @@ function compare(before: ParsedBoard, after: ParsedBoard, { given, archived }: F
     if (q.kind === "twin") return q.keeps === undefined ? (waiting.add(q.id), undefined) : q.keeps === line(c) ? q.id : null;
     return q.answer === undefined ? (waiting.add(q.id), undefined) : q.answer === "id" ? q.id : null;
   };
-  // A card written without an id in the text read too gets one at any write (changeBoard): no change of this save.
-  const bare = new Map<string, number>();
-  for (const c of before.cards) if (c.card.id === undefined) bare.set(c.card.title, (bare.get(c.card.title) ?? 0) + 1);
-  const wasBare = (c: At): boolean => {
-    const n = c.card.id === undefined && !at.has(line(c)) ? (bare.get(c.card.title) ?? 0) : 0;
-    if (n > 0) bare.set(c.card.title, n - 1);
-    return n > 0;
-  };
   const pairs: { was: At; now: At }[] = [];
   const shown: ({ was: At; now: At; change: FileChange & { kind: "changed" } } | { change: FileChange })[] = [];
   const present = new Set<string>();
   for (const now of after.cards) {
     const id = identity(now);
     const column = now.column;
-    if (id === undefined) continue;
+    // An id written by hand that goes, or one lost that it is not (or may be neither, unanswered), leaves a card that
+    // may be one written without an id.
+    const q = at.get(line(now));
+    const unnamed = (q?.kind === "foreign" && q.answer !== "title") || (q?.kind === "lost" && q.answer !== "id");
+    if (id === undefined) {
+      if (unnamed) takeAlike(now);
+      continue;
+    }
     if (id === null) {
-      if (!wasBare(now)) shown.push({ change: { kind: "new", title: now.card.title, column, line: line(now) } });
+      if (!bareOf.has(now) && !(unnamed && takeAlike(now))) shown.push({ change: { kind: "new", title: now.card.title, column, line: line(now) } });
       continue;
     }
     present.add(id);
@@ -241,8 +279,11 @@ function compare(before: ParsedBoard, after: ParsedBoard, { given, archived }: F
     if (change.edits.length > 0 || change.from !== change.to || change.locks !== undefined || change.reordered || change.lines) changes.push(change);
   }
   // A foreign id was never the board's: its card is the one that now gets an id, not a card deleted.
-  const gone = [...had].filter(([id]) => !present.has(id) && !waiting.has(id) && !isForeign(id)).flatMap(([, cards]) => cards.slice(0, 1));
-  for (const was of gone) changes.push({ kind: "deleted", id: was.card.id ?? fail("a card without an id was taken for deleted"), title: was.card.title, column: was.column, ...(was.card.lock === undefined ? {} : { lock: was.card.lock }) });
+  const gone = before.cards.filter((b) => {
+    const { id } = b.card;
+    return id === undefined ? (bare.get(lookKey(b.card.title))?.includes(b) ?? false) : had.get(id)?.[0] === b && !present.has(id) && !waiting.has(id) && !isForeign(id);
+  });
+  for (const was of gone) changes.push({ kind: "deleted", ...(was.card.id === undefined ? {} : { id: was.card.id }), title: was.card.title, column: was.column, ...(was.card.lock === undefined ? {} : { lock: was.card.lock }) });
   return { questions, changes, pairs, gone };
 }
 
