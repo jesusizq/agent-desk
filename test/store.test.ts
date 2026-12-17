@@ -1059,6 +1059,64 @@ describe("a reply that did not answer", () => {
     assert.deepEqual(store.listQuestions().map((x) => x.status), ["open"]);
   });
 
+  it("finds the question another process opens again between its reads of the open and the closed folder", () => {
+    const store = testStore();
+    addSession(store);
+    const q = typedNext(store, "Add that line?", "something else");
+    let ran = false;
+    let runs: ReturnType<Store["unanswered"]> | undefined;
+    withFsMock("readdirSync", (real) => ((p: fs.PathLike, o?: unknown) => {
+      const listed = (real as (p: fs.PathLike, o?: unknown) => unknown)(p, o);
+      if (!ran && String(p) === store.paths.questionDir("open")) {
+        ran = true;
+        new Store(store.paths.home).unanswered("s1");
+      }
+      return listed;
+    }) as unknown as typeof fs.readdirSync, () => (runs = store.unanswered("s1")));
+    assert.ok(ran);
+    assert.deepEqual(runs?.alreadyOpen.map((x) => x.id), [q.id], "the other process opened it; this run found it open");
+  });
+
+  for (const move of ["closed", "opened again"] as const) {
+    it(`finds a question ${move} by another process right after its first read`, () => {
+      const store = testStore();
+      addSession(store);
+      const q = move === "closed" ? store.ask({ sessionId: "s1", kind: "question", text: "Add?" }) : typedNext(store, "Add?", "something else");
+      const files = [store.paths.question(q.id, "open"), store.paths.question(q.id, "closed")];
+      const other = new Store(store.paths.home);
+      let ran = false;
+      let found: ReturnType<Store["getQuestion"]>;
+      withFsMock("readFileSync", (real) => ((p: fs.PathOrFileDescriptor, o?: unknown) => {
+        try {
+          return (real as (p: fs.PathOrFileDescriptor, o?: unknown) => unknown)(p, o);
+        } finally {
+          if (!ran && files.includes(String(p))) {
+            ran = true;
+            if (move === "closed") other.closeOpen("s1", { answer: "yes", probable: true });
+            else other.unanswered("s1");
+          }
+        }
+      }) as unknown as typeof fs.readFileSync, () => (found = store.getQuestion(q.id)));
+      assert.ok(ran);
+      assert.equal(found?.id, q.id, "a question moving between the folders is never missing");
+    });
+  }
+
+  it("reads the closed copy of a question whose open leftover cannot be read, which the list still reports", () => {
+    const store = testStore();
+    addSession(store);
+    const q = typedNext(store, "Add?", "something else");
+    const leftover = store.paths.question(q.id, "open");
+    fs.writeFileSync(leftover, '{"id": "q-');
+    assert.equal(store.getQuestion(q.id)?.answer?.text, "something else");
+    const problems: string[] = [];
+    assert.deepEqual(store.listQuestions(problems).map((x) => x.id), [q.id]);
+    assert.equal(problems.length, 1, "said once, though open/ is read twice");
+    assert.ok(problems[0]?.includes(leftover), problems[0]);
+    fs.rmSync(store.paths.question(q.id, "closed"));
+    assert.throws(() => store.getQuestion(q.id), (e: Error) => e.message.includes(leftover), "with no closed copy, it is the question");
+  });
+
   it("attaches an interpretation only to the answer of the turn now running", () => {
     const store = testStore();
     addSession(store);
@@ -1950,6 +2008,27 @@ describe("images attached to what an ended session received", () => {
     assert.ok(problems[0]?.includes(file) && /EISDIR|directory/.test(problems[0]), problems[0]);
   });
 
+  it("keeps an image an open question shows while the closed copy a dead process left beside it remains", () => {
+    const { store, at } = stores();
+    const image = store.addImage(PNG);
+    const stop = store.listen("old");
+    const q = store.answerFromDesk(store.ask({ sessionId: "old", kind: "question", text: "Which?" }).id, "this one", [image]);
+    store.takeInbox("old");
+    stop();
+    // Opened again by a process that died between writing the open copy and removing the closed one.
+    const closed = store.paths.question(q.id, "closed");
+    const left = fs.readFileSync(closed);
+    store.unanswered("old", q.id);
+    fs.writeFileSync(closed, left);
+    at(hoursAgo(25));
+    end(store, "old", hoursAgo(25));
+    at(new Date(NOW).toISOString());
+    const problems: string[] = [];
+    assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, undefined, problems), 0);
+    assert.ok(store.imageFile(image), "the open copy shows it");
+    assert.deepEqual(problems, []);
+  });
+
   it("reports unreadable records without stopping, and deletes nothing while one could still show an image", () => {
     const { store, at, attach } = stores();
     const image = store.addImage(PNG);
@@ -1960,7 +2039,9 @@ describe("images attached to what an ended session received", () => {
     const unreadable = (file: string) => (fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, '{"id": "x", "sess'), file);
     fs.writeFileSync(path.join(store.paths.sessionsDir, "broken.json"), "{");
 
-    for (const file of [unreadable(path.join(store.paths.questionDir("closed"), "q-bad.json")), unreadable(path.join(store.paths.messageDir("live"), "m-bad.json")), unreadable(path.join(store.paths.resultsDir, "r-bad.json"))]) {
+    // One at a time: each must hold the deletion back by itself.
+    for (const file of [path.join(store.paths.questionDir("open"), "q-bad.json"), path.join(store.paths.questionDir("closed"), "q-bad.json"), path.join(store.paths.messageDir("live"), "m-bad.json"), path.join(store.paths.resultsDir, "r-bad.json")]) {
+      unreadable(file);
       const problems: string[] = [];
       assert.equal(store.deleteImagesOfEndedSessions(CUTOFF, undefined, problems), 0, `${file} may show it`);
       assert.ok(store.imageFile(image));

@@ -11,6 +11,9 @@ export function storeHome(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(os.homedir(), ".cache", "agent-desk");
 }
 
+/** Open questions live in questions/open/, closed ones in questions/closed/. */
+export type QuestionFolder = "open" | "closed";
+
 /** Every path the store uses; ids are validated before they become path segments. */
 export class StorePaths {
   readonly home: string;
@@ -103,8 +106,8 @@ export class StorePaths {
   }
 
   session(sessionId: string) { return this.inside(this.sessionsDir, `${id(sessionId, "session id")}.json`); }
-  questionDir(where: "open" | "closed") { return path.join(this.questionsDir, where); }
-  question(questionId: string, where: "open" | "closed") { return this.inside(this.questionDir(where), `${id(questionId, "question id")}.json`); }
+  questionDir(where: QuestionFolder) { return path.join(this.questionsDir, where); }
+  question(questionId: string, where: QuestionFolder) { return this.inside(this.questionDir(where), `${id(questionId, "question id")}.json`); }
   /** One lock per question, whichever folder it is in. */
   questionLock(questionId: string) { return this.inside(this.questionsDir, `${id(questionId, "question id")}.json`); }
   result(resultId: string) { return this.inside(this.resultsDir, `${id(resultId, "result id")}.json`); }

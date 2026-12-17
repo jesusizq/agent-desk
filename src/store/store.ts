@@ -68,7 +68,7 @@ import { optionsText, readOptionMarks } from "../core/options.ts";
 import { applyOps, CHANGE_ID, mapView, readReviewOp, REVIEW_OPS_MAX, type ReviewOp, SENDERS_MAX, type StateView } from "../web/review-ops.js";
 import { latestRoundAt, OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, lateLine, reviewLine, roundSent, roundUnopened } from "../web/review-rules.js";
 import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, LockBusy, moveInto, msLeft, readJson, readPlainText, sleep, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
-import { StorePaths } from "./paths.ts";
+import { type QuestionFolder, StorePaths } from "./paths.ts";
 import { changedOnly, type DeskMove, joinNotices, movedCard, nextNotice, type NoticeCard, noticeKey, noticeKeysOf, noticeTitle, readBoardNotice } from "../board/notice.ts";
 import type { BoardBack } from "../board/file.ts";
 import type { ProcessId } from "../core/protocol.ts";
@@ -497,11 +497,30 @@ export class Store {
   // need what is open never read the whole history.
 
   getQuestion(questionId: string): Question | undefined {
-    for (const file of [this.paths.question(questionId, "closed"), this.paths.question(questionId, "open")]) {
+    // closed/ again last: a question closed between the two reads is in neither (changeQuestion writes before it removes).
+    for (const where of ["closed", "open", "closed"] as const) {
+      const file = this.paths.question(questionId, where);
       const raw = readJson(file);
       if (raw !== undefined) return readQuestion(raw, file);
     }
     return undefined;
+  }
+
+  /**
+   * Every copy read of the questions in both folders, and the folders with one that cannot be read. open/ is read again
+   * last: a question opened again between the two reads is in neither (changeQuestion writes before it removes).
+   */
+  private questionCopies(problems?: string[]): { copies: { where: QuestionFolder; question: Question }[]; unreadable: Set<QuestionFolder> } {
+    const copies: { where: QuestionFolder; question: Question }[] = [];
+    const unreadable = new Set<QuestionFolder>();
+    const said = new Set<string>();
+    for (const where of ["open", "closed", "open"] as const) {
+      const found = problems && [];
+      for (const question of this.readAll(this.paths.questionDir(where), readQuestion, found)) copies.push({ where, question });
+      for (const problem of found ?? []) (said.add(problem), unreadable.add(where));
+    }
+    problems?.push(...said);
+    return { copies, unreadable };
   }
 
   ask(input: { sessionId: string; kind: QuestionKind; text: string; context?: string; after?: string; options?: string[]; optionDescriptions?: string[]; dialog?: boolean; overInput?: boolean; several?: boolean; group?: QuestionGroup; writing?: boolean; checkFailing?: boolean }): Question {
@@ -605,10 +624,8 @@ export class Store {
 
   listQuestions(problems?: string[]): Question[] {
     const byId = new Map<string, Question>();
-    for (const where of ["open", "closed"] as const) {
-      // A question moving between the two folders can be seen in both; the later read wins.
-      for (const q of this.readAll(this.paths.questionDir(where), readQuestion, problems)) byId.set(q.id, q);
-    }
+    // A question moving between the two folders can be in both: its closed copy wins, as in getQuestion.
+    for (const { where, question } of this.questionCopies(problems).copies) if (where === "closed" || !byId.has(question.id)) byId.set(question.id, question);
     return [...byId.values()].sort((a, b) => a.askedAt.localeCompare(b.askedAt));
   }
 
@@ -3745,8 +3762,10 @@ export class Store {
     };
     const answers = (q: Question) => [q.answer, ...(q.setAside ?? [])].flatMap((a) => a?.images ?? []);
     walk(this.paths.resultsDir, readResult, (r) => ({ images: r.images.map((i) => i.id) }));
-    walk(this.paths.questionDir("open"), readQuestion, (q) => ({ images: answers(q) }));
-    walk(this.paths.questionDir("closed"), readQuestion, (q) => ({ sessionId: q.sessionId, images: answers(q) }));
+    // Every copy counts: with both on disk (a process died between a move's write and its removal), the open one may show an image the closed one does not hold.
+    const questions = this.questionCopies(problems);
+    for (const { where, question } of questions.copies) shown.push({ ...(where === "closed" ? { sessionId: question.sessionId } : {}), images: answers(question) });
+    for (const where of questions.unreadable) unreadable.push({ dir: this.paths.questionDir(where) });
     for (const dir of this.subdirs(this.paths.messagesDir)) {
       const sessionId = path.basename(dir);
       walk(dir, readConversationEntry, (m) => ({ sessionId, images: m.images ?? [] }), sessionId);
