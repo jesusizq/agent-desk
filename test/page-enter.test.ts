@@ -1,7 +1,7 @@
 // The page in a real headless Chrome: Enter sends in a reply box with a mouse and keyboard, and is a new line under a finger.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { arrived, open, pickQuestion, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
+import { arrived, delivered, open, pickQuestion, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const BOX = "document.querySelector('#session .chat-footer textarea')";
@@ -32,7 +32,7 @@ describe("page: Enter in a reply box", SKIP, () => {
   it("sends the message once on a desktop", async () => {
     const page = await chat("desktop", false, "send me");
     await enter(page);
-    await page.waitFor(`${BOX}.value === '' && [...document.querySelectorAll('#session .msg.from-developer')].some((m) => m.textContent.includes('send me'))`);
+    await page.waitFor(`${BOX}.value === '' && ${delivered("send me")}`);
     assert.deepEqual(store.takeInbox("desktop").map((e) => e.answer), ["send me"]);
   });
 
@@ -75,6 +75,7 @@ describe("page: Enter in a reply box", SKIP, () => {
     await enter(page, 0, true);
     await settle(page);
     assert.equal(await page.eval<string>(`${BOX}.value`), "", "the box the first press emptied stays empty");
+    await page.waitFor(delivered("once"));
     assert.deepEqual(store.takeInbox("held").map((e) => e.answer), ["once"]);
   });
 
@@ -150,7 +151,7 @@ describe("page: Enter in a reply box", SKIP, () => {
   it("sends with Ctrl+Enter on a phone", async () => {
     const page = await chat("phone-ctrl", true, "from a keyboard");
     await enter(page, 2);
-    await page.waitFor(`${BOX}.value === ''`);
+    await page.waitFor(`${BOX}.value === '' && ${delivered("from a keyboard")}`);
     assert.deepEqual(store.takeInbox("phone-ctrl").map((e) => e.answer), ["from a keyboard"]);
   });
 

@@ -82,6 +82,11 @@ export function setupPage(): void {
 export const KEPT_DRAFTS = "Object.fromEntries(Object.entries(localStorage).flatMap(([k, v]) => (k.startsWith('agent-desk:drafts:') ? Object.values(JSON.parse(v).texts).map((d) => [k.slice('agent-desk:drafts:'.length) + (d.aside ? ' aside' : ''), d]) : [])))";
 export const NO_DRAFT_KEPT = `(localStorage.getItem('agent-desk:drafts') === null && !Object.keys(${KEPT_DRAFTS}).length)`;
 export const DRAFTS_FORGOTTEN = "!Object.keys(localStorage).some((k) => k.startsWith('agent-desk:drafts'))";
+/**
+ * The message `text` sent from the open conversation, delivered: the desk answered its send (or the conversation holds it).
+ * Its box empties and it shows as on its way before the desk has it.
+ */
+export const delivered = (text: string) => `[...document.querySelectorAll('#session .msg.from-developer')].some((m) => m.textContent.includes(${JSON.stringify(text)}) && m.querySelector('.delivered'))`;
 /** The desk's first data drawn: the board, no longer the placeholder. */
 export const DRAWN = "document.querySelector('.pv-page:not([aria-busy])')";
 

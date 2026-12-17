@@ -2,7 +2,7 @@
 import * as http from "node:http";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { arrived, base, browser, DRAWN, elsewhere, NO_DRAFT_KEPT, QUIET_OUT_OF_REACH, open, openPhone, openResultOf, pages, pickQuestion, sessionChipOf, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
+import { arrived, base, delivered, browser, DRAWN, elsewhere, NO_DRAFT_KEPT, QUIET_OUT_OF_REACH, open, openPhone, openResultOf, pages, pickQuestion, sessionChipOf, setupPage, SKIP, STILL, store, toConversation } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 describe("page: a question arriving, forgetting and the question's card", SKIP, () => {
@@ -140,7 +140,7 @@ describe("page: a question arriving, forgetting and the question's card", SKIP, 
     await toConversation(page);
     await page.waitFor(failed);
     await page.click("#session .msg.out.failed button", "Retry");
-    await page.waitFor("[...document.querySelectorAll('#session .msg.from-developer')].some((m) => m.textContent.includes('deploy after lunch') && m.querySelector('.delivered')) && !document.querySelector('#session .msg.out.failed')");
+    await page.waitFor(`${delivered("deploy after lunch")} && !document.querySelector('#session .msg.out.failed')`);
     assert.deepEqual(store.takeInbox("unsent").map((e) => e.answer), ["deploy after lunch"], "sent once, as written");
     await page.waitFor(NO_DRAFT_KEPT);
     await page.press("Escape");
