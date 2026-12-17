@@ -171,6 +171,65 @@ describe("page: the answer box and what sessions wrote", SKIP, () => {
     await page.press("Escape");
   });
 
+  it("lays the page out no more per key than it must: the cut areas measured once a frame, the box shrunk only when what it holds may need less", async () => {
+    store.upsertSession({ id: "measuring", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "typing beside a table", takesMessagesWhileWorking: true });
+    store.addMessage({ sessionId: "measuring", from: "session", text: "| a | b |\n|---|---|\n| one | two |" });
+    const page = await open();
+    await page.click(".pv-ses", "typing beside a table");
+    await page.waitFor(arrived("session"));
+    await toConversation(page);
+    const box = "document.querySelector('#session .chat-footer textarea')";
+    // Counts what reads a cut area's size, and every change to the box's style.
+    await page.eval(`(() => {
+      window.cutReads = 0;
+      for (const prop of ["scrollHeight", "scrollWidth"]) {
+        const real = Object.getOwnPropertyDescriptor(Element.prototype, prop);
+        Object.defineProperty(Element.prototype, prop, { configurable: true, get() { if (this.matches("[data-fade]")) cutReads++; return real.get.call(this); } });
+      }
+      window.styled = 0;
+      new MutationObserver((m) => (styled += m.length)).observe(${box}, { attributes: true, attributeFilter: ["style"] });
+    })()`);
+    const cuts = await page.eval<number>("document.querySelectorAll('[data-fade]').length");
+    assert.ok(cuts > 0, "the table is a cut area");
+    /** Types `text` key by key in one task: what that task read of the cut areas, and how many changes the box's style took. */
+    const keys = (text: string) =>
+      page.eval<{ reads: number; styled: number; height: number; overflows: boolean }>(`(() => {
+        cutReads = 0;
+        const b = ${box};
+        b.focus();
+        for (const c of ${JSON.stringify(text)}) {
+          b.value += c;
+          b.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        }
+        return new Promise((r) => queueMicrotask(() => r({ reads: cutReads, styled, height: b.offsetHeight, overflows: b.scrollHeight > b.clientHeight })));
+      })()`);
+    const frame = () => page.eval<number>("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(cutReads))))");
+    await keys("a");
+    await frame();
+    const oneLine = await page.eval<number>(`${box}.offsetHeight`);
+    await page.eval("styled = 0");
+
+    const within = await keys("short words");
+    assert.deepEqual(within, { reads: 0, styled: 0, height: oneLine, overflows: false }, "keys within the line touch neither the box's style nor the cut areas");
+    assert.equal(await frame(), cuts, "the cut areas measured once in the frame that follows");
+
+    const long = await keys(" and on".repeat(60));
+    assert.equal(long.reads, 0);
+    assert.ok(long.height > oneLine, `the box grows with what it holds: ${long.height} > ${oneLine}`);
+    assert.equal(long.overflows, false, "and shows all of it, with nothing to scroll");
+    const pasted = await page.eval<{ height: number; overflows: boolean }>(`(() => {
+      const b = ${box};
+      b.value += "\\nline".repeat(6);
+      b.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      return { height: b.offsetHeight, overflows: b.scrollHeight > b.clientHeight };
+    })()`);
+    assert.ok(pasted.height > long.height, `several lines pasted at once grow it further: ${pasted.height} > ${long.height}`);
+    assert.equal(pasted.overflows, false, "and show all of them, below the cap the style sets on its height");
+    await page.eval(`(() => { const b = ${box}; b.value = "a"; b.dispatchEvent(new InputEvent("input", { bubbles: true })); })()`);
+    assert.equal(await page.eval<number>(`${box}.offsetHeight`), oneLine, "and shrinks back with it");
+    await page.press("Escape");
+  });
+
   it("folds what a session wrote between its tool calls once something followed it", async () => {
     store.upsertSession({ id: "steps", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "steps folded", state: "working" });
     store.addMessage({ sessionId: "steps", from: "developer", text: "fix the build", via: "terminal" });

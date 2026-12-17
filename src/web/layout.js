@@ -112,15 +112,27 @@ export function showWhatWaits() {
 /** What followKeyboard last measured: the height a keyboard covers (iOS), and a keyboard up for a finger's box (Android resizes instead). */
 const keyboard = { covered: 0, up: false };
 
+/** What each box was last fitted around: its text's length and lines, its width, and its foot besides it. @type {WeakMap<HTMLTextAreaElement, { length: number, lines: number, width: number, rest: number }>} */
+const fitted = new WeakMap();
 /** A text box is one line when empty and grows with what is written; style.css caps it, past that it scrolls. @param {HTMLTextAreaElement} box */
 export function fitBox(box) {
   if (!box.getClientRects().length) return; // not laid out yet (a window still closed): fitted when it is
   const was = box.offsetHeight;
-  box.style.height = "auto";
-  // What the panel's foot holds besides the box, at the box's smallest: style.css gives the box the rest of the foot's cap.
   const foot = box.closest(".chat-footer");
-  if (foot instanceof HTMLElement) foot.style.setProperty("--footer-rest", `${foot.scrollHeight + foot.clientTop - box.offsetHeight}px`);
-  box.style.height = `${box.scrollHeight + 2}px`;
+  // What the panel's foot holds besides the box: style.css gives the box the rest of the foot's cap.
+  const rest = () => (foot instanceof HTMLElement ? foot.scrollHeight + foot.clientTop - box.offsetHeight : 0);
+  const now = { length: box.value.length, lines: box.value.split("\n").length, width: box.clientWidth, rest: rest() };
+  const last = fitted.get(box);
+  fitted.set(box, now);
+  // Measured at its smallest, a box lays the whole panel out twice per key: a text that only grew, as wide and beside
+  // the same foot, needs no shrinking and is measured as it stands.
+  if (last && now.length > last.length && now.lines >= last.lines && now.width === last.width && now.rest === last.rest) {
+    if (box.scrollHeight > box.clientHeight) box.style.height = `${box.scrollHeight + 2}px`;
+  } else {
+    box.style.height = "auto";
+    if (foot instanceof HTMLElement) foot.style.setProperty("--footer-rest", `${rest()}px`);
+    box.style.height = `${box.scrollHeight + 2}px`;
+  }
   // A box on the page grows down under a keyboard that covers it, whatever the pointer, as followKeyboard brings it
   // above one (the panel's foot sits on the keyboard instead).
   if (!foot && box === document.activeElement && box.offsetHeight > was && (keyboard.covered > 0 || keyboard.up)) showAboveKeyboard(box);
@@ -158,16 +170,17 @@ export function markCuts() {
 /** Keeps the cut edges marked as their areas scroll. */
 export function watchCuts() {
   document.addEventListener("scroll", (e) => e.target instanceof Element && e.target.matches(CUT) && markCut(e.target), { capture: true, passive: true });
-  // A draft growing its box, or a window or column resized, changes what fits without a redraw.
-  document.addEventListener("input", markCuts, { capture: true, passive: true });
-  addEventListener("resize", markCuts);
-  // A part drawn on its own (a dialog, a reply box) or the short-screen layout changes what fits too: measured once per frame.
+  // Measured once per frame: a draft growing its box, a part drawn on its own (a dialog, a reply box) or the
+  // short-screen layout changes what fits without a redraw; read in the input itself, it would lay the page out per key.
   let queued = false;
   const soon = () => {
     if (queued) return;
     queued = true;
     requestAnimationFrame(() => ((queued = false), markCuts()));
   };
+  document.addEventListener("input", soon, { capture: true, passive: true });
+  // A window or column resized changes what fits too.
+  addEventListener("resize", markCuts);
   new MutationObserver(soon).observe(document.body, { childList: true, characterData: true, subtree: true });
   // An image that loads after its row was measured widens the row without any mutation; load does not bubble.
   document.addEventListener("load", (e) => e.target instanceof HTMLImageElement && soon(), { capture: true, passive: true });
