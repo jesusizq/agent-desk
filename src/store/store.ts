@@ -74,9 +74,11 @@ import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson
 import { StorePaths } from "./paths.ts";
 import { changedOnly, type DeskMove, joinNotices, movedCard, nextNotice, type NoticeCard, noticeKey, noticeKeysOf, noticeTitle, readBoardNotice } from "../board/notice.ts";
 import type { BoardBack } from "../board/file.ts";
+import type { ProcessId } from "../core/protocol.ts";
 import { type BoardLosses, isBack, readBoardLosses, settleLoss, withLosses } from "../board/losses.ts";
 import { ErrorLog, reasonOf } from "./error-log.ts";
 import { IMAGE_MAX_BYTES, IMAGE_MAX_MB, IMAGE_TYPES, type ImageExt, imageType } from "../web/image-rules.js";
+import { FORMER_PROCESSES_KEPT, sameProcess } from "../web/agent-rules.js";
 
 export type Clock = () => Date;
 
@@ -397,17 +399,26 @@ export class Store {
     return raw === undefined ? undefined : readSession(raw, file);
   }
 
-  /** Creates the session or merges `fields` into it; a process given is running now, so it is no longer gone. */
+  /**
+   * Creates the session or merges `fields` into it; a process given is running now, so it is no longer gone, and
+   * the one it ran in before, both with a start time and not the same, joins its `formerProcesses`.
+   */
   upsertSession(input: NewSession): Session {
     const file = this.paths.session(input.id);
     return withLock(file, () => {
       const at = this.stamp();
       const current = this.getSession(input.id);
+      const was = current?.process;
+      const now = input.process;
+      const stays = was !== undefined && now !== undefined && was.pid === now.pid && was.start === now.start;
+      const left = was?.start !== undefined && now?.start !== undefined && !stays ? { pid: was.pid, start: was.start } : undefined;
+      const kept = (p: ProcessId) => !sameProcess({ process: p }, input) && (left === undefined || !sameProcess({ process: p }, { process: left }));
       const next = readSession(
         compact({
           ...current,
           ...input,
-          goneSince: input.process === undefined ? (input.goneSince ?? current?.goneSince) : undefined,
+          formerProcesses: left === undefined ? current?.formerProcesses : [...(current?.formerProcesses ?? []).filter(kept), left].slice(-FORMER_PROCESSES_KEPT),
+          goneSince: now === undefined ? (input.goneSince ?? current?.goneSince) : undefined,
           state: input.state ?? current?.state ?? "working",
           startedAt: current?.startedAt ?? input.startedAt ?? at,
           updatedAt: at,

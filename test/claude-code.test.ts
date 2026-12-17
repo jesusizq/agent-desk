@@ -8,6 +8,7 @@ import { changedFiles, checkExcerpt, deliverWhileWorking, guardBoardWrite, shown
 import { metricsFromStatusLine, sessionNameFromStatusLine } from "../adapters/claude-code/statusline.ts";
 import { compact } from "../src/core/check.ts";
 import { slug } from "../src/core/ids.ts";
+import { procInfo } from "../src/core/proc.ts";
 import { reviewStatus } from "../src/core/model.ts";
 import { inToReview } from "../src/web/review-rules.js";
 import type { Store } from "../src/store/store.ts";
@@ -1824,6 +1825,275 @@ describe("sub-agents, from the session's own calls and hooks", () => {
     handleHook(event("PostToolUse", { tool_name: "Agent", tool_use_id: "toolu_old", tool_input: { description: "Independent audit" }, tool_response: { status: "async_launched", agentId: "ia-1" } }), ctx(store));
     assert.deepEqual([store.getAgent("cc-1", "independent-audit-2")?.ref, store.getAgent("cc-1", "independent-audit-2")?.state], ["ia-1", "working"]);
     assert.throws(() => handleHook(stop([{ id: "../x", type: "subagent" }]), ctx(store)), /background_tasks\[0\]\.id: expected letters/);
+  });
+});
+
+describe("background agents left running at /clear", () => {
+  // As Claude Code 2.1.348 reports it: the old id ends ("clear"), the new one starts ("clear") in the same
+  // process, and the background agents go on reporting under the new id; their records stay where they started.
+  // Processes as the OS tells them: P1 (this test's) and P2 (its parent) run, a process with a start time no
+  // process has is gone.
+  const PROC = { pid: process.pid, start: procInfo(process.pid)?.start ?? "", ancestors: [] };
+  const P2 = { pid: process.ppid, start: procInfo(process.ppid)?.start ?? "", ancestors: [] };
+  const GONE = { pid: process.pid, start: "gone", ancestors: [] };
+  const as = (session_id: string, name: string, extra: Record<string, unknown> = {}) => event(name, { session_id, ...extra });
+  const refs = (store: Store, id: string) => store.listAgents(id).map((a) => [a.ref, a.state]);
+  /**
+   * cc-1 with agents a-1 and a-2 working (and `more`, by id, of their type), cleared into cc-2 (`start`: false when
+   * cc-2's SessionStart never reached the desk).
+   */
+  function cleared(start = true, more: Record<string, string> = {}) {
+    const store = testStore();
+    const live: HookContext = { ...ctx(store), sessionProcess: () => PROC };
+    handleHook(as("cc-1", "SessionStart", { source: "startup" }), live);
+    const agents = { "a-1": "general-purpose", "a-2": "general-purpose", ...more };
+    for (const [agent_id, agent_type] of Object.entries(agents)) handleHook(as("cc-1", "SubagentStart", { agent_id, agent_type }), live);
+    handleHook(as("cc-1", "SessionEnd", { reason: "clear" }), live);
+    if (start) handleHook(as("cc-2", "SessionStart", { source: "clear" }), live);
+    return { store, live };
+  }
+  const elsewhere = (store: Store): HookContext => ({ ...ctx(store), sessionProcess: () => P2 });
+  const inGone = (store: Store): HookContext => ({ ...ctx(store), sessionProcess: () => GONE });
+  const running = (...ids: string[]) => ids.map((id) => ({ id, type: "subagent", status: "running", description: "sleeper", agent_type: "general-purpose" }));
+
+  it("leaves the agents open on the ended old id, and the new id holds none", () => {
+    const { store } = cleared();
+    assert.deepEqual([store.getSession("cc-1")?.state, refs(store, "cc-1"), refs(store, "cc-2")], ["ended", [["a-1", "working"], ["a-2", "working"]], []]);
+  });
+
+  it("records an agent's calls under the new id on its record in the old one", () => {
+    const { store, live } = cleared();
+    const started = store.listAgents("cc-1").find((a) => a.ref === "a-1");
+    handleHook(as("cc-2", "PostToolUse", { agent_id: "a-1", tool_name: "Bash", tool_input: { command: "sleep 40" } }), live);
+    handleHook(as("cc-2", "PostToolUseFailure", { agent_id: "a-2", tool_name: "Bash", tool_input: { command: "npm test" } }), live);
+    const [one, two] = store.listAgents("cc-1");
+    assert.deepEqual([one?.name, one?.activity, one?.startedAt, two?.failedWhat, two?.failedAt?.length], [started?.name, "Bash: sleep 40", started?.startedAt, "Bash: npm test", 1]);
+    assert.deepEqual(refs(store, "cc-2"), []);
+  });
+
+  it("ends an agent whose stop comes under the new id on its record in the old one", () => {
+    const { store, live } = cleared();
+    handleHook(as("cc-2", "SubagentStop", { agent_id: "a-1", last_assistant_message: "Slept." }), live);
+    assert.deepEqual([store.listAgents("cc-1").map((a) => [a.ref, a.state, a.activity]), refs(store, "cc-2")], [[["a-1", "done", "Slept."], ["a-2", "working", undefined]], []]);
+  });
+
+  it("starts again in the old id an agent resumed under the new one, and a new agent in the new id", () => {
+    const { store, live } = cleared();
+    handleHook(as("cc-2", "SubagentStop", { agent_id: "a-1", last_assistant_message: "Slept." }), live);
+    handleHook(as("cc-2", "SubagentStart", { agent_id: "a-1", agent_type: "general-purpose" }), live);
+    handleHook(as("cc-2", "SubagentStart", { agent_id: "a-9", agent_type: "general-purpose" }), live);
+    assert.deepEqual([refs(store, "cc-1"), refs(store, "cc-2")], [[["a-1", "working"], ["a-2", "working"]], [["a-9", "working"]]]);
+  });
+
+  it("applies the new id's message to an old agent, and its stop of it, to the old id's record", () => {
+    const { store, live } = cleared();
+    handleHook(as("cc-2", "PreToolUse", { tool_name: "SendMessage", tool_input: { to: "a-1", summary: "Check the logs too" } }), live);
+    handleHook(as("cc-2", "PostToolUse", { tool_name: "TaskStop", tool_input: { task_id: "a-2" }, tool_response: { task_id: "a-2", task_type: "local_agent" } }), live);
+    assert.deepEqual([store.listAgents("cc-1").map((a) => [a.ref, a.state, a.activity]), refs(store, "cc-2")], [[["a-1", "working", "Check the logs too"], ["a-2", "done", "Stopped by the session"]], []]);
+  });
+
+  it("ends an old id's agent stopped from the task dialog once the new id's turn ends without it among the running tasks", () => {
+    const { store, live } = cleared();
+    // A record the old id made by hand follows no sub-agent: only its own session's turns settle it.
+    store.upsertAgent("cc-1", "by-hand", { goal: "Notes" });
+    // As captured (Claude Code 2.1.351): the new id's Stop lists the process's tasks, the old id's agents among
+    // them; an agent stopped from the task dialog sends no hook, and the next Stop no longer lists it.
+    handleHook(as("cc-2", "Stop", { last_assistant_message: "hi", background_tasks: running("a-1", "a-2") }), live);
+    assert.deepEqual(refs(store, "cc-1"), [["a-1", "working"], ["a-2", "working"], [undefined, "working"]]);
+    handleHook(as("cc-2", "UserPromptSubmit", { prompt: "Next thing" }), live);
+    assert.deepEqual(refs(store, "cc-1"), [["a-1", "working"], ["a-2", "working"], [undefined, "working"]], "a prompt lists no tasks: nothing is settled");
+    handleHook(as("cc-2", "Stop", { last_assistant_message: "Stopped.", background_tasks: running("a-1") }), live);
+    assert.deepEqual(
+      [store.listAgents("cc-1").map((a) => [a.ref, a.state, a.activity]), refs(store, "cc-2")],
+      [[["a-1", "working", undefined], ["a-2", "done", "Not seen running"], [undefined, "working", undefined]], []],
+    );
+  });
+
+  it("guard: leaves the old id's agents unfinished after /bg (it stops them) and after the process dies, as no session of another process settles them", () => {
+    const { store, live } = cleared();
+    handleHook(as("cc-2", "SessionEnd", { reason: "prompt_input_exit" }), live);
+    handleHook(as("cc-3", "SessionStart", { source: "fork" }), elsewhere(store));
+    handleHook(as("cc-3", "Stop", { last_assistant_message: "Done.", background_tasks: [] }), elsewhere(store));
+    assert.deepEqual([refs(store, "cc-1"), refs(store, "cc-3")], [[["a-1", "working"], ["a-2", "working"]], []]);
+  });
+
+  it("follows the agent when the new id's start never reached the desk, and a hook run again changes nothing more", () => {
+    const { store, live } = cleared(false);
+    const stopped = as("cc-2", "SubagentStop", { agent_id: "a-1", last_assistant_message: "Slept." });
+    const kept = (id: string) => store.listAgents(id).map(({ updatedAt: _at, ...a }) => a);
+    handleHook(stopped, live);
+    const once = kept("cc-1");
+    handleHook(stopped, live);
+    assert.deepEqual([kept("cc-1"), refs(store, "cc-2")], [once, []]);
+    assert.equal(once[0]?.state, "done");
+  });
+
+  it("follows the agent when the old id's end never reached the desk (its SessionEnd late, or cut off at its timeout)", () => {
+    const store = testStore();
+    const live: HookContext = { ...ctx(store), sessionProcess: () => PROC };
+    handleHook(as("cc-1", "SubagentStart", { agent_id: "a-1", agent_type: "general-purpose" }), live);
+    handleHook(as("cc-2", "SubagentStop", { agent_id: "a-1", last_assistant_message: "Slept." }), live);
+    assert.deepEqual([store.getSession("cc-1")?.state, refs(store, "cc-1"), refs(store, "cc-2")], ["working", [["a-1", "done"]], []]);
+  });
+
+  // A workflow run's folder may be under either id: the meta files are copied to the new id's folder at /clear
+  // (captured), a run the old id started may go on writing to its own (not captured).
+  for (const folder of ["cc-2", "cc-1"]) {
+    it(`ends failed a workflow's agent of the old id its journal under ${folder} marks failed, at a sibling's stop under the new id`, () => {
+      const { store, live } = cleared(true, { w1: "workflow-subagent", w2: "workflow-subagent" });
+      const projects = tempHome();
+      const run = path.join(projects, folder, "subagents", "workflows", "wf_1");
+      fs.mkdirSync(run, { recursive: true });
+      const transcript_path = path.join(projects, "cc-2.jsonl");
+      fs.writeFileSync(path.join(run, "journal.jsonl"), `${JSON.stringify({ type: "started", agentId: "w1", label: "QA-7" })}\n${JSON.stringify({ type: "failed", agentId: "w1" })}\n`);
+      handleHook(as("cc-2", "SubagentStop", { agent_id: "w2", agent_type: "workflow-subagent", transcript_path, last_assistant_message: "Done." }), live);
+      assert.deepEqual(
+        store.listAgents("cc-1").filter((a) => a.type === "workflow-subagent").map((a) => [a.name, a.ref, a.state]),
+        [["qa-7", "w1", "failed"], ["workflow-subagent-2", "w2", "done"]],
+      );
+      assert.deepEqual(refs(store, "cc-2"), []);
+    });
+  }
+
+  it("follows the agents of each id the process cleared, each to its own record", () => {
+    const { store, live } = cleared();
+    handleHook(as("cc-2", "SubagentStart", { agent_id: "a-3", agent_type: "general-purpose" }), live);
+    handleHook(as("cc-2", "SessionEnd", { reason: "clear" }), live);
+    handleHook(as("cc-3", "SessionStart", { source: "clear" }), live);
+    for (const agent_id of ["a-1", "a-3"]) handleHook(as("cc-3", "SubagentStop", { agent_id, last_assistant_message: "x" }), live);
+    assert.deepEqual([refs(store, "cc-1"), refs(store, "cc-2"), refs(store, "cc-3")], [[["a-1", "done"], ["a-2", "working"]], [["a-3", "done"]], []]);
+  });
+
+  it("settles each other session of the process on its own, and names the one whose agents cannot be read", () => {
+    const { store, live } = cleared();
+    handleHook(as("cc-2", "SubagentStart", { agent_id: "a-3", agent_type: "general-purpose" }), live);
+    handleHook(as("cc-2", "SessionEnd", { reason: "clear" }), live);
+    handleHook(as("cc-3", "SessionStart", { source: "clear" }), live);
+    fs.writeFileSync(store.paths.agent("cc-1", "broken"), "{");
+    const out = handleHook(as("cc-3", "Stop", { last_assistant_message: "Done.", background_tasks: [] }), live);
+    assert.match(out.stderr ?? "", /could not settle the sub-agents of session cc-1 from the tasks the end of session cc-3's turn lists \(.*broken.*\)/);
+    assert.doesNotMatch(out.stderr ?? "", /session cc-3 \(/);
+    assert.deepEqual([refs(store, "cc-2"), store.getSession("cc-3")?.state], [[["a-3", "done"]], "waiting"]);
+  });
+
+  it("settles from the new id's turn end the old id's agents when the old id's end never reached the desk", () => {
+    const store = testStore();
+    const live: HookContext = { ...ctx(store), sessionProcess: () => PROC };
+    handleHook(as("cc-1", "SubagentStart", { agent_id: "a-1", agent_type: "general-purpose" }), live);
+    handleHook(as("cc-2", "SessionStart", { source: "clear" }), live);
+    handleHook(as("cc-2", "Stop", { last_assistant_message: "Done.", background_tasks: [] }), live);
+    assert.deepEqual([store.getSession("cc-1")?.state, store.listAgents("cc-1").map((a) => [a.ref, a.state, a.activity])], ["working", [["a-1", "done", "Not seen running"]]]);
+  });
+
+  it("keeps a lead's background agent working while its in-process teammate works (not a session: its hooks carry the lead's id)", () => {
+    // As captured (Claude Code 2.1.351, teammate mode in-process): the teammate starts and stops as a sub-agent of
+    // the lead's id, and the lead's turn end lists it as a task of type "teammate", with an id of its own.
+    const store = testStore();
+    const live: HookContext = { ...ctx(store), sessionProcess: () => PROC };
+    handleHook(as("lead", "SessionStart", { source: "startup" }), live);
+    handleHook(as("lead", "SubagentStart", { agent_id: "a-lead", agent_type: "general-purpose" }), live);
+    handleHook(as("lead", "SubagentStart", { agent_id: "amate-7e78fa886e30912b", agent_type: "mate" }), live);
+    handleHook(as("lead", "PostToolUse", { agent_id: "amate-7e78fa886e30912b", agent_type: "mate", tool_name: "Bash", tool_input: { command: "sleep 30" } }), live);
+    const teammate = { id: "t0y9jra34", type: "teammate", status: "running", description: "Teammate mate sleeps" };
+    handleHook(as("lead", "Stop", { last_assistant_message: "Started.", background_tasks: [...running("a-lead"), teammate] }), live);
+    // Known gap (a card of its own): the teammate's record is closed as not seen running while it works, as only
+    // "subagent" tasks of the Stop's list are read, and the teammate's is a "teammate" task with an id of its own.
+    assert.deepEqual(store.listAgents("lead").map((a) => [a.ref, a.state, a.activity]), [["a-lead", "working", undefined], ["amate-7e78fa886e30912b", "done", "Not seen running"]]);
+    assert.deepEqual(store.listSessions().map((s) => s.id), ["lead"], "the teammate makes no session");
+  });
+
+  it("settles an earlier session's agent from the turn end of the session that began in its process later (round 3, B2)", () => {
+    // Claude Code runs one conversation at a time in a process: one that begins there later took over from the
+    // earlier (/clear, in-process /resume), whose end may never have reached the desk, and its turn end lists every
+    // task the process runs; whatever the earlier session's record says, an agent of it not listed runs no more.
+    const store = testStore();
+    const live: HookContext = { ...ctx(store), sessionProcess: () => PROC };
+    handleHook(as("lead", "SessionStart", { source: "startup" }), live);
+    handleHook(as("lead", "SubagentStart", { agent_id: "a-lead", agent_type: "general-purpose" }), live);
+    handleHook(as("lead", "Stop", { last_assistant_message: "Started.", background_tasks: running("a-lead") }), live);
+    handleHook(as("mate", "SessionStart", { source: "clear" }), live);
+    handleHook(as("mate", "SubagentStart", { agent_id: "a-mate", agent_type: "general-purpose" }), live);
+    handleHook(as("mate", "Stop", { last_assistant_message: "Done.", background_tasks: running("a-mate") }), live);
+    assert.deepEqual([refs(store, "lead"), refs(store, "mate")], [[["a-lead", "done"]], [["a-mate", "working"]]]);
+  });
+
+  it("follows an agent across an in-process /resume, and settles it from the resumed session's turn end", () => {
+    // As captured (Claude Code 2.1.351): /resume typed in a running session ends its id (SessionEnd "resume") and
+    // starts the resumed one (SessionStart "resume") in the same process; the background agent runs on, reports
+    // under the resumed id, and the resumed id's Stop lists it.
+    const store = testStore();
+    const live: HookContext = { ...ctx(store), sessionProcess: () => PROC };
+    handleHook(as("cc-0", "SessionStart", { source: "startup" }), inGone(store));
+    handleHook(as("cc-0", "SessionEnd", { reason: "other" }), inGone(store));
+    handleHook(as("cc-2", "SessionStart", { source: "startup" }), live);
+    for (const agent_id of ["a-1", "a-2"]) handleHook(as("cc-2", "SubagentStart", { agent_id, agent_type: "general-purpose" }), live);
+    handleHook(as("cc-2", "SessionEnd", { reason: "resume" }), live);
+    handleHook(as("cc-0", "SessionStart", { source: "resume" }), live);
+    handleHook(as("cc-0", "PostToolUse", { agent_id: "a-1", tool_name: "Bash", tool_input: { command: "sleep 120" } }), live);
+    handleHook(as("cc-0", "Stop", { last_assistant_message: "ok", background_tasks: running("a-1") }), live);
+    assert.deepEqual([store.listAgents("cc-2").map((a) => [a.ref, a.state, a.activity]), refs(store, "cc-0")], [[["a-1", "working", "Bash: sleep 120"], ["a-2", "done", "Not seen running"]], []]);
+    handleHook(as("cc-0", "SubagentStop", { agent_id: "a-1", last_assistant_message: "slept" }), live);
+    assert.deepEqual(refs(store, "cc-2"), [["a-1", "done"], ["a-2", "done"]]);
+    assert.deepEqual(store.getSession("cc-0")?.formerProcesses, [{ pid: GONE.pid, start: GONE.start }]);
+  });
+
+  it("ends, at the turns of a session resumed in another process, its agents whose first process died (round 3, B1)", () => {
+    for (const turn of ["Stop", "UserPromptSubmit"]) {
+      const store = testStore();
+      handleHook(as("cc-1", "SessionStart", { source: "startup" }), inGone(store));
+      handleHook(as("cc-1", "SubagentStart", { agent_id: "a-1", agent_type: "general-purpose" }), inGone(store));
+      handleHook(as("cc-1", "SessionStart", { source: "resume" }), elsewhere(store));
+      handleHook(as("cc-1", "SubagentStart", { agent_id: "a-5", agent_type: "general-purpose" }), elsewhere(store));
+      const fields = turn === "Stop" ? { last_assistant_message: "Hi.", background_tasks: running("a-5") } : { prompt: "Go on" };
+      handleHook(as("cc-1", turn, fields), elsewhere(store));
+      assert.deepEqual(store.listAgents("cc-1").map((a) => [a.ref, a.state, a.activity]), [["a-1", "done", "Not seen running"], ["a-5", "working", undefined]], turn);
+    }
+  });
+
+  it("follows an agent in the process it started in once its old id is resumed in another", () => {
+    const { store, live } = cleared();
+    const p2 = elsewhere(store);
+    const said = (id: string) => store.listAgents(id).map((a) => [a.ref, a.state, a.activity]);
+    handleHook(as("cc-1", "SessionStart", { source: "resume" }), p2);
+    handleHook(as("cc-1", "SubagentStart", { agent_id: "a-5", agent_type: "general-purpose" }), p2);
+    // P2 runs none of P1's agents: the old id's turn end there leaves them alone.
+    handleHook(as("cc-1", "Stop", { last_assistant_message: "Hi.", background_tasks: [{ id: "a-5", type: "subagent", status: "running" }] }), p2);
+    assert.deepEqual(refs(store, "cc-1"), [["a-1", "working"], ["a-2", "working"], ["a-5", "working"]]);
+    // Their hooks under the new id in P1 reach their records in the old id, which now runs in P2.
+    handleHook(as("cc-2", "PostToolUse", { agent_id: "a-1", tool_name: "Bash", tool_input: { command: "sleep 40" } }), live);
+    handleHook(as("cc-2", "SubagentStop", { agent_id: "a-2", last_assistant_message: "Slept." }), live);
+    assert.deepEqual([said("cc-1"), refs(store, "cc-2")], [[["a-1", "working", "Bash: sleep 40"], ["a-2", "done", "Slept."], ["a-5", "working", undefined]], []]);
+    // P1's turn end settles its agent no longer listed, and leaves the one running in P2.
+    handleHook(as("cc-2", "Stop", { last_assistant_message: "Done.", background_tasks: [] }), live);
+    assert.deepEqual(said("cc-1"), [["a-1", "done", "Not seen running"], ["a-2", "done", "Slept."], ["a-5", "working", undefined]]);
+  });
+
+  it("takes a record from before agents kept their process to run in its session's process", () => {
+    const { store, live } = cleared();
+    const file = store.paths.agent("cc-1", store.listAgents("cc-1")[0]?.name ?? "");
+    const { process: _p, ...old } = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    fs.writeFileSync(file, JSON.stringify(old));
+    const p2 = elsewhere(store);
+    handleHook(as("cc-1", "SessionStart", { source: "resume" }), p2);
+    handleHook(as("cc-2", "PostToolUse", { agent_id: "a-1", tool_name: "Bash", tool_input: { command: "sleep 40" } }), live);
+    assert.equal(store.listAgents("cc-1")[0]?.activity, undefined, "its session runs in P2 now: P1's hooks do not find it");
+    handleHook(as("cc-1", "Stop", { last_assistant_message: "Hi.", background_tasks: [] }), p2);
+    assert.deepEqual(store.listAgents("cc-1").map((a) => [a.ref, a.state, a.activity]), [["a-1", "done", "Not seen running"], ["a-2", "working", undefined]]);
+  });
+
+  it("touches no other process's session, and an id no session knows makes no record", () => {
+    const { store, live } = cleared();
+    handleHook(as("other", "SubagentStart", { agent_id: "a-4", agent_type: "general-purpose" }), elsewhere(store));
+    handleHook(as("other", "SessionEnd", { reason: "clear" }), elsewhere(store));
+    for (const agent_id of ["a-4", "a-helper"]) handleHook(as("cc-2", "SubagentStop", { agent_id, last_assistant_message: "x" }), live);
+    assert.deepEqual([refs(store, "other"), refs(store, "cc-2")], [[["a-4", "working"]], []]);
+  });
+
+  it("keeps to the new id's own record when it holds the agent too", () => {
+    const { store, live } = cleared();
+    store.upsertAgent("cc-2", "its-own", { ref: "a-1" });
+    handleHook(as("cc-2", "SubagentStop", { agent_id: "a-1", last_assistant_message: "x" }), live);
+    assert.deepEqual([refs(store, "cc-1"), refs(store, "cc-2")], [[["a-1", "working"], ["a-2", "working"]], [["a-1", "done"]]]);
   });
 });
 

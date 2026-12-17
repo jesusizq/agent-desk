@@ -12,6 +12,9 @@ export type SessionProcess = {
   ancestors: number[];
 };
 
+/** A process told apart from one that reuses its pid: its pid and the start time the OS reports. */
+export type ProcessId = { pid: number; start: string };
+
 export type Session = {
   id: string;
   /** Display label of the AI tool, as its adapter names it. The core never branches on it. */
@@ -37,6 +40,8 @@ export type Session = {
    */
   continuedAs?: string;
   process?: SessionProcess;
+  /** The processes it ran in before `process`, latest last: agents it started there may run on there. */
+  formerProcesses?: ProcessId[];
   /** Terminal program the session runs in (the TERM_PROGRAM convention), e.g. "vscode". */
   terminal?: string;
   /**
@@ -310,6 +315,11 @@ export type Agent = {
   worktree?: string;
   /** Names of agents of the same session this one builds on or waits for. */
   after: string[];
+  /**
+   * The process its session ran in when it started, where it runs on: a session may go on in another process
+   * meanwhile (resumed elsewhere). Absent on a record from before agents kept it: its session's process then.
+   */
+  process?: ProcessId;
   startedAt: string;
   updatedAt: string;
   endedAt?: string;

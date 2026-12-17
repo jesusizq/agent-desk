@@ -8,18 +8,19 @@ import { type Agent, CHECK_REASON_MAX, type CheckReopened, type CompactionTrigge
 import { simpleCommands, UnreadableCommandLine } from "../../src/core/shell-words.ts";
 import { fitText, statusLines } from "../../src/core/status.ts";
 import { outerTerminal } from "../../src/core/tmux.ts";
-import { lockRules } from "../../src/core/proc.ts";
+import { isAlive, lockRules } from "../../src/core/proc.ts";
 import { checkedOutBranch, locateProject } from "../../src/project/locate.ts";
 import { sessionStatus } from "../../src/project/refresh.ts";
 import { failureText, reasonOf } from "../../src/store/error-log.ts";
 import { isCode, withLock } from "../../src/store/fsx.ts";
-import type { ColumnName, InboxEntry, Question } from "../../src/core/protocol.ts";
+import type { ColumnName, InboxEntry, ProcessId, Question, Session } from "../../src/core/protocol.ts";
 import { leftCardsText, NO_CARD_OPENING, noCardText, noticeLine, noticeText } from "../../src/board/notice.ts";
 import { type Board, BOARD_WRITES, freeCards, heldBy } from "../../src/board/board.ts";
 import { boardsRoot, isBoardProject, projectBoard } from "../../src/board/file.ts";
 import { type AgentFields, NOTICES_HOOK_WAIT_MS, plainWaiting, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
 import { publishOpenedPages } from "./pages.ts";
 import { inHandoffs, refreshResumes, resumesIdOf, sweepStaleResumes } from "./resumes.ts";
+import { agentProcess, ranIn, sameProcess } from "../../src/web/agent-rules.js";
 import { boldSpans, unbold } from "../../src/web/mark-rules.js";
 import { readTally, type Tally, tallyTranscript } from "./usage.ts";
 
@@ -189,9 +190,9 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
       store.closeOpen(sid, { kinds: ["permission"], problems });
       if (f.tool_name === ASK_TOOL) closeDialog(sid, f.tool_response, store, problems);
       syncPermissionMarker(store, problems);
-      if (input.event !== "PermissionDenied") recordActivity(input, ctx, problems);
+      if (input.event !== "PermissionDenied") recordActivity(atHolder(input, ctx, problems), ctx, problems);
       if (input.event !== "PermissionDenied" && (f.tool_name === "Agent" || f.tool_name === "Task")) launchReturned(input, ctx);
-      if (input.event === "PostToolUse" && f.tool_name === "TaskStop") stoppedBySession(input, ctx);
+      if (input.event === "PostToolUse" && f.tool_name === "TaskStop") stoppedBySession(input, ctx, problems);
       if (input.event === "PostToolUse" && f.tool_name === "Write" && writesHandoff(f.tool_input, ctx.env)) recordResumes(input, ctx, problems);
       if (input.event === "PostToolUse" && f.tool_name === "Bash") return publishPages(input, ctx, problems);
       return { code: 0 };
@@ -207,20 +208,24 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
 
     case "PreToolUse":
       if (f.tool_name === "Agent" || f.tool_name === "Task") launchAgent(input, ctx);
-      if (f.tool_name === "SendMessage") messageAgent(input, ctx);
+      if (f.tool_name === "SendMessage") messageAgent(input, ctx, problems);
       return { code: 0 };
 
     // While a workflow runs, its other agents' starts and stops are what tell of one that died.
-    case "SubagentStart":
-      startAgent(input, ctx, problems);
-      pairing(store, sid, () => settleWorkflowFailures(input, ctx, problems));
+    case "SubagentStart": {
+      const at = atHolder(input, ctx, problems);
+      startAgent(at, ctx, problems);
+      pairing(store, at.sessionId, () => settleWorkflowFailures(at, ctx, problems));
       return { code: 0 };
+    }
 
-    case "SubagentStop":
-      stopAgent(input, ctx, problems);
-      pairing(store, sid, () => settleWorkflowFailures(input, ctx, problems));
+    case "SubagentStop": {
+      const at = atHolder(input, ctx, problems);
+      stopAgent(at, ctx, problems);
+      pairing(store, at.sessionId, () => settleWorkflowFailures(at, ctx, problems));
       ctx.startScan?.(locateProject(workDir(input, ctx)).dir); // its branch may have moved
       return { code: 0 };
+    }
 
     case "Stop": {
       const end = stopInput(input); // all of it checked before anything changes
@@ -555,7 +560,8 @@ function readTurnBlocks(input: Common, problems: string[]): Fields[] {
 }
 
 /** Whether a sub-agent of the session fired the hook (Claude Code passes the session's own id with it). */
-const bySubAgent = (input: Common) => typeof input.raw.agent_id === "string" && input.raw.agent_id !== "";
+const subAgentId = (input: Common) => (typeof input.raw.agent_id === "string" && input.raw.agent_id !== "" ? input.raw.agent_id : undefined);
+const bySubAgent = (input: Common) => subAgentId(input) !== undefined;
 
 /** The session's transcript the hook input names; empty when it names none. */
 export const transcriptOf = (input: Common) => optional(input.raw.transcript_path, "hook input.transcript_path", (v, w) => text(v, w, 4096)) ?? "";
@@ -1128,7 +1134,9 @@ export function endsInterrupted(transcript: string): boolean {
  * - a record still open with no sub-agent running behind it (`runs`): one that never followed
  *   a sub-agent (an earlier `agent-desk agent` made it) at either end; at the turn's end, when Claude
  *   Code lists what still runs in the background (`running`), also a launch no sub-agent took and a
- *   sub-agent no longer listed, as no other may run once the turn is over.
+ *   sub-agent no longer listed, as no other may run once the turn is over; and, at either end, one that runs in
+ *   another process that has ended (settleOwnNotRunning). The list also settles the agents of the process the
+ *   other sessions that ran in it hold (settleOthersNotRunning).
  * Like every change to which record follows which sub-agent, it ends with one record per sub-agent
  * (pairing), which also mends two records an older adapter left following the same one. A failure
  * here goes to `problems`: what the hook records of the turn itself (its message, its question, its
@@ -1137,6 +1145,7 @@ export function endsInterrupted(transcript: string): boolean {
 function settleAgents(input: Common, ctx: HookContext, problems: string[], running?: RunningTasks): void {
   const { store } = ctx;
   const sid = input.sessionId;
+  const here = processOf(ctx);
   try {
     pairing(store, sid, () => {
       settleLaunches(input, ctx, problems);
@@ -1148,14 +1157,66 @@ function settleAgents(input: Common, ctx: HookContext, problems: string[], runni
           store.updateAgent(sid, agent.name, { state: "done", activity: "Interrupted before it finished" });
         }
       }
-      const agents = store.listAgents(sid);
-      for (const agent of agents) {
-        if (!OPEN.has(agent.state) || (agent.ref !== undefined && (running === undefined || runs(agent, agents, running)))) continue;
-        store.updateAgent(sid, agent.name, { state: "done", activity: NOT_SEEN_RUNNING }, (a) => OPEN.has(a.state) && a.ref === agent.ref);
-      }
+      settleOwnNotRunning(store, sid, running, here);
     });
   } catch (error) {
     problems.push(`could not settle the sub-agents of session ${sid} (${reasonOf(error)}); those no hook will stop stay as they are until the next turn starts or ends`);
+  }
+  if (running !== undefined && here !== undefined) settleOthersNotRunning(store, sid, here, running, problems);
+}
+
+/**
+ * The session's own open agents no sub-agent may run behind any more, ended as not seen running: those that run in
+ * another process that has ended (resumed here after its first process died, as nothing ends them there), and
+ * those settleNotRunning ends from the tasks its turn's end lists, in the process `here` it runs in (an agent of
+ * another process still running is that process's to list; with `here` unknown, those whose process is unknown).
+ * Runs under the session's agents lock (pairing).
+ */
+function settleOwnNotRunning(store: Store, sessionId: string, running: RunningTasks | undefined, here: ProcessId | undefined): void {
+  const own = store.getSession(sessionId);
+  for (const agent of store.listAgents(sessionId)) {
+    const ran = agentProcess(agent, own).process;
+    if (!OPEN.has(agent.state) || ran?.start === undefined || sameProcess({ process: ran }, { process: here }) || isAlive(ran.pid, ran.start)) continue;
+    store.updateAgent(sessionId, agent.name, { state: "done", activity: NOT_SEEN_RUNNING }, (a) => OPEN.has(a.state) && a.ref === agent.ref);
+  }
+  settleNotRunning(store, sessionId, running, true, (a) => (here === undefined ? agentProcess(a, own).process?.start === undefined : sameProcess(agentProcess(a, own), { process: here })));
+}
+
+/**
+ * settleNotRunning on the open agents that run in process `here` (agentProcess) and that the other sessions which ran
+ * there hold, from the tasks `sessionId`'s turn's end there lists; each session on its own. Claude Code runs one
+ * conversation at a time in a process, and its Stop lists every task of the process: those a conversation it ran
+ * before left running (after /clear and an in-process /resume, captured from 2.1.351), an in-process teammate (not a
+ * session: its hooks carry the lead's id) as a task of its own. So the list holds for every agent of the process,
+ * whichever session holds it and whatever that session's state.
+ */
+function settleOthersNotRunning(store: Store, sessionId: string, here: ProcessId, running: RunningTasks, problems: string[]): void {
+  let others: Session[];
+  try {
+    others = processSessions(store, sessionId, here, problems);
+  } catch (error) {
+    problems.push(`could not find the other sessions that ran in session ${sessionId}'s process to settle their sub-agents from the tasks its turn's end lists (${reasonOf(error)}); those stay as they are until a later turn of the process ends`);
+    return;
+  }
+  for (const other of others) {
+    try {
+      pairing(store, other.id, () => settleNotRunning(store, other.id, running, false, (a) => sameProcess(agentProcess(a, other), { process: here })));
+    } catch (error) {
+      problems.push(`could not settle the sub-agents of session ${other.id} from the tasks the end of session ${sessionId}'s turn lists (${reasonOf(error)}); those stay as they are until a later turn of the process ends`);
+    }
+  }
+}
+
+/**
+ * Ends, as not seen running, the open agents of `sessionId` that run in the process whose tasks `running` lists
+ * (`here`) and that no task of it may be behind (runs), and, when `untracked`, those that follow no sub-agent
+ * (`ref` undefined: reported by the session). Runs under the session's agents lock (pairing).
+ */
+function settleNotRunning(store: Store, sessionId: string, running: RunningTasks | undefined, untracked: boolean, here: (a: Agent) => boolean): void {
+  const agents = store.listAgents(sessionId);
+  for (const agent of agents) {
+    if (!OPEN.has(agent.state) || (agent.ref === undefined ? !untracked : running === undefined || !here(agent) || runs(agent, agents, running))) continue;
+    store.updateAgent(sessionId, agent.name, { state: "done", activity: NOT_SEEN_RUNNING }, (a) => OPEN.has(a.state) && a.ref === agent.ref);
   }
 }
 
@@ -1327,7 +1388,7 @@ function turnBlocks(transcript: string): Fields[] {
 /** What a tool call says about the session or sub-agent that made it. */
 function recordActivity(input: Common, ctx: HookContext, problems: string[]): void {
   const what = describeTool(input.raw.tool_name, input.raw.tool_input, workDir(input, ctx));
-  const agentId = typeof input.raw.agent_id === "string" ? input.raw.agent_id : "";
+  const agentId = subAgentId(input) ?? "";
   const at = new Date().toISOString();
   // Failed calls are kept only while they come in a row: any successful call ends the streak, so a
   // test failing while it is fixed, or a search that finds nothing, does not read as stuck.
@@ -1612,6 +1673,7 @@ function launchAgent(input: Common, ctx: HookContext): void {
     ref: `${PENDING}${toolUseId}`,
     launch: toolUseId || undefined,
     launchedBy: by || undefined,
+    process: processOf(ctx),
     goal: description,
     summary: plainSummary(prompt, description),
     state: "working" as const,
@@ -1640,13 +1702,14 @@ export function plainSummary(prompt: string, description: string): string | unde
  * it while it runs: the same record works again, on what the message is about, until its stop.
  * Recorded before the message goes, so the stop of a resumed agent always comes after it.
  */
-function messageAgent(input: Common, ctx: HookContext): void {
+function messageAgent(input: Common, ctx: HookContext, problems: string[]): void {
   const toolInput = fields(input.raw.tool_input ?? {}, "hook input.tool_input");
   const to = text(toolInput.to ?? "", "tool_input.to", 300).trim();
-  if (!AGENT_ID.test(to) || !ctx.store.listAgents(input.sessionId).some((a) => a.ref === to)) return;
+  const holder = AGENT_ID.test(to) ? agentHolder(ctx.store, input.sessionId, to, processOf(ctx), problems) : undefined;
+  if (holder === undefined) return;
   const about = text(toolInput.summary ?? "", "tool_input.summary", 200).trim() || firstLine(text(toolInput.message ?? "", "tool_input.message", 10_000_000));
   const at = new Date().toISOString();
-  updateByRef(ctx.store, input.sessionId, to, () => ({
+  updateByRef(ctx.store, holder, to, () => ({
     state: "working",
     activity: about ? bounded(about, 200) : "Message from the session",
     activityAt: at,
@@ -1658,15 +1721,16 @@ function messageAgent(input: Common, ctx: HookContext): void {
 }
 
 /** The session stopped one of its sub-agents (TaskStop of its id): its record ends, whatever it was doing. */
-function stoppedBySession(input: Common, ctx: HookContext): void {
+function stoppedBySession(input: Common, ctx: HookContext, problems: string[]): void {
   const response = input.raw.tool_response;
   const r = typeof response === "object" && response !== null && !Array.isArray(response) ? (response as Fields) : {};
   const type = optional(r.task_type, "hook input.tool_response.task_type", (v, w) => text(v, w, 100));
   if (type !== undefined && type !== "local_agent") return;
   const toolInput = fields(input.raw.tool_input ?? {}, "hook input.tool_input");
   const stopped = optional(r.task_id, "hook input.tool_response.task_id", (v, w) => text(v, w, 200)) ?? text(toolInput.task_id ?? toolInput.shell_id ?? "", "tool_input.task_id", 200);
-  if (!AGENT_ID.test(stopped)) return;
-  updateByRef(ctx.store, input.sessionId, stopped, (agent) => (OPEN.has(agent.state) ? { state: "done", activity: STOPPED_BY_SESSION, activityIsCall: undefined, waitsForJob: undefined } : undefined));
+  const holder = AGENT_ID.test(stopped) ? agentHolder(ctx.store, input.sessionId, stopped, processOf(ctx), problems) : undefined;
+  if (holder === undefined) return;
+  updateByRef(ctx.store, holder, stopped, (agent) => (OPEN.has(agent.state) ? { state: "done", activity: STOPPED_BY_SESSION, activityIsCall: undefined, waitsForJob: undefined } : undefined));
 }
 
 /** The Agent call that launched the record's agent; a record from an older adapter names it only while unpaired. */
@@ -1883,7 +1947,7 @@ function startAgent(input: Common, ctx: HookContext, problems: string[]): void {
     if (claimLaunch(ctx.store, input.sessionId, type, agentId)) return;
     // Launched by something other than the Agent tool (a workflow): its label, when already noted, is its goal.
     const goal = launchNotes(subagentMeta(input, agentId), problems).description;
-    ctx.store.addAgent(input.sessionId, slug(goal || type || "agent"), compact({ type: type || undefined, ref: agentId, goal, state: "working" as const }));
+    ctx.store.addAgent(input.sessionId, slug(goal || type || "agent"), compact({ type: type || undefined, ref: agentId, goal, process: processOf(ctx), state: "working" as const }));
     settleName(input, ctx, agentId, goal);
   });
 }
@@ -2026,6 +2090,39 @@ function updateByRef(store: Store, sessionId: string, ref: string, change: (agen
 }
 
 /**
+ * The session holding the record of sub-agent `ref` for a hook of session `sessionId` run in process `here`: that
+ * session, else another that ran there holding one that runs there (agentProcess), whatever its state, as the
+ * agent's id names one agent; none when no session holds it. `/clear` and an in-process `/resume` end one id and
+ * go on with another in the same process, and the background agents left running report under the new id from
+ * then on (Claude Code 2.1.348 and 2.1.351): their records stay in the session they started in and are updated
+ * there, never moved, also once that session goes on in another process (resumed elsewhere). The old id's end is
+ * not waited for: its SessionEnd hook may come late, or be cut off at its timeout.
+ */
+function agentHolder(store: Store, sessionId: string, ref: string, here: ProcessId | undefined, problems: string[]): string | undefined {
+  if (store.listAgents(sessionId).some((a) => a.ref === ref)) return sessionId;
+  if (here === undefined) return undefined;
+  return processSessions(store, sessionId, here, problems).find((s) => store.listAgents(s.id, problems).some((a) => a.ref === ref && sameProcess(agentProcess(a, s), { process: here })))?.id;
+}
+
+/** The sessions but `sessionId` that ran in process `here`, now or before (ranIn): those that may hold agents running there. */
+function processSessions(store: Store, sessionId: string, here: ProcessId, problems: string[]): Session[] {
+  return store.listSessions(problems).filter((s) => s.id !== sessionId && ranIn(s, { process: here }));
+}
+
+/** The process the hook runs in (pid and start time), when the OS tells its start time. */
+function processOf(ctx: HookContext): ProcessId | undefined {
+  const proc = ctx.sessionProcess();
+  return proc?.start === undefined ? undefined : { pid: proc.pid, start: proc.start };
+}
+
+/** A sub-agent's hook addressed to the session holding that agent's record (agentHolder); any other hook, or one no session holds, as it came. */
+function atHolder(input: Common, ctx: HookContext, problems: string[]): Common {
+  const agentId = subAgentId(input);
+  const holder = agentId === undefined ? undefined : agentHolder(ctx.store, input.sessionId, agentId, processOf(ctx), problems);
+  return holder === undefined ? input : { ...input, sessionId: holder };
+}
+
+/**
  * Where Claude Code keeps its notes on a sub-agent: beside the session's transcript, in
  * `<session>/subagents/agent-<id>.meta.json`, or one folder down per workflow run.
  */
@@ -2039,12 +2136,19 @@ function subagentMeta(input: Common, agentId: string): string | undefined {
   return workflowRuns(input).map((run) => path.join(run, file)).find((f) => fs.existsSync(f));
 }
 
-/** The folders of the session's workflow runs (`<session>/subagents/workflows/<run>`), from its transcript's path. */
+/**
+ * The folders of the session's workflow runs (`<session>/subagents/workflows/<run>`), from its transcript's path,
+ * and those of the session the hook is addressed to (atHolder), beside it: a run an id started before /clear may
+ * go on writing under that id.
+ */
 function workflowRuns(input: Common): string[] {
   const transcript = optional(input.raw.transcript_path, "hook input.transcript_path", (v, w) => text(v, w, 4096));
   if (!transcript?.endsWith(".jsonl") || path.basename(transcript).startsWith("agent-")) return [];
-  const workflows = path.join(transcript.slice(0, -".jsonl".length), "subagents", "workflows");
-  return fs.existsSync(workflows) ? fs.readdirSync(workflows).map((run) => path.join(workflows, run)) : [];
+  const sessions = new Set([path.resolve(transcript.slice(0, -".jsonl".length)), path.resolve(path.dirname(transcript), input.sessionId)]);
+  return [...sessions].flatMap((session) => {
+    const workflows = path.join(session, "subagents", "workflows");
+    return fs.existsSync(workflows) ? fs.readdirSync(workflows).map((run) => path.join(workflows, run)) : [];
+  });
 }
 
 /** What Claude Code noted on a sub-agent's launch: its label (`description`). */

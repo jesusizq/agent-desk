@@ -4,6 +4,7 @@ import { id, sendId } from "./ids.ts";
 import { DESK_TYPED_KEPT } from "./typing.ts";
 import type { PlanHistory, PlanWindowHistory } from "./limits.ts";
 import { ATTACHED_IMAGES_MAX } from "../web/image-rules.js";
+import { FORMER_PROCESSES_KEPT } from "../web/agent-rules.js";
 import { CONTROL, hiddenIn, INVISIBLE, SAVED_REPLIES_MAX, SAVED_REPLY_MAX, SHELL_LINE_MAX, shellLineProblem } from "../web/input-rules.js";
 import { answeredInTerminal, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_REASON_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, REVIEW_TITLE_MAX } from "../web/review-rules.js";
 import {
@@ -48,6 +49,7 @@ import {
   type Seen,
   type Service,
   type Session,
+  type ProcessId,
   type SessionProcess,
   type Suggestion,
   type TypedInput,
@@ -79,6 +81,7 @@ export function readSession(value: unknown, where = "session"): Session {
     goneSince: optional(f.goneSince, `${where}.goneSince`, isoTime),
     continuedAs: optional(f.continuedAs, `${where}.continuedAs`, id),
     process: optional(f.process, `${where}.process`, readProcess),
+    formerProcesses: optional(f.formerProcesses, `${where}.formerProcesses`, (v, w) => list(v, w, readProcessId, FORMER_PROCESSES_KEPT)),
     terminal: optional(f.terminal, `${where}.terminal`, label),
     tmux: optional(f.tmux, `${where}.tmux`, readTmux),
     takesMessagesWhileWorking: optional(f.takesMessagesWhileWorking, `${where}.takesMessagesWhileWorking`, bool),
@@ -223,14 +226,20 @@ function readMessage(value: unknown, where: string): { text: string; at: string 
   return { text: text(f.text, `${where}.text`), at: isoTime(f.at, `${where}.at`) };
 }
 
+const pid = (v: unknown, w: string) => int(v, w, 1, 2 ** 31);
+
 function readProcess(value: unknown, where: string): SessionProcess {
   const f = fields(value, where);
-  const pid = (v: unknown, w: string) => int(v, w, 1, 2 ** 31);
   return compact({
     pid: pid(f.pid, `${where}.pid`),
     start: optional(f.start, `${where}.start`, label),
     ancestors: list(f.ancestors, `${where}.ancestors`, pid, 64),
   });
+}
+
+function readProcessId(value: unknown, where: string): ProcessId {
+  const f = fields(value, where);
+  return { pid: pid(f.pid, `${where}.pid`), start: label(f.start, `${where}.start`) };
 }
 
 export function readQuestion(value: unknown, where = "question"): Question {
@@ -331,6 +340,7 @@ export function readAgent(value: unknown, where = "agent"): Agent {
     commit: optional(f.commit, `${where}.commit`, label),
     worktree: optional(f.worktree, `${where}.worktree`, (v, w) => nonEmpty(v, w, 4096)),
     after: list(f.after ?? [], `${where}.after`, id, 50),
+    process: optional(f.process, `${where}.process`, readProcessId),
     startedAt: isoTime(f.startedAt, `${where}.startedAt`),
     updatedAt: isoTime(f.updatedAt, `${where}.updatedAt`),
     endedAt: optional(f.endedAt, `${where}.endedAt`, isoTime),

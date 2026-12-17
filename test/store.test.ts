@@ -7,7 +7,7 @@ import * as path from "node:path";
 import { describe, it, mock } from "node:test";
 import { promisify } from "node:util";
 import { InputError } from "../src/core/check.ts";
-import { readConversationEntry, readSession } from "../src/core/model.ts";
+import { readAgent, readConversationEntry, readSession } from "../src/core/model.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { appendRotating, claimFile, isCode, LockBusy, rotatedFile, treeBytes, withLock } from "../src/store/fsx.ts";
 import { LOCAL_ORIGIN } from "../src/web/input-rules.js";
@@ -177,6 +177,42 @@ describe("store files", () => {
       assert.equal(fs.existsSync(rotatedFile(file)), false, `${kind} not rotated`);
     }
     assert.equal(fs.readFileSync(target, "utf8"), "theirs\n", "nothing written through the link");
+  });
+});
+
+describe("the processes sessions and agents ran in", () => {
+  const P1 = { pid: 4242, start: "17890", ancestors: [] };
+  const P2 = { pid: 5151, start: "18000", ancestors: [9] };
+  const shop = { provider: "Test", project: { name: "shop", dir: "/work/shop" } };
+
+  it("keeps the processes a session ran in before, latest last, without repeats, and at most 8", () => {
+    const store = testStore();
+    const at = (n: number) => ({ pid: 100 + n, start: String(n), ancestors: [] });
+    const former = () => store.getSession("s1")?.formerProcesses?.map((p) => p.pid);
+    store.upsertSession({ id: "s1", ...shop, process: P1 });
+    store.upsertSession({ id: "s1", ...shop, process: P1 });
+    store.upsertSession({ id: "s1", ...shop });
+    assert.equal(former(), undefined, "the same process, or none given: nothing moved");
+    store.upsertSession({ id: "s1", ...shop, process: P2 });
+    store.upsertSession({ id: "s1", ...shop, process: P1 });
+    assert.deepEqual(former(), [5151], "back in P1: it leaves the former ones, P2 joins them");
+    for (let n = 1; n <= 8; n++) store.upsertSession({ id: "s1", ...shop, process: at(n) });
+    assert.deepEqual(former(), [4242, 101, 102, 103, 104, 105, 106, 107]);
+    store.upsertSession({ id: "s2", ...shop, process: P1 });
+    store.upsertSession({ id: "s2", ...shop, process: { pid: 7, ancestors: [] } });
+    assert.equal(store.getSession("s2")?.formerProcesses, undefined, "a process without a start time tells no change");
+  });
+
+  it("reads an agent's process and a session's former ones only with a pid and a start time, and a record without them as before", () => {
+    const agent = { sessionId: "s1", name: "a", state: "working", after: [], startedAt: "2026-12-17T10:00:00.000Z", updatedAt: "2026-12-17T10:00:00.000Z" };
+    assert.equal(readAgent(agent).process, undefined);
+    assert.deepEqual(readAgent({ ...agent, process: { pid: 7, start: "1" } }).process, { pid: 7, start: "1" });
+    for (const bad of [{ pid: 7 }, { pid: 0, start: "1" }, { pid: 7, start: "" }, { pid: "7", start: "1" }]) {
+      assert.throws(() => readAgent({ ...agent, process: bad }), /agent\.process\.(pid|start)/, JSON.stringify(bad));
+    }
+    const session = { id: "s1", ...shop, state: "working", startedAt: agent.startedAt, updatedAt: agent.startedAt };
+    assert.throws(() => readSession({ ...session, formerProcesses: [{ pid: 7 }] }), /formerProcesses\[0\]\.start/);
+    assert.throws(() => readSession({ ...session, formerProcesses: Array.from({ length: 9 }, (_, i) => ({ pid: i + 1, start: "1" })) }), /formerProcesses/);
   });
 });
 
