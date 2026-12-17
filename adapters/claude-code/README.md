@@ -29,7 +29,7 @@ answers given on the page back to the session that asked.
 | `PreToolUse` (`SendMessage`) | a message to one of the session's sub-agents (`to` its id) works its record again, its activity the message's `summary` (else its first line), whether it resumes a stopped agent or redirects a running one; its `SubagentStart` and `SubagentStop` follow under the same id. Recorded before the message goes, so a resumed agent's stop always comes after it |
 | `PostToolUse` (`Bash`) | a local HTML page the call opens in a browser (`xdg-open`, `open`, `python -m webbrowser`, a browser with its path or `file:` URL, not headless) is published as a review titled after its `<title>`, as `agent-desk review --page` publishes one, unless it lies outside the project, its worktrees and the temporary folder or under a folder of generated pages (`node_modules`, coverage and test reports, build output), loads scripts or styles from beside it, was published this turn already, or is unchanged since its review's latest round (see `docs/protocol.md`, Reviews); `PostToolUse` always starts the adapter for a `Bash` call that names an `.htm…` file, a `file:` URL or `webbrowser` |
 | `PostToolUse` (`TaskStop`) | stopping a sub-agent (`task_type: local_agent`) ends its record, done with "Stopped by the session"; `PostToolUse` always starts the adapter for it |
-| `UserPromptSubmit`, `Stop` | a record still open (working, waiting, blocked, idle) with no sub-agent behind it is done, "Not seen running": one that never followed a sub-agent (made by an earlier `agent-desk agent`) at either; at `Stop`, which lists what still runs in the background (`background_tasks`), also a launch no sub-agent took and a sub-agent no longer listed. A background sub-agent still listed stays, so does one a workflow still running launched (Claude Code lists the workflow, not its agents), and one a listed sub-agent launched |
+| `UserPromptSubmit`, `Stop` | a record still open (working, waiting, blocked, idle) with no sub-agent behind it is done, "Not seen running": one that never followed a sub-agent (made by an earlier `agent-desk agent`) at either; at `Stop`, which lists what still runs in the background (`background_tasks`), also a launch no sub-agent took and a sub-agent no longer listed. A background sub-agent still listed stays, so does one a workflow still running launched (Claude Code lists the workflow, not its agents), an in-process teammate while a listed teammate is or may be it (see below), and one a listed sub-agent or teammate launched |
 | `SessionEnd` | the session ends; what was still open is dismissed, and its notices dropped |
 
 Every event also refreshes the session's permission mode in its metrics.
@@ -130,7 +130,15 @@ same line, the reason told once per hook.
   failed, an agent that died on an API error and gets no `SubagentStop`: it ends failed, under the
   label the journal started it with unless its notes name it, at the next start or stop of any
   sub-agent of the session or at a turn's start or end (verified 2026-11-12 with an agent given a
-  model that does not exist). A sub-agent addressed by a name rather than its
+  model that does not exist). An in-process teammate is no session: its hooks carry the lead's
+  `session_id` and its own `agent_id`, `a<name>-<16 hex digits>` (a sub-agent's is `a` and 17 hex
+  digits); the Agent call that launched it returns `status: "teammate_spawned"`, which marks its
+  record `teammate` (with no return of that call seen, its id's shape does); and `Stop` lists it as a `teammate`
+  task of another id with no `agent_id`, its `description` that of that Agent call. Its record stays
+  open while a listed teammate has its goal, or a goal no teammate's record of any session that ran
+  in the process has (one started with no Agent call the desk saw has none); its `SubagentStop` ends
+  it, and its task stays listed as `running` after that and after `TeammateIdle`, which comes just
+  after its `SubagentStop` and is not registered (captured from 2.1.351, teammate mode in-process). A sub-agent addressed by a name rather than its
   id (`SendMessage`) is marked working by its own `SubagentStart` only.
 - Claude Code shows the AskUserQuestion dialog in the terminal while the `PermissionRequest` hook
   waits (verified 2026-10-29), so it can be answered in either place. For permission prompts this is

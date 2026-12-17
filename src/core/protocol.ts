@@ -292,6 +292,12 @@ export type Agent = {
    * runs while that one runs, even where the provider lists only the agents its session launched.
    */
   launchedBy?: string;
+  /**
+   * Whether the call that launched it made it the session's teammate, working beside it, not a sub-agent
+   * (its provider may list it apart from the sub-agents, under an id of its own); absent until that call's
+   * return is seen.
+   */
+  teammate?: boolean;
   /** When the session last sent it a message (resuming it, or redirecting it while it ran). */
   resumedAt?: string;
   /** Short title of the task (the description it was launched with). */

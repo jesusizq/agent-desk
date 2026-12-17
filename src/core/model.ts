@@ -367,6 +367,7 @@ export function readAgent(value: unknown, where = "agent"): Agent {
     ref: optional(f.ref, `${where}.ref`, label),
     launch: optional(f.launch, `${where}.launch`, label),
     launchedBy: optional(f.launchedBy, `${where}.launchedBy`, label),
+    teammate: optional(f.teammate, `${where}.teammate`, bool),
     resumedAt: optional(f.resumedAt, `${where}.resumedAt`, isoTime),
     goal: optional(f.goal, `${where}.goal`, line),
     summary: optional(f.summary, `${where}.summary`, line),

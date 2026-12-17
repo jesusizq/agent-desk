@@ -953,10 +953,11 @@ export function endsInterrupted(transcript: string): boolean {
  * here goes to `problems`: what the hook records of the turn itself (its message, its question, its
  * prompt) never waits on its agents, and the next turn's start or end settles them again.
  */
-function settleAgents(input: Common, ctx: HookContext, problems: string[], running?: RunningTasks): void {
+function settleAgents(input: Common, ctx: HookContext, problems: string[], listed?: RunningTasks): void {
   const { store } = ctx;
   const sid = input.sessionId;
   const here = processOf(ctx);
+  const running = listed && { ...listed, claimed: teammateGoals(store, sid, here, problems) };
   try {
     pairing(store, sid, () => {
       settleLaunches(input, ctx, problems);
@@ -983,7 +984,7 @@ function settleAgents(input: Common, ctx: HookContext, problems: string[], runni
  * another process still running is that process's to list; with `here` unknown, those whose process is unknown).
  * Runs under the session's agents lock (pairing).
  */
-function settleOwnNotRunning(store: Store, sessionId: string, running: RunningTasks | undefined, here: ProcessId | undefined): void {
+function settleOwnNotRunning(store: Store, sessionId: string, running: ProcessTasks | undefined, here: ProcessId | undefined): void {
   const own = store.getSession(sessionId);
   const alive = aliveOnce(isAlive);
   for (const agent of store.listAgents(sessionId)) {
@@ -1002,7 +1003,7 @@ function settleOwnNotRunning(store: Store, sessionId: string, running: RunningTa
  * session: its hooks carry the lead's id) as a task of its own. So the list holds for every agent of the process,
  * whichever session holds it and whatever that session's state.
  */
-function settleOthersNotRunning(store: Store, sessionId: string, here: ProcessId, running: RunningTasks, problems: string[]): void {
+function settleOthersNotRunning(store: Store, sessionId: string, here: ProcessId, running: ProcessTasks, problems: string[]): void {
   let others: Session[];
   try {
     others = processSessions(store, sessionId, here, problems);
@@ -1024,12 +1025,31 @@ function settleOthersNotRunning(store: Store, sessionId: string, here: ProcessId
  * (`here`) and that no task of it may be behind (runs), and, when `untracked`, those that follow no sub-agent
  * (`ref` undefined: reported by the session). Runs under the session's agents lock (pairing).
  */
-function settleNotRunning(store: Store, sessionId: string, running: RunningTasks | undefined, untracked: boolean, here: (a: Agent) => boolean): void {
+function settleNotRunning(store: Store, sessionId: string, running: ProcessTasks | undefined, untracked: boolean, here: (a: Agent) => boolean): void {
   const agents = store.listAgents(sessionId);
   for (const agent of agents) {
     if (!OPEN.has(agent.state) || (agent.ref === undefined ? !untracked : running === undefined || !here(agent) || runs(agent, agents, running))) continue;
     store.updateAgent(sessionId, agent.name, { state: "done", activity: NOT_SEEN_RUNNING }, (a) => OPEN.has(a.state) && a.ref === agent.ref);
   }
+}
+
+/**
+ * The goals of the teammates' records that run in process `here` (unknown: all of the session's own), held by
+ * `sessionId` or by the other sessions that ran there: the process lists every teammate of it, whichever session
+ * holds its record. A record that cannot be read claims none, so the listed teammates keep more records open.
+ */
+function teammateGoals(store: Store, sessionId: string, here: ProcessId | undefined, problems: string[]): Set<string> {
+  const own = store.getSession(sessionId);
+  let sessions = own ? [own] : [];
+  if (here !== undefined) {
+    try {
+      sessions = [...sessions, ...processSessions(store, sessionId, here, problems)];
+    } catch (error) {
+      problems.push(`could not find the other sessions that ran in session ${sessionId}'s process to tell which listed teammates their records follow (${reasonOf(error)}); a listed teammate keeps open the teammates' records without its goal until a later turn ends`);
+    }
+  }
+  const ranHere = (a: Agent, s: Session) => here === undefined || sameProcess(agentProcess(a, s), { process: here });
+  return new Set(sessions.flatMap((s) => store.listAgents(s.id, problems).flatMap((a) => (isTeammate(a) && a.goal !== undefined && ranHere(a, s) ? [a.goal] : []))));
 }
 
 /**
@@ -1079,33 +1099,57 @@ const HANDED_BACK = "Handed back its result";
 const FAILED_IN_WORKFLOW = "Failed in its workflow, with no result";
 
 /** What Claude Code lists as still running in the background when a turn ends (Stop's `background_tasks`). */
-type RunningTasks = { agents: Map<string, string>; workflows: boolean };
+type RunningTasks = { agents: Map<string, string>; teammates: string[]; workflows: boolean };
 
-/** The sub-agents (id to description) and whether a workflow runs, from Stop's `background_tasks`; undefined when it has none. */
+/** RunningTasks, with the goals the teammates' records of every session that ran in the listing process hold (teammateGoals). */
+type ProcessTasks = RunningTasks & { readonly claimed: ReadonlySet<string> };
+
+/**
+ * An in-process teammate's agent id: "a", its name, "-", 16 hex digits (a sub-agent's is "a" and 17 hex digits);
+ * Stop lists it as a "teammate" task of another id, with its Agent call's description (captured from 2.1.351).
+ */
+const TEAMMATE_ID = /^a[\w-]+-[0-9a-f]{16}$/;
+
+/** A teammate's record: as the return of the call that launched it says, or, with no return seen, of a teammate's id. */
+const isTeammate = (a: Agent): boolean => a.teammate ?? (a.ref !== undefined && TEAMMATE_ID.test(a.ref));
+
+/**
+ * The sub-agents (id to description), the teammates (their descriptions) and whether a workflow runs, from Stop's
+ * `background_tasks`; undefined when it has none.
+ */
 function runningTasks(value: unknown): RunningTasks | undefined {
   if (value === undefined || value === null) return undefined;
   const tasks = list(value, "hook input.background_tasks", (v, w) => fields(v, w), 10_000);
   const agents = new Map<string, string>();
+  const teammates: string[] = [];
   let workflows = false;
   for (const [i, t] of tasks.entries()) {
     const where = `hook input.background_tasks[${i}]`;
     const type = text(t.type ?? "", `${where}.type`, 100);
     if (type === "workflow") workflows = true;
-    if (type !== "subagent") continue;
+    if (type !== "subagent" && type !== "teammate") continue;
+    // Whatever its status, a listed sub-agent or teammate counts as running.
+    const description = text(t.description ?? "", `${where}.description`, 10_000).trim();
+    if (type === "teammate") {
+      teammates.push(description);
+      continue;
+    }
     const agentId = text(t.id ?? "", `${where}.id`, 200);
     if (!AGENT_ID.test(agentId)) throw new InputError(`${where}.id: expected letters, digits, _ or -, got ${JSON.stringify(agentId)}`);
-    agents.set(agentId, text(t.description ?? "", `${where}.description`, 10_000).trim());
+    agents.set(agentId, description);
   }
-  return { agents, workflows };
+  return { agents, teammates, workflows };
 }
 
 /**
  * Whether a sub-agent may run behind the record: its own is listed; or it awaits its start and a
  * listed sub-agent of its description no record follows yet will take it; or it was not launched
  * with the Agent tool (a workflow's, which Claude Code lists only as its workflow) while a workflow
- * runs; or the sub-agent that launched it runs, as it then waits for it in the foreground.
+ * runs; or it is a teammate still open and a listed teammate is or may be it (of its goal, or of a goal no
+ * teammate's record of the process has); or the sub-agent that launched it runs, as it then waits for it in the
+ * foreground.
  */
-function runs(agent: Agent, agents: Agent[], running: RunningTasks, seen = new Set<string>()): boolean {
+function runs(agent: Agent, agents: Agent[], running: ProcessTasks, seen = new Set<string>()): boolean {
   const ref = agent.ref;
   if (ref === undefined || seen.has(ref)) return false;
   seen.add(ref);
@@ -1113,6 +1157,7 @@ function runs(agent: Agent, agents: Agent[], running: RunningTasks, seen = new S
     return [...running.agents].some(([id, description]) => description === agent.goal && !agents.some((a) => a.ref === id));
   }
   if (running.agents.has(ref) || (agent.launch === undefined && running.workflows)) return true;
+  if (OPEN.has(agent.state) && isTeammate(agent) && running.teammates.some((d) => d === agent.goal || !running.claimed.has(d))) return true;
   const by = agent.launchedBy;
   if (by === undefined) return false;
   if (running.agents.has(by)) return true;
@@ -1581,7 +1626,10 @@ function launchReturned(input: Common, ctx: HookContext): void {
   pairing(ctx.store, input.sessionId, () => settleLaunch(ctx.store, input.sessionId, launchId, outcome));
 }
 
-/** The sub-agent and status an Agent call's result names (`agentId`; `status`: "completed", "async_launched"). */
+/** The status of an Agent call's result that made its agent a teammate (captured from 2.1.351, teammate mode in-process). */
+const TEAMMATE_SPAWNED = "teammate_spawned";
+
+/** The sub-agent and status an Agent call's result names (`agentId`; `status`: "completed", "async_launched", "teammate_spawned"). */
 function agentResult(response: Fields, where: string): LaunchOutcome {
   const agentId = optional(response.agentId, `${where}.agentId`, (v, w) => text(v, w, 200));
   if (agentId !== undefined && !AGENT_ID.test(agentId)) throw new InputError(`${where}.agentId: expected letters, digits, _ or -, got ${JSON.stringify(agentId)}`);
@@ -1605,6 +1653,7 @@ function settleLaunch(store: Store, sessionId: string, launchId: string, outcome
   if (agentId !== undefined) {
     const paired = pairLaunch(store, sessionId, launchId, agentId);
     if (paired && outcome.status === "completed") store.updateAgent(sessionId, paired.name, { state: "done" }, (a) => a.ref === agentId && a.state === "working");
+    if (paired) store.updateAgent(sessionId, paired.name, { teammate: outcome.status === TEAMMATE_SPAWNED }, (a) => a.ref === agentId);
     return;
   }
   const launch = store.listAgents(sessionId).find((a) => launchOf(a) === launchId);

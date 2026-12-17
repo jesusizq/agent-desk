@@ -2039,21 +2039,134 @@ describe("background agents left running at /clear", () => {
     assert.deepEqual([store.getSession("cc-1")?.state, store.listAgents("cc-1").map((a) => [a.ref, a.state, a.activity])], ["working", [["a-1", "done", "Not seen running"]]]);
   });
 
-  it("keeps a lead's background agent working while its in-process teammate works (not a session: its hooks carry the lead's id)", () => {
-    // As captured (Claude Code 2.1.351, teammate mode in-process): the teammate starts and stops as a sub-agent of
-    // the lead's id, and the lead's turn end lists it as a task of type "teammate", with an id of its own.
+  // An in-process teammate as captured (Claude Code 2.1.351, teammate mode in-process): not a session, its hooks carry
+  // the lead's id; launched with the Agent tool (PreToolUse, SubagentStart, PostToolUse, in that order), it starts and
+  // stops as a sub-agent of the lead, and the lead's turn end lists it as a "teammate" task of an id of its own, with
+  // the Agent call's description, still "running" after its SubagentStop and TeammateIdle.
+  const MATE = "amate-7e78fa886e30912b";
+  const mateTask = (description = "Teammate mate sleeps") => ({ id: "t0y9jra34", type: "teammate", status: "running", description });
+  const mateCall = { description: "Teammate mate sleeps", prompt: "Run the Bash command 'sleep 30'. Then reply with exactly: mate done", subagent_type: "general-purpose", name: "mate" };
+  function launchMate(at: HookContext, agent_id = MATE, tool_use_id = "toolu_01UQ2LAu3GFNNmpbbubi45dw", tool_input = mateCall, session = "lead") {
+    handleHook(as(session, "PreToolUse", { tool_name: "Agent", tool_use_id, tool_input }), at);
+    handleHook(as(session, "SubagentStart", { agent_id, agent_type: tool_input.name }), at);
+    const tool_response = { status: "teammate_spawned", agentId: agent_id, agent_id, agent_type: "general-purpose", name: tool_input.name, team_name: "session-9d160099" };
+    handleHook(as(session, "PostToolUse", { tool_name: "Agent", tool_use_id, tool_input, tool_response }), at);
+  }
+  /** The lead with its background agent a-lead working, and its teammate launched (in the process `mate` runs in). */
+  function lead(mate?: (store: Store) => HookContext) {
     const store = testStore();
     const live: HookContext = { ...ctx(store), sessionProcess: () => PROC };
     handleHook(as("lead", "SessionStart", { source: "startup" }), live);
     handleHook(as("lead", "SubagentStart", { agent_id: "a-lead", agent_type: "general-purpose" }), live);
-    handleHook(as("lead", "SubagentStart", { agent_id: "amate-7e78fa886e30912b", agent_type: "mate" }), live);
-    handleHook(as("lead", "PostToolUse", { agent_id: "amate-7e78fa886e30912b", agent_type: "mate", tool_name: "Bash", tool_input: { command: "sleep 30" } }), live);
-    const teammate = { id: "t0y9jra34", type: "teammate", status: "running", description: "Teammate mate sleeps" };
-    handleHook(as("lead", "Stop", { last_assistant_message: "Started.", background_tasks: [...running("a-lead"), teammate] }), live);
-    // Known gap (a card of its own): the teammate's record is closed as not seen running while it works, as only
-    // "subagent" tasks of the Stop's list are read, and the teammate's is a "teammate" task with an id of its own.
-    assert.deepEqual(store.listAgents("lead").map((a) => [a.ref, a.state, a.activity]), [["a-lead", "working", undefined], ["amate-7e78fa886e30912b", "done", "Not seen running"]]);
+    launchMate(mate ? mate(store) : live);
+    return { store, live };
+  }
+  const lines = (store: Store) => store.listAgents("lead").map((a) => [a.ref, a.state, a.activity]);
+
+  it("records a lead's in-process teammate, once its Agent call returns, as one working teammate of the lead, named after that call", () => {
+    const { store } = lead();
+    const mate = store.listAgents("lead").filter((a) => a.ref === MATE);
+    assert.deepEqual(mate.map((a) => [a.goal, a.state, a.teammate]), [["Teammate mate sleeps", "working", true]]);
     assert.deepEqual(store.listSessions().map((s) => s.id), ["lead"], "the teammate makes no session");
+  });
+
+  it("keeps a lead's in-process teammate, and the agent it waits for, working while the lead's turn end lists a teammate", () => {
+    const { store, live } = lead();
+    handleHook(as("lead", "PostToolUse", { agent_id: MATE, agent_type: "mate", tool_name: "Bash", tool_input: { command: "sleep 30" } }), live);
+    const sleep20 = { description: "Run sleep 20", prompt: "Run the Bash command 'sleep 20', then reply with \"done\"." };
+    handleHook(as("lead", "PreToolUse", { agent_id: MATE, agent_type: "mate", tool_name: "Agent", tool_use_id: "toolu_01BHFThEy2suSWjAasLqk4tp", tool_input: sleep20 }), live);
+    handleHook(as("lead", "SubagentStart", { agent_id: "a69f4194b58e2ebb1", agent_type: "general-purpose" }), live);
+    handleHook(as("lead", "Stop", { last_assistant_message: "Started.", background_tasks: [...running("a-lead"), mateTask()] }), live);
+    assert.deepEqual(lines(store), [["a-lead", "working", undefined], [MATE, "working", "Bash: sleep 30"], ["a69f4194b58e2ebb1", "working", undefined]]);
+  });
+
+  it("keeps working a teammate the listed teammate may be, and ends one whose listed teammate is another's", () => {
+    const { store, live } = lead();
+    // Started with no Agent call the desk saw (its adapter installed meanwhile): no goal tells which teammate it is.
+    handleHook(as("lead", "SubagentStart", { agent_id: "abee-0123456789abcdef", agent_type: "bee" }), live);
+    handleHook(as("lead", "Stop", { last_assistant_message: "Started.", background_tasks: [mateTask(), mateTask("Bee buzzes")] }), live);
+    assert.deepEqual(lines(store).slice(1), [[MATE, "working", undefined], ["abee-0123456789abcdef", "working", undefined]]);
+    handleHook(as("lead", "Stop", { last_assistant_message: "Waiting.", background_tasks: [mateTask()] }), live);
+    assert.deepEqual(lines(store).slice(1), [[MATE, "working", undefined], ["abee-0123456789abcdef", "done", "Not seen running"]]);
+  });
+
+  it("ends a lead's in-process teammate as not seen running at a turn end that lists no teammate of it", () => {
+    const { store, live } = lead();
+    launchMate(live, "acat-fedcba9876543210", "toolu_cat", { ...mateCall, description: "Cat naps", name: "cat" });
+    handleHook(as("lead", "Stop", { last_assistant_message: "Done.", background_tasks: [...running("a-lead"), mateTask("Cat naps")] }), live);
+    assert.deepEqual(lines(store), [["a-lead", "working", undefined], [MATE, "done", "Not seen running"], ["acat-fedcba9876543210", "working", undefined]]);
+    handleHook(as("lead", "Stop", { last_assistant_message: "Done.", background_tasks: running("a-lead") }), live);
+    assert.deepEqual(lines(store).slice(1), [[MATE, "done", "Not seen running"], ["acat-fedcba9876543210", "done", "Not seen running"]]);
+  });
+
+  it("ends a lead's in-process teammate at its SubagentStop, and a later turn end still listing it as running does not open it again", () => {
+    const { store, live } = lead();
+    handleHook(as("lead", "SubagentStop", { agent_id: MATE, agent_type: "mate", last_assistant_message: "mate done", background_tasks: [...running("a-lead"), mateTask()] }), live);
+    handleHook(as("lead", "Stop", { last_assistant_message: "Waiting.", background_tasks: [...running("a-lead"), mateTask()] }), live);
+    assert.deepEqual(lines(store), [["a-lead", "working", undefined], [MATE, "done", "mate done"]]);
+  });
+
+  it("changes nothing at a teammate's TeammateIdle: its SubagentStop, just before, ends it", () => {
+    const { store, live } = lead();
+    const idle = () => handleHook(as("lead", "TeammateIdle", { agent_id: MATE, agent_type: "mate", teammate_name: "mate", team_name: "session-9d160099" }), live);
+    idle();
+    assert.deepEqual(lines(store), [["a-lead", "working", undefined], [MATE, "working", undefined]]);
+    handleHook(as("lead", "SubagentStop", { agent_id: MATE, agent_type: "mate", last_assistant_message: "mate done" }), live);
+    idle();
+    assert.deepEqual(lines(store), [["a-lead", "working", undefined], [MATE, "done", "mate done"]]);
+  });
+
+  it("ends a sub-agent with a teammate's id shape whose Agent call made no teammate, though an unclaimed teammate is listed", () => {
+    const { store, live } = lead();
+    const call = { description: "Explore the shop", prompt: "Explore the shop.", subagent_type: "Explore", name: "explorer" };
+    handleHook(as("lead", "PreToolUse", { tool_name: "Agent", tool_use_id: "toolu_x", tool_input: call }), live);
+    handleHook(as("lead", "SubagentStart", { agent_id: "aexplorer-0123456789abcdef", agent_type: "Explore" }), live);
+    handleHook(as("lead", "PostToolUse", { tool_name: "Agent", tool_use_id: "toolu_x", tool_input: call, tool_response: { status: "async_launched", agentId: "aexplorer-0123456789abcdef" } }), live);
+    handleHook(as("lead", "Stop", { last_assistant_message: "Started.", background_tasks: [...running("a-lead"), mateTask(), mateTask("Bee buzzes")] }), live);
+    assert.deepEqual(lines(store).slice(1), [[MATE, "working", undefined], ["aexplorer-0123456789abcdef", "done", "Not seen running"]]);
+  });
+
+  it("keeps a teammate open whose Agent call's return was lost, though its start already paired the call", () => {
+    // A teammate whose name equals the call's subagent_type pairs at its start; with no PostToolUse, its id's shape tells.
+    const { store, live } = lead();
+    const call = { description: "Review the shop", prompt: "Review the shop.", subagent_type: "reviewer", name: "reviewer" };
+    handleHook(as("lead", "PreToolUse", { tool_name: "Agent", tool_use_id: "toolu_m", tool_input: call }), live);
+    handleHook(as("lead", "SubagentStart", { agent_id: "areviewer-7e78fa886e30912b", agent_type: "reviewer" }), live);
+    handleHook(as("lead", "Stop", { last_assistant_message: "Started.", background_tasks: [...running("a-lead"), mateTask(), mateTask("Review the shop")] }), live);
+    assert.deepEqual(lines(store).slice(1), [[MATE, "working", undefined], ["areviewer-7e78fa886e30912b", "working", undefined]]);
+  });
+
+  it("ends a stopped teammate's foreground agent whose stop was lost, though the teammate's task is still listed", () => {
+    const { store, live } = lead();
+    const sleep20 = { description: "Run sleep 20", prompt: "Run the Bash command 'sleep 20'." };
+    handleHook(as("lead", "PreToolUse", { agent_id: MATE, agent_type: "mate", tool_name: "Agent", tool_use_id: "toolu_01BHFThEy2suSWjAasLqk4tp", tool_input: sleep20 }), live);
+    handleHook(as("lead", "SubagentStart", { agent_id: "a69f4194b58e2ebb1", agent_type: "general-purpose" }), live);
+    handleHook(as("lead", "SubagentStop", { agent_id: MATE, agent_type: "mate", last_assistant_message: "mate done" }), live);
+    handleHook(as("lead", "Stop", { last_assistant_message: "Waiting.", background_tasks: [...running("a-lead"), mateTask()] }), live);
+    assert.deepEqual(lines(store).slice(1), [[MATE, "done", "mate done"], ["a69f4194b58e2ebb1", "done", "Not seen running"]]);
+  });
+
+  it("tells a teammate of an earlier session of the process from the current session's by their goals, both ways", () => {
+    for (const listed of ["Old mate", "New mate"]) {
+      const store = testStore();
+      const live: HookContext = { ...ctx(store), sessionProcess: () => PROC };
+      handleHook(as("cc-1", "SessionStart", { source: "startup" }), live);
+      launchMate(live, "aold-0123456789abcdef", "toolu_old", { ...mateCall, description: "Old mate", name: "old" }, "cc-1");
+      handleHook(as("cc-1", "SessionEnd", { reason: "clear" }), live);
+      handleHook(as("cc-2", "SessionStart", { source: "clear" }), live);
+      launchMate(live, "anew-0123456789abcdef", "toolu_new", { ...mateCall, description: "New mate", name: "new" }, "cc-2");
+      handleHook(as("cc-2", "Stop", { last_assistant_message: "Waiting.", background_tasks: [mateTask(listed)] }), live);
+      const state = (sid: string) => store.listAgents(sid).map((a) => [a.goal, a.state]);
+      const old = listed === "Old mate" ? "working" : "done";
+      const now = listed === "New mate" ? "working" : "done";
+      assert.deepEqual([state("cc-1"), state("cc-2")], [[["Old mate", old]], [["New mate", now]]], `listing ${listed}`);
+    }
+  });
+
+  it("ends as not seen running a teammate whose process is gone, though the lead's turn end lists a teammate", () => {
+    const { store, live } = lead(inGone);
+    handleHook(as("lead", "Stop", { last_assistant_message: "Done.", background_tasks: [...running("a-lead"), mateTask()] }), live);
+    assert.deepEqual(lines(store), [["a-lead", "working", undefined], [MATE, "done", "Not seen running"]]);
   });
 
   it("settles an earlier session's agent from the turn end of the session that began in its process later (round 3, B2)", () => {
