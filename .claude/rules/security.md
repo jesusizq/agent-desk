@@ -12,7 +12,8 @@ command.
 - Store files 0600, directories 0700, under `~/.cache/agent-desk/` only; writes atomic; ids used in
   paths validated, resolved paths inside the store.
 - Session text renders as plain text or sanitised Markdown under a strict CSP; an answer is
-  delivered exactly as shown, never rewritten, and only to the session that asked.
+  delivered exactly as shown, never rewritten, and only to the session that asked (a
+  card's brief quotes the card's past: `security-data.md`).
 - A board notice (the developer moved a card a session holds) reaches only that session, in a frame
   the desk writes with the card's own text quoted, never as the developer's words, and never wakes it.
 
