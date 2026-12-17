@@ -15,7 +15,9 @@ import { inToReview } from "../src/web/review-rules.js";
 import { shownUnder } from "../src/web/agent-rules.js";
 import { AGENT_BRIEF_MAX, NOTICES_HOOK_WAIT_MS, type Store } from "../src/store/store.ts";
 import { boldSpans } from "../src/web/mark-rules.js";
-import { gitIn, landedRepo, LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, running, tempHome, testStore, toShow, withFsMock } from "./helpers.ts";
+import { crashedAdd, gitIn, landedRepo, LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, running, tempHome, testStore, toShow, withFsMock } from "./helpers.ts";
+import { entriesFrom } from "../adapters/claude-code/transcript.ts";
+import { longTurnLines } from "./fixtures/transcript.ts";
 import { addCard, LINE_MAX, lockCard } from "../src/board/board.ts";
 import { boardFile, changeBoard, loadBoard, withBoardLock } from "../src/board/file.ts";
 import { cardNoteFile, loadFacts, loadNote } from "../src/board/card-folder.ts";
@@ -304,6 +306,445 @@ describe("Claude Code hooks", () => {
     );
     assert.deepEqual(store.listMessages("cc-1").map((m) => m.step ?? false), [false, true, true, false], "written between tool calls, not the turn's last message");
     assert.deepEqual(turnTexts(path.join(tempHome(), "none.jsonl")), [], "a transcript not written yet holds nothing");
+  });
+
+  it("adds each text of a long turn once across its hooks, a text said twice twice, writing only the new ones", () => {
+    const store = testStore();
+    const transcript = path.join(tempHome(), "session.jsonl");
+    const lines = longTurnLines();
+    fs.writeFileSync(transcript, lines.prompt("fix every test"));
+    handleHook(event("UserPromptSubmit", { prompt: "fix every test" }), ctx(store));
+    // More than 100 texts within the tail read, and a turn longer than it, as a long fix loop writes.
+    const texts = Array.from({ length: 240 }, (_, i) => (i % 60 === 59 ? "Running the tests again." : `Test ${i}: fixed.`));
+    const written: number[] = [];
+    for (let i = 0; i < texts.length; i += 6) {
+      fs.appendFileSync(transcript, texts.slice(i, i + 6).map((text) => lines.step(text)).join(""));
+      let renamed = 0;
+      withFsMock("renameSync", (real) => (from, to) => {
+        if (path.dirname(String(to)) === store.paths.messageDir("cc-1")) renamed++;
+        real(from, to);
+      }, () => handleHook(event("PostToolUse", { tool_name: "Bash", tool_input: { command: "npm test" }, transcript_path: transcript }), ctx(store)));
+      written.push(renamed);
+    }
+    assert.ok(fs.statSync(transcript).size > 1024 * 1024, "the turn starts before the transcript's tail");
+    handleHook(event("Stop", { last_assistant_message: "All fixed.", transcript_path: transcript }), ctx(store));
+    const messages = store.listMessages("cc-1");
+    assert.deepEqual(messages.filter((m) => m.step).map((m) => m.text), texts, "each once, in order, the repeated one at each of its places");
+    assert.deepEqual([messages[0]?.text, messages.at(-1)?.text], ["fix every test", "All fixed."]);
+    assert.equal(store.getSession("cc-1")?.messageCount, messages.length, "counted once each");
+    assert.deepEqual(written, written.map(() => 6), "each hook writes only the texts said since the one before");
+  });
+
+  it("leaves out what the conversation holds when the transcript read is another", () => {
+    const store = testStore();
+    const dir = tempHome();
+    const lines = longTurnLines();
+    const first = path.join(dir, "first.jsonl");
+    const start = lines.prompt("fix it") + lines.step("Reading the logs.") + lines.step("Found it.");
+    fs.writeFileSync(first, start);
+    handleHook(event("UserPromptSubmit", { prompt: "fix it" }), ctx(store));
+    const call = (transcript: string) => handleHook(event("PostToolUse", { tool_name: "Bash", tool_input: { command: "npm test" }, transcript_path: transcript }), ctx(store));
+    call(first);
+    const other = path.join(dir, "other.jsonl");
+    fs.writeFileSync(other, start + lines.step("Fixed in the other one."));
+    call(other);
+    assert.deepEqual(store.listMessages("cc-1").map((m) => m.text), ["fix it", "Reading the logs.", "Found it.", "Fixed in the other one."]);
+    assert.equal(store.getSession("cc-1")?.messageCount, 4);
+  });
+
+  it("leaves out what the conversation holds when the transcript was rewritten without the entry read up to", () => {
+    const store = testStore();
+    const lines = longTurnLines();
+    const transcript = path.join(tempHome(), "session.jsonl");
+    fs.writeFileSync(transcript, lines.prompt("fix it") + lines.step("Reading the logs.") + lines.step("Found it."));
+    handleHook(event("UserPromptSubmit", { prompt: "fix it" }), ctx(store));
+    const call = () => handleHook(event("PostToolUse", { tool_name: "Bash", tool_input: { command: "npm test" }, transcript_path: transcript }), ctx(store));
+    call();
+    fs.writeFileSync(transcript, lines.prompt("fix it") + lines.step("Reading the logs.") + lines.step("Found it, rewritten."));
+    call();
+    fs.appendFileSync(transcript, lines.step("Found it."));
+    call();
+    assert.deepEqual(store.listMessages("cc-1").map((m) => m.text), ["fix it", "Reading the logs.", "Found it.", "Found it, rewritten.", "Found it."], "from its new mark on, a text said again is added again");
+    assert.equal(store.getSession("cc-1")?.messageCount, 5);
+  });
+
+  it("adds each text once when another hook reads further while this one writes what it read", () => {
+    const store = testStore();
+    const lines = longTurnLines();
+    const transcript = path.join(tempHome(), "session.jsonl");
+    fs.writeFileSync(transcript, lines.prompt("fix it") + lines.step("A."));
+    handleHook(event("UserPromptSubmit", { prompt: "fix it" }), ctx(store));
+    const call = () => handleHook(event("PostToolUse", { tool_name: "Bash", tool_input: { command: "npm test" }, transcript_path: transcript }), ctx(store));
+    let other = false;
+    withFsMock("openSync", (real) => ((file: fs.PathLike, flags: fs.OpenMode, mode?: fs.Mode) => {
+      // This hook starts writing "A.", read already and the session's lock not taken yet.
+      if (!other && path.dirname(String(file)) === store.paths.messageDir("cc-1")) {
+        other = true;
+        fs.appendFileSync(transcript, lines.step("B.") + lines.step("A."));
+        call();
+      }
+      return real(file, flags, mode);
+    }) as typeof fs.openSync, call);
+    assert.ok(other);
+    assert.deepEqual(store.listMessages("cc-1").map((m) => m.text), ["fix it", "A.", "B.", "A."]);
+    assert.equal(store.getSession("cc-1")?.messageCount, 4);
+  });
+
+  /** The session after the prompt "fix it" whose next hook (a call's, or the turn's end with `ended`), once it read `said`, was killed at `point`; and a hook after a tool call, run whole. */
+  const killedHook = async (point: "partly" | "uncounted" | "counted", said: (lines: ReturnType<typeof longTurnLines>) => string, ended?: string) => {
+    const { Store } = await import("../src/store/store.ts");
+    const store = new Store(tempHome()); // the real clock, as the killed process's
+    const lines = longTurnLines();
+    const transcript = path.join(tempHome(), "session.jsonl");
+    fs.writeFileSync(transcript, lines.prompt("fix it"));
+    handleHook(event("UserPromptSubmit", { prompt: "fix it" }), ctx(store));
+    const call = event("PostToolUse", { tool_name: "Bash", tool_input: { command: "npm test" }, transcript_path: transcript });
+    fs.appendFileSync(transcript, said(lines));
+    const killed = ended === undefined ? call : event("Stop", { last_assistant_message: ended, transcript_path: transcript });
+    crashedAdd(store, `hook-${point}`, JSON.stringify(killed.raw));
+    const texts = () => store.listMessages("cc-1").map((m) => m.text);
+    return { store, lines, texts, more: (text: string) => fs.appendFileSync(transcript, text), hook: () => handleHook(call, ctx(store)) };
+  };
+
+  it("adds each text once after a hook killed before counting what it added, with a message from the desk in between", async () => {
+    const { store, lines, texts, more, hook } = await killedHook("uncounted", (l) => l.step("A.") + l.step("B."));
+    assert.deepEqual([texts(), store.getSession("cc-1")?.messageCount], [["fix it", "A.", "B."], 1]);
+    store.messageFromDesk("cc-1", "also this");
+    more(lines.step("C."));
+    hook();
+    assert.deepEqual([texts(), store.getSession("cc-1")?.messageCount], [["fix it", "A.", "B.", "also this", "C."], 5]);
+  });
+
+  it("keeps what a killed hook added before a new prompt, after which its turn is not read again, and adds the same text said since", async () => {
+    const { store, lines, texts, more, hook } = await killedHook("uncounted", (l) => l.step("Running the tests.") + l.step("One fails."));
+    handleHook(event("UserPromptSubmit", { prompt: "the other one first" }), ctx(store));
+    more(lines.prompt("the other one first") + lines.step("Running the tests."));
+    hook();
+    assert.deepEqual([texts(), store.getSession("cc-1")?.messageCount], [["fix it", "Running the tests.", "One fails.", "the other one first", "Running the tests."], 5]);
+  });
+
+  it("keeps the turn's last message when its Stop hook is killed as soon as its texts are in, or before they are counted", async () => {
+    for (const point of ["counted", "uncounted"] as const) {
+      const { lines, texts, more, hook, store } = await killedHook(point, (l) => l.step("A.") + l.said("The end."), "The end.");
+      more(lines.refused() + lines.step("B."));
+      hook();
+      assert.deepEqual([texts(), store.getSession("cc-1")?.messageCount], [["fix it", "A.", "The end.", "B."], 4], point);
+    }
+  });
+
+  it("adds the rest of an entry's texts when its hook was killed between two of them", async () => {
+    const { store, texts, hook } = await killedHook("partly", (l) => l.step("A.", "B.", "C."));
+    assert.deepEqual(texts(), ["fix it", "A.", "B."]);
+    hook();
+    hook();
+    assert.deepEqual([texts(), store.getSession("cc-1")?.messageCount], [["fix it", "A.", "B.", "C."], 4]);
+  });
+
+  /** A session started with its transcript empty; `write` appends to it, `call` and `stop` run the hooks of a tool call and of a turn's end. */
+  const followed = () => {
+    const store = testStore();
+    const lines = longTurnLines();
+    const transcript = path.join(tempHome(), "session.jsonl");
+    const hook = (name: string, extra: object = {}) => handleHook(event(name, { transcript_path: transcript, ...extra }), ctx(store));
+    hook("SessionStart", { source: "startup" });
+    return {
+      store,
+      lines,
+      transcript,
+      hook,
+      write: (text: string | Buffer) => fs.appendFileSync(transcript, text),
+      prompt: (text: string) => hook("UserPromptSubmit", { prompt: text }),
+      call: () => hook("PostToolUse", { tool_name: "Bash", tool_input: { command: "npm test" } }),
+      stop: (message: string, extra: object = {}) => hook("Stop", { last_assistant_message: message, ...extra }),
+      texts: () => store.listMessages("cc-1").map((m) => (m.step ? `(${m.text})` : m.text)),
+    };
+  };
+
+  it("adds each text once when a hook reads a line cut inside a character", () => {
+    const { lines, write, prompt, call, stop, texts } = followed();
+    prompt("go");
+    write(lines.prompt("go") + lines.call("A."));
+    const next = Buffer.from(lines.step("B ñ fin"));
+    const cut = next.indexOf(Buffer.from("ñ")) + 1;
+    write(next.subarray(0, cut));
+    call();
+    write(next.subarray(cut));
+    call();
+    stop("Done.");
+    assert.deepEqual(texts(), ["go", "(A.)", "(B ñ fin)", "Done."]);
+  });
+
+  it("adds the message a refused Stop ended with once, whether its transcript held it already or came behind", () => {
+    for (const behind of [false, true]) {
+      const { lines, write, prompt, call, stop, texts, store } = followed();
+      prompt("go");
+      write(lines.prompt("go") + lines.step("A."));
+      const ends = (message: string, ...parts: string[]) => {
+        const line = lines.said(...parts);
+        if (!behind) write(line);
+        stop(message);
+        if (behind) write(line);
+      };
+      ends("Done.\nAll of it.", "Done.", "All of it.");
+      call(); // late: one of a call before the message, run once its line is there
+      write(lines.refused() + lines.step("Fixing."));
+      call();
+      ends("Done.", "Done.");
+      write(lines.refused());
+      ends("Done.", "Done.");
+      write(lines.over());
+      prompt("more");
+      assert.deepEqual(texts(), ["go", "(A.)", "Done.\nAll of it.", "(Fixing.)", "Done.", "Done.", "more"], behind ? "behind" : "held");
+      assert.equal(store.getSession("cc-1")?.messageCount, 7);
+    }
+  });
+
+  it("awaits the message of each Stop whose line is still to come, two refused in a row", () => {
+    const { lines, write, prompt, call, stop, texts } = followed();
+    prompt("go");
+    write(lines.prompt("go"));
+    stop("Done.");
+    stop("Now done.");
+    write(lines.said("Done.") + lines.refused() + lines.said("Now done.") + lines.refused() + lines.step("Done."));
+    call();
+    assert.deepEqual(texts(), ["go", "Done.", "Now done.", "(Done.)"]);
+  });
+
+  it("leaves a turn's last text to its Stop hook when a call's hook runs late, and keeps a step its message only repeats a part of", () => {
+    const { lines, write, prompt, call, stop, texts } = followed();
+    prompt("go");
+    write(lines.prompt("go") + lines.step("Done.") + lines.said("All of it: Done."));
+    call();
+    assert.deepEqual(texts(), ["go", "(Done.)"]);
+    stop("All of it: Done.");
+    assert.deepEqual(texts(), ["go", "(Done.)", "All of it: Done."]);
+  });
+
+  it("adds what a turn left unread before the next prompt, its first turn too: interrupted, or its Stop hook killed before it added anything", () => {
+    const { lines, write, prompt, call, stop, texts, store } = followed();
+    prompt("go");
+    write(lines.prompt("go") + lines.said("Only this.") + lines.over());
+    prompt("next");
+    write(lines.prompt("next") + lines.step("Next.") + lines.said("End."));
+    call();
+    stop("End.");
+    assert.deepEqual(texts(), ["go", "(Only this.)", "next", "(Next.)", "End."]);
+    assert.equal(store.getSession("cc-1")?.messageCount, 5);
+  });
+
+  it("adds a turn's last text before the next prompt when no Stop hook ran and the transcript shows no end, the session resumed or not", () => {
+    for (const resumed of [true, false]) {
+      const { lines, write, hook, prompt, call, stop, texts } = followed();
+      prompt("go");
+      write(lines.prompt("go") + lines.said("A."));
+      if (resumed) hook("SessionStart", { source: "resume" });
+      prompt("next");
+      write(lines.prompt("next") + lines.step("B.") + lines.said("C."));
+      call();
+      stop("C.");
+      assert.deepEqual(texts(), ["go", "(A.)", "next", "(B.)", "C."], resumed ? "resumed" : "its Stop hook killed");
+    }
+  });
+
+  it("adds the turn's last message once when a prompt typed before its Stop hook added it first, whole or in part", () => {
+    for (const part of [false, true]) {
+      const { store, lines, write, prompt, call, stop, texts } = followed();
+      prompt("go");
+      write(lines.prompt("go") + lines.said("Done.", "All of it."));
+      prompt("and this");
+      if (part) {
+        // As a hook killed between the entry's two texts leaves it.
+        const second = store.listMessages("cc-1").find((m) => m.text === "All of it.");
+        assert.ok(second);
+        fs.rmSync(store.paths.message("cc-1", second.id));
+        store.updateSession("cc-1", (s) => ({ ...s, stepsRead: s.stepsRead?.replace("/2", "/1") ?? "" }));
+      }
+      stop("Done.\nAll of it.");
+      write(lines.over() + lines.prompt("and this") + lines.step("Doing it.") + lines.said("Done.", "All of it."));
+      call();
+      stop("Done.\nAll of it.");
+      assert.deepEqual(texts(), ["go", "(Done.)", ...(part ? ["and this", "(All of it.)"] : ["(All of it.)", "and this"]), "(Doing it.)", "Done.\nAll of it."]);
+    }
+  });
+
+  it("finds the turn's last message for its Stop hook when a prompt was typed before it and a line of Claude Code's own follows the text", () => {
+    for (const own of ["attached", "summed"] as const) {
+      const { lines, write, prompt, call, stop, texts } = followed();
+      prompt("go");
+      write(lines.prompt("go") + lines.said("A.") + lines[own]());
+      prompt("next");
+      stop("A.");
+      write(lines.over() + lines.prompt("next") + lines.step("A.") + lines.said("End."));
+      call();
+      stop("End.");
+      assert.deepEqual(texts(), ["go", "(A.)", "next", "(A.)", "End."], own);
+    }
+  });
+
+  it("finds the turn's last message when another Stop hook refused it first, then adds the same said again, its line behind", () => {
+    for (const typed of [false, true]) {
+      const { lines, write, prompt, call, stop, texts } = followed();
+      prompt("go");
+      write(lines.prompt("go") + lines.step("A.") + lines.said("Done."));
+      if (typed) prompt("and this");
+      write(lines.refused() + lines.attached());
+      call(); // late
+      stop("Done.");
+      stop("Done."); // said again, its entry still to come
+      write(lines.said("Done.") + lines.refused() + lines.step("Done."));
+      call();
+      assert.deepEqual(texts(), ["go", "(A.)", ...(typed ? ["(Done.)", "and this"] : ["Done."]), "Done.", "(Done.)"], typed ? "a prompt typed before" : "no prompt");
+    }
+  });
+
+  it("reads a long run of calls without a text from its end, not from the last text", () => {
+    const { store, lines, write, prompt, call, transcript } = followed();
+    prompt("go");
+    write(lines.prompt("go") + lines.step("A."));
+    for (let i = 0; i < 100; i++) write(lines.call());
+    call();
+    const marked = /^([\w-]+)\/0$/.exec(store.getSession("cc-1")?.stepsRead ?? "")?.[1] ?? "none";
+    assert.equal(entriesFrom(transcript, marked)?.length, 1, "from the last call's result");
+  });
+
+  it("marks a session ended, and closes what it asked, when what it wrote last cannot be added, keeping why in the error log", () => {
+    for (const failure of ["path", "write"] as const) {
+      const { store, lines, write, hook, prompt, texts } = followed();
+      prompt("go");
+      write(lines.prompt("go") + lines.said("A."));
+      store.ask({ sessionId: "cc-1", kind: "question", text: "Which one?" });
+      if (failure === "write") store.addMessages = () => { throw new Error("no space left"); };
+      hook("SessionEnd", { reason: "clear", ...(failure === "path" ? { transcript_path: 7 } : {}) });
+      assert.match(fs.readFileSync(store.paths.errorLog, "utf8"), failure === "path" ? /cc-1 ended, but .*transcript_path/ : /cc-1 ended, but .*no space left/);
+      assert.deepEqual([store.getSession("cc-1")?.state, store.openQuestions("cc-1"), texts()], ["ended", [], ["go"]], failure);
+    }
+  });
+
+  it("adds what an interrupted turn left when its session ends, before it is marked ended, and not for a sub-agent's input", () => {
+    for (const cut of [true, false]) {
+      const { store, lines, write, hook, prompt, texts } = followed();
+      prompt("go");
+      write(lines.prompt("go") + lines.step("A.") + lines.said("B, cut") + (cut ? lines.interrupted() : ""));
+      hook("SessionEnd", { reason: "clear", agent_id: "a-1" });
+      assert.deepEqual(texts(), ["go"]);
+      const states: (string | undefined)[] = [];
+      const add = store.addMessages.bind(store);
+      store.updateSession("cc-1", (s) => ({ ...s, state: "working" }));
+      store.addMessages = (...args) => (states.push(store.getSession("cc-1")?.state), add(...args));
+      hook("SessionEnd", { reason: "clear" });
+      assert.deepEqual([texts(), states, store.getSession("cc-1")?.state], [["go", "(A.)", "(B, cut)"], ["working"], "ended"]);
+    }
+  });
+
+  it("does not add a copied transcript's turns when a resumed session the desk had not followed ends", () => {
+    const store = testStore();
+    const lines = longTurnLines();
+    const transcript = path.join(tempHome(), "session.jsonl");
+    fs.writeFileSync(transcript, lines.prompt("old") + lines.said("Old end."));
+    for (const extra of [{ hook_event_name: "SessionStart", source: "resume" }, { hook_event_name: "SessionEnd", reason: "other" }]) handleHook(event(extra.hook_event_name, { transcript_path: transcript, ...extra }), ctx(store));
+    assert.deepEqual(store.listMessages("cc-1"), []);
+  });
+
+  it("does not add what Claude Code writes in Claude's place, at a call, a prompt or the session's end", () => {
+    const { lines, write, hook, prompt, call, texts, transcript } = followed();
+    prompt("go");
+    write(lines.prompt("go") + lines.step("A.") + lines.notice("API Error: Server error mid-response.") + lines.step("B."));
+    call();
+    assert.deepEqual(turnTexts(transcript), ["A.", "B."], "nor is it read as the turn's, for the questions of a dialog");
+    write(lines.notice("You've hit your session limit") + lines.over());
+    prompt("next");
+    write(lines.prompt("next") + lines.said("C.") + lines.notice("No response requested."));
+    hook("SessionEnd");
+    assert.deepEqual(texts(), ["go", "(A.)", "(B.)", "next", "(C.)"]);
+  });
+
+  it("shows Claude Code's own text when a Stop hook gives it as the turn's message, and awaits it no longer once its entry came", () => {
+    for (const behind of [false, true]) {
+      const { lines, write, prompt, call, stop, texts } = followed();
+      const limit = "You've hit your session limit";
+      prompt("go");
+      write(lines.prompt("go") + lines.step("A."));
+      if (!behind) write(lines.notice(limit));
+      stop(limit);
+      if (behind) write(lines.notice(limit));
+      write(lines.over());
+      prompt("next");
+      write(lines.prompt("next") + lines.step(limit));
+      call();
+      assert.deepEqual(texts(), ["go", "(A.)", limit, "next", `(${limit})`], behind ? "behind" : "held");
+    }
+  });
+
+  it("shows Claude Code's own text a Stop hook gives when a prompt read past its entry first", () => {
+    const { lines, write, prompt, stop, texts } = followed();
+    prompt("go");
+    write(lines.prompt("go") + lines.notice("You've hit your session limit"));
+    prompt("next");
+    stop("You've hit your session limit");
+    assert.deepEqual(texts(), ["go", "next", "You've hit your session limit"]);
+  });
+
+  it("reads back to its mark past the transcript's tail, and past entries that name the marked one", () => {
+    const { lines, write, prompt, call, stop, texts, store } = followed();
+    prompt("go");
+    write(lines.prompt("go") + lines.step("A."));
+    call();
+    const marked = /^([\w-]+)\//.exec(store.getSession("cc-1")?.stepsRead ?? "")?.[1];
+    write(lines.step("B.") + `${JSON.stringify({ type: "progress", uuid: "u-x", data: { uuid: marked } })}\n`);
+    write(`${JSON.stringify({ type: "user", uuid: "u-big", message: { role: "user", content: [{ type: "tool_result", content: "y".repeat(2 * 1024 * 1024) }] } })}\n` + lines.step("C."));
+    call();
+    stop("Done.");
+    assert.deepEqual(texts(), ["go", "(A.)", "(B.)", "(C.)", "Done."]);
+  });
+
+  it("does not add a copied transcript's earlier turns to a resumed session the desk had not followed", () => {
+    const store = testStore();
+    const lines = longTurnLines();
+    const transcript = path.join(tempHome(), "session.jsonl");
+    fs.writeFileSync(transcript, lines.prompt("old") + lines.step("Old step.") + lines.said("Old end."));
+    const hook = (name: string, extra: object = {}) => handleHook(event(name, { transcript_path: transcript, ...extra }), ctx(store));
+    hook("SessionStart", { source: "resume" });
+    hook("UserPromptSubmit", { prompt: "new" });
+    fs.appendFileSync(transcript, lines.prompt("new") + lines.step("New step."));
+    hook("PostToolUse", { tool_name: "Bash", tool_input: { command: "npm test" } });
+    assert.deepEqual(store.listMessages("cc-1").map((m) => m.text), ["new", "New step."]);
+  });
+
+  it("adds the turn's last message when its transcript cannot be read, says so, and adds neither twice once it can", () => {
+    const { lines, write, prompt, call, stop, texts, transcript } = followed();
+    prompt("go");
+    write(lines.prompt("go") + lines.step("A."));
+    call();
+    write(lines.step("B.") + lines.said("Done."));
+    let out: ReturnType<typeof stop> | undefined;
+    withFsMock("openSync", (real) => ((file: fs.PathLike, flags: fs.OpenMode, mode?: fs.Mode) => {
+      if (String(file) === transcript) throw new Error("no permission");
+      return real(file, flags, mode);
+    }) as typeof fs.openSync, () => (out = stop("Done.")));
+    assert.match(out?.stderr ?? "", /could not read .*session\.jsonl, so what session cc-1 wrote .*no permission/);
+    write(lines.refused() + lines.step("C."));
+    call();
+    assert.deepEqual(texts(), ["go", "(A.)", "Done.", "(B.)", "(C.)"]);
+  });
+
+  it("adds each text once while several hooks of the session read its transcript at the same time", async () => {
+    const home = tempHome();
+    const transcript = path.join(tempHome(), "cc-c.jsonl");
+    const lines = longTurnLines();
+    const { hook, all } = hookProcesses(home, transcript);
+    fs.writeFileSync(transcript, lines.prompt("fix it"));
+    await all([hook({ hook_event_name: "UserPromptSubmit", prompt: "fix it" })]);
+    const texts: string[] = [];
+    for (let round = 0; round < 4; round++) {
+      const said = Array.from({ length: 5 }, (_, i) => `Round ${round}, step ${i}.`);
+      texts.push(...said);
+      fs.appendFileSync(transcript, said.map((text) => lines.step(text)).join(""));
+      await all(Array.from({ length: 4 }, () => hook({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "npm test" }, tool_response: {} })));
+    }
+    const { Store } = await import("../src/store/store.ts");
+    const store = new Store(home);
+    assert.deepEqual(store.listMessages("cc-c").filter((m) => m.step).map((m) => m.text), texts);
+    assert.equal(store.getSession("cc-c")?.messageCount, texts.length + 1);
   });
 
   it("keeps a question open when a turn without a typed prompt ends asking nothing", async () => {

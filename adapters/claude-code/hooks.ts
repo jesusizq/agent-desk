@@ -24,6 +24,8 @@ import { type BriefLimits, unreadCardBrief } from "../../src/board/brief.ts";
 import { type AgentFields, NOTICES_HOOK_WAIT_MS, plainWaiting, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
 import { publishOpenedPages } from "./pages.ts";
 import { agentProcess, aliveOnce, ranIn, sameProcess } from "../../src/web/agent-rules.js";
+import { addedWithinTurn, claudeBlocks, readTail, textsOf, TRANSCRIPT_TAIL, turnEntries } from "./transcript.ts";
+import { addAllWritten, addTurnTexts, NOTHING_READ } from "./turn-texts.ts";
 import { readTally, type Tally, tallyTranscript } from "./usage.ts";
 
 export const PROVIDER = "Claude Code";
@@ -100,7 +102,7 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
         const { shellSuggestion: _shell, compactInstructions, ...s } = runningAgain(was);
         // An automatic compaction comes mid-turn, and the turn goes on after it; one the developer asked for comes while it waits.
         const midTurn = compacted && s.state === "working" && s.compacting?.trigger !== "manual";
-        return compact({ ...s, state: midTurn ? ("working" as const) : ("waiting" as const), compactInstructions: compacted ? undefined : compactInstructions });
+        return compact({ ...s, state: midTurn ? ("working" as const) : ("waiting" as const), compactInstructions: compacted ? undefined : compactInstructions, stepsRead: s.stepsRead ?? (source === "startup" || source === "clear" ? NOTHING_READ : undefined) });
       });
       retireContinued(input, ctx, problems);
       const taken = takeCard(input, ctx, source === "startup", problems);
@@ -111,6 +113,7 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
     case "UserPromptSubmit": {
       const handed = text(f.prompt ?? "", "hook input.prompt", 10_000_000);
       const transcript = transcriptOf(input); // validated before anything is written
+      addAllWritten(store, sid, transcript, problems); // said before this prompt
       const typed = store.takeDeskTyped(sid, handed);
       if (typed?.before === "") {
         // The desk typed it (answers or messages from the page, already in the conversation as sent from
@@ -240,6 +243,13 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
     }
 
     case "SessionEnd":
+      // What an interrupted turn left: no later hook of this session may come to add it.
+      try {
+        if (!bySubAgent(input)) addAllWritten(store, sid, transcriptOf(input), problems);
+      } catch (error) {
+        // The session is over all the same: it is marked ended and its questions closed. No later hook tells of it: into the log.
+        store.errors.report("adapter", `session ${sid} ended, but what it wrote since it was last read could not be added to its conversation`, error);
+      }
       store.withdrawInbox(sid, undefined, problems);
       store.settleNotices(sid, problems);
       const asking = store.openQuestions(sid, problems).length > 0;
@@ -409,9 +419,8 @@ function endTurn(input: Common, { message, continued, running, shells }: StopInp
       sentWhileWorking: s.sentWhileWorking?.map((m) => (m.turnEndedAt ? m : { ...m, turnEndedAt: at })),
     }),
   );
-  recordTurnTexts(input, store, texts, message);
+  addTurnTexts(store, sid, transcriptOf(input), problems, message);
   settleAgents(input, ctx, problems, running);
-  if (message) store.addMessage({ sessionId: sid, from: "session", text: message });
   store.mergeMetrics({ sessionId: sid, backgroundShells: shells });
   // The next step it ends with goes to the card's note (judgeEnd); the question, if any, is above it.
   const reply = nextStepIn(message).rest;
@@ -844,8 +853,7 @@ export function stopRounds(transcript: string): StopRound[] {
     if (e.type === "assistant") open = undefined; // a refusal's round is the summary after it, never an earlier one
     if (e.type !== "user") continue;
     const content = typeof e.message === "object" && e.message !== null ? (e.message as Fields).content : undefined;
-    const origin = typeof e.origin === "object" && e.origin !== null ? (e.origin as Fields).kind : undefined;
-    if (e.isMeta === true && origin !== "peer") continue;
+    if (addedWithinTurn(e)) continue;
     const blocks = Array.isArray(content) ? content : [];
     if (typeof content === "string" || !blocks.some((b) => typeof b === "object" && b !== null && (b as Fields).type === "tool_result")) break; // the prompt
   }
@@ -980,41 +988,6 @@ export function readablePrompt(prompt: string): string {
 function titleFrom(prompt: string): string {
   const first = firstLine(prompt).replace(/\s+/g, " ");
   return first.length > 60 ? `${first.slice(0, 59)}…` : first;
-}
-
-/**
- * Adds to the conversation what Claude wrote to the developer during the turn, between its tool
- * calls, so it can be read later on the desk (the turn's last message is recorded on its own).
- * Runs at the end of the turn and, at most every few seconds, after the session's tool calls.
- */
-function recordTurnTexts(input: Common, store: Store, texts: readonly string[], last = ""): void {
-  const known = new Set(store.listMessages(input.sessionId).slice(-100).map((m) => m.text));
-  for (const said of texts) {
-    if (known.has(said) || (last !== "" && last.includes(said))) continue;
-    store.addMessage({ sessionId: input.sessionId, from: "session", text: said, step: true });
-    known.add(said);
-  }
-}
-
-const TRANSCRIPT_TAIL = 1024 * 1024;
-
-/** The last `bytes` of a transcript; empty when it is not written yet. */
-function readTail(transcript: string, bytes: number): string {
-  try {
-    const fd = fs.openSync(transcript, "r");
-    try {
-      const size = fs.fstatSync(fd).size;
-      const length = Math.min(size, bytes);
-      const buffer = Buffer.alloc(length);
-      fs.readSync(fd, buffer, 0, length, size - length);
-      return buffer.toString("utf8");
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch (error) {
-    if (isCode(error, "ENOENT")) return ""; // a session or agent that has not written its transcript yet
-    throw error;
-  }
 }
 
 /** Whether a transcript ends where the developer interrupted it (Esc, or a stopped workflow). */
@@ -1263,18 +1236,10 @@ function runs(agent: Agent, agents: Agent[], running: ProcessTasks, seen = new S
   return parent !== undefined && runs(parent, agents, running, seen);
 }
 
-/**
- * The texts Claude wrote in the session's current turn, oldest first: its assistant entries after
- * the prompt that started it, read from the end of the transcript (sub-agents' left out). What Claude
- * Code adds within a turn (a skill's instructions, an image read) is passed over; a message from
- * another session starts a turn like a prompt, and so does any entry after the previous turn's end.
- */
+/** The texts Claude wrote in the session's current turn, oldest first (turnEntries). */
 export function turnTexts(transcript: string): string[] {
   return textsOf(turnBlocks(transcript));
 }
-
-/** The texts among a turn's blocks (turnBlocks), trimmed, empty ones left out. */
-const textsOf = (blocks: readonly Fields[]): string[] => blocks.flatMap((b) => (b.type === "text" && typeof b.text === "string" && b.text.trim() !== "" ? [b.text.trim()] : []));
 
 /** Tools that change files in the session's checkout; a Bash call does when it commits. */
 const FILE_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
@@ -1311,34 +1276,8 @@ export function changedFiles(blocks: readonly Fields[], problems: string[]): boo
   });
 }
 
-/** The content blocks of Claude's entries in the session's current turn, oldest first, read as turnTexts reads them. */
-function turnBlocks(transcript: string): Fields[] {
-  const tail = readTail(transcript, TRANSCRIPT_TAIL);
-  const out: Fields[] = [];
-  for (const line of tail.split("\n").reverse()) {
-    let entry: unknown;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      continue; // the first line of the tail is cut, and the last may be half written
-    }
-    if (typeof entry !== "object" || entry === null) continue;
-    const e = entry as Fields;
-    if (e.isSidechain === true) continue;
-    if (e.type === "system" && e.subtype === "turn_duration") break; // the previous turn ended here
-    const content = typeof e.message === "object" && e.message !== null ? (e.message as Fields).content : undefined;
-    const blocks = Array.isArray(content) ? content.filter((b): b is Fields => typeof b === "object" && b !== null) : [];
-    if (e.type === "user") {
-      const origin = typeof e.origin === "object" && e.origin !== null ? (e.origin as Fields).kind : undefined;
-      if (e.isMeta === true && origin !== "peer") continue;
-      if (typeof content === "string" || !blocks.some((b) => b.type === "tool_result")) break; // a prompt: the turn starts after it
-      continue;
-    }
-    if (e.type !== "assistant") continue;
-    out.unshift(...blocks);
-  }
-  return out;
-}
+/** The content blocks of Claude's entries in the session's current turn, oldest first (turnEntries). */
+const turnBlocks = (transcript: string): Fields[] => turnEntries(transcript).flatMap(claudeBlocks);
 
 /** What a tool call says about the session or sub-agent that made it. */
 function recordActivity(input: Common, ctx: HookContext, problems: string[]): void {
@@ -1365,8 +1304,7 @@ function recordActivity(input: Common, ctx: HookContext, problems: string[]): vo
       return compact({ ...rest, ...call, failedAt: streak(failedAt) });
     });
     syncFailingMarker(ctx.store, fails, problems);
-    const transcript = transcriptOf(input);
-    if (transcript.endsWith(".jsonl")) recordTurnTexts(input, ctx.store, turnTexts(transcript));
+    addTurnTexts(ctx.store, input.sessionId, transcriptOf(input), problems);
     return;
   }
   const meta = subagentMeta(input, agentId);

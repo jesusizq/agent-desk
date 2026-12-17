@@ -2,8 +2,9 @@
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { bool, compact, fields, InputError, int, isoTime, list, optional, text } from "../core/check.ts";
-import { ID_PATTERN, id, newId, sendId, slug } from "../core/ids.ts";
+import { ID_PATTERN, id, isNewId, newId, sendId, slug } from "../core/ids.ts";
 import { addSamples, type PlanHistory } from "../core/limits.ts";
 import { isAlive, procInfo, sessionFinished } from "../core/proc.ts";
 import { DESK_TYPED_KEPT, DESK_TYPED_MS, type TypeIn, type Typed, typedRun, TypedPartly } from "../core/typing.ts";
@@ -67,13 +68,13 @@ import {
 import { optionsText, readOptionMarks } from "../core/options.ts";
 import { applyOps, CHANGE_ID, mapView, readReviewOp, REVIEW_OPS_MAX, type ReviewOp, SENDERS_MAX, type StateView } from "../web/review-ops.js";
 import { latestRoundAt, OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, lateLine, reviewLine, roundSent, roundUnopened } from "../web/review-rules.js";
-import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, LockBusy, moveInto, msLeft, readJson, readPlainText, sleep, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
+import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, LockBusy, moveInto, msLeft, readJson, readPlainText, removeDeadTemps, sleep, stageJson, type StagedWrite, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import { type QuestionFolder, StorePaths } from "./paths.ts";
 import { changedOnly, type DeskMove, joinNotices, movedCard, nextNotice, type NoticeCard, noticeKey, noticeKeysOf, noticeTitle, readBoardNotice } from "../board/notice.ts";
 import type { BoardBack } from "../board/file.ts";
 import type { ProcessId } from "../core/protocol.ts";
 import { type BoardLosses, isBack, readBoardLosses, settleLoss, withLosses } from "../board/losses.ts";
-import { ErrorLog, reasonOf } from "./error-log.ts";
+import { ErrorLog, type ErrorSource, reasonOf } from "./error-log.ts";
 import { IMAGE_MAX_BYTES, IMAGE_MAX_MB, IMAGE_TYPES, type ImageExt, imageType } from "../web/image-rules.js";
 import { FORMER_PROCESSES_KEPT, sameProcess } from "../web/agent-rules.js";
 
@@ -345,6 +346,7 @@ export class Store {
   /** Where the failures of the server, the page, the CLI and the hooks are kept (`logs/errors.log`). */
   readonly errors: ErrorLog;
   private readonly now: Clock;
+  private readonly runBy: ErrorSource;
   /** reviewAlertsSince as last read, with the file it was read from: read again once that file changes. */
   private alertsSince: { since: string; file: FsStamp } | undefined;
   /** reviewAlertsSince while its file cannot be read: the cut-off read before, else when it was first found so (the desk's start, if it was then). */
@@ -355,9 +357,11 @@ export class Store {
    */
   private readonly readCache = new Map<string, { reader: unknown; files: Map<string, ReadRecord>; folder?: FsStamp }>();
 
-  constructor(home: string, now: Clock = () => new Date()) {
+  /** `runBy`: the process this store runs in, named in the log for the failures the store itself reports. */
+  constructor(home: string, now: Clock = () => new Date(), runBy: ErrorSource = "server") {
     this.paths = new StorePaths(home);
     this.errors = new ErrorLog(this.paths);
+    this.runBy = runBy;
     this.now = now;
     ensureDir(this.paths.home);
   }
@@ -967,7 +971,7 @@ export class Store {
   /** A problem met delivering, once what was asked is done: given back with `how.problems`, else to the log. */
   private told(how: DeskSend, problem: string): void {
     if (how.problems) how.problems.push(problem);
-    else this.errors.report("server", problem);
+    else this.errors.report(this.runBy, problem);
   }
 
   /**
@@ -3430,21 +3434,125 @@ export class Store {
     return undefined;
   }
 
+  /**
+   * Adds messages to the session's conversation under its lock, so two callers never add the same ones:
+   * `pick` is given the session as it stands and returns the messages to add, oldest first, and the change
+   * written into the session with their count, in one write; with none of either nothing is written.
+   * A message may carry how far its adapter had read with it (`stepsRead`), each further than the one before:
+   * an add stopped part way then leaves the session read up to the last message it wrote.
+   */
+  addMessages(sessionId: string, pick: (s: Session) => EntryPlan): ConversationEntry[] {
+    return this.addEntries(sessionId, pick);
+  }
+
   /** Adds an entry to the conversation; `change` goes into the session in the same write that counts it. */
   private addEntry(input: Omit<ConversationEntry, "id" | "at">, change: (s: Session) => Session = (s) => s): ConversationEntry {
-    const entry = readConversationEntry(compact({ id: newId("m"), ...input, text: bounded(input.text), at: this.stamp() }));
-    this.requireSession(entry.sessionId);
-    const file = this.paths.message(entry.sessionId, entry.id);
-    writeJson(file, entry);
-    try {
-      this.updateSession(entry.sessionId, (s) => change({ ...s, messageCount: (s.messageCount ?? 0) + 1 }));
-    } catch (error) {
-      fs.rmSync(file, { force: true });
-      throw new Error(`could not count a conversation entry on session ${entry.sessionId}; the entry was not kept`, { cause: error });
-    }
-    const names = listJson(this.paths.messageDir(entry.sessionId));
-    for (const old of names.slice(0, Math.max(0, names.length - MESSAGES_KEPT))) fs.rmSync(path.join(this.paths.messageDir(entry.sessionId), old), { force: true });
+    const [entry] = this.addEntries(input.sessionId, () => ({ add: [input], change }));
+    if (entry === undefined) throw new Error(`session ${input.sessionId}: an add of one conversation entry added none`);
     return entry;
+  }
+
+  /**
+   * Adds the entries `plan` returns to the session's conversation and counts them in the session write
+   * its `change` goes into. Each is written to a synced temp file before the session's lock is taken;
+   * under it the plan is made again from the session as it stands, the staged entries are renamed into
+   * place when it asks for the same ones and nothing newer was added since (else they are written again
+   * there), and the session is written. An add stopped between those two steps (a hook killed at its time
+   * limit) leaves its first entries in place and its session as it was: every add starts from the session
+   * with them taken in (`withLeftOver`), so `plan` never asks for them again and its write counts them.
+   */
+  private addEntries(sessionId: string, plan: (s: Session) => EntryPlan): ConversationEntry[] {
+    const dir = this.paths.messageDir(sessionId);
+    const early = plan(this.withLeftOver(this.requireSession(sessionId))).add;
+    const staged: StagedEntry[] = [];
+    const stage = (add: readonly NewEntry[]): StagedEntry[] =>
+      add.map((m) => {
+        const entry = this.newEntry({ ...m, sessionId });
+        const file = this.paths.message(sessionId, entry.id);
+        const one = { entry, file, write: stageJson(file, entry) };
+        staged.push(one);
+        return one;
+      });
+    try {
+      const outside = stage(early);
+      const added = this.withSession(sessionId, (found, write) => {
+        const current = this.withLeftOver(found);
+        const { add, change } = plan(current);
+        if (add.length === 0 && change === undefined && current === found) return [];
+        const newest = current.countedThrough;
+        const same = add.length === early.length && add.every((m, i) => isDeepStrictEqual(m, early[i]));
+        // Staged before another add came in, they would sort before what it added.
+        const ready = same && (newest === undefined || (outside[0]?.entry.id ?? "") > newest) ? outside : stage(add);
+        const renamed: string[] = [];
+        try {
+          for (const one of ready) {
+            one.write.commit();
+            renamed.push(one.file);
+          }
+          const last = ready.at(-1)?.entry.id;
+          // Never back: with the clock set back, what it adds sorts before what is counted already.
+          const countedThrough = last === undefined || (newest !== undefined && newest > last) ? newest : last;
+          const counted = compact({ ...current, messageCount: (current.messageCount ?? 0) + ready.length, countedThrough });
+          write(change ? change(counted) : counted);
+        } catch (error) {
+          takeBack(renamed, error, `could not add ${ready.length} conversation entries to session ${sessionId}`);
+        }
+        return ready.map((one) => one.entry);
+      });
+      if (added.length > 0) {
+        try {
+          this.pruneMessages(sessionId);
+        } catch (error) {
+          // The entries are in and counted: an add that failed here would be told as not made. The next one prunes again.
+          this.errors.report(this.runBy, `session ${sessionId}: its conversation kept entries or temp files past what it keeps`, error);
+        }
+      }
+      return added;
+    } finally {
+      for (const one of staged) {
+        try {
+          one.write.discard();
+        } catch (error) {
+          // Each on its own, and never in place of this add's outcome: one that stays goes once this process has ended (pruneMessages).
+          this.errors.report(this.runBy, `session ${sessionId}: a temp file of its conversation could not be removed yet`, error);
+        }
+      }
+    }
+  }
+
+  /**
+   * `s` with what a stopped add left in its conversation (`addEntries`): the entries past its
+   * `countedThrough`, counted, and read up to the newest of them that says how far (`stepsRead`). `s` itself
+   * when there is none. Only names newId makes are entries: another file there sorts anywhere.
+   */
+  private withLeftOver(s: Session): Session {
+    const ids = listJson(this.paths.messageDir(s.id)).map((name) => name.slice(0, -".json".length)).filter((name) => isNewId(name, MESSAGE_PREFIX));
+    const newest = ids.at(-1);
+    const through = s.countedThrough;
+    if (newest === undefined || (through !== undefined && newest <= through)) return s;
+    // Without countedThrough, a session that counted entries counted them before it was kept: none is left over.
+    const left = through === undefined ? ((s.messageCount ?? 0) > 0 ? [] : ids) : ids.filter((id) => id > through);
+    let stepsRead: string | undefined;
+    for (let i = left.length - 1; i >= 0 && stepsRead === undefined; i--) {
+      try {
+        stepsRead = this.getMessage(s.id, left[i] ?? "")?.stepsRead;
+      } catch {
+        // It counts all the same and must not stop every later add: listMessages reports it wherever the conversation is read.
+      }
+    }
+    return compact({ ...s, messageCount: (s.messageCount ?? 0) + left.length, countedThrough: newest, stepsRead: stepsRead ?? s.stepsRead });
+  }
+
+  private newEntry(input: Omit<ConversationEntry, "id" | "at">): ConversationEntry {
+    return readConversationEntry(compact({ id: newId(MESSAGE_PREFIX), ...input, text: bounded(input.text), at: this.stamp() }));
+  }
+
+  /** Keeps the session's latest MESSAGES_KEPT conversation entries, and removes what adds killed before their renames staged. */
+  private pruneMessages(sessionId: string): void {
+    const dir = this.paths.messageDir(sessionId);
+    const names = listJson(dir);
+    for (const old of names.slice(0, Math.max(0, names.length - MESSAGES_KEPT))) fs.rmSync(path.join(dir, old), { force: true });
+    removeDeadTemps(dir, (base) => base.endsWith(".json"));
   }
 
   /** Removes a message just added, whose delivery failed or was taken back; false when it was gone already (a recovery finished a delete). */
@@ -4306,6 +4414,7 @@ const reportedOf = (a: Agent) => ({
 
 const ANSWER_MAX = 20_000;
 const MESSAGES_KEPT = 500;
+const MESSAGE_PREFIX = "m";
 /** The longest brief of a sub-agent kept whole. */
 export const AGENT_BRIEF_MAX = 32_000;
 /** A prompt can be a pasted log; the history keeps a bounded copy of it. */
@@ -4314,6 +4423,34 @@ function headline(value: string): string {
   const first = value.trim().split("\n")[0] ?? "";
   return first.length > 200 ? `${first.slice(0, 199)}…` : first;
 }
+
+/** What `plan` returns to `Store.addEntries`: the entries to add, oldest first, and the change written with their count. */
+export type EntryPlan = { add: readonly NewEntry[]; change?: ((s: Session) => Session) | undefined };
+type NewEntry = Omit<ConversationEntry, "id" | "at" | "sessionId">;
+/** An entry staged by `Store.addEntries`: written to its synced temp file, renamed to `file` at `write.commit`. */
+type StagedEntry = { entry: ConversationEntry; file: string; write: StagedWrite };
+
+/**
+ * Removes the `files` an add renamed into place before it failed with `error`, newest first and no further than
+ * one that cannot be removed, and throws `what` failed with `error` as the cause, naming those that stayed: what
+ * stays, also when this is killed part way, is the add's first entries, as `Store.withLeftOver` takes them.
+ */
+function takeBack(files: readonly string[], error: unknown, what: string): never {
+  const left = [...files];
+  let stayed = "none was kept";
+  try {
+    for (const file of files.toReversed()) {
+      fs.rmSync(file, { force: true });
+      left.pop();
+    }
+  } catch (failure) {
+    stayed = `these stayed, for the next add to count, as ${left.at(-1)} could not be removed (${reasonOf(failure)}): ${left.join(", ")}`;
+  }
+  throw new Error(`${what}: ${reasonOf(error)}; ${stayed}`, { cause: error });
+}
+
+/** A text as a conversation keeps it. */
+export const keptText = bounded;
 
 function bounded(answer: string): string {
   return answer.length > ANSWER_MAX ? `${answer.slice(0, ANSWER_MAX - 1)}…` : answer;

@@ -110,6 +110,13 @@ export type Session = {
   lastMessage?: { text: string; at: string };
   /** How many entries its conversation has received (messages and compactions), so a reader sees one added mid-turn. */
   messageCount?: number;
+  /**
+   * The id of the newest conversation entry `messageCount` counts: an entry past it was left by an add
+   * stopped between writing it and counting it, and the next add counts it.
+   */
+  countedThrough?: string;
+  /** How far its adapter has added to its conversation what it wrote during its turns, so each text is added once: a mark of the adapter's own, opaque to the desk. */
+  stepsRead?: string;
   /** When the developer last read this session's conversation on the desk (any device). */
   readAt?: string;
   /** It ended with a question still open, so it stays in view until the developer opens it. */
@@ -474,6 +481,8 @@ export type ConversationEntry = {
   typedUnsent?: boolean;
   /** For the session's messages: written between its tool calls, not at the end of its turn. */
   step?: boolean;
+  /** For the session's messages: `Session.stepsRead` once this one is added, taken from it when the add stopped before its session's write. */
+  stepsRead?: string;
   /**
    * Not a message: the session's context was compacted, done at `at`, with how it started (absent when
    * its start was not seen). Such an entry is the session's, with an empty text and nothing else.

@@ -3,16 +3,24 @@ import * as fs from "node:fs";
 import fsModule from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
+import { handleHook, readHookInput } from "../../adapters/claude-code/hooks.ts";
 import { addCard, archiveSeen, cardSha, restoreSeen } from "../../src/board/board.ts";
 import { boardsRoot, changeBoard } from "../../src/board/file.ts";
 import { passCard } from "../../src/board/pass.ts";
 import { lockRules } from "../../src/core/proc.ts";
 import { readJson, withLock, writeJson } from "../../src/store/fsx.ts";
 import { AlreadySent, StaleReview, Store } from "../../src/store/store.ts";
+import { addSteps } from "./steps.ts";
 
 const [home, task, count] = process.argv.slice(2);
 if (!home || !task || !count) throw new Error("usage: worker.ts <home> <task> <count>");
 const store = new Store(home);
+/** Ends this process by SIGKILL, so no catch, finally or put-back of the writer runs. */
+const die = (): never => {
+  process.kill(process.pid, "SIGKILL");
+  // SIGKILL ends the process before kill returns; this only makes sure nothing else runs.
+  for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+};
 
 if (task === "board-add") {
   // One writer of several adding cards to the board of project "shop" under AGENT_DESK_BOARDS.
@@ -33,11 +41,6 @@ if (task === "board-add") {
   const point = task.slice("board-crash-".length);
   const dir = path.join(boardsRoot(), "shop");
   const real = fsModule.renameSync;
-  const die = (): never => {
-    process.kill(process.pid, "SIGKILL");
-    // SIGKILL ends the process before kill returns; this only makes sure nothing else runs.
-    for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
-  };
   fsModule.renameSync = (from: fs.PathLike, to: fs.PathLike) => {
     const target = String(to);
     if ((point === "before-last" && target === path.join(dir, "board.last")) || (point === "before-board" && target === path.join(dir, "board.md"))) die();
@@ -47,6 +50,40 @@ if (task === "board-add") {
   syncBuiltinESMExports();
   changeBoard(boardsRoot(), "shop", (p) => addCard(p, { title: count, column: "Todo" }), { lost: () => {} });
   throw new Error(`${task}: the write ended without reaching the rename it dies at`);
+} else if (task.startsWith("entry-crash-")) {
+  // Adds conversation entries, killed by SIGKILL as a hook is at its time limit: entry-crash-<what>-<point>. <what> is `steps` (addSteps up
+  // to <count>), `message` (the developer's <count>) or `hook` (the hook input <count>); <point>, `staged` (no entry renamed into
+  // place yet), `partly` (2 were), `uncounted` (all were, the session's write not) or `counted` (the session's write too, nothing after it).
+  const [what, point] = task.slice("entry-crash-".length).split("-");
+  const real = fsModule.renameSync;
+  let entries = 0;
+  fsModule.renameSync = (from: fs.PathLike, to: fs.PathLike) => {
+    const dir = path.dirname(String(to));
+    const entry = path.dirname(dir) === store.paths.messagesDir;
+    const counts = entries > 0 && dir === store.paths.sessionsDir;
+    if (entry ? point === "staged" || (point === "partly" && entries === 2) : point === "uncounted" && counts) die();
+    real(from, to);
+    if (point === "counted" && counts) die();
+    if (entry) entries++;
+  };
+  syncBuiltinESMExports();
+  if (what === "steps") addSteps(store, Number(count));
+  else if (what === "message") store.addMessage({ sessionId: "s1", from: "developer", text: count, via: "terminal" });
+  else handleHook(readHookInput(count), { store, env: process.env, sessionProcess: () => undefined });
+  throw new Error(`${task}: the add ended without reaching the rename it dies at`);
+} else if (task.startsWith("hook-killed-")) {
+  // Runs the hook whose input is <count>, killed by SIGKILL before its file operation number <n> (hook-killed-<n>), counted once it opens the transcript.
+  const before = Number(task.slice("hook-killed-".length));
+  const { transcript_path } = JSON.parse(count) as { transcript_path: string };
+  let done = -1;
+  const counted = <A extends unknown[], R>(real: (...args: A) => R) => (...args: A): R => {
+    if (done < 0 && args[0] === transcript_path) done = 0;
+    if (done >= 0 && ++done === before) die();
+    return real(...args);
+  };
+  for (const name of ["openSync", "readSync", "writeSync", "writeFileSync", "fsyncSync", "closeSync", "renameSync", "linkSync", "rmSync", "readdirSync"] as const) Object.assign(fsModule, { [name]: counted(fsModule[name] as (...args: unknown[]) => unknown) });
+  syncBuiltinESMExports();
+  handleHook(readHookInput(count), { store, env: process.env, sessionProcess: () => undefined });
 } else if (task === "board-restore") {
   // One writer of several taking the archive's first card of "shop" back to its board, when there is one.
   for (let i = 0; i < Number(count); i++) {

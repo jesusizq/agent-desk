@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import fsModule from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -12,7 +12,8 @@ import { procInfo } from "../src/core/proc.ts";
 import { appendRotating, claimFile, isCode, LockBusy, rotatedFile, treeBytes, withLock } from "../src/store/fsx.ts";
 import { LOCAL_ORIGIN, STARTING_KEPT_MS } from "../src/web/input-rules.js";
 import { AlreadyDelivered, AlreadySent, fixedReason, HeldElsewhere, MissingError, NoticesUntold, StaleReplies, Store } from "../src/store/store.ts";
-import { addSession, PNG, tempHome, testStore, withFsMock } from "./helpers.ts";
+import { addSteps } from "./fixtures/steps.ts";
+import { addSession, crashedAdd, PNG, tempHome, testStore, withFsMock } from "./helpers.ts";
 import { type DeskMove, noticeKey, noticeText, readBoardNotice } from "../src/board/notice.ts";
 import type { BoardNotice } from "../src/core/protocol.ts";
 
@@ -2227,6 +2228,257 @@ describe("messages", () => {
       fs.writeFileSync(file, JSON.stringify({ ...raw, messageCount: bad }));
       assert.throws(() => store.getSession("s1"), (e: Error) => e.message.includes("s1.json.messageCount"), String(bad));
     }
+  });
+
+  /** A session whose conversation holds the developer's "fix it", on the real clock as the processes killed adding to it, and what it holds and counts. */
+  const begun = () => {
+    const store = new Store(tempHome());
+    addSession(store);
+    store.addMessage({ sessionId: "s1", from: "developer", text: "fix it", via: "terminal" });
+    const texts = () => store.listMessages("s1").map((m) => (m.compaction ? "(compacted)" : m.text));
+    const counted = () => {
+      const { messageCount, stepsRead } = store.getSession("s1") ?? {};
+      return [messageCount, stepsRead === undefined ? undefined : Number(stepsRead)];
+    };
+    return { store, texts, counted };
+  };
+  const steps = (...ns: number[]) => ns.map((n) => `Step ${n}.`);
+
+  const others: { what: string; text: string; add: (store: Store) => void }[] = [
+    { what: "a message from the desk", text: "also this", add: (store) => store.addMessage({ sessionId: "s1", from: "developer", text: "also this", via: "desk" }) },
+    { what: "a sub-agent's report", text: "No findings.", add: (store) => store.addMessage({ sessionId: "s1", from: "agent", text: "No findings." }) },
+    { what: "a compaction", text: "(compacted)", add: (store) => store.endCompaction("s1", { compacted: true }) },
+  ];
+  for (const { what, text, add } of others) {
+    it(`adds each text once when ${what} joins the conversation between an add killed before counting its texts and the next one`, () => {
+      const { store, texts, counted } = begun();
+      crashedAdd(store, "steps-uncounted", "3");
+      assert.deepEqual([texts(), counted()], [["fix it", ...steps(0, 1, 2)], [1, undefined]], "its texts are in place, neither counted nor read past");
+      add(store);
+      assert.deepEqual([texts(), counted()], [["fix it", ...steps(0, 1, 2), text], [5, 3]], "counted with it, and read past");
+      addSteps(store, 4);
+      assert.deepEqual([texts(), counted()], [["fix it", ...steps(0, 1, 2), text, ...steps(3)], [6, 4]]);
+    });
+  }
+
+  it("adds only the texts an add killed part way did not write, and counts all once, with none added to the session before", () => {
+    const store = new Store(tempHome());
+    addSession(store);
+    crashedAdd(store, "steps-partly", "3");
+    assert.deepEqual(store.listMessages("s1").map((m) => m.text), steps(0, 1));
+    addSteps(store, 4);
+    assert.deepEqual([store.listMessages("s1").map((m) => m.text), store.getSession("s1")?.messageCount], [steps(0, 1, 2, 3), 4]);
+    const before = fs.readFileSync(store.paths.session("s1"), "utf8");
+    store.addMessages("s1", () => ({ add: [] }));
+    assert.equal(fs.readFileSync(store.paths.session("s1"), "utf8"), before, "nothing is left to count, nothing written");
+  });
+
+  it("loses and repeats nothing when the adds that take in what a killed one left are killed too, wherever they are", () => {
+    const { store, texts, counted } = begun();
+    crashedAdd(store, "steps-uncounted", "2");
+    crashedAdd(store, "steps-staged", "4");
+    crashedAdd(store, "steps-partly", "5");
+    crashedAdd(store, "message-staged", "never said");
+    crashedAdd(store, "message-uncounted", "also this");
+    assert.deepEqual([texts(), counted()], [["fix it", ...steps(0, 1, 2, 3), "also this"], [1, undefined]], "no recovery was counted");
+    addSteps(store, 6);
+    assert.deepEqual([texts(), counted()], [["fix it", ...steps(0, 1, 2, 3), "also this", ...steps(4, 5)], [8, 6]]);
+  });
+
+  it("keeps and counts the message of an add killed before counting it, adding the turn's texts all the same", () => {
+    const { store, texts, counted } = begun();
+    crashedAdd(store, "message-uncounted", "also this");
+    addSteps(store, 1);
+    assert.deepEqual([texts(), counted()], [["fix it", "also this", ...steps(0)], [3, 1]]);
+  });
+
+  it("removes what adds killed before their renames staged once a minute old, never a running process's", () => {
+    const { store } = begun();
+    const dir = store.paths.messageDir("s1");
+    const temps = () => fs.readdirSync(dir).filter((n) => n.endsWith(".tmp"));
+    crashedAdd(store, "steps-staged", "3");
+    const dead = temps();
+    addSteps(store, 1);
+    assert.deepEqual([dead.length, temps()], [3, dead], "a young one may be a writer's at work");
+    const running = `.m-mfake000-000deadbeef.json.${process.pid}.deadbeef.tmp`;
+    fs.writeFileSync(path.join(dir, running), "");
+    const old = new Date(Date.now() - 120_000);
+    for (const name of temps()) fs.utimesSync(path.join(dir, name), old, old);
+    addSteps(store, 2);
+    assert.deepEqual(temps(), [running]);
+  });
+
+  it("counts one more at the first add to a session that counted its entries before it kept which", () => {
+    const { store, texts } = begun();
+    addSteps(store, 2);
+    const file = store.paths.session("s1");
+    const { countedThrough, stepsRead: _read, ...old } = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.equal(typeof countedThrough, "string");
+    fs.writeFileSync(file, JSON.stringify(old));
+    store.addMessage({ sessionId: "s1", from: "developer", text: "also this", via: "terminal" });
+    assert.deepEqual([texts().length, store.getSession("s1")?.messageCount], [4, 4]);
+  });
+
+  it("counts an unreadable entry a killed add left, adding its text again and whatever comes next", () => {
+    const { store, texts, counted } = begun();
+    crashedAdd(store, "steps-uncounted", "2");
+    const dir = store.paths.messageDir("s1");
+    const last = fs.readdirSync(dir).filter((n) => n.endsWith(".json")).sort().at(-1) ?? "";
+    fs.writeFileSync(path.join(dir, last), '{"id": "m-');
+    addSteps(store, 3);
+    assert.deepEqual(store.listMessages("s1", []).map((m) => m.text), ["fix it", ...steps(0, 1, 2)]);
+    assert.deepEqual(counted(), [5, 3], "the prompt, the unreadable one and three texts");
+    fs.rmSync(path.join(dir, last));
+    assert.equal(texts().length, 4);
+  });
+
+  it("leaves a file in the conversation's folder no add named out of the count, and goes on adding", () => {
+    const { store, counted } = begun();
+    const dir = store.paths.messageDir("s1");
+    const strays = ["n x.json", "notes.json", "m-notes.json"];
+    for (const name of strays) fs.writeFileSync(path.join(dir, name), "{}");
+    addSteps(store, 1);
+    crashedAdd(store, "steps-uncounted", "3");
+    addSteps(store, 4);
+    assert.deepEqual([store.listMessages("s1", []).map((m) => m.text), counted()], [["fix it", ...steps(0, 1, 2, 3)], [5, 4]]);
+    assert.deepEqual(strays.filter((name) => !fs.existsSync(path.join(dir, name))), [], "never removed");
+  });
+
+  it("counts each entry once, and reads no text again, when the clock was set back between two adds", () => {
+    const { store, counted } = begun();
+    addSteps(store, 2);
+    const now = Date.now();
+    const clock = mock.method(Date, "now", () => now - 3_600_000);
+    try {
+      addSteps(store, 3);
+      addSteps(store, 4);
+    } finally {
+      clock.mock.restore();
+    }
+    assert.deepEqual([store.listMessages("s1").map((m) => m.text).sort(), counted()], [[...steps(0, 1, 2, 3), "fix it"], [5, 4]]);
+  });
+
+  it("rejects a session counted through something that is no id, and how far a message was read when the session did not write it", () => {
+    const { store } = begun();
+    const file = store.paths.session("s1");
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    for (const bad of ["../x", "", 3]) {
+      fs.writeFileSync(file, JSON.stringify({ ...raw, countedThrough: bad }));
+      assert.throws(() => store.getSession("s1"), (e: Error) => e.message.includes("s1.json.countedThrough"), String(bad));
+    }
+    const entry = { id: "m1", sessionId: "s1", from: "session", text: "A.", at: "2026-10-28T08:00:00.000Z", stepsRead: "u-1/1" };
+    assert.throws(() => readConversationEntry({ ...entry, from: "developer" }), /stepsRead: only what the session wrote/);
+    assert.throws(() => readConversationEntry({ ...entry, stepsRead: { source: "t", offset: 1 } }), /stepsRead/);
+    assert.deepEqual(["u-1/1", "u-1/1"], [readConversationEntry(entry).stepsRead, readConversationEntry({ ...entry, step: true }).stepsRead]);
+  });
+
+  it("writes and syncs the messages it adds before taking the session's lock, and only renames and counts them under it", () => {
+    const store = testStore();
+    addSession(store);
+    const lock = lockOf(store.paths.session("s1"));
+    const locked: boolean[] = [];
+    const add = ["A.", "B.", "C.", "D.", "E."].map((text) => ({ from: "session" as const, text, step: true }));
+    withFsMock("fsyncSync", (real) => (fd) => {
+      locked.push(fs.existsSync(lock));
+      real(fd);
+    }, () => store.addMessages("s1", () => ({ add })));
+    assert.deepEqual(locked, [false, false, false, false, false, true], "each message synced outside the lock, the session's count inside it");
+    assert.deepEqual([store.listMessages("s1").map((m) => m.text), store.getSession("s1")?.messageCount], [["A.", "B.", "C.", "D.", "E."], 5]);
+  });
+
+  it("writes outside the lock too what it adds after a killed add, whose texts it leaves out before taking it", () => {
+    const { store } = begun();
+    crashedAdd(store, "steps-uncounted", "3");
+    const lock = lockOf(store.paths.session("s1"));
+    fs.rmSync(lock); // the killed process's own
+    const locked: boolean[] = [];
+    withFsMock("fsyncSync", (real) => (fd) => {
+      locked.push(fs.existsSync(lock));
+      real(fd);
+    }, () => addSteps(store, 5));
+    assert.deepEqual(locked, [false, false, true], "the two texts not added yet, then the session's count");
+  });
+
+  for (const [stuck, stayed] of [["Step 2.", 3], ["Step 0.", 1]] as const) {
+    it(`takes back what it renamed when its count fails, newest first as far as it can: with "${stuck}" stuck, the next add counts the first ${stayed} and adds the rest`, () => {
+      const { store, texts, counted } = begun();
+      const session = store.paths.session("s1");
+      let file = "";
+      assert.throws(
+        () =>
+          withFsMock("renameSync", (real) => (from, to) => {
+            if (String(to) === session) throw new Error("disk full");
+            real(from, to);
+          }, () =>
+            withFsMock("rmSync", (real) => (target, options) => {
+              if (String(target).endsWith(".json") && fs.readFileSync(target as string, "utf8").includes(stuck)) {
+                file = String(target);
+                throw new Error("busy");
+              }
+              real(target, options);
+            }, () => addSteps(store, 3)),
+          ),
+        (e: Error) => e.message.includes(`${file} could not be removed (busy)`) && e.cause instanceof Error && e.cause.message === "disk full",
+      );
+      assert.deepEqual([texts(), counted()], [["fix it", ...steps(0, 1, 2).slice(0, stayed)], [1, undefined]]);
+      assert.deepEqual(fs.readdirSync(store.paths.messageDir("s1")).filter((n) => n.endsWith(".tmp")), [], "no temp file stays");
+      addSteps(store, 4);
+      assert.deepEqual([texts(), counted()], [["fix it", ...steps(0, 1, 2, 3)], [5, 4]]);
+    });
+  }
+
+  it("keeps a message delivered when tidying its conversation fails, and logs why", () => {
+    const { store, texts } = begun();
+    crashedAdd(store, "steps-staged", "1");
+    const dir = store.paths.messageDir("s1");
+    const stop = store.listen("s1");
+    withFsMock("lstatSync", (real) => ((file: fs.PathLike, options?: fs.StatSyncOptions) => {
+      if (path.dirname(String(file)) === dir) throw new Error("stale handle");
+      return real(file, options);
+    }) as typeof fs.lstatSync, () => store.messageFromDesk("s1", "use pnpm"));
+    stop();
+    assert.deepEqual([texts(), store.takeInbox("s1").length], [["fix it", "use pnpm"], 1]);
+    assert.match(fs.readFileSync(store.paths.errorLog, "utf8"), /session s1: its conversation kept .*stale handle/);
+  });
+
+  it("says why an add failed, and removes the other temp files, when one of them cannot be removed", () => {
+    const { store } = begun();
+    const dir = store.paths.messageDir("s1");
+    let stuck = "";
+    assert.throws(
+      () =>
+        withFsMock("renameSync", (real) => (from, to) => {
+          if (path.dirname(String(to)) === dir) throw new Error("disk full");
+          real(from, to);
+        }, () =>
+          withFsMock("rmSync", (real) => (file, options) => {
+            if (stuck === "" && path.dirname(String(file)) === dir) {
+              stuck = path.basename(String(file));
+              throw new Error("busy");
+            }
+            real(file, options);
+          }, () => addSteps(store, 3)),
+        ),
+      (e: Error) => e.cause instanceof Error && e.cause.message === "disk full",
+    );
+    assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith(".tmp")), [stuck]);
+  });
+
+  it("writes again under the lock what it staged when another add came in meanwhile, so the conversation keeps the order they were counted in", () => {
+    const store = testStore();
+    addSession(store);
+    const lock = lockOf(store.paths.session("s1"));
+    let other = false;
+    withFsMock("openSync", (real) => ((file: fs.PathLike, flags: fs.OpenMode, mode?: fs.Mode) => {
+      if (!other && String(file) === lock) {
+        other = true;
+        store.addMessage({ sessionId: "s1", from: "developer", text: "meanwhile", via: "terminal" });
+      }
+      return real(file, flags, mode);
+    }) as typeof fs.openSync, () => store.addMessages("s1", () => ({ add: [{ from: "session", text: "A.", step: true }] })));
+    assert.ok(other);
+    assert.deepEqual([store.listMessages("s1").map((m) => m.text), store.getSession("s1")?.messageCount], [["meanwhile", "A."], 2]);
+    assert.deepEqual(fs.readdirSync(store.paths.messageDir("s1")).filter((n) => n.endsWith(".tmp")), [], "what it staged first is removed");
   });
 });
 

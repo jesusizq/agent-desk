@@ -1033,7 +1033,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   let store: Store | undefined;
   try {
-    store = new Store(storeHome());
+    store = new Store(storeHome(), undefined, "cli");
     // The running desk's crash is the server's; any other command's, the CLI's.
     keepCrashes(store.errors, name === "serve" ? "server" : "cli");
     await command(args, store);

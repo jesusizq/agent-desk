@@ -31,6 +31,10 @@ export function newId(prefix: string): string {
   return `${prefix}-${now.toString(36)}-${sameMs.toString(36).padStart(3, "0")}${randomBytes(4).toString("hex")}`;
 }
 
+const NEW_ID_TAIL = /^[0-9a-z]+-[0-9a-z]*[0-9a-f]{8}$/;
+/** Whether `value` is an id `newId(prefix)` made. */
+export const isNewId = (value: string, prefix: string): boolean => value.startsWith(`${prefix}-`) && NEW_ID_TAIL.test(value.slice(prefix.length + 1));
+
 /** Turns free text (an agent's description) into a valid id: "Fix the pay button!" → "fix-the-pay-button". */
 export function slug(value: string): string {
   const s = value

@@ -11,7 +11,7 @@ import type { BoardIds, BoardLoss } from "../core/protocol.ts";
 import { ID_PATTERN } from "../core/ids.ts";
 import { gitDirs, locateProject } from "../project/locate.ts";
 import { reasonOf, runEvery } from "../store/error-log.ts";
-import { appendRotating, atomicTempOf, atomicTempWriter, ensureDir, isCode, isRunning, notAFolder, NotPlainFile, openPlainFile, type StagedWrite, stageAtomic, withLock, writeAtomic } from "../store/fsx.ts";
+import { appendRotating, atomicTempOf, atomicTempWriter, ensureDir, isCode, notAFolder, NotPlainFile, openPlainFile, removeDeadTemps, type StagedWrite, stageAtomic, withLock, writeAtomic } from "../store/fsx.ts";
 import { recordHolders } from "./card-folder.ts";
 import { type ArchiveChange, type Board, BOARD_MAX_CHARS, boardText, boardSha, CARD_ID, CardIdTwice, cardIdOf, cardLines, type Change, emptyBoard, type GivenId, giveIds, type ParsedBoard, parseBoard, twinIds, type Written } from "./board.ts";
 
@@ -45,8 +45,6 @@ export const BOARD_HISTORY_MAX_BYTES = 1024 * 1024;
 export const BOARD_OUTSIDE_KEPT = 50;
 // Project names become a folder: no "/" and no leading "." (so never "." or "..").
 const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-/** A dead writer's temp file older than this is removed; a younger one may be a writer's that lost the lock. */
-const BOARD_TEMP_STALE_MS = 60_000;
 /** Hand saves in a row during one write, each starting it again, before it gives up. */
 const BOARD_REDOS_MAX = 5;
 // A history line is a few hundred bytes (`what` holds at most two 300-character titles): its last one is in this tail.
@@ -1000,24 +998,6 @@ function readPlain(file: string, why: PlainWhy, max = BOARD_MAX_BYTES): PlainRea
     return { text: fs.readFileSync(opened.fd, "utf8"), mtime: fs.fstatSync(opened.fd).mtime, id: idOf(stat) };
   } finally {
     fs.closeSync(opened.fd);
-  }
-}
-
-/** Removes the temp files of writers that died before their rename: only those, of a file whose name `ours` takes. */
-function removeDeadTemps(dir: string, ours: (base: string) => boolean): void {
-  let names: string[];
-  try {
-    names = fs.readdirSync(dir);
-  } catch (error) {
-    if (isCode(error, "ENOENT")) return; // no folder yet: the first write makes it
-    throw error;
-  }
-  for (const name of names) {
-    const temp = atomicTempOf(name);
-    if (temp === undefined || !ours(temp.base) || isRunning(temp.pid)) continue;
-    const file = path.join(dir, name);
-    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-    if (stat?.isFile() && Date.now() - stat.mtimeMs > BOARD_TEMP_STALE_MS) fs.rmSync(file, { force: true });
   }
 }
 

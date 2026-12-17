@@ -18,7 +18,7 @@ import { tempDir } from "./temp.ts";
 process.env.AGENT_DESK_BOARDS = path.join(os.tmpdir(), `agent-desk-test-no-boards-${process.pid}`);
 
 /** Runs `run` with fs's `name` replaced by what `fake` makes of the real one, also for the source's `node:fs` imports. */
-export function withFsMock<K extends "linkSync" | "lstatSync" | "openSync" | "readdirSync" | "readFileSync" | "renameSync" | "rmSync">(name: K, fake: (real: (typeof fs)[K]) => (typeof fs)[K], run: () => void): void {
+export function withFsMock<K extends "linkSync" | "lstatSync" | "openSync" | "readdirSync" | "readFileSync" | "renameSync" | "rmSync" | "statSync" | "fsyncSync">(name: K, fake: (real: (typeof fs)[K]) => (typeof fs)[K], run: () => void): void {
   const mocked = mock.method(fsModule, name, fake(fsModule[name]));
   syncBuiltinESMExports();
   try {
@@ -40,6 +40,15 @@ export function crashedWrite(root: string, point: "before-last" | "before-board"
   const dir = path.join(root, "shop");
   const old = new Date(Date.now() - 120_000);
   for (const name of fs.readdirSync(dir)) if (name.endsWith(".tmp")) fs.utimesSync(path.join(dir, name), old, old);
+}
+
+/**
+ * What a hook killed at its time limit while it adds to a conversation leaves in `store`: `what` (test/fixtures/worker.ts tells each)
+ * added by another process that SIGKILL ends at the point it names.
+ */
+export function crashedAdd(store: Store, what: `${"steps" | "message" | "hook"}-${"staged" | "partly" | "uncounted" | "counted"}`, arg: string): void {
+  const ran = spawnSync(process.execPath, [path.join(import.meta.dirname, "fixtures", "worker.ts"), store.paths.home, `entry-crash-${what}`, arg], { encoding: "utf8" });
+  if (ran.signal !== "SIGKILL") throw new Error(`the add was to die at ${what}, but ended with ${ran.signal ?? ran.status}: ${ran.stderr}`);
 }
 
 /** What is under `dir`, each entry with its mode, size and mtime: equal before and after means nothing was written. */

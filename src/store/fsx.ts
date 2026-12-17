@@ -184,8 +184,15 @@ export function readPlainText(file: string, maxBytes: number, tooBig: (size: big
   }
 }
 
+const jsonText = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+
 export function writeJson(file: string, value: unknown): void {
-  writeAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
+  writeAtomic(file, jsonText(value));
+}
+
+/** writeJson's content staged (`stageAtomic`), for a rename the caller decides on. */
+export function stageJson(file: string, value: unknown): StagedWrite {
+  return stageAtomic(file, jsonText(value));
 }
 
 /**
@@ -232,6 +239,19 @@ export function listNames(dir: string): string[] {
   } catch (error) {
     if (isCode(error, "ENOENT")) return [];
     throw error;
+  }
+}
+
+/** A dead writer's temp file older than this is removed; a younger one may be a writer's that lost the lock. */
+const DEAD_TEMP_STALE_MS = 60_000;
+/** Removes the temp files of writers that died before their rename: only those, of a file whose name `ours` takes. */
+export function removeDeadTemps(dir: string, ours: (base: string) => boolean): void {
+  for (const name of listNames(dir)) {
+    const temp = atomicTempOf(name);
+    if (temp === undefined || !ours(temp.base) || isRunning(temp.pid)) continue;
+    const file = path.join(dir, name);
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (stat?.isFile() && Date.now() - stat.mtimeMs > DEAD_TEMP_STALE_MS) fs.rmSync(file, { force: true });
   }
 }
 

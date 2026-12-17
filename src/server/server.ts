@@ -154,6 +154,11 @@ const REFUSED_PAGE = "This device is not allowed on this desk: it accepts only i
 
 const BUILD = new Date().toISOString();
 
+/** A session, or a message of its conversation, as the page gets it: without how far its adapter had read and the store had counted, which are theirs. */
+function forPage<T extends Pick<Session, "stepsRead" | "countedThrough">>({ stepsRead: _read, countedThrough: _counted, ...shown }: T) {
+  return shown;
+}
+
 export function deskState(store: Store, now = new Date(), machine: MachineSources = MACHINE): DeskState {
   const snap = store.snapshot();
   // From the records the snapshot read: a second read would report each unreadable file twice.
@@ -174,6 +179,7 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
   const gated = new Set(branches.flatMap(({ s, scan, shown }) => atLoadGate(s, shown, scan, snap.problems).map((a) => `${a.sessionId}/${a.name}`)));
   return {
     ...snap,
+    sessions: snap.sessions.map(forPage),
     agents: stoppedWithSession(gated.size === 0 ? snap.agents : snap.agents.map((a) => (gated.has(`${a.sessionId}/${a.name}`) ? { ...a, waitingFor: "machine-load" as const } : a)), snap.sessions, live, shownIn),
     services: liveServices(snap.services, snap.sessions, snap.problems),
     // The page shows what was said around a question only while it is open; the history needs no more.
@@ -357,8 +363,8 @@ const ACTIONS: Record<string, Action> = {
   "questions/edit": (store, target, body) => reported(store, (problems) => store.editUndelivered(target, edited(body), problems)),
   "questions/delete": (store, target) => reported(store, (problems) => store.deleteUndelivered(target, problems)),
   "results/seen": (store, target) => store.markResultSeen(target),
-  "sessions/read": (store, target) => store.markSessionRead(target),
-  "sessions/unread": (store, target) => store.markSessionUnread(target),
+  "sessions/read": (store, target) => forPage(store.markSessionRead(target)),
+  "sessions/unread": (store, target) => forPage(store.markSessionUnread(target)),
   "sessions/message": (store, target, body) => replied(store, body, (said, images, how) => store.messageFromDesk(target, said, images, how)),
   "sessions/keys": (store, target, body) => {
     const f = fields(body, "body");
@@ -402,7 +408,10 @@ const ACTIONS: Record<string, Action> = {
     endProcess(s.process.pid, s.process.start);
     return { ended: target };
   },
-  "sessions/forget": (store, target) => reported(store, (problems) => store.forgetSession(target, problems)),
+  "sessions/forget": (store, target) => {
+    const { session, ...closed } = reported(store, (problems) => store.forgetSession(target, problems));
+    return { session: forPage(session), ...closed };
+  },
 };
 
 export function createDeskServer(store: Store, port: number, remote: Access["remote"] = remoteFromEnv(process.env), feedOptions: Partial<FeedOptions> = {}, machine: MachineSources = MACHINE, speech: SpeechEngine = NO_SPEECH, start: SessionStarter = NO_START, clock: Clock = () => new Date()): Server {
@@ -471,7 +480,7 @@ async function handle(store: Store, access: Access, secret: string, unlock: Remo
     const conversation = /^\/api\/sessions\/([^/]+)\/messages$/.exec(route);
     if (conversation?.[1]) {
       if (!ID_PATTERN.test(conversation[1])) return sendJson(res, 400, { error: "invalid id" });
-      return sendJson(res, 200, store.listMessages(conversation[1]));
+      return sendJson(res, 200, store.listMessages(conversation[1]).map(forPage));
     }
     const review = /^\/review\/([^/]+)(\/raw)?$/.exec(route);
     if (review?.[1]) return reviewPage(store, review[1], review[2] === undefined, deskOrigin(req, access, reach.from), res);

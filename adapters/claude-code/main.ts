@@ -148,7 +148,7 @@ const argv = process.argv.slice(2);
 const doing: Doing = { what: argv[0] ?? "(no command)" };
 let errors: ErrorLog | undefined;
 try {
-  const store = new Store(storeHome());
+  const store = new Store(storeHome(), undefined, "adapter");
   errors = store.errors;
   keepCrashes(errors, "adapter");
   await main(argv, store, doing);

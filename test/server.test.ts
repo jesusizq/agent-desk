@@ -566,7 +566,15 @@ describe("server", () => {
     const stop = store.listen("s1");
     await post(`/api/questions/${q.id}/answer`, { text: "Ñandú" });
     stop();
-    const list = (await (await fetch(`${base}/api/sessions/s1/messages`)).json()) as { from: string; text: string; via?: string }[];
+    store.addMessages("s1", () => ({ add: [{ from: "session", text: "Reading the logs.", step: true, stepsRead: "u-1/1" }], change: (s) => ({ ...s, stepsRead: "u-1/1" }) }));
+    const all = (await (await fetch(`${base}/api/sessions/s1/messages`)).json()) as { from: string; text: string; via?: string }[];
+    assert.deepEqual(Object.keys(all.at(-1) ?? {}).sort(), ["at", "from", "id", "sessionId", "step", "text"], "how far its adapter had read stays in the store");
+    const state = (await (await fetch(`${base}/api/state`)).json()) as { sessions: { id: string }[] };
+    const acts = ["read", "unread"].map(async (act) => (await post(`/api/sessions/s1/${act}`, {})).json() as Promise<object>);
+    for (const shown of [state.sessions.find((s) => s.id === "s1") ?? {}, ...(await Promise.all(acts))]) {
+      assert.deepEqual(["id", "messageCount", "stepsRead", "countedThrough"].map((k) => k in shown), [true, true, false, false], "nor does the session's own reach the page");
+    }
+    const list = all.slice(0, -1);
     assert.deepEqual(list.slice(-2).map((m) => [m.from, m.text, m.via]), [["session", "Which name?", undefined], ["developer", "Ñandú", "desk"]]);
     assert.equal((await fetch(`${base}/api/sessions/..%2Fx/messages`)).status, 400);
   });

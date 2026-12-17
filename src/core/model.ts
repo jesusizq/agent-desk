@@ -101,6 +101,8 @@ export function readSession(value: unknown, where = "session"): Session {
     workedWithoutCardAt: optional(f.workedWithoutCardAt, `${where}.workedWithoutCardAt`, isoTime),
     lastMessage: optional(f.lastMessage, `${where}.lastMessage`, readMessage),
     messageCount: optional(f.messageCount, `${where}.messageCount`, int),
+    countedThrough: optional(f.countedThrough, `${where}.countedThrough`, id),
+    stepsRead: optional(f.stepsRead, `${where}.stepsRead`, readStepsRead),
     readAt: optional(f.readAt, `${where}.readAt`, isoTime),
     endedAsking: optional(f.endedAsking, `${where}.endedAsking`, bool),
     sentWhileWorking: optional(f.sentWhileWorking, `${where}.sentWhileWorking`, (v, w) => list(v, w, readSent, 20)),
@@ -260,6 +262,8 @@ function readTypedInput(value: unknown, where: string): TypedInput {
   if (marks.length === 0) throw new InputError(`${where}.marks: expected at least one mark that starts the input line`);
   return { marks, rule, commands: list(f.commands ?? [], `${where}.commands`, glyphs, 8), completes: list(f.completes ?? [], `${where}.completes`, glyphs, 4) };
 }
+
+const readStepsRead = (value: unknown, where: string): string => nonEmpty(value, where, 500);
 
 function readMessage(value: unknown, where: string): { text: string; at: string } {
   const f = fields(value, where);
@@ -503,6 +507,7 @@ export function readConversationEntry(value: unknown, where = "message"): Conver
     lineBusy: optional(f.lineBusy, `${where}.lineBusy`, bool),
     typedUnsent: optional(f.typedUnsent, `${where}.typedUnsent`, bool),
     step: optional(f.step, `${where}.step`, bool),
+    stepsRead: optional(f.stepsRead, `${where}.stepsRead`, readStepsRead),
     compaction: optional(f.compaction, `${where}.compaction`, (v, w) => compact({ trigger: optional(fields(v, w).trigger, `${w}.trigger`, oneOf(COMPACTION_TRIGGERS)) })),
   });
   if (entry.editedAt !== undefined && entry.via !== "desk") throw new InputError(`${where}.editedAt: only the developer's message from the desk is edited`);
@@ -510,6 +515,7 @@ export function readConversationEntry(value: unknown, where = "message"): Conver
   for (const k of ["lineBusy", "typedUnsent"] as const) {
     if (entry[k] !== undefined && (from !== "developer" || entry.via !== "desk")) throw new InputError(`${where}.${k}: only the developer's message from the desk is typed into the terminal`);
   }
+  if (entry.stepsRead !== undefined && (from !== "session" || entry.compaction)) throw new InputError(`${where}.stepsRead: only what the session wrote says how far its adapter had read`);
   const extra = (["sender", "via", "images", "step"] as const).filter((k) => entry[k] !== undefined);
   if (entry.compaction && (from !== "session" || entry.text !== "" || extra.length > 0)) {
     throw new InputError(`${where}.compaction: a compaction is the session's, with no text and nothing else; got from ${from}, ${entry.text.length} characters of text${extra.length ? `, ${extra.join(", ")}` : ""}`);
