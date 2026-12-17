@@ -41,7 +41,8 @@ Part of `security.md` (always loaded); it loads when you open a file it governs.
   - removing an item of the project's note;
   - undoing the last of those.
 - The desk server never makes a root, a project's folder or a board.
-- A card's brief, printed to the session taking the card, may quote what was recorded of it, each
+- A card's brief, printed to the session taking the card or to the one holding it as its context
+  is compacted or resumed, may quote what was recorded of it, each
   part labelled with author and time, as data:
   - the developer's answers and messages to the sessions that held it;
   - the last messages of those sessions' turns;
