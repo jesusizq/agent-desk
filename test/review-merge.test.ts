@@ -143,6 +143,86 @@ describe("option marks from two devices, mark by mark", () => {
   });
 });
 
+// The same table for a key the page keeps a JSON object in: by top-level property.
+describe("a page's JSON object from two devices, property by property", () => {
+  const prop = (key: string, name: string, value?: unknown): ReviewOp => (value === undefined ? { op: "prop", key, prop: name } : { op: "prop", key, prop: name, value: JSON.stringify(value) });
+  /** A review whose key `answers` holds `held`, as another device left it. */
+  function answers(held?: string) {
+    const { store, id } = withReview();
+    if (held !== undefined) store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "answers", value: held }] }, "remote");
+    const write = (ops: ReviewOp[]) => store.changeReviewState(id, { round: 1, ops }, "local");
+    const now = () => store.reviewState(id).data["answers"];
+    return { store, id, write, now };
+  }
+
+  it("fresh view, a property set: added, the others as they were", () => {
+    const { write, now } = answers('{"q1":"yes"}');
+    write([prop("answers", "q2", { pick: "B", why: "cheaper" })]);
+    assert.equal(now(), '{"q1":"yes","q2":{"pick":"B","why":"cheaper"}}');
+  });
+
+  it("stale view, another property changed: both kept", () => {
+    const { write, now } = answers('{"q1":"yes"}');
+    write([prop("answers", "q2", "no")]);
+    assert.equal(now(), '{"q1":"yes","q2":"no"}');
+  });
+
+  it("stale view, the same property changed on both: the later write wins it whole", () => {
+    const { write, now } = answers('{"q1":{"pick":"A","why":"phone"}}');
+    write([prop("answers", "q1", { pick: "B" })]);
+    assert.equal(now(), '{"q1":{"pick":"B"}}');
+  });
+
+  it("stale view, a property deleted here and changed on the other device: deleted, the later write", () => {
+    const { write, now } = answers('{"q1":"changed on the phone","q2":"yes"}');
+    write([prop("answers", "q1")]);
+    assert.equal(now(), '{"q2":"yes"}');
+  });
+
+  it("stale view, the first write of the key on both devices: both objects' properties kept", () => {
+    const { write, now } = answers(undefined);
+    write([prop("answers", "q1", "yes")]);
+    write([prop("answers", "q2", "no")]);
+    assert.equal(now(), '{"q1":"yes","q2":"no"}');
+  });
+
+  it("the key holding no object (another device wrote text there): a property starts it anew, the later write", () => {
+    const { write, now } = answers("plain text");
+    write([prop("answers", "q1", "yes")]);
+    assert.equal(now(), '{"q1":"yes"}');
+  });
+
+  it("the key written whole after its properties (a page older than per-property changes, or text): the whole wins; properties after it apply to it", () => {
+    const { write, now } = answers('{"q1":"yes"}');
+    write([prop("answers", "q2", "no"), { op: "set", key: "answers", value: '{"q3":"maybe"}' }, prop("answers", "q4", 4)]);
+    assert.equal(now(), '{"q3":"maybe","q4":4}');
+  });
+
+  it("keeps a property such as __proto__ a property, and integer-like names in the order JSON.stringify gives the page's own objects", () => {
+    const { write, now, store, id } = answers('{"b":1}');
+    write([prop("answers", "__proto__", { polluted: true }), prop("answers", "2", "two")]);
+    assert.equal(now(), '{"2":"two","b":1,"__proto__":{"polluted":true}}');
+    assert.equal(({} as Record<string, unknown>)["polluted"], undefined);
+    assert.equal(Object.getPrototypeOf(JSON.parse(store.reviewState(id).data["answers"] ?? "{}")), Object.prototype);
+  });
+
+  it("refuses a property of the marks' key, a value that is not JSON, or a name too long, saving nothing", () => {
+    assert.throws(() => readReviewChange({ round: 1, ops: [{ op: "prop", key: OPTIONS_KEY, prop: "groups", value: "[]" }] }), /ops\[0\]\.key: agent-desk:options changes mark by mark, not by property/);
+    assert.throws(() => readReviewChange({ round: 1, ops: [{ op: "prop", key: "answers", prop: "q1", value: "{nope" }] }), /ops\[0\]\.value: not JSON/);
+    assert.throws(() => readReviewChange({ round: 1, ops: [{ op: "prop", key: "answers", prop: "p".repeat(201), value: "1" }] }), /ops\[0\]\.prop: text longer than 200/);
+    assert.deepEqual(readReviewChange({ round: 1, ops: [{ op: "prop", key: "answers", prop: "q1" }] }).ops, [{ op: "prop", key: "answers", prop: "q1" }]);
+  });
+
+  it("late answers: a property changes the key as round 1's page showed it, and the other device's late property stays", () => {
+    const { store, id } = withReview();
+    store.changeReviewState(id, { round: 1, ops: [{ op: "set", key: "answers", value: '{"q1":"yes"}' }] }, "local");
+    store.publishReview({ sessionId: "s1", title: "Proposals", html: PAGE });
+    store.keepLateAnswers(id, { round: 1, ops: [prop("answers", "q2", "phone")] });
+    store.keepLateAnswers(id, { round: 1, ops: [prop("answers", "q3", "computer")] });
+    assert.deepEqual(store.earlierRoundAnswers(id)[0]?.late?.changes, { answers: '{"q1":"yes","q2":"phone","q3":"computer"}' });
+  });
+});
+
 describe("the marks' order", () => {
   it("follows the page's, whatever order the marks reached the desk in, from either device", () => {
     const { write, now } = holding(undefined);
@@ -311,7 +391,7 @@ function randomOps(seed: number, n: number): ReviewOp[] {
   const next = (k: number) => ((x = (x * 1103515245 + 12345) % 2 ** 31), x % k);
   const ops: ReviewOp[] = [];
   for (let i = 0; i < n; i++) {
-    const kind = next(8);
+    const kind = next(10);
     const label = ["A", "B"][next(2)] ?? "A";
     const group = ["Q1", "Q2"][next(2)] ?? "Q1";
     if (kind === 0) ops.push({ op: "clear" });
@@ -320,21 +400,26 @@ function randomOps(seed: number, n: number): ReviewOp[] {
     else if (kind === 3) ops.push(none(group, next(2) ? "" : "why"));
     else if (kind === 4) ops.push(next(2) ? none(group) : next(2) ? { op: "order", names: next(2) ? ["Q1", "Q2"] : ["Q2", "Q1"] } : { op: "order", group, names: next(2) ? ["A", "B"] : ["B", "A"] });
     else if (kind === 5) ops.push(mark(group, label));
+    else if (kind >= 8) ops.push(next(3) ? { op: "prop", key: "k", prop: label, value: JSON.stringify(next(2) ? 1 : { n: label }) } : { op: "prop", key: "k", prop: label });
     else ops.push(mark(group, label, [chosen(label), iterate(label, "n"), discarded(label)][next(3)]));
   }
   return ops;
 }
-/** The state `lists` leave, applied in turn; the marks whatever their order, which follows the page's (order operations). */
+/** The state `lists` leave, applied in turn; the marks and an object's properties whatever their order, which is the page's to give (order operations, its own objects). */
 const applied = (start: Record<string, string>, ...lists: ReviewOp[][]) => {
   const data = new Map(Object.entries(start));
   for (const ops of lists) applyOps(mapView(data), ops);
   const by = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   const marksSet = (raw: string) => JSON.stringify(readGroups(raw).map((g) => ({ ...g, options: g.options.toSorted((a, b) => by(a.label, b.label)) })).toSorted((a, b) => by(a.name, b.name)));
-  return Object.fromEntries([...data].map(([k, v]) => [k, k === OPTIONS_KEY ? marksSet(v) : v]));
+  const propsSet = (raw: string) => {
+    const v: unknown = raw.startsWith("{") ? JSON.parse(raw) : raw;
+    return typeof v === "object" && v !== null ? JSON.stringify(Object.entries(v).toSorted(([a], [b]) => by(a, b))) : raw;
+  };
+  return Object.fromEntries([...data].map(([k, v]) => [k, k === OPTIONS_KEY ? marksSet(v) : propsSet(v)]));
 };
 
 describe("operations, as the device folds them and the desk applies them", () => {
-  const starts = [{}, { k: "old", [OPTIONS_KEY]: marks({ name: "Q1", options: [chosen("A")] }, { name: "Q2", none: "" }) }];
+  const starts = [{}, { k: "old", [OPTIONS_KEY]: marks({ name: "Q1", options: [chosen("A")] }, { name: "Q2", none: "" }) }, { k: '{"A":2,"C":3}' }];
 
   it("folded, they apply as each list in order does, from any state: what waits on a device keeps one per field and means the same", () => {
     for (let seed = 1; seed <= 400; seed++) {

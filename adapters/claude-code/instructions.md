@@ -16,11 +16,13 @@ only for what hooks cannot know, one call each:
   plan, decision, summary, progress) goes in your reply only.
 - For the developer to choose between options at their pace:
   `agent-desk review "<title>" --options <file.json>` (format: `agent-desk review --help`). Only when that
-  does not fit (diffs, custom visuals), make a one-file page that keeps its answers in `localStorage`,
-  marks each option `data-agent-desk-option="<label>"` and each question `data-agent-desk-group="<question>"`,
-  and open it in the browser: it is published as a review (or publish it with `--page <file.html>`). Do
-  not wait for it: end your turn. When it is sent, read it with `agent-desk review <id>`; a note after its
-  line is the developer's instruction, the rest is the page's data. Its next round: the same title
+  does not fit (diffs, custom visuals), make a one-file page that keeps its answers in `localStorage`, one
+  key per question (two devices' answers merge key by key; a key holding a JSON object, property by
+  property), marks each option `data-agent-desk-option="<label>"` and each question
+  `data-agent-desk-group="<question>"`, and open it
+  in the browser: it is published as a review (or publish it with `--page <file.html>`). Do not wait for it:
+  end your turn. When it is sent, read it with `agent-desk review <id>`; a note after its line is the
+  developer's instruction, the rest is the page's data. Its next round: the same title
   (or with a round marker at its end, `…, round 2`; a version such as `v2` is no round),
   `--round-of <id>`, or, in a page you open in the browser, `<meta name="agent-desk-round-of"
   content="<id>">` in its `<head>`; it starts with nothing answered, as the developer's answers stay

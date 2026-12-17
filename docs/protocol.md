@@ -993,7 +993,8 @@ a round left unopened from before shows as New on its line alone.
   worker, a module, builds it with the same function offline from `/raw` and the last state). The
   shim replaces `localStorage` with the saved state and `sessionStorage` with memory, posts
   `{ agentDesk: 1, round, type }` messages (`round` when it knows it) to
-  its parent: `shown` once at load, `set`/`remove`/`clear` on each change, `copy` with what the page copies (clipboard,
+  its parent: `shown` once at load, `set`/`remove`/`clear` on each change (`set` and `remove` with the
+  key's new value and `ops`, the fields it changed, Saved state), `copy` with what the page copies (clipboard,
   `execCommand("copy")`, `prompt(msg, text)`), `progress` with the text of
   `[data-agent-desk-progress]`, `missing` with the groups of marked options not decided (Options):
   `names`, the first 20 in the page's order (`REVIEW_MISSING_MAX`), `next`, the one its next `next`
@@ -1065,13 +1066,17 @@ a round left unopened from before shows as New on its line alone.
   does not read is 400, saving nothing); every accepted write adds 1 to `rev`. Each operation sets one
   field to a value it carries whole, never a difference from a value it read (`src/web/review-ops.js`):
   `{ op: "set", key, value }`, `{ op: "remove", key }` and `{ op: "clear" }` a key whole or every key;
-  under `agent-desk:options`, `{ op: "mark", group, label, mark?: { pick, note? } }` one option's mark
+  `{ op: "prop", key, prop, value? }` one top-level property of the JSON object a key holds, `value` its
+  JSON (none: deleted; a key holding no object is taken as an empty one; not under
+  `agent-desk:options`); under `agent-desk:options`, `{ op: "mark", group, label, mark?: { pick, note? } }` one option's mark
   (none: taken back), `{ op: "none", group, none? }` a group's None of these with its why (none: taken
   back), and `{ op: "order", group?, names }` the page's order of a group's options (or, without
   `group`, of its groups), which the marks there are where it comes in the list follow (the shim says it
   after the marks it changed, so the marks a change leaves follow it). Two devices merge per field, the
   later write winning a field both set, whatever each device's page showed; the shim says only the
-  fields its frame changed (a page older than per-field changes, the key whole). Applied twice, or
+  fields its frame changed: a write of a JSON object over an object (or over nothing) by property, of
+  the marks by mark, anything else (and every write from a page older than per-field changes) the key
+  whole, and removing a key removes it whole. Applied twice, or
   folded with a later one on the same field, an operation leaves what applying each once in order
   does (the marks' order too, for changes that end with the orders of the groups whose marks they
   changed and of the groups, as the shim's do). `id` and `sender` (each 16 to 64 letters, digits, `-`,
@@ -1126,8 +1131,9 @@ a round left unopened from before shows as New on its line alone.
   still sends it, removes the older entry it kept (reloaded, it would send again what was sent since),
   and the bar says it is not kept on the device. Send and Close save what waits first,
   and refuse while any of it is still on the device only (Not saved to the desk yet), so neither goes
-  on without the last changes. The desk keeps the marks in the order the page says, but a device's
-  frame compares them with the desk's as a set when telling of another device's changes. `data` ≤ 2
+  on without the last changes. A device tells of another device's changes when the desk holds other
+  values than its frame, the marks and an object's properties compared whatever their order or
+  spacing, which the desk may keep otherwise. `data` ≤ 2
   MB as UTF-8 JSON, a key ≤ 200 characters, `summary` ≤ 200 KB (an empty one clears it), the
   counter's text ≤ 200 characters, read as `12/97`, `12 of 97` or `12 de 97` (any other text leaves
   the progress as it was), at most 10,000 operations a change.

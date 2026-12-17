@@ -9,6 +9,7 @@ import { Store } from "../src/store/store.ts";
 import { arrived, base, browser, DRAWN, elsewhere, fetchNow, loggedErrors, OFF_SCALE, open, openPhone, pages, setupPage, SKIP, STILL, store, until } from "./page-harness.ts";
 import { renderOptionsPage } from "../src/cli/review-options.ts";
 import { OPTIONS_KEY } from "../src/web/review-rules.js";
+import { REVIEW_OPS_MAX } from "../src/web/review-ops.js";
 import { shownOf } from "./helpers.ts";
 import { type Page } from "./browser.ts";
 
@@ -769,7 +770,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       const tries = await page.eval<number>("window.stateTries");
       for (let i = 0; i < 5; i++) await fetchNow(page).then(() => new Promise((done) => setTimeout(done, 100)));
       assert.equal(await page.eval<number>("window.stateTries"), tries, "not sent again at every drawing: its next try waits");
-      assert.match(await page.eval<string>(waitingOps(r.id)), /"op":"set","key":"answers"/);
+      assert.match(await page.eval<string>(waitingOps(r.id)), /"op":"prop","key":"answers","prop":"2","value":"\\"yes\\""/);
       assert.deepEqual(store.reviewState(r.id).data, {}, "nothing reached the desk");
       // Opened again meanwhile: its opening is tried, and as this copy shows it opened already, its failure is no news.
       await page.click(".rv-name");
@@ -820,7 +821,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       // The desk fails (a busy lock, a full disk, Tailscale Serve's 502 while it restarts): kept on the device, and said.
       await keepInFrame(page, 1);
       await page.waitFor(`${bar}.startsWith('Not saved: the desk is busy; kept on this device')`);
-      assert.match(await page.eval<string>(waitingOps(r.id)), /"op":"set","key":"answers","value":"\{\\"1\\":\\"yes\\"\}"/);
+      assert.match(await page.eval<string>(waitingOps(r.id)), /"op":"prop","key":"answers","prop":"1","value":"\\"yes\\""/);
       assert.deepEqual(store.reviewState(r.id).data, {}, "nothing reached the desk");
       // Drawn again at once (the desk's changes, the developer's taps), it is not sent again before its next try.
       for (let i = 0; i < 3; i++) await fetchNow(page);
@@ -878,7 +879,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await page.waitFor(`[...document.querySelectorAll('#review .said-note.bad')].some((n) => n.textContent === ${JSON.stringify(unsaved)})`);
       assert.equal(store.getReview(r.id)?.closedAt, undefined, "not closed without the last mark");
       assert.equal(await page.eval<boolean>("document.getElementById('review').open"), true);
-      assert.match(await page.eval<string>(waitingOps(r.id)), /"op":"set","key":"answers","value":"\{\\"0\\":\\"yes\\",\\"1\\":\\"yes\\"\}"/, "still kept on this device");
+      assert.match(await page.eval<string>(waitingOps(r.id)), /^\[\{"op":"prop","key":"answers","prop":"1","value":"\\"yes\\""\}\]$/, "still kept on this device");
       // The desk saves again: Send saves the mark first, then sends the answers with it.
       await page.eval("window.stateMode = 'pass'");
       await page.click(".rv-send");
@@ -1034,7 +1035,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await page.eval("window.release()");
       await page.waitFor(`window.lateBodies.length === ${before + 2} && !${entry}?.stale?.length`);
       const [held, next] = await page.eval<{ ops: unknown[] }[]>(`window.lateBodies.slice(${before})`);
-      assert.deepEqual(held?.ops, [{ op: "set", key: "answers", value: '{"0":"yes","1":"yes","2":"yes"}' }]);
+      assert.deepEqual(held?.ops, [{ op: "prop", key: "answers", prop: "2", value: '"yes"' }], "the question answered, alone");
       assert.deepEqual(next?.ops, [{ op: "set", key: "note", value: "later" }], "only what was not on its way");
       await until(() => lateOf()?.note !== undefined);
       assert.deepEqual(lateOf(), { answers: '{"0":"yes","1":"yes","2":"yes"}', note: "later" });
@@ -1667,6 +1668,48 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       store.closeReview(r.id);
     });
 
+    it("keeps the answers two devices gave in a page's JSON object, each from a page not reloaded, question by question", async () => {
+      const r = publish("rv-two-props", "Two devices' answers", {}, reviewHtml(4));
+      const answers = () => JSON.parse(store.reviewState(r.id).data["answers"] ?? "{}") as Record<string, string>;
+      const computer = await openReview("Two devices' answers");
+      await onPhone(async (phone) => {
+        await openReview("Two devices' answers", phone);
+        // Each keeps the page's whole object and writes it whole; the desk keeps both devices' questions.
+        await keepInFrame(phone, 0);
+        await until(() => answers()["0"] === "yes", "the phone's answer saved");
+        await keepInFrame(computer, 2);
+        await until(() => answers()["2"] === "yes", "the computer's answer saved");
+        await keepInFrame(phone, 3);
+        await until(() => answers()["3"] === "yes", "the phone's second answer saved");
+        assert.deepEqual(answers(), { 0: "yes", 2: "yes", 3: "yes" }, "every device's answer kept");
+        await computer.waitFor("document.querySelector('.rv-sync')?.textContent.includes('New changes')");
+        await computer.click(".rv-sync button", "Update");
+        await computer.waitFor("!document.querySelector('.rv-sync') && document.querySelector('.rv-count').textContent === '3 of 4'");
+      });
+      store.closeReview(r.id);
+    });
+
+    it("saves a key whole from a page whose shim says no fields (a frame loaded before the desk said them)", async () => {
+      const r = publish("rv-old-shim", "Older shim", {}, reviewHtml(2));
+      const page = await openReview("Older shim");
+      store.changeReviewState(r.id, { round: 1, ops: [{ op: "set", key: "answers", value: '{"1":"yes"}' }] }, "remote");
+      // As an older shim posts a write: no ops, the key's new value whole.
+      await page.inFrame("/review/", `(parent.postMessage({ agentDesk: 1, round: 1, type: "set", key: "answers", value: '{"0":"yes"}' }, "*"), true)`);
+      await until(() => store.reviewState(r.id).data["answers"] === '{"0":"yes"}', "the key saved whole, the later write");
+      await page.waitFor(nothingWaits(r.id));
+      store.closeReview(r.id);
+    });
+
+    it("saves a key whole when a write of the page changes more of its object's properties than one change may carry", async () => {
+      const r = publish("rv-many-props", "Many answers", {}, reviewHtml(2));
+      const page = await openReview("Many answers");
+      const value = JSON.stringify(Object.fromEntries(Array.from({ length: REVIEW_OPS_MAX + 1 }, (_, i) => [`q${i}`, i])));
+      await page.inFrame("/review/", `(localStorage.setItem("answers", ${JSON.stringify(value)}), true)`);
+      await until(() => store.reviewState(r.id).data["answers"] === value, "the key saved whole");
+      await page.waitFor(nothingWaits(r.id));
+      store.closeReview(r.id);
+    });
+
     it("takes the round the frame shows as the round shown: a page older than the desk's latest gets the new round offered, Send refused, its changes kept on the device", async () => {
       const plain = "<!doctype html><html><head><title>plain</title></head><body><p>No answers to copy</p></body></html>";
       const r = publish("rv-older", "Older copy", {}, plain);
@@ -1713,7 +1756,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
           await page.waitFor(`!${entry(r.id)}?.stale?.length`);
         } else {
           await page.waitFor(`${entry(r.id)}?.stale?.length === 1`);
-          assert.deepEqual(await page.eval<unknown>(`${entry(r.id)}.stale`), [{ round: 0, ops: [{ op: "set", key: "answers", value: '{"0":"yes"}' }] }], "of no known round: kept on this device, never sent");
+          assert.deepEqual(await page.eval<unknown>(`${entry(r.id)}.stale`), [{ round: 0, ops: [{ op: "prop", key: "answers", prop: "0", value: '"yes"' }] }], "of no known round: kept on this device, never sent");
         }
         await page.click(".rv-send");
         await page.waitFor(`document.body.textContent.includes(${JSON.stringify(kept ? "A new round was published meanwhile: update the page, look at it, then send" : "This copy of the page does not say which round it is: update the page, look at it, then send")})`);

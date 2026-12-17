@@ -994,11 +994,25 @@ const marksAsSet = (raw) => {
   const by = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
   return JSON.stringify(readGroups(raw).map((g) => ({ ...g, options: g.options.toSorted((a, b) => by(a.label, b.label)) })).toSorted((a, b) => by(a.name, b.name)));
 };
-/** @param {Record<string, string>} saved @param {Map<string, string>} mine */
+/** A JSON object's properties whatever their order or its spacing, as the desk writes them; undefined for any other value. @param {string} raw */
+const propsAsSet = (raw) => {
+  try {
+    const v = /** @type {unknown} */ (JSON.parse(raw));
+    return typeof v === "object" && v !== null && !Array.isArray(v) ? JSON.stringify(Object.entries(v).map(([k, x]) => [k, JSON.stringify(x)]).toSorted((a, b) => ((a[0] ?? "") < (b[0] ?? "") ? -1 : 1))) : undefined;
+  } catch {
+    return undefined; // not JSON: compared as text
+  }
+};
+/** Whether the desk holds what this frame shows: the marks and an object's properties compared whatever their order, which the desk may keep otherwise. @param {Record<string, string>} saved @param {Map<string, string>} mine */
 const sameData = (saved, mine) =>
-  Object.keys(saved).length === mine.size && Object.entries(saved).every(([k, v]) => {
+  Object.keys(saved).length === mine.size &&
+  Object.entries(saved).every(([k, v]) => {
     const m = mine.get(k);
-    return m === v || (k === OPTIONS_KEY && m !== undefined && marksAsSet(m) === marksAsSet(v));
+    if (m === v) return true;
+    if (m === undefined) return false;
+    if (k === OPTIONS_KEY) return marksAsSet(m) === marksAsSet(v);
+    const p = propsAsSet(m);
+    return p !== undefined && p === propsAsSet(v);
   });
 
 /** The review open, redrawn with the desk's latest: its progress, and whether another device changed it. */
@@ -1052,12 +1066,12 @@ addEventListener("popstate", () => {
 
 /**
  * The operations a write of `key` by the page makes (`value`; null, removed): those the shim says, each a field of
- * that key (review-shim.js), or, from a shim that says none (older), the key whole; or why they do not read.
- * @param {string} key @param {string | null} value @param {unknown} said @returns {Op[] | string}
+ * that key (review-shim.js), or, from a shim that says none (older) or more than one change may carry, the key
+ * whole; or why they do not read. @param {string} key @param {string | null} value @param {unknown} said @returns {Op[] | string}
  */
 function changesOf(key, value, said) {
-  if (said === undefined) return [value === null ? { op: "remove", key } : { op: "set", key, value }];
-  if (!Array.isArray(said) || said.length > REVIEW_OPS_MAX) return `changes of "${key.slice(0, 40)}" that are not a list of at most ${REVIEW_OPS_MAX}`;
+  if (said === undefined || (Array.isArray(said) && said.length > REVIEW_OPS_MAX)) return [value === null ? { op: "remove", key } : { op: "set", key, value }];
+  if (!Array.isArray(said)) return `changes of "${key.slice(0, 40)}" that are not a list`;
   /** @type {Op[]} */
   const ops = [];
   for (const [i, o] of said.entries()) {

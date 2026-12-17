@@ -64,13 +64,13 @@
   };
   /**
    * What a write of `key` changed, said field by field so the desk keeps what another device changed in the same key
-   * (src/web/review-ops.js): the option marks one mark and one None of these at a time, from what this frame held,
-   * each set whole, never as a difference, and the page's order of the groups and of each group changed. None said:
-   * the key whole.
+   * (src/web/review-ops.js), from what this frame held, each field set whole, never as a difference: a JSON object
+   * one top-level property at a time; the option marks one mark and one None of these at a time, with the page's
+   * order of the groups and of each group changed. None said: the key whole.
    * @param {string} key @param {string | undefined} before @param {string | null} after
    */
   const fieldsOf = (key, before, after) => {
-    if (key !== rules.optionsKey) return {};
+    if (key !== rules.optionsKey) return propsOf(key, before, after);
     const [was, now] = [groupsOf(before), groupsOf(after)];
     if (!was || !now) return {};
     /** @type {Record<string, unknown>[]} */
@@ -91,6 +91,28 @@
     const page = shown();
     for (const name of changed) ops.push({ op: "order", group: name, names: page.find((g) => g.name === name)?.options.map((o) => o.label) ?? [] });
     ops.push({ op: "order", names: page.map((g) => g.name) });
+    return { ops };
+  };
+  /** The JSON object a value holds; undefined when it holds something else. @param {string} raw @returns {Record<string, unknown> | undefined} */
+  const objectIn = (raw) => {
+    try {
+      const v = JSON.parse(raw);
+      return typeof v === "object" && v !== null && !Array.isArray(v) ? v : undefined;
+    } catch {
+      return undefined; // not JSON: the page's own text, which travels whole
+    }
+  };
+  /** A page's write of a JSON object, by property; a key removed, or a value no object, whole. @param {string} key @param {string | undefined} before @param {string | null} after */
+  const propsOf = (key, before, after) => {
+    const [was, now] = [before === undefined ? {} : objectIn(before), after === null ? undefined : objectIn(after)];
+    if (!was || !now) return {};
+    /** @type {Record<string, unknown>[]} */
+    const ops = [];
+    for (const prop of new Set([...Object.keys(was), ...Object.keys(now)])) {
+      const value = Object.hasOwn(now, prop) ? JSON.stringify(now[prop]) : undefined;
+      if (value === (Object.hasOwn(was, prop) ? JSON.stringify(was[prop]) : undefined)) continue;
+      ops.push(value === undefined ? { op: "prop", key, prop } : { op: "prop", key, prop, value });
+    }
     return { ops };
   };
   Object.defineProperty(window, "localStorage", { value: storage(new Map(Object.entries(saved.data)), true), configurable: true });

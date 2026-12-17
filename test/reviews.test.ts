@@ -1458,7 +1458,14 @@ describe("the shim in a browser", { skip: chrome ? false : "no Chrome found (set
       await page.click("article[data-i='2'] [data-v='yes']");
       await page.waitFor("seen.some((m) => m.type === 'progress' && m.text === '4/6')");
       const set = await page.eval<{ type: string; key: string; value: string }>("seen.find((m) => m.type === 'set')");
-      assert.deepEqual({ ...set, value: JSON.parse(set.value) }, { agentDesk: 1, round: 2, type: "set", key: "checkout-copy", value: { 0: "yes", 1: "no", 2: "yes", 3: "yes" } }, "saying the round the desk served it as");
+      assert.deepEqual({ ...set, value: JSON.parse(set.value) }, {
+        agentDesk: 1,
+        round: 2,
+        type: "set",
+        key: "checkout-copy",
+        value: { 0: "yes", 1: "no", 2: "yes", 3: "yes" },
+        ops: [{ op: "prop", key: "checkout-copy", prop: "2", value: '"yes"' }],
+      }, "saying the round the desk served it as, and only the question it changed in its object");
       await page.eval(`postMessage({ type: "collect" }, "*")`);
       await page.waitFor("seen.some((m) => m.type === 'copy')");
       const copied = await page.eval<string>("seen.find((m) => m.type === 'copy').text");

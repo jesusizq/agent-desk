@@ -1,8 +1,9 @@
 // @ts-check
 // A review page's changes to its saved state, as operations: the store applies them under the review's
 // lock, the desk page folds them while they wait on a device, the service worker applies them to its
-// offline copy. Each one sets one field to a value it carries whole (a key, an option's mark, a group's
-// None of these), never a difference from a value it read: applied twice, or folded with a later one,
+// offline copy. Each one sets one field to a value it carries whole (a key, a top-level property of the
+// JSON object a key holds, an option's mark, a group's None of these), never a difference from a value
+// it read: applied twice, or folded with a later one,
 // it leaves the state as applying each once in order does, so retries, reloads and two devices cannot
 // change what it means.
 
@@ -12,11 +13,13 @@ export const OPTION_PICKS = /** @type {const} */ (["choose", "iterate", "discard
 /** @typedef {(typeof OPTION_PICKS)[number]} Pick */
 /** @typedef {{ pick: Pick, note?: string }} MarkValue */
 /**
- * set, remove, clear: a whole key, or every key. mark: one option's mark under OPTIONS_KEY, by its group's
+ * set, remove, clear: a whole key, or every key. prop: one top-level property of the JSON object a key holds,
+ * `value` its JSON (none: deleted); a key holding no object is taken as an empty one. mark: one option's mark under OPTIONS_KEY, by its group's
  * question and its label (none: taken back). none: a group's None of these, with its why (none: taken back).
  * order: the page's order of a group's options (`group`), or of its groups (none), the same on every device
  * showing the round: the marks there are where it comes are put in it (the shim says it after the marks it changed).
  * @typedef {{ op: "set", key: string, value: string } | { op: "remove", key: string } | { op: "clear" }
+ *   | { op: "prop", key: string, prop: string, value?: string }
  *   | { op: "mark", group: string, label: string, mark?: MarkValue }
  *   | { op: "none", group: string, none?: string }
  *   | { op: "order", group?: string, names: string[] }} ReviewOp
@@ -69,6 +72,18 @@ export function readReviewOp(v, where) {
       if (v.op === "remove") return { op: { op: "remove", key: v.key } };
       return typeof v.value === "string" ? { op: { op: "set", key: v.key, value: v.value } } : { problem: `${where}.value: expected text` };
     }
+    case "prop": {
+      const wrong = check("key", v.key, REVIEW_KEY_MAX) ?? check("prop", v.prop, REVIEW_KEY_MAX) ?? (v.value === undefined || v.value === null ? undefined : check("value", v.value, REVIEW_STATE_MAX));
+      if (wrong || typeof v.key !== "string" || typeof v.prop !== "string") return wrong ?? { problem: `${where}: expected text` };
+      if (v.key === OPTIONS_KEY) return { problem: `${where}.key: ${OPTIONS_KEY} changes mark by mark, not by property` };
+      if (typeof v.value !== "string") return { op: { op: "prop", key: v.key, prop: v.prop } };
+      try {
+        JSON.parse(v.value);
+      } catch (error) {
+        return { problem: `${where}.value: not JSON (${/** @type {Error} */ (error).message})` };
+      }
+      return { op: { op: "prop", key: v.key, prop: v.prop, value: v.value } };
+    }
     case "mark": {
       const wrong = check("group", v.group, OPTION_LABEL_MAX) ?? check("label", v.label, OPTION_LABEL_MAX);
       if (wrong || typeof v.group !== "string" || typeof v.label !== "string") return wrong ?? { problem: `${where}: expected text` };
@@ -102,7 +117,7 @@ export function readReviewOp(v, where) {
       return { op: typeof v.group === "string" ? { op: "order", group: v.group, names } : { op: "order", names } };
     }
     default:
-      return { problem: `${where}.op: expected one of set, remove, clear, mark, none, order, got ${described(v.op)}` };
+      return { problem: `${where}.op: expected one of set, remove, clear, prop, mark, none, order, got ${described(v.op)}` };
   }
 }
 
@@ -110,7 +125,15 @@ export function readReviewOp(v, where) {
 export const opKey = (op) => (op.op === "clear" ? undefined : op.op === "mark" || op.op === "none" || op.op === "order" ? OPTIONS_KEY : op.key);
 /** The field within its key an operation sets; none when it sets the key whole. @param {ReviewOp} op */
 const fieldOf = (op) =>
-  op.op === "mark" ? JSON.stringify(["mark", op.group, op.label]) : op.op === "none" ? JSON.stringify(["none", op.group]) : op.op === "order" ? JSON.stringify(["order", op.group ?? null]) : undefined;
+  op.op === "prop"
+    ? JSON.stringify(["prop", op.prop])
+    : op.op === "mark"
+      ? JSON.stringify(["mark", op.group, op.label])
+      : op.op === "none"
+        ? JSON.stringify(["none", op.group])
+        : op.op === "order"
+          ? JSON.stringify(["order", op.group ?? null])
+          : undefined;
 
 /**
  * `later` after `earlier`, as one list of at most one operation a field: a later one overwrites every earlier one
@@ -200,6 +223,16 @@ function changeMarks(groups, op) {
  * @param {StateView} view @param {readonly ReviewOp[]} ops
  */
 export function applyOps(view, ops) {
+  /**
+   * The objects of the keys a run of prop operations changes, read once and written once after it; no prototype,
+   * so a property such as __proto__ stays a property, in the order JSON.stringify gives the page's own objects.
+   * @type {Map<string, Record<string, unknown>>}
+   */
+  const objects = new Map();
+  const writeObjects = () => {
+    for (const [key, o] of objects) view.set(key, JSON.stringify(o));
+    objects.clear();
+  };
   /** @type {Group[] | undefined} */
   let marks;
   const writeMarks = () => {
@@ -210,6 +243,14 @@ export function applyOps(view, ops) {
     marks = undefined;
   };
   for (const op of ops) {
+    if (op.op === "prop") {
+      let o = objects.get(op.key);
+      if (!o) objects.set(op.key, (o = objectOf(view.get(op.key))));
+      if (op.value === undefined) delete o[op.prop];
+      else own(o, op.prop, JSON.parse(op.value));
+      continue;
+    }
+    writeObjects();
     if (op.op === "order") {
       const { group: name, names } = op;
       const was = marks ?? readGroups(view.get(OPTIONS_KEY));
@@ -225,8 +266,27 @@ export function applyOps(view, ops) {
     else if (op.op === "set") view.set(op.key, op.value);
     else view.remove(op.key);
   }
+  writeObjects();
   writeMarks();
 }
+
+/** The JSON object a saved value holds, as one without a prototype; empty when it holds none (absent, or something else). @param {string | undefined} raw @returns {Record<string, unknown>} */
+function objectOf(raw) {
+  /** @type {Record<string, unknown>} */
+  const o = Object.create(null);
+  if (raw === undefined) return o;
+  /** @type {unknown} */
+  let v;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return o; // not JSON: a property set on it starts the key anew, as the later write
+  }
+  if (isObject(v)) for (const [k, x] of Object.entries(v)) own(o, k, x);
+  return o;
+}
+/** Sets a property as JSON.parse does: "__proto__" stays a property. @param {Record<string, unknown>} o @param {string} k @param {unknown} v */
+const own = (o, k, v) => void Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
 
 /** A saved state's data as a view that applyOps changes in place. @param {Map<string, string>} data @returns {StateView} */
 export const mapView = (data) => ({
