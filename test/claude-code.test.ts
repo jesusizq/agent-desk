@@ -2690,10 +2690,25 @@ describe("answers from the desk", () => {
     await untilListening(store, id, exited);
     const answer = () => {
       const q = store.openQuestions(id)[0];
-      store.answerFromDesk(q?.id ?? "", "Yes, ship it");
-      fs.chmodSync(store.paths.sessionsDir, 0o500); // the session cannot be marked as working now
+      // The delivery writes the sessions folder, so it is made read-only only after: stopped meanwhile, the waiter cannot take
+      // the answer and mark the session as working in between. A signal lands a moment after kill returns: seen stopped first.
+      waiter.kill("SIGSTOP");
+      try {
+        const deadline = Date.now() + 5000;
+        for (let state = procInfo(waiter.pid ?? 0)?.state; state !== "T" && state !== "t"; state = procInfo(waiter.pid ?? 0)?.state) {
+          assert.ok(state !== undefined && state !== "Z", `the waiter ended before it was stopped: ${out.stderr}`);
+          assert.ok(Date.now() < deadline, `the waiter, sent SIGSTOP, was not stopped within 5 s: its state is ${state}`);
+        }
+        store.answerFromDesk(q?.id ?? "", "Yes, ship it");
+        fs.chmodSync(store.paths.sessionsDir, 0o500); // the session cannot be marked as working now
+      } finally {
+        waiter.kill("SIGCONT");
+      }
     };
-    const restore = () => fs.chmodSync(store.paths.sessionsDir, 0o700);
+    const restore = () => {
+      fs.chmodSync(store.paths.sessionsDir, 0o700);
+      waiter.kill(); // still waiting when the test failed before its answer, it would keep the file from ending
+    };
     return { store, out, exited, answer, restore };
   }
 
