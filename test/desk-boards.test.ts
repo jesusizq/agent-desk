@@ -477,9 +477,9 @@ describe("who may change a board", () => {
   // The one lock an adapter writes: at a session's start, the card the developer continued in it («Continue in a new
   // session») passes to it from its holder (src/board/pass.ts), under the board's lock; and that card's brief.
   for (const name of ["passCard", "cardBrief"]) READS.add(name);
-  // A card's note, facts and when its note was written, read (src/board/card-folder.ts), where its note is, whether a
-  // pass took it from a session during its turn (src/board/card-files.ts, under the board's lock), and a text quoted as the desk quotes it.
-  for (const name of ["loadFacts", "loadNote", "noteStamps", "cardNotePath", "passedAway", "quoted"]) READS.add(name);
+  // A card's note, facts and when its note was written, read (src/board/card-folder.ts), where its note is, the board with
+  // whether a pass took a card from a session during its turn (src/board/card-files.ts, one read under the board's lock), and a text quoted as the desk quotes it.
+  for (const name of ["loadFacts", "loadNote", "noteStamps", "cardNotePath", "boardAndPassedAway", "quoted"]) READS.add(name);
   // «Edit file»'s read and review (src/server/board-file.ts): pure functions of the texts, the ids board.json lists and those its archive's cards carry; its save is a kind of the desk's edits.
   for (const name of ["boardSha", "parseBoard", "BOARD_MAX_BYTES", "BoardLineError", "givenIds", "idsOf", "boardTextIn", "fileChoices", "parseEdited", "reviewFile"]) READS.add(name);
 

@@ -15,7 +15,7 @@ import { failureText, reasonOf } from "../../src/store/error-log.ts";
 import { isCode, msLeft, withLock } from "../../src/store/fsx.ts";
 import type { CardTake, CheckoutState, ColumnName, InboxEntry, ProcessId, Question, Session } from "../../src/core/protocol.ts";
 import { brokenRule, isDeskRefusal, nextStepText } from "../../src/board/turn-rules.ts";
-import { passedAway, recordNextStep, recordNoteWork } from "../../src/board/card-files.ts";
+import { boardAndPassedAway, recordNextStep, recordNoteWork } from "../../src/board/card-files.ts";
 import { cardNotePath, loadFacts, loadNote } from "../../src/board/card-folder.ts";
 import { commitsAfter, linkedMoved, treeOf } from "../../src/project/tree.ts";
 import { leftCardsText, noCardText, noticeLine, noticeText, quoted } from "../../src/board/notice.ts";
@@ -495,12 +495,12 @@ type TurnWork = { changed: boolean; tree: CheckoutState | undefined };
  * files while the session holds no card on its project's board (`held`) is refused once, the reason listing the
  * cards no running session holds so it takes its own instead of adding a twin (noCardText); its record says so
  * (`workedWithoutCardAt`) for the desk, until a turn ends with a card held; not one whose card the developer
- * passed to another session during the turn (passedAway, read under the board's lock so a pass being written
- * counts once whole), told so by its notice. One that changed files and holds a
+ * passed to another session during the turn (boardAndPassedAway: held and passed from one read under the board's
+ * lock, so a pass landing as the turn ends counts once, whole, on both), told so by its notice. One that changed files and holds a
  * card is refused once when its reply ends with no next step (nextStepText). A next step goes into the note of
  * the card it names, else of the one card held, else of the one taken last (recordTurn); one naming a card the
  * session does not hold, or one nextStepIn refused, counts as none, its refusal saying so (said in `problems` when
- * no rule refuses). A board that cannot be read refuses nothing, said in `problems`.
+ * no rule refuses). A board that cannot be read (its lock held past its wait among them) refuses nothing, said in `problems`.
  */
 function judgeEnd(input: Common, ctx: HookContext, work: TurnWork, { step, refused }: { step?: NextStep; refused?: string }, problems: string[]): HookOutput {
   const { store } = ctx;
@@ -510,12 +510,12 @@ function judgeEnd(input: Common, ctx: HookContext, work: TurnWork, { step, refus
   // Nothing to tell, record or clear: the board is not read.
   if (!work.changed && step === undefined && refused === undefined && session.workedWithoutCardAt === undefined && work.tree === undefined) return { code: 0 };
   const project = session.project.name;
-  const read = readBoard(ctx, project, sid, "to judge this turn's end by the desk's rules, so it refuses nothing and records no next step", problems);
-  if (read === undefined) return { code: 0 };
-  if (read.held && session.workedWithoutCardAt !== undefined) store.updateSession(sid, ({ workedWithoutCardAt: _gone, ...s }) => s);
   // A card held as the turn began and passed away during it (markPassed): its work went on in that session, not without a card.
   const started = session.turnStart?.at;
-  const passed = !read.held && work.changed && started !== undefined && passedAwayOf(ctx, project, (lock) => read.holder(lock) === sid, started, problems);
+  const read = readBoard(ctx, project, sid, "to judge this turn's end by the desk's rules, so it refuses nothing and records no next step", problems, work.changed ? started : undefined);
+  if (read === undefined) return { code: 0 };
+  if (read.held && session.workedWithoutCardAt !== undefined) store.updateSession(sid, ({ workedWithoutCardAt: _gone, ...s }) => s);
+  const { passed } = read;
   if (!read.held && work.changed && !passed) store.updateSession(sid, (s) => ({ ...s, workedWithoutCardAt: new Date().toISOString() }));
   // A next step naming a card the session does not hold goes into no note: it counts as none.
   const strayCard = step?.card !== undefined && !read.mine.some((c) => c.id === step.card) ? step.card : undefined;
@@ -529,19 +529,6 @@ function judgeEnd(input: Common, ctx: HookContext, work: TurnWork, { step, refus
   store.updateSession(sid, (s) => ({ ...s, turnRefusals: [...(s.turnRefusals ?? []), { rule, at }] }));
   const reason = rule === "no-card" ? noCardText(project, read.free(["Doing", "Waiting", "Todo"])) : nextStepText(read.mine, compact({ stray: strayCard, refused }));
   return { code: 0, stdout: JSON.stringify({ decision: "block", reason }) };
-}
-
-/**
- * Whether a card the session held as its turn began (`started`) passed away from it since (passedAway); one that
- * cannot be told (the board's lock held past its wait, the board gone) counts as not passed, said in `problems`.
- */
-function passedAwayOf(ctx: HookContext, project: string, mine: (session: string) => boolean, started: string, problems: string[]): boolean {
-  try {
-    return passedAway(boardsRoot(ctx.env), project, mine, started, problems) !== undefined;
-  } catch (error) {
-    problems.push(`could not tell whether a card of ${project} passed away from this session during its turn, so its work counts as done without a card: ${reasonOf(error)}`);
-    return false;
-  }
 }
 
 /**
@@ -639,20 +626,31 @@ function leftCards(input: Common, ctx: HookContext, problems: string[]): string 
 /**
  * The board of `project` as session `sid` sees it: the cards it holds (`mine`, `held` when any; `holder`, who
  * holds a lock), and the
- * cards of `columns` no running session but `sid` holds (freeCards); undefined when it cannot be read, said in `problems` with what is not done for it
+ * cards of `columns` no running session but `sid` holds (freeCards); with `passedSince`, read under the board's lock
+ * with whether a card `sid` held passed away from it since (`passed`, boardAndPassedAway), else read without the lock,
+ * `passed` false. Undefined when it cannot be read, said in `problems` with what is not done for it
  * (`unread`). An unreadable session file is said in `problems` too, and the readable ones still count.
  */
-function readBoard(ctx: HookContext, project: string, sid: string, unread: string, problems: string[]) {
-  let board: Board;
+function readBoard(ctx: HookContext, project: string, sid: string, unread: string, problems: string[], passedSince?: string) {
+  let read: { board: Board; passedTo: string | undefined };
   try {
-    board = projectBoard(boardsRoot(ctx.env), project);
+    const root = boardsRoot(ctx.env);
+    if (passedSince === undefined) read = { board: projectBoard(root, project), passedTo: undefined };
+    else {
+      // Whose spells are sid's, from the store read before the board's lock (withBoardLock takes one held past 15 s as
+      // abandoned); its unreadable files are said by the listing after the board.
+      const before = lockRules(ctx.store.listSessions([]));
+      read = boardAndPassedAway(root, project, (lock) => before.holder(lock) === sid, passedSince, problems);
+    }
   } catch (error) {
     problems.push(`could not read the board of ${project} ${unread}: ${reasonOf(error)}`);
     return undefined;
   }
+  // The store after the board: every lock it read has its session listed, so a card taken just now is not offered as free.
   const rules = lockRules(ctx.store.listSessions(problems));
+  const { board } = read;
   const mine = board.columns.flatMap((c) => c.cards.filter((card) => card.lock !== undefined && rules.holder(card.lock) === sid));
-  return { board, held: mine.length > 0, mine, holder: rules.holder, free: (columns: readonly ColumnName[]) => freeCards(board, { session: sid, ...rules }, columns) };
+  return { board, held: mine.length > 0, mine, passed: read.passedTo !== undefined, holder: rules.holder, free: (columns: readonly ColumnName[]) => freeCards(board, { session: sid, ...rules }, columns) };
 }
 
 /**

@@ -1,9 +1,10 @@
 // Writes of a card's note and facts and of the project's note, each under the board's lock (withBoardLock), the
 // card named as the board commands name it. Git and the store are read by the callers before.
 import { InputError } from "../core/check.ts";
-import { type BoardWriter, type Card, type CardAt, CardLocked, findCard, type LockRules, type ParsedBoard, refuseHeld } from "./board.ts";
+import { type Board, type BoardWriter, type Card, type CardAt, CardLocked, findCard, type LockRules, type ParsedBoard, refuseHeld } from "./board.ts";
 import { changeFacts, type CardFacts, loadFacts, loadNote, type NoteWork, passedAwaySince, saveNote } from "./card-folder.ts";
-import { withBoardLock } from "./file.ts";
+import { BoardMissing, projectBoard, withBoardLock } from "./file.ts";
+import { reasonOf } from "../store/error-log.ts";
 import { mergeNote, type Note, type NoteInput, noteFileText, type NoteWriter, withNextStep, withoutItem } from "./note.ts";
 
 /** A write of a note refused once: another session changed it since this one read it; the note as it is now, for the writer to merge. */
@@ -139,10 +140,27 @@ export function recordNoteWork(root: string, project: string, cardId: string, wo
 }
 
 /**
- * The session a card of `project`'s board passed to (passCard) from a spell `mine` names, ended at or after `since`
- * (passedAwaySince), read under the board's lock: a pass is written whole under it (the board, then the card's
- * facts), so one being written is read once it is done, never half.
+ * `project`'s board and the session a card of it passed to (passCard) from a spell `mine` names, ended at or after
+ * `since` (passedAwaySince), both from one read under the board's lock: a pass is written whole under it (the board,
+ * then the card's facts), so the two agree, one being written read once it is done, never half. A board not made
+ * yet reads as projectBoard reads it: empty, nothing passed away; a `since` that is no time is said in `problems`, nothing passed away.
  */
-export function passedAway(root: string, project: string, mine: (session: string) => boolean, since: string, problems: string[]): string | undefined {
-  return withBoardLock(root, project, (dir, parsed) => passedAwaySince(dir, parsed.cards.flatMap((c) => (c.card.id === undefined ? [] : [c.card.id])), mine, since, problems));
+export function boardAndPassedAway(root: string, project: string, mine: (session: string) => boolean, since: string, problems: string[]): { board: Board; passedTo: string | undefined } {
+  try {
+    return withBoardLock(root, project, (dir, parsed) => {
+      const ids = parsed.cards.flatMap((c) => (c.card.id === undefined ? [] : [c.card.id]));
+      try {
+        return { board: parsed.board, passedTo: passedAwaySince(dir, ids, mine, since, problems) };
+      } catch (error) {
+        // A `since` that is no time (InputError) loses only whether a card passed away, not the board read with it.
+        if (!(error instanceof InputError)) throw error;
+        problems.push(reasonOf(error));
+        return { board: parsed.board, passedTo: undefined };
+      }
+    });
+  } catch (error) {
+    // No board (or boards folder) to lock yet: no card on it is held, so none passed away (a pass never makes one).
+    if (!(error instanceof BoardMissing)) throw error;
+    return { board: projectBoard(root, project), passedTo: undefined };
+  }
 }

@@ -19,7 +19,7 @@ import { gitIn, landedRepo, LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, runn
 import { addCard, lockCard } from "../src/board/board.ts";
 import { boardFile, changeBoard, loadBoard } from "../src/board/file.ts";
 import { cardNoteFile, loadFacts, loadNote } from "../src/board/card-folder.ts";
-import { writeCardNote } from "../src/board/card-files.ts";
+import { boardAndPassedAway, writeCardNote } from "../src/board/card-files.ts";
 import { parseNoteFile } from "../src/board/note.ts";
 import { nextStepText } from "../src/board/turn-rules.ts";
 import { treeOf } from "../src/project/tree.ts";
@@ -4013,7 +4013,7 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
         if (Date.now() > until) assert.fail(`the pass never stopped under the board's lock: ${stderr}`);
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
       }
-      // cc-1's Stop reads the board (no longer its card), then lets the pass go on: what it reads next is after that.
+      // cc-1's Stop lets the pass go on as it reads the board, then waits for the board's lock: it reads the pass done.
       const reading = new Proxy(store, {
         get: (target, key) => {
           const value: unknown = Reflect.get(target, key);
@@ -4025,13 +4025,75 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
         },
       });
       const out = handleHook(inRepo("Stop", "cc-1", { transcript_path: file, last_assistant_message: "Done." }), { ...c, store: reading });
-      assert.ok(fs.existsSync(go), "the Stop read the board while the pass held its lock");
+      assert.ok(fs.existsSync(go), "the Stop began reading the board while the pass held its lock");
       assert.deepEqual(JSON.parse(out.stdout ?? "{}"), {}, "its work went on in cc-2: no refusal");
       assert.equal(store.getSession("cc-1")?.workedWithoutCardAt, undefined);
     } finally {
       fs.writeFileSync(go, "");
       assert.equal(await exited, 0, stderr);
     }
+  });
+
+  it("judges whether a card is held and whether it passed away from one read, so a pass landing as the turn ends is not taken for a card still held", () => {
+    const { store, main, id, lockOf, c, inRepo } = continued();
+    const file = transcript([rows.prompt("go", at(1)), rows.said("Done.", at(2))]);
+    handleHook(inRepo("UserPromptSubmit", "cc-1", { prompt: "turn 1" }), c);
+    fs.writeFileSync(path.join(main, "a.txt"), "turn 1\n");
+    write(file, [rows.turnEnd(at(3)), rows.prompt("turn 1", at(4)), rows.said("Done.", at(5))]);
+    store.putCardTake({ sessionId: "cc-2", project: "shop", card: id, from: "cc-1" });
+    // The pass lands while cc-1's Stop reads the board, at its read of the store: between two reads of the board, were there two.
+    let landed = false;
+    const passing = new Proxy(store, {
+      get: (target, key) => {
+        const value: unknown = Reflect.get(target, key);
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]): unknown => {
+          if (key === "listSessions" && !landed && new Error().stack?.includes("readBoard")) {
+            landed = true;
+            handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), c);
+          }
+          return Reflect.apply(value, target, args);
+        };
+      },
+    });
+    const out = handleHook(inRepo("Stop", "cc-1", { transcript_path: file, last_assistant_message: "Done." }), { ...c, store: passing });
+    assert.ok(landed, "the pass landed during the Stop's read");
+    assert.equal(lockOf(id), "cc-2");
+    assert.deepEqual(JSON.parse(out.stdout ?? "{}"), {}, "its work went on in cc-2: no next step asked for a card it no longer holds, no card to add");
+    assert.equal(store.getSession("cc-1")?.workedWithoutCardAt, undefined);
+  });
+
+  it("reads the sessions after the board, so a card a session started just now took is not offered as one no running session holds", () => {
+    const { store, root, c, inRepo, context } = continued();
+    // As cc-5 starts and lists the sessions, cc-4 starts and takes "Logo" from cc-3: a lock whose session that list lacks.
+    let armed = true;
+    const raced = new Proxy(store, {
+      get: (target, key) => {
+        const value: unknown = Reflect.get(target, key);
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]): unknown => {
+          const result: unknown = Reflect.apply(value, target, args);
+          if (key === "listSessions" && armed && new Error().stack?.includes("readBoard")) {
+            armed = false;
+            handleHook(inRepo("SessionStart", "cc-4", { source: "startup" }), c);
+            changeBoard(root, "shop", (p) => lockCard(p, "Logo", "cc-4", { force: true }));
+          }
+          return result;
+        };
+      },
+    });
+    const started = handleHook(inRepo("SessionStart", "cc-5", { source: "startup" }), { ...c, store: raced });
+    assert.equal(armed, false, "cc-4 took the card as cc-5 read the board");
+    assert.doesNotMatch(context(started), /Logo/, "held by cc-3 as the board was read, then by cc-4: never by no running session");
+  });
+
+  it("reads the board with no pass known when the turn's start is no time, said in problems", () => {
+    const { root } = continued();
+    const problems: string[] = [];
+    const read = boardAndPassedAway(root, "shop", () => true, "not a time", problems);
+    assert.deepEqual(read.board.columns.find((col) => col.name === "Doing")?.cards.map((card) => card.title), ["Pay button", "Logo"]);
+    assert.equal(read.passedTo, undefined);
+    assert.deepEqual(problems, ['the turn\'s start "not a time" is not a time, so whether a card passed away since is not known']);
   });
 
   it("marks a pass from a session whose spell its facts never recorded (locked before cards had facts)", () => {
@@ -4153,19 +4215,19 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Doing" }, { session: "cc-1", ...running("cc-1") }));
     const id = loadBoard(boardFile(root, "shop"), "shop").parsed.cards[0]?.card.id ?? "";
     const dir = path.dirname(boardFile(root, "shop"));
-    // readBoard reads the board, then lists the sessions: the card taken there lands between the read and the note's write.
+    // recordTurn names the boards' root after the turn's end read the board, before the note's write: the card taken there lands between the two.
     let armed = false;
-    const raced = new Proxy(store, {
+    const plain = ctx(store, { AGENT_DESK_BOARDS: root, CLAUDE_PROJECT_DIR: main });
+    const env = new Proxy(plain.env, {
       get(target, key, receiver) {
-        if (key !== "listSessions" || !armed || !/\breadBoard\b/.test(new Error().stack ?? "")) return Reflect.get(target, key, receiver) as unknown;
-        return (...args: Parameters<Store["listSessions"]>) => {
+        if (key === "AGENT_DESK_BOARDS" && armed && /\brecordTurn\b/.test(new Error().stack ?? "")) {
           armed = false;
           changeBoard(root, "shop", (p) => lockCard(p, "Pay button", "cc-2", { force: true }));
-          return target.listSessions(...args);
-        };
+        }
+        return Reflect.get(target, key, receiver) as unknown;
       },
     });
-    const c = ctx(raced, { AGENT_DESK_BOARDS: root, CLAUDE_PROJECT_DIR: main });
+    const c = { ...plain, env };
     const inRepo = (name: string, sid: string, extra: object = {}) => event(name, { cwd: main, session_id: sid, ...extra });
     handleHook(inRepo("SessionStart", "cc-1", { source: "startup" }), c);
     handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), c);
