@@ -12,6 +12,7 @@ import { arrived, openCard, ownDesk, setupPage, SKIP, withBoards } from "./page-
 
 const WINDOW = "document.getElementById('start-session')";
 const ROWS = `[...${WINDOW}.querySelectorAll('.st-row')].map((r) => r.textContent)`;
+// Drawn once the options are read (an adapter run, slow on a busy machine); the message box shows before.
 const START = `${WINDOW}.querySelector('[data-key=start]')`;
 
 /** Types `text` in the window's message box as the developer does: the box's draft follows. @param {Page} page @param {string} text */
@@ -136,7 +137,7 @@ describe("page: starting a session", SKIP, () => {
     const chip = "document.querySelector('#session .dhead [data-key=continue-new]')";
     await page.waitFor(chip);
     await page.eval(`${chip}.click()`);
-    await page.waitFor(`${arrived("start-session")} && ${WINDOW}.querySelector('.st-msg textarea')?.value === 'go on with #a1b2c3' && !${START}.disabled`);
+    await page.waitFor(`${arrived("start-session")} && ${WINDOW}.querySelector('.st-msg textarea')?.value === 'go on with #a1b2c3' && ${START}?.disabled === false`);
   };
   /** The run of the session started with the card's message once `before` were (the fake tool's runs are the suite's). */
   const onCard = () => f.runs().filter((r) => r.argv.at(-1) === "go on with #a1b2c3");
