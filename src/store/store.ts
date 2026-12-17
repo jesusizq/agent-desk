@@ -2,7 +2,7 @@
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { bool, compact, fields, InputError, int, isoTime, list, oneOf, optional, text } from "../core/check.ts";
+import { bool, compact, fields, InputError, int, isoTime, list, optional, text } from "../core/check.ts";
 import { ID_PATTERN, id, newId, sendId, slug } from "../core/ids.ts";
 import { addSamples, type PlanHistory } from "../core/limits.ts";
 import { isAlive, procInfo, sessionFinished } from "../core/proc.ts";
@@ -60,12 +60,12 @@ import {
   REVIEW_ROUNDS_KEPT,
   latestRoundOpened,
   takesTypedAnswer,
-  reviewKey,
   reviewNote,
   reviewTitle,
   stateBytes,
 } from "../core/model.ts";
 import { optionsText, readOptionMarks } from "../core/options.ts";
+import { applyOps, CHANGE_ID, mapView, readReviewOp, REVIEW_OPS_MAX, type ReviewOp, SENDERS_MAX, type StateView } from "../web/review-ops.js";
 import { latestRoundAt, OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, lateLine, reviewLine, roundSent, roundUnopened } from "../web/review-rules.js";
 import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, LockBusy, moveInto, msLeft, readJson, readPlainText, sleep, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import { StorePaths } from "./paths.ts";
@@ -110,10 +110,13 @@ export type TurnCheck =
   | { outcome: "passed" }
   | { outcome: "unrefused"; said?: string };
 
-/** A change to a review's saved state from its page: localStorage operations, in order, as the page made them. */
-export type ReviewOp = { op: "set"; key: string; value: string } | { op: "remove"; key: string } | { op: "clear" };
-/** `round`: the round the page that made the change shows; a change to a round a newer one replaced is refused (StaleReview). */
-export type ReviewChange = { ops: ReviewOp[]; progress?: string; summary?: string; round: number };
+/**
+ * A change to a review's saved state from its page: its operations (src/web/review-ops.js), in order. `round`: the
+ * round the page that made the change shows; a change to a round a newer one replaced is refused (StaleReview).
+ * `id` and `sender`, made by the desk page that sends it (one sender, one page as loaded, sending one change at a time,
+ * in order), so a change sent again after its answer was lost is applied once: given both, or neither.
+ */
+export type ReviewChange = { ops: ReviewOp[]; progress?: string; summary?: string; round: number; id?: string; sender?: string };
 /** A review as read to show a session, and when it was read (Store.reviewToShow, recordReviewRead). */
 export type ShownReview = { review: Review; at: string };
 
@@ -2762,8 +2765,11 @@ export class Store {
       const raw = readJson(file);
       const lateFile = this.paths.reviewRoundLate(reviewId, n);
       const lateRaw = readJson(lateFile);
-      if (raw === undefined && lateRaw === undefined) return [];
-      const { data, summary, rev } = raw === undefined ? { data: {}, summary: undefined, rev: 0 } : readReviewState(raw, file);
+      const kept = raw === undefined ? undefined : readReviewState(raw, file);
+      // A round that saved nothing keeps the ids of the changes it applied all the same (roundState): it has no answers.
+      const answers = kept && (Object.keys(kept.data).length > 0 || kept.summary !== undefined) ? kept : undefined;
+      if (answers === undefined && lateRaw === undefined) return [];
+      const { data, summary, rev } = answers ?? { data: {}, summary: undefined, rev: 0 };
       return [compact({ round: n, answers: compact({ data, summary, rev }), late: lateRaw === undefined ? undefined : readLateAnswers(lateRaw, lateFile) })];
     });
   }
@@ -2795,13 +2801,28 @@ export class Store {
     return { stored: { ...state, round }, tagged: read.round !== undefined, state: round === latest ? state : { data: {}, rev: state.rev } };
   }
 
-  /** Round `n`'s saved state, to keep with it when the next round is published; undefined when it saved nothing. */
-  private roundState(reviewId: string, n: number): (ReviewState & { round: number }) | undefined {
+  /**
+   * Round `n`'s saved state, to keep with it when the next round is published, with the changes it applied
+   * (`applied`), kept also when it saved nothing: a change of it sent again after its answer was lost is answered
+   * then, never refused as stale (changeReviewState). Undefined when it holds neither.
+   */
+  private roundState(reviewId: string, n: number): (ReviewState & { round: number; applied?: Applied }) | undefined {
     const { stored, tagged } = this.latestState(reviewId, n);
     if (!stored || stored.round !== n) return undefined;
     // An older store's file says no round: it is tagged first, so it never reads as the next round's.
     if (!tagged) writeJson(this.paths.reviewState(reviewId), stored);
-    return Object.keys(stored.data).length === 0 && stored.summary === undefined ? undefined : stored;
+    const applied = appliedTo(this.appliedIn(reviewId, n, stored), undefined);
+    return Object.keys(stored.data).length === 0 && stored.summary === undefined && applied === undefined ? undefined : compact({ ...stored, applied });
+  }
+
+  /**
+   * The last change of each sender applied to round `round`'s saved state: in state.json while it holds that round
+   * (`stored`), else as kept with the round's answers when the next round was published (none for a round never
+   * saved to, or not published yet).
+   */
+  private appliedIn(reviewId: string, round: number, stored: { round: number } | undefined): Map<string, string> {
+    const file = stored?.round === round ? this.paths.reviewState(reviewId) : this.paths.reviewRoundAnswers(reviewId, round);
+    return appliedOf(readJson(file), file);
   }
 
   /**
@@ -2811,21 +2832,25 @@ export class Store {
    * change counts one `rev`. An empty `summary` clears it; a counter text that names no "done of
    * total" leaves the progress.
    */
-  changeReviewState(reviewId: string, change: ReviewChange, from: "local" | "remote"): { rev: number } {
+  changeReviewState(reviewId: string, change: ReviewChange, from: "local" | "remote"): { rev: number; again?: true } {
     const file = this.paths.review(reviewId);
     return withLock(file, () => {
       const review = this.getReview(reviewId);
       const latest = review?.rounds.at(-1)?.n;
       if (!review || latest === undefined) throw new InputError(`no review ${reviewId} in the store`);
       const before = readJson(this.paths.reviewState(reviewId));
-      const { state } = this.latestState(reviewId, latest);
+      const { stored, state } = this.latestState(reviewId, latest);
+      // Applied already in its round, its answer lost on the way: the desk's answer again, whatever changed since,
+      // also once a newer round is out, so it is never refused as stale and kept again as late answers.
+      if (isApplied(this.appliedIn(reviewId, change.round, stored), change)) return { rev: state.rev, again: true };
       if (change.round !== latest) throw new StaleReview(`the review has a new round, ${latest}, since round ${change.round} was shown; what was changed in round ${change.round} was not saved into it`, state.rev, latest);
-      const data = new Map<string, string | null>(Object.entries(state.data));
-      applyReviewOps(data, change.ops, "delete");
-      const nextData = withoutRemoved(Object.fromEntries(data));
+      const data = new Map(Object.entries(state.data));
+      applyOps(mapView(data), change.ops);
+      const nextData = Object.fromEntries(data);
       checkReviewData(nextData, state.data[OPTIONS_KEY], "the review's saved state");
       const summary = change.summary === undefined ? state.summary : change.summary === "" ? undefined : change.summary;
-      const next = compact({ data: nextData, summary, rev: state.rev + 1, round: latest });
+      // The ids applied are those of this round: an earlier round's are kept with its answers (roundState).
+      const next = compact({ data: nextData, summary, rev: state.rev + 1, round: latest, applied: appliedTo(this.appliedIn(reviewId, latest, stored), change) });
       const changed = change.ops.length > 0 || change.summary !== undefined;
       const progress = change.progress === undefined ? undefined : parseProgress(change.progress);
       const at = this.stamp();
@@ -2852,7 +2877,9 @@ export class Store {
    * nothing: a closed review (ReviewClosed), a round that is the latest or was never published, nothing
    * but a counter's text (no answer).
    * Two devices' late answers to one round merge by arrival under the lock, as a round's own saved state
-   * does: per key, the later arrival wins a key both changed, and a clear drops what arrived before it.
+   * does: per field, the later arrival wins a field both changed, and a clear drops what arrived before it.
+   * An operation on a field within a key (a mark) applies to the key as the round's page saw it: the round's
+   * answers, under the late answers kept so far.
    */
   keepLateAnswers(reviewId: string, change: ReviewChange): ReviewLate {
     const file = this.paths.review(reviewId);
@@ -2868,12 +2895,26 @@ export class Store {
       const lateFile = this.paths.reviewRoundLate(reviewId, round);
       const before = readJson(lateFile);
       const was = before === undefined ? undefined : readLateAnswers(before, lateFile);
+      const applied = appliedOf(before, lateFile);
+      const known = review.late?.find((m) => m.round === round);
+      // Kept already, its answer lost on the way: the desk's answer again.
+      if (isApplied(applied, change) && known) return known;
+      const answersFile = this.paths.reviewRoundAnswers(reviewId, round);
+      const answers = readJson(answersFile);
+      const roundData = answers === undefined ? {} : readReviewState(answers, answersFile).data;
       const changes = new Map(Object.entries(was?.changes ?? {}));
-      const cleared = applyReviewOps(changes, change.ops, "keep") || (was?.cleared ?? false);
+      let cleared = was?.cleared ?? false;
+      const view: StateView = {
+        get: (key) => (changes.has(key) ? (changes.get(key) ?? undefined) : cleared ? undefined : roundData[key]),
+        set: (key, value) => void changes.set(key, value),
+        remove: (key) => void changes.set(key, null),
+        clear: () => ((cleared = true), changes.clear()),
+      };
+      applyOps(view, change.ops);
       const nextChanges = Object.fromEntries(changes);
       // Removed keys count too: else removes of new keys would grow the file without bound.
       checkReviewData(nextChanges, was?.changes[OPTIONS_KEY] ?? undefined, `round ${round}'s late answers, removed keys included,`);
-      const late: LateAnswers = compact({ round, changes: nextChanges, cleared, summary: change.summary ?? was?.summary, rev: (was?.rev ?? 0) + 1 });
+      const late: LateAnswers & { applied?: Applied } = compact({ round, changes: nextChanges, cleared, summary: change.summary ?? was?.summary, rev: (was?.rev ?? 0) + 1, applied: appliedTo(applied, change) });
       const marks = review.late ?? [];
       const mark: ReviewLate = { ...marks.find((m) => m.round === round), round, rev: late.rev, at: this.stamp() };
       const nextReview = readReview({ ...review, late: [...marks.filter((m) => m.round !== round), mark].sort((a, b) => a.round - b.round) }, file);
@@ -4523,17 +4564,34 @@ function unnamedRound(candidates: readonly Review[]): string {
 }
 
 /**
- * Applies a page's operations in order: a removed key is deleted, or kept as `null` (`removed: "keep"`,
- * late answers saying what was removed). Whether one of them cleared everything first.
+ * The last change applied of each sender (src/web/review-ops.js, CHANGE_ID), as a saved state's, a round's answers'
+ * or late answers' file keeps it, the sender that wrote least recently first: at most SENDERS_MAX.
  */
-function applyReviewOps(data: Map<string, string | null>, ops: readonly ReviewOp[], removed: "delete" | "keep"): boolean {
-  let cleared = false;
-  for (const op of ops) {
-    if (op.op === "clear") (data.clear(), (cleared = true));
-    else if (op.op === "remove") removed === "delete" ? data.delete(op.key) : data.set(op.key, null);
-    else data.set(op.key, op.value);
+type Applied = Record<string, string>;
+function appliedOf(raw: unknown, file: string): Map<string, string> {
+  if (raw === undefined) return new Map();
+  const entries = Object.entries(fields(fields(raw, file).applied ?? {}, `${file}: applied`));
+  if (entries.length > SENDERS_MAX) throw new InputError(`${file}: applied: more than ${SENDERS_MAX} senders`);
+  return new Map(entries.map(([sender, id]) => [changeIdOf(sender, `${file}: applied: a sender`), changeIdOf(id, `${file}: applied[${JSON.stringify(sender.slice(0, 64))}]`)]));
+}
+function changeIdOf(value: unknown, where: string): string {
+  const t = text(value, where, 64);
+  if (!CHANGE_ID.test(t)) throw new InputError(`${where}: expected a change's id, 16 to 64 letters, digits, - or _`);
+  return t;
+}
+/** Whether `change` is the last its sender had applied: sent again, its answer lost. */
+const isApplied = (applied: Map<string, string>, change: ReviewChange): boolean => change.sender !== undefined && applied.get(change.sender) === change.id;
+/**
+ * The changes applied, with `change` its sender's last and most recent; past SENDERS_MAX the sender that wrote least
+ * recently is let go (a change of it sent again after that is applied again). None kept when there are none.
+ */
+function appliedTo(applied: Map<string, string>, change: ReviewChange | undefined): Applied | undefined {
+  const all = new Map(applied);
+  if (change?.sender !== undefined && change.id !== undefined) {
+    all.delete(change.sender);
+    all.set(change.sender, change.id);
   }
-  return cleared;
+  return all.size ? Object.fromEntries([...all].slice(-SENDERS_MAX)) : undefined;
 }
 
 /**
@@ -4565,16 +4623,19 @@ function writeBoth(file: string, before: unknown, value: unknown, reviewFile: st
 export function readReviewChange(value: unknown): ReviewChange {
   const f = fields(value, "body");
   const ops = list(f.ops ?? [], "ops", (v, where): ReviewOp => {
-    const o = fields(v, where);
-    const op = oneOf(["set", "remove", "clear"] as const)(o.op, `${where}.op`);
-    if (op === "clear") return { op };
-    const key = reviewKey(o.key, `${where}.key`);
-    return op === "remove" ? { op, key } : { op, key, value: text(o.value, `${where}.value`, REVIEW_STATE_MAX) };
-  }, 10_000);
+    const read = readReviewOp(v, where);
+    if ("problem" in read) throw new InputError(read.problem);
+    return read.op;
+  }, REVIEW_OPS_MAX);
   // A page loaded before changes carried their round cannot say which one it shows.
   if (f.round === undefined) throw new InputError("round: missing, as this page is older than the desk: reload it, then change the review again");
+  const id = optional(f.id, "id", changeIdOf);
+  const sender = optional(f.sender, "sender", changeIdOf);
+  if ((id === undefined) !== (sender === undefined)) throw new InputError(`${id === undefined ? "id" : "sender"}: missing, given ${id === undefined ? "sender" : "id"}: a change sent once only says both`);
   return compact({
     ops,
+    id,
+    sender,
     round: int(f.round, "round", 1),
     progress: optional(f.progress, "progress", (v, w) => text(v, w, REVIEW_PROGRESS_MAX)),
     summary: optional(f.summary, "summary", (v, w) => text(v, w, REVIEW_SUMMARY_MAX)),

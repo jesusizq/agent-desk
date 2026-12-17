@@ -1233,6 +1233,8 @@ export const TEXT = {
     offlineSaved: "Kept on this device: saved to the desk once it answers",
     /** @param {string} why */
     failedKept: (why) => `${why}; kept on this device and tried again shortly`,
+    /** The device's storage refused what waits for the desk (full): it still goes from this page. @param {string} why */
+    notKeptHere: (why) => `Not kept on this device (${why}): your last changes go to the desk from this page while it stays open`,
     /** Send or Close refused: the desk does not hold the last changes yet. */
     unsaved: "Not saved to the desk yet: your last changes are kept on this device; try again shortly",
     /** @param {string} reply */

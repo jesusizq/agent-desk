@@ -27,10 +27,10 @@ first, and a file that fails is reported on the page ("N unreadable files"), nev
 | `projects/<project>.json` | `ProjectScan`: the project's checkouts (main and git worktrees) with branch, head, size on disk (absent until first measured), whether merged into the main branch (`cherryPicked` when only by patch-equivalent commits), commits ahead and behind, its branch's `upstream` and the commits not pushed to it (`unpushed`), or `noUpstream`, uncommitted files (`dirty`), last commit subject and time, the live processes working in it (`busy`) and what failed reading it (`error`); the branches its agents were said to work on that no checkout has (`branches`: whether each exists, and where it stands); when git was read (`measuredAt`); total and the day's starting total (see Branches) | `agent-desk scan` (started by adapters at the end of a turn and when a sub-agent stops), `agent-desk status`, the `PreCompact` hook |
 | `card-takes/<session>.json` | `CardTake`: the card a session the desk starts at «Continue in a new session» takes from the session that held it (`project`, `card`, `from`, `at`), under the id the desk gives the new session; written by `POST /api/start` (body `takeFrom`, `card`: only for a new session, from a recorded session still running, in a folder of its project) before the window opens, removed if it does not open; `at` dated by the store. Taken once (claimed) by the new session's first `SessionStart`, when the card's lock passes to it only while `from` holds it still (`passCard`, under the board's lock), and `from` gets a board notice saying so (`passed`); a record read at a later start (a resume), or older than `STARTING_KEPT_MS` (5 minutes, `src/web/input-rules.js`), is dropped unpassed, said so, and the tidy pass drops those no session read in that time | the server's start, the adapter's `SessionStart` hook |
 | `reviews/<review>/review.json` | `Review`: title, project, the session that published the latest round, every round (`n`, `at`, `sessionId`, `bytes`), progress parsed from the page's counter, when its saved state last changed and from where (`local`, `remote`), whether the page has handed over the text it copies (`hasSummary`), each send (with the developer's `note`, when one went with it), the last read through the CLI (`collected`), `openedAt`, the round answered in the terminal (`answered`: `at`, `round`), `closedAt`, `closedReason`, `closedBy`, the open reviews a page opened in the browser may continue (`mayContinue`), the earlier rounds with late answers (`late`: `round`, `rev`, `at`, and `seenRev`, `seenAt`, `seenBy` once the session got them) | `agent-desk review`, the page |
-| `reviews/<review>/round-<n>-answers.json` | `ReviewState` of round `n`'s whole saved state (the page's keys, its option marks, its copied text), kept when round `n + 1` was published | `agent-desk review` |
-| `reviews/<review>/round-<n>-late.json` | `LateAnswers`: what round `n`'s page changed after round `n + 1` was published (`changes`, each key's last value, `null` when removed; `cleared`; `summary`; `rev`), apart from `round-<n>-answers.json` | the page |
+| `reviews/<review>/round-<n>-answers.json` | `ReviewState` of round `n`'s whole saved state (the page's keys, its option marks, its copied text) and its `applied` (as in `state.json`; kept also when the round saved nothing, which then has no answers), kept when round `n + 1` was published | `agent-desk review` |
+| `reviews/<review>/round-<n>-late.json` | `LateAnswers`: what round `n`'s page changed after round `n + 1` was published (`changes`, each key's last value, `null` when removed; `cleared`; `summary`; `rev`; `applied`, as in `state.json`), apart from `round-<n>-answers.json` | the page |
 | `reviews/<review>/round-<n>.html` | the page of that round, its images inlined; the last 5 rounds are kept | `agent-desk review` |
-| `reviews/<review>/state.json` | `ReviewState`: the page's `localStorage` (`data`, string to string), the text it copied (`summary`), `rev`, one more at each accepted write, and `round`, the round it is of (an earlier round's reads as empty); never in `DeskState` | the page |
+| `reviews/<review>/state.json` | `ReviewState`: the page's `localStorage` (`data`, string to string), the text it copied (`summary`), `rev`, one more at each accepted write, `round`, the round it is of (an earlier round's reads as empty), and `applied`, `{ <sender>: <id> }`, the last change applied in that round of each sender, at most 256, the one that wrote least recently let go first (Saved state), never shown to a page or a session; never in `DeskState` | the page |
 | `seen.json` | when the developer last marked everything as seen, which earlier versions of the page did: results recorded before it are still not new; nothing writes it now, each result keeps its own `seenAt` | earlier versions of the page |
 | `review-alerts.json` | `{ "since": "<ISO time>" }`: only a review round published at or after it calls the developer while not opened (see Reviews). Written once, when a desk starts or a review is published on a store without it, before that round's time, so the rounds left unopened before reviews called stay quiet; publishing only creates it, never reads it. The server reads it again whenever the file changes; a malformed one is named in the state's `problems` (delete it: it is written afresh at the next look) and, until then, the cut-off is when the server found it so (its start, if it was so then), kept in memory only | the server, or the first publish (`Store.publishReview`) |
 | `plan.json` | per plan window label (`5 h`, `7 d`, as the provider names it), its windows oldest first, the last the current one: `resetsAt` and a sample (`at`, `percent`) each time the percentage rose a point or more. A new reset time starts a window; the last four finished windows are kept, none that reset more than 35 days earlier. A label holding one window object instead of a list (the format of earlier installs) is read as its current window | the server, from the freshest metrics |
@@ -909,8 +909,11 @@ a round left unopened from before shows as New on its line alone.
   kept) keeps it in `round-<n>-late.json` under the review's lock (0600), never in
   `round-<n>-answers.json` nor in a later round's state, and lists the round in `review.json`'s `late`
   with the revision reached; the round stays closed (no `openedAt`, send or progress changes, nothing
-  calls). Two devices' late answers to one round merge by arrival, per key, as a round's state does: the
-  later arrival wins a key both changed, and a clear drops what arrived before it. Refused, keeping
+  calls). Two devices' late answers to one round merge by arrival, per field, as a round's state does
+  (Saved state): the later arrival wins a field both changed, and a clear drops what arrived before it;
+  an operation on a field within a key applies to the key as the round's page showed it (its value in
+  `round-<n>-answers.json` under the late answers kept so far), and the key is kept whole in `changes`.
+  A change that is its `sender`'s last kept (`applied`, as in a round's state) is answered with the round's `late` entry, keeping nothing. Refused, keeping
   nothing: a closed review (409 `{ error, closed: true }`), the latest round or one never published, a
   body that does not read, or late answers to the round past 2 MB as UTF-8 JSON, removed keys included
   (400; a `round-<n>-late.json` past it does not read either). While `rev` is past `seenRev` (`lateUnseen`), the review's line on its
@@ -1042,7 +1045,9 @@ a round left unopened from before shows as New on its line alone.
   `src/web/review-rules.js`, read by `src/core/options.ts`): `{ "groups": [{ "name", "none"?,
   "options": [{ "label", "pick": "choose" | "iterate" | "discard", "note"? }] }] }`, in the page's
   order, so it syncs between devices and stays with its round: the next round starts with nothing
-  marked (Rounds); the desk refuses a write
+  marked (Rounds). Each write of the key tells the desk only what the frame changed, one mark (or None
+  of these) at a time, with the page's order (Saved state), so a mark made on another device stays,
+  and both a None of these and a chosen option made on two devices in one group stay; the desk refuses a write
   of that key that does not read (100 groups and 100 options a group at most, a note 2000
   characters, 32 KB once read) and saves nothing of it. Without a `data-agent-desk-progress` counter,
   progress is the groups decided (an option chosen or to iterate, None of these, or every option
@@ -1055,9 +1060,36 @@ a round left unopened from before shows as New on its line alone.
   shows it word for word with what the page copied, a send records both as the decision's answer
   with `via: "review"`, the send's `options` must be the text the sheet showed (else 409 stale), and
   `agent-desk review <id>` prints it fenced as written in the page.
-- **Saved state.** `POST /api/reviews/<id>/state` applies the page's operations in order under the
-  review's lock, so two devices merge per key, the later write winning on a key both set; every
-  accepted write adds 1 to `rev`. `round` (required; a body without it is 400, from a page older
+- **Saved state.** `POST /api/reviews/<id>/state` `{ id?, sender?, ops, round, progress?, summary? }` applies
+  the page's operations in order under the review's lock, all of them or none (a body or a result that
+  does not read is 400, saving nothing); every accepted write adds 1 to `rev`. Each operation sets one
+  field to a value it carries whole, never a difference from a value it read (`src/web/review-ops.js`):
+  `{ op: "set", key, value }`, `{ op: "remove", key }` and `{ op: "clear" }` a key whole or every key;
+  under `agent-desk:options`, `{ op: "mark", group, label, mark?: { pick, note? } }` one option's mark
+  (none: taken back), `{ op: "none", group, none? }` a group's None of these with its why (none: taken
+  back), and `{ op: "order", group?, names }` the page's order of a group's options (or, without
+  `group`, of its groups), which the marks there are where it comes in the list follow (the shim says it
+  after the marks it changed, so the marks a change leaves follow it). Two devices merge per field, the
+  later write winning a field both set, whatever each device's page showed; the shim says only the
+  fields its frame changed (a page older than per-field changes, the key whole). Applied twice, or
+  folded with a later one on the same field, an operation leaves what applying each once in order
+  does (the marks' order too, for changes that end with the orders of the groups whose marks they
+  changed and of the groups, as the shim's do). `id` and `sender` (each 16 to 64 letters, digits, `-`,
+  `_`; both or neither) are made by the desk page: `sender` is that page as loaded (a reload or another
+  tab is another sender; a change kept on the device goes again under the sender it went with). Each
+  desk page keeps its changes on the device in a part of its own (`agent-desk:reviews:<sender>` in
+  `localStorage`, written by that page alone) and holds the Web Lock `agent-desk:sender:<sender>` while
+  it lives; a part whose lock is free (its page closed or reloaded) is taken over by the one page that
+  gets its lock, which holds it from then on and sends what the part kept as it went, so two tabs never
+  send one change; a browser without Web Locks takes over every part as a page loads. A sender
+  has at most one change on its way to a review's state, and to each round's late answers, and sends
+  the next only once that one is answered. The desk keeps each sender's last change applied (`applied`
+  in `state.json`, kept with a round's answers when the next is published, and in its late answers):
+  one sent again with that id, its answer lost on the way, is answered `{ rev, again: true }` without
+  applying it (the service worker leaves its offline copy as it is), also once a newer round is out,
+  checked before the round, so it never undoes a later change by another device nor becomes late
+  answers. Past 256 senders in a round, the one that wrote least recently is let go: a change of it
+  sent again after that would be applied again. `round` (required; a body without it is 400, from a page older
   than the desk) is the round the page that made the change shows (the shim's `round`, else the
   round the desk page knew): when a later round is out, nothing is saved and the answer is 409 `{
   error, stale: true, rev, round }` with the latest round. The round the frame says (the shim's
@@ -1066,24 +1098,39 @@ a round left unopened from before shows as New on its line alone.
   round offered and Send refused, and so does a frame of no known round (no `round`, no `raw`). A
   change of a round older than the latest the desk page knows, of no known round (a frame as above,
   or an older desk page's kept changes once the review has more than one round), or refused as
-  stale, is kept on the device (`stale` in its `agent-desk:reviews` entry, one entry a round, never
-  sent as the newer round's; a counter's text alone is let go), and the review's bar says a new round
+  stale, is kept on the device (`stale` in the review's entry of the page's part, never sent as the newer
+  round's; a counter's text alone is let go), and the review's bar says a new round
   was published and offers it (Update). Those of a known round are handed to the desk as that round's
-  late answers (Late answers), one entry a round at a time, and dropped from the device once it keeps
-  them (what changes while one is on its way is an entry of its own, sent after it, so nothing the desk
-  kept arrives twice); refused for good (a 4xx but 421 or the PIN's), they stay with why (`refused`,
-  said on the status line) until more changes of that round come; any other failure keeps them as they
-  were and is retried as a failed save of the state is (below); those of no known round stay on the
-  device. A save of the state that fails stays on the device (`ops` in its `agent-desk:reviews` entry,
-  with what is changed meanwhile): out of reach, it goes once the desk answers again; failed by the
-  desk (a 5xx, a proxy's 502, a 421, the PIN's locked 401), the review's bar says why (the status line
-  when its window is closed) and it is tried again 1 s later, the wait doubled at each failure in a row
-  up to 60 s, the state's and the late answers' waits apart; only a final 4xx drops it, the bar saying
-  why. Send and Close save what waits first, and refuse while any of it is still on the device only
-  (Not saved to the desk yet), so neither goes on without the last changes. `data` ≤ 2 MB as UTF-8
-  JSON, a key ≤ 200 characters, `summary` ≤ 200 KB (an empty one clears it), the counter's text ≤ 200
-  characters, read as `12/97`, `12 of 97` or `12 de 97` (any other text leaves the progress as it
-  was).
+  late answers (Late answers), oldest round first, a round's entries one at a time in the order kept:
+  those sent, each keeping its `id` and `sender` until the desk answers, then one not sent yet, which
+  what is shelved meanwhile joins; a change refused as stale keeps its `id` and `sender`, an entry of its
+  own ahead of what its round shelved since it left, and nothing of a round is
+  handed over while its change to the state is on its way, so the later change wins in the late
+  answers as on the state. Dropped from the device once the desk keeps them; refused for good (a 4xx
+  but 421 or the PIN's), they go under the round's next entry, offered again with it, or, with none,
+  stay with why (`refused`, said on the status line) until more changes of that round come, which join
+  them; any other failure keeps them as they were and is retried as a
+  failed save of the state is (below); those of no known round stay on the device. What the page
+  changes waits on the device folded, at most one operation a field (`ops` in its entry), so it does
+  not grow with clicks while the desk is away; at most every 400 ms it leaves as one change with an id
+  (`sending`), sent again as it went, with that id, until the desk answers, across reloads, while what
+  changes meanwhile waits apart and goes after it. Out of reach, it goes once the desk answers again;
+  failed by the desk (a 5xx, a proxy's 502, a 421, the PIN's locked 401), the review's bar says why (the
+  status line when its window is closed) and it is tried again 1 s later, the wait doubled at each
+  failure in a row up to 60 s, the state's and the late answers' waits apart; refused as too large
+  (413, nothing applied), it goes again in two halves, each with an id of its own, in order, the counter
+  and copied text in the later one, before what waits, and only one operation too large for any request
+  is dropped, said; past 10,000 operations (folded from many writes), the first 10,000 go and the rest
+  after them; any other final 4xx drops that change alone,
+  the bar saying why. A device whose storage refuses the entry (full) keeps it in the page's memory,
+  still sends it, removes the older entry it kept (reloaded, it would send again what was sent since),
+  and the bar says it is not kept on the device. Send and Close save what waits first,
+  and refuse while any of it is still on the device only (Not saved to the desk yet), so neither goes
+  on without the last changes. The desk keeps the marks in the order the page says, but a device's
+  frame compares them with the desk's as a set when telling of another device's changes. `data` ≤ 2
+  MB as UTF-8 JSON, a key ≤ 200 characters, `summary` ≤ 200 KB (an empty one clears it), the
+  counter's text ≤ 200 characters, read as `12/97`, `12 of 97` or `12 de 97` (any other text leaves
+  the progress as it was), at most 10,000 operations a change.
 - **Send.** `POST /api/reviews/<id>/send` `{ to, rev, round }` builds its line itself, from the review's
   validated title, id, latest round and progress, never from the page's text:
   `Review «<title>» sent from agent-desk (round <n>, <d> of <t> reviewed). Read the answers with:

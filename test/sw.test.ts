@@ -194,6 +194,8 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
   const REVIEW_HTML = "<!doctype html><html><head><title>cards</title></head><body>cards</body></html>";
   const REVIEW_SHIM = "/* the shim */";
   let reviewSaved: { data: Record<string, string>; rev: number } = { data: {}, rev: 0 };
+  /** The changes the desk applied, by id: one sent again is answered `again`, as the desk does (its sender's last). */
+  const reviewApplied = new Set<string>();
   /** Set, the worker cannot be fetched, as a browser that cannot run it as a module fails to register it. */
   let workerRefused = false;
 
@@ -218,7 +220,9 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
           let body = "";
           req.on("data", (c: Buffer) => (body += c.toString()));
           req.on("end", () => {
-            const { ops } = JSON.parse(body) as { ops: { op: string; key: string; value: string }[] };
+            const { ops, id } = JSON.parse(body) as { ops: { op: string; key: string; value: string }[]; id?: string };
+            if (id !== undefined && reviewApplied.has(id)) return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ rev: reviewSaved.rev, again: true }));
+            if (id !== undefined) reviewApplied.add(id);
             for (const o of ops) if (o.op === "set") reviewSaved.data[o.key] = o.value;
             reviewSaved.rev++;
             res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ rev: reviewSaved.rev }));
@@ -450,6 +454,30 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
     assert.equal(await savedCount(), 0, "the PIN ended: the review's copies go with the rest");
     mode = "dropped";
     assert.equal(await get(`/review/${REVIEW}`), "failed");
+  });
+
+  it("leaves its copy of a review's state as the desk holds it when a change sent again was applied already", async () => {
+    unlockEnds = Date.now() + 3600_000;
+    reviewSaved = { data: { a: "1" }, rev: 1 };
+    const { page, settled } = await openDesk();
+    const get = async (route: string, init = "{}") => {
+      const answer = await page.eval<{ text: string } | "failed">(`fetch(${JSON.stringify(route)}, ${init}).then(async (r) => ({ text: await r.text() }), () => "failed")`);
+      await settled();
+      return answer;
+    };
+    const change = JSON.stringify({ id: "change-sent-twice-0", sender: "page-of-this-device", round: 3, ops: [{ op: "set", key: "d", value: "4" }] });
+    const save = () => get(`/api/reviews/${REVIEW}/state`, `{ method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(change)} }`);
+    for (const route of [`/review/${REVIEW}/raw`, "/review-shim.js", `/api/reviews/${REVIEW}/state`]) assert.notEqual(await get(route), "failed");
+    await save();
+    // Another device changes the same key; this device reads it, then sends its change again, its answer lost.
+    reviewSaved.data.d = "5";
+    reviewSaved.rev++;
+    assert.notEqual(await get(`/api/reviews/${REVIEW}/state`), "failed");
+    assert.deepEqual(await save(), { text: JSON.stringify({ rev: 3, again: true }) });
+    mode = "dropped";
+    const offline = await get(`/review/${REVIEW}`);
+    assert.notEqual(offline, "failed");
+    if (offline !== "failed") assert.equal(offline.text, reviewDocument(REVIEW_HTML, { data: { a: "1", d: "5" }, rev: 3 }, REVIEW_SHIM, 3), "the other device's value, not this one's again");
   });
 
   it("where the worker cannot register, deletes the saved desk before the earlier worker, says so once, and keeps nothing after", async () => {

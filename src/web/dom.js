@@ -448,7 +448,11 @@ export const inTextField = (el) => !!el?.closest("input, textarea, select, [cont
 export const boxesOf = (key) => /** @type {(HTMLInputElement | HTMLTextAreaElement)[]} */ ([...document.querySelectorAll(`[data-draft="${CSS.escape(key)}"]`)]);
 /** What begins the name of each draft kept on this device (draft-store.js); a device behind the PIN drops them when its unlock ends. */
 export const DRAFTS_KEY = "agent-desk:drafts";
-/** Where the page keeps, per review, the changes not saved to the desk yet and where it was scrolled; dropped with the drafts. */
+/**
+ * What begins the keys where the page keeps, per review, the changes not saved to the desk yet (a key a desk page,
+ * `<REVIEWS_KEY>:<sender>`; the key alone holds what an older desk page kept) and where it was scrolled
+ * (`<REVIEWS_KEY>:device`); dropped with the drafts.
+ */
 export const REVIEWS_KEY = "agent-desk:reviews";
 /** Where the page keeps the projects chosen in its filter on this device; dropped with the drafts. */
 export const PROJECTS_KEY = "agent-desk:projects";

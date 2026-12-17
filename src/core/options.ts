@@ -5,10 +5,8 @@
 import { fields, InputError, list, oneOf, optional, text } from "./check.ts";
 import { CONTROL } from "../web/input-rules.js";
 import { OPTION_LABEL_MAX, OPTION_NOTE_MAX, OPTIONS_KEY } from "../web/review-rules.js";
+import { OPTION_GROUPS_MAX, OPTION_PICKS, OPTIONS_PER_GROUP_MAX } from "../web/review-ops.js";
 
-export const OPTION_PICKS = ["choose", "iterate", "discard"] as const;
-export const OPTION_GROUPS_MAX = 100;
-export const OPTIONS_PER_GROUP_MAX = 100;
 /** What the marks read as, at most: it travels with a send and is shown whole before it. */
 export const OPTIONS_TEXT_MAX = 32 * 1024;
 

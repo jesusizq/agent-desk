@@ -9,6 +9,7 @@ import { describeError } from "./error-rules.js";
 import { LOCKED_HEADER, SAVED_AT_HEADER, UNLOCK_ENDS_HEADER } from "./headers.js";
 import { dropCaches, SAVED_CACHE as CACHE } from "./saved.js";
 import { REVIEW_ROUND_HEADER, reviewDocument, reviewHeaders } from "./review-rules.js";
+import { applyOps, mapView, readReviewOp } from "./review-ops.js";
 
 const sw = /** @type {ServiceWorkerGlobalScope} */ (/** @type {unknown} */ (self));
 /** A computer asleep leaves requests hanging, not failing: past this the saved copy answers. */
@@ -139,7 +140,8 @@ let reviewsKept = Promise.resolve();
 
 /**
  * A review's changes go to the desk; this device's copy of its saved state takes them too (sent or
- * not), so the review opened offline shows them. A change the desk refused is not kept.
+ * not), so the review opened offline shows them. A change the desk refused is not kept, nor one it
+ * had applied already (`again`: sent again, its answer lost), which the copy took when it first went.
  * @param {Request} request @param {string} id
  */
 async function saveReview(request, id) {
@@ -150,8 +152,8 @@ async function saveReview(request, id) {
   try {
     res = await fetch(request);
   } finally {
-    if (!res || res.ok || DESK_DOWN.has(res.status)) {
-      const reply = res?.ok ? await res.clone().json() : {};
+    const reply = res?.ok ? await res.clone().json() : {};
+    if ((!res || res.ok || DESK_DOWN.has(res.status)) && reply.again !== true) {
       const change = (reviewsKept = reviewsKept.then(() => keepChanges(id, sent, reply.rev, era)));
       // Logged, not thrown: the desk's answer, or its absence, is what the page must hear.
       await change.catch((error) => failed(`could not keep review ${id}'s changes on this device`, error));
@@ -168,11 +170,13 @@ async function keepChanges(id, sent, rev, era) {
   const kept = await savedCopy(key, cache);
   if (!kept) return; // never opened on this device: nothing to keep up to date
   const state = await kept.json();
-  for (const o of Array.isArray(sent.ops) ? sent.ops : []) {
-    if (o?.op === "clear") state.data = {};
-    else if (o?.op === "set" && typeof o.key === "string" && typeof o.value === "string") state.data[o.key] = o.value;
-    else if (o?.op === "remove" && typeof o.key === "string") delete state.data[o.key];
-  }
+  const data = new Map(Object.entries(/** @type {Record<string, string>} */ (state.data ?? {})));
+  // What the page sent, which the desk took (or will check when it answers): an operation that does not read changes nothing here.
+  applyOps(mapView(data), (Array.isArray(sent.ops) ? sent.ops : []).flatMap((o, i) => {
+    const read = readReviewOp(o, `ops[${i}]`);
+    return "op" in read ? [read.op] : [];
+  }));
+  state.data = Object.fromEntries(data);
   if (typeof sent.summary === "string") state.summary = sent.summary || undefined;
   // What the marks read as is the desk's to build: a stale reading must not be shown offline.
   if (Array.isArray(sent.ops) && sent.ops.length) delete state.options;

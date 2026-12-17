@@ -6,8 +6,9 @@ import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { handleHook, readHookInput } from "../adapters/claude-code/hooks.ts";
 import { Store } from "../src/store/store.ts";
-import { arrived, base, browser, DRAWN, elsewhere, fetchNow, OFF_SCALE, open, openPhone, pages, setupPage, SKIP, STILL, store, until } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, elsewhere, fetchNow, loggedErrors, OFF_SCALE, open, openPhone, pages, setupPage, SKIP, STILL, store, until } from "./page-harness.ts";
 import { renderOptionsPage } from "../src/cli/review-options.ts";
+import { OPTIONS_KEY } from "../src/web/review-rules.js";
 import { shownOf } from "./helpers.ts";
 import { type Page } from "./browser.ts";
 
@@ -65,6 +66,16 @@ paint();
     const calls = (page: Page) => page.eval<number>("Number(/^\\((\\d+)\\)/.exec(document.title)?.[1] ?? 0)");
     /** A real click on the card's button inside the frame, as the developer's. */
     const keepInFrame = (page: Page, i: number) => page.inFrame("/review/", `document.querySelector('[data-i="${i}"] .keep').click(), true`);
+    /** The keys of the parts of this device's keeping, one a desk page (review.js). */
+    const PARTS = "Object.keys(localStorage).filter((k) => /^agent-desk:reviews:[A-Za-z0-9_-]{16,64}$/.test(k))";
+    /** Review `id`'s entry on this device: in the part of the desk page that keeps it (a test's one page, or the one that took it over). */
+    const keptEntry = (id: string) => `${PARTS}.map((k) => JSON.parse(localStorage.getItem(k))[${JSON.stringify(id)}]).find(Boolean)`;
+    /** Where this device was in review `id`, and the round of the copy it keeps for offline. */
+    const deviceEntry = (id: string) => `JSON.parse(localStorage.getItem('agent-desk:reviews:device') ?? '{}')[${JSON.stringify(id)}]`;
+    /** What of review `id` waits on this device for the desk, as JSON: the change on its way, then what waits after it. */
+    const waitingOps = (id: string) => `JSON.stringify([...(${keptEntry(id)}?.sending?.ops ?? []), ...(${keptEntry(id)}?.ops ?? [])])`;
+    /** Nothing of review `id`'s state waits on this device. */
+    const nothingWaits = (id: string) => `(!${keptEntry(id)}?.ops && !${keptEntry(id)}?.sending)`;
 
     it("lists each review on its session's card with its round, how far along and the way in, until it is closed", async () => {
       const first = publish("rv-list", "Hero copy");
@@ -166,7 +177,7 @@ paint();
       };
       // A newer round while the tab shows the older one (what round 1's page saved, saved first): the reload shows it again, as it was, unseen.
       for (const end = Date.now() + 5000; store.getReview(r.id)?.progress === undefined && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
-      await page.waitFor(`!JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]?.progress`);
+      await page.waitFor(`!${keptEntry(r.id)}?.progress`);
       const round2 = store.publishReview({ sessionId: "rv-restored", title: "Pricing table", html: reviewHtml(2) }).rounds.at(-1)?.at ?? "";
       const shown = `${arrived("review")} && location.hash === '#rv=${r.id}' && document.querySelector('.rv-saved')?.textContent.startsWith('Saved') && window.writing === 0`;
       await page.reloadedBy(() => page.send("Page.reload"));
@@ -323,7 +334,7 @@ paint();
       assert.deepEqual(store.reviewState(r.id), { data: {}, rev }, "round 2's saved state empty, written to by nothing");
       const [round1] = store.earlierRoundAnswers(r.id);
       assert.deepEqual([round1?.round, round1?.answers.data, round1?.late?.summary], [1, { answers: '{"0":"yes"}' }, "kept: 0"], "round 1's mark kept with round 1, and what it handed over after round 2 was out as its late answers");
-      assert.equal(await page.eval<unknown>(`JSON.parse(localStorage.getItem("agent-desk:reviews") ?? "{}")[${JSON.stringify(r.id)}]?.stale?.length ?? 0`), 0, "dropped from this device once the desk kept them");
+      assert.equal(await page.eval<unknown>(`${keptEntry(r.id)}?.stale?.length ?? 0`), 0, "dropped from this device once the desk kept them");
       await page.click(".rv-sync button", "Update");
       await page.waitFor("!document.querySelector('.rv-sync') && document.querySelector('.rv-count').textContent.endsWith('of 4')");
       await page.click(".rv-send");
@@ -659,7 +670,7 @@ paint();
       // Scroll events come with a frame drawn: only the tab in front draws.
       await a.send("Page.bringToFront");
       await a.inFrame("/review/", "scrollTo(0, (document.documentElement.scrollHeight - innerHeight) / 2), true");
-      await a.waitFor(`Math.abs(JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]?.at - 0.5) < 0.05`);
+      await a.waitFor(`Math.abs(${deviceEntry(r.id)}?.at - 0.5) < 0.05`);
       // Opening it alone changes nothing the page shows: no chip.
       await new Promise((r) => setTimeout(r, 800));
       assert.equal(await a.eval<boolean>("!!document.querySelector('.rv-sync')"), false);
@@ -758,7 +769,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       const tries = await page.eval<number>("window.stateTries");
       for (let i = 0; i < 5; i++) await fetchNow(page).then(() => new Promise((done) => setTimeout(done, 100)));
       assert.equal(await page.eval<number>("window.stateTries"), tries, "not sent again at every drawing: its next try waits");
-      assert.match(await page.eval<string>(`JSON.stringify(JSON.parse(localStorage.getItem('agent-desk:reviews'))[${JSON.stringify(r.id)}].ops)`), /"op":"set","key":"answers"/);
+      assert.match(await page.eval<string>(waitingOps(r.id)), /"op":"set","key":"answers"/);
       assert.deepEqual(store.reviewState(r.id).data, {}, "nothing reached the desk");
       // Opened again meanwhile: its opening is tried, and as this copy shows it opened already, its failure is no news.
       await page.click(".rv-name");
@@ -776,7 +787,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       // The desk answers again: its next try saves it.
       assert.equal(await page.eval<number>(RUN_HELD), 1, "one next try waited");
       // This review's entry: another review's may keep changes of a round a newer one replaced.
-      await page.waitFor(`!JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]?.ops`);
+      await page.waitFor(nothingWaits(r.id));
       assert.deepEqual(store.reviewState(r.id).data, { answers: '{"2":"yes"}' });
       await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Saved')");
       store.closeReview(r.id);
@@ -804,12 +815,12 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
           return window.realFetch(url, init);
         };
       })()`);
-      const entry = `JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]`;
+      const entry = keptEntry(r.id);
       const bar = "document.querySelector('.rv-saved').textContent";
       // The desk fails (a busy lock, a full disk, Tailscale Serve's 502 while it restarts): kept on the device, and said.
       await keepInFrame(page, 1);
       await page.waitFor(`${bar}.startsWith('Not saved: the desk is busy; kept on this device')`);
-      assert.match(await page.eval<string>(`JSON.stringify(${entry}?.ops)`), /"op":"set","key":"answers","value":"\{\\"1\\":\\"yes\\"\}"/);
+      assert.match(await page.eval<string>(waitingOps(r.id)), /"op":"set","key":"answers","value":"\{\\"1\\":\\"yes\\"\}"/);
       assert.deepEqual(store.reviewState(r.id).data, {}, "nothing reached the desk");
       // Drawn again at once (the desk's changes, the developer's taps), it is not sent again before its next try.
       for (let i = 0; i < 3; i++) await fetchNow(page);
@@ -818,14 +829,14 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       // The desk answers again: its next try, once due, saves it, with nothing more done here.
       await page.eval("window.stateMode = 'pass'");
       assert.equal(await page.eval<number>(RUN_HELD), 1, "one next try waited");
-      await page.waitFor(`window.stateTries === 2 && !${entry}?.ops`);
+      await page.waitFor(`window.stateTries === 2 && ${nothingWaits(r.id)}`);
       assert.deepEqual(store.reviewState(r.id).data, { answers: '{"1":"yes"}' });
       await page.waitFor(`${bar}.startsWith('Saved')`);
       // A refusal the desk would repeat: dropped, the bar saying why.
       await page.eval("window.stateMode = '400'");
       await keepInFrame(page, 2);
       await page.waitFor(`${bar} === 'Not saved: a body the desk cannot read'`);
-      assert.equal(await page.eval<unknown>(`${entry}?.ops ?? null`), null, "dropped from the device");
+      assert.equal(await page.eval<boolean>(nothingWaits(r.id)), true, "dropped from the device");
       await new Promise((t) => setTimeout(t, 1500));
       assert.equal(await page.eval<number>("window.stateTries"), 3, "never tried again");
       assert.deepEqual(store.reviewState(r.id).data, { answers: '{"1":"yes"}' });
@@ -833,7 +844,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await page.eval("window.stateMode = 'odd'");
       await keepInFrame(page, 0);
       await page.waitFor(`${bar} === "Saved, but the desk's reply was malformed (no revision): {}"`);
-      assert.equal(await page.eval<unknown>(`${entry}?.ops ?? null`), null, "never sent again");
+      assert.equal(await page.eval<boolean>(nothingWaits(r.id)), true, "never sent again");
       await page.eval("window.fetch = window.realFetch");
       store.closeReview(r.id);
     });
@@ -867,7 +878,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await page.waitFor(`[...document.querySelectorAll('#review .said-note.bad')].some((n) => n.textContent === ${JSON.stringify(unsaved)})`);
       assert.equal(store.getReview(r.id)?.closedAt, undefined, "not closed without the last mark");
       assert.equal(await page.eval<boolean>("document.getElementById('review').open"), true);
-      assert.match(await page.eval<string>(`JSON.stringify(JSON.parse(localStorage.getItem('agent-desk:reviews'))[${JSON.stringify(r.id)}].ops)`), /"op":"set","key":"answers","value":"\{\\"0\\":\\"yes\\",\\"1\\":\\"yes\\"\}"/, "still kept on this device");
+      assert.match(await page.eval<string>(waitingOps(r.id)), /"op":"set","key":"answers","value":"\{\\"0\\":\\"yes\\",\\"1\\":\\"yes\\"\}"/, "still kept on this device");
       // The desk saves again: Send saves the mark first, then sends the answers with it.
       await page.eval("window.stateMode = 'pass'");
       await page.click(".rv-send");
@@ -895,11 +906,11 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       store.publishReview({ sessionId: "rv-stale", title: "Stale marks", html: reviewHtml(4) });
       await page.eval("window.fetch = window.realFetch");
       await fetchNow(page);
-      const entry = `JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]`;
+      const entry = keptEntry(r.id);
       const lateOf = () => store.earlierRoundAnswers(r.id)[0]?.late?.changes;
       for (const end = Date.now() + 5000; lateOf() === undefined && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
       assert.deepEqual(lateOf(), { answers: '{"1":"yes"}' }, "round 1's mark kept as round 1's late answers");
-      await page.waitFor(`!${entry}?.ops && !${entry}?.stale?.length`);
+      await page.waitFor(`${nothingWaits(r.id)} && !${entry}?.stale?.length`);
       await page.waitFor("document.querySelector('.rv-sync')?.textContent.includes('A new round was published')");
       await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('A new round was published: your last changes to round 1 were kept as its late answers, apart from the new round')");
       assert.deepEqual(store.reviewState(r.id).data, {}, "round 2 holds nothing of round 1's");
@@ -947,9 +958,10 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await page.waitFor("!document.getElementById('review').open");
       store.closeReview(r.id);
       await page.eval(`(() => { window.lateTries = 0; const real = window.fetch; window.fetch = (url, init) => (String(url).endsWith("/late") && window.lateTries++, real(url, init)); })()`);
+      // As an older desk page kept them: this page takes them over.
       await page.eval(`(() => { const all = JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}'); all[${JSON.stringify(r.id)}] = { stale: [{ round: 1, ops: [{ op: "set", key: "answers", value: '{"3":"yes"}' }] }] }; localStorage.setItem('agent-desk:reviews', JSON.stringify(all)); })()`);
       await fetchNow(page);
-      const entry = `JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]`;
+      const entry = keptEntry(r.id);
       await page.waitFor(`${entry}?.stale?.[0]?.refused`);
       assert.equal(await page.eval<string>(`${entry}.stale[0].refused`), "round 1's late answers were refused (review «Late marks» was closed, so round 1's late answers were not kept); kept on this device");
       await page.waitFor("document.getElementById('status').textContent.includes(\"Not saved: round 1's late answers were refused\")");
@@ -980,7 +992,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
           return window.realFetch(url, init);
         };
       })()`);
-      const entry = `JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]`;
+      const entry = keptEntry(r.id);
       const lateOf = () => store.earlierRoundAnswers(r.id)[0]?.late?.changes;
       const until = async (done: () => boolean) => {
         for (const end = Date.now() + 5000; !done() && Date.now() < end; ) await new Promise((t) => setTimeout(t, 50));
@@ -1033,6 +1045,628 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       store.closeReview(r.id);
     });
 
+    /** A review drawn from options data with the questions «Pay button» and «Copy» (each option's label), and how to mark it. */
+    function optionsReview(sid: string, title: string, pay: string[], copy: string[]) {
+      store.upsertSession({ id: sid, provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: `${title} session` });
+      const options = (labels: string[]) => labels.map((label) => ({ label, title: `Option ${label}`, images: [], recommended: false }));
+      const data = { questions: [{ title: "Pay button", options: options(pay) }, { title: "Copy", options: options(copy) }] };
+      const html = renderOptionsPage(title, data, import.meta.dirname).html;
+      const r = store.publishReview({ sessionId: sid, title, html });
+      const count = pay.length + copy.length + 2;
+      return {
+        r,
+        /** Its next round, the same page. */
+        nextRound: () => store.publishReview({ sessionId: sid, title, html }),
+        /** The page's frame, once the desk's controls are drawn in it. */
+        ready: (page: Page) => page.inFrame("/review/", `new Promise((r) => { const ready = () => (document.querySelectorAll('agent-desk-control').length === ${count} ? r(true) : setTimeout(ready, 50)); ready(); })`),
+        /** A real click on one of the desk's buttons on an option, inside the frame. */
+        pick: (page: Page, option: string, button: "choose" | "iterate" | "discard") =>
+          page.inFrame("/review/", `document.querySelector('[data-agent-desk-option=${JSON.stringify(option)}] agent-desk-control').shadowRoot.querySelector('button.${button}').click(), true`),
+        /** The marks the desk holds, read. */
+        marks: () => JSON.parse(store.reviewState(r.id).data[OPTIONS_KEY] ?? "null") as unknown,
+        /** Whether the desk holds a mark on the option labelled `label`. */
+        has: (label: string) => (store.reviewState(r.id).data[OPTIONS_KEY] ?? "").includes(`"label":${JSON.stringify(label)}`),
+      };
+    }
+    /** The counter the page shows as it loads, saved: what is marked next is the change on its way. */
+    async function counted(page: Page, id: string) {
+      await until(() => store.getReview(id)?.progress !== undefined, "the counter as the page loads is saved");
+      await page.waitFor(nothingWaits(id));
+    }
+    const chosen = (label: string) => ({ label, pick: "choose" });
+    const discarded = (label: string) => ({ label, pick: "discard" });
+    /** The desk on another device (a window as large as the computer's, to reach the review alike), reached through the tailnet: a browser storage of its own. */
+    async function onPhone(test: (phone: Page) => Promise<void>) {
+      const away = await elsewhere();
+      const phone = await browser.newPage(1000, 800);
+      try {
+        await phone.goto(away.url);
+        await phone.waitFor(DRAWN);
+        await test(phone);
+        assert.deepEqual(phone.errors, [], "the phone's page reports no errors");
+      } finally {
+        await phone.close();
+        await away.close();
+      }
+    }
+    /**
+     * The page's fetch: every POST to an address ending in `end` recorded (`window.bodies`); the first saved by the desk
+     * with its answer lost on the way back (the desk out of reach for it). `window.lost`: those lost so far.
+     */
+    const loseFirstAnswer = (end: string) => `(() => {
+      ${HOLD_RETRIES}
+      window.realFetch = window.fetch;
+      window.lost = 0;
+      window.bodies = [];
+      window.fetch = (url, init) => {
+        if (!(String(url).endsWith(${JSON.stringify(end)}) && init?.method === "POST")) return window.realFetch(url, init);
+        window.bodies.push(JSON.parse(init.body));
+        return window.bodies.length === 1 ? (window.lost++, window.realFetch(url, init).then(() => Promise.reject(new TypeError("Failed to fetch")))) : window.realFetch(url, init);
+      };
+    })()`;
+
+    it("keeps what two devices marked in the options, each from a page not reloaded, and offers the other's on a tap", async () => {
+      const { r, ready, pick, marks, has } = optionsReview("rv-two", "Two devices", ["A", "B"], ["1", "2"]);
+      const computer = await openReview("Two devices");
+      await ready(computer);
+      await onPhone(async (phone) => {
+        await openReview("Two devices", phone);
+        await ready(phone);
+        // The phone answers the first question; the computer, its page loaded before, the second.
+        await pick(phone, "A", "choose");
+        await until(() => has("A"), "the phone's choice saved");
+        await pick(computer, "1", "choose");
+        await until(() => has("1"), "the computer's choice saved");
+        assert.deepEqual(marks(), { groups: [{ name: "Pay button", options: [chosen("A")] }, { name: "Copy", options: [chosen("1")] }] }, "both choices kept");
+        // The reverse order, the phone's page now the older: the computer's discard of B, then the phone's of 2.
+        await pick(computer, "B", "discard");
+        await until(() => has("B"), "the computer's discard saved");
+        await pick(phone, "2", "discard");
+        await until(() => has("2"), "the phone's discard saved");
+        assert.deepEqual(marks(), {
+          groups: [
+            { name: "Pay button", options: [chosen("A"), discarded("B")] },
+            { name: "Copy", options: [chosen("1"), discarded("2")] },
+          ],
+        }, "every mark of both devices kept, in the page's order");
+        // The phone takes back its choice of A, its page still not showing the computer's marks: only A goes.
+        await pick(phone, "A", "choose");
+        await until(() => !has("A"), "the phone's taking back saved");
+        assert.deepEqual(marks(), { groups: [{ name: "Pay button", options: [discarded("B")] }, { name: "Copy", options: [chosen("1"), discarded("2")] }] });
+        // Each is told of the other's marks, and shows them on a tap.
+        for (const page of [computer, phone]) {
+          await page.waitFor("document.querySelector('.rv-sync')?.textContent.includes('New changes')");
+          await page.click(".rv-sync button", "Update");
+          await page.waitFor("!document.querySelector('.rv-sync') && document.querySelectorAll('#review iframe').length === 1");
+          await ready(page);
+          await page.waitFor("document.querySelector('.rv-count').textContent === '1 of 2'");
+        }
+      });
+      store.closeReview(r.id);
+    });
+
+    it("keeps what another device marked while this one's marks waited on it, saved after a reload", async () => {
+      const { r, ready, pick, marks, has } = optionsReview("rv-waited", "Waited marks", ["A"], ["1"]);
+      await onPhone(async (phone) => {
+        await openReview("Waited marks", phone);
+        await ready(phone);
+        // The phone's saves do not reach the desk: its choice waits on the device.
+        await phone.eval(`(() => {
+          ${HOLD_RETRIES}
+          const real = window.fetch;
+          window.fetch = (url, init) => String(url).endsWith("/state") && init?.method === "POST" ? Promise.reject(new TypeError("Failed to fetch")) : real(url, init);
+        })()`);
+        await pick(phone, "A", "choose");
+        await phone.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')");
+        const computer = await openReview("Waited marks");
+        await ready(computer);
+        await pick(computer, "1", "choose");
+        await until(() => has("1"), "the computer's choice saved");
+        // The phone's page again, from what it kept: its choice goes, and the computer's stays.
+        await phone.reloadedBy(() => phone.send("Page.reload"));
+        await phone.waitFor(nothingWaits(r.id));
+        assert.deepEqual(marks(), { groups: [{ name: "Pay button", options: [chosen("A")] }, { name: "Copy", options: [chosen("1")] }] }, "both choices kept, in the page's order");
+        // The failed saves before the reload, as the page logs them.
+        phone.errors.splice(0);
+      });
+      store.closeReview(r.id);
+    });
+
+    it("takes a mark back on the desk though the save that made it lost its answer after the desk saved it, sending that one again as it went", async () => {
+      const { r, ready, pick, marks, has } = optionsReview("rv-lost", "Lost answer", ["A", "B"], ["1"]);
+      const page = await openReview("Lost answer");
+      await ready(page);
+      await page.eval(loseFirstAnswer("/state"));
+      await pick(page, "A", "choose");
+      await until(() => has("A"), "the desk saved the choice");
+      await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')");
+      // Taken back before the page knows the desk saved it: the choice goes again as it went (the desk applied it
+      // already: answered as saved), then the taking back, as a change of its own.
+      await pick(page, "A", "choose");
+      await page.eval(RUN_HELD);
+      await page.waitFor(`window.bodies.length === 3 && ${nothingWaits(r.id)}`);
+      const bodies = await page.eval<{ id: string; sender: string; ops: { op: string }[] }[]>("window.bodies");
+      assert.equal(bodies[1]?.id, bodies[0]?.id, "sent again under its id");
+      assert.deepEqual(bodies[1]?.ops, bodies[0]?.ops, "and as it went");
+      assert.deepEqual([...new Set(bodies.map((b) => b.sender))], [bodies[0]?.sender], "every change from one sender, this page");
+      assert.notEqual(bodies[2]?.id, bodies[0]?.id);
+      assert.deepEqual(bodies[2]?.ops.filter((o) => o.op === "mark"), [{ op: "mark", group: "Pay button", label: "A" }], "the taking back alone");
+      assert.equal(marks(), null, "the choice taken back, nothing marked");
+      await page.eval("window.fetch = window.realFetch");
+      // The lost answer, as the page logs it.
+      page.errors.splice(0);
+      store.closeReview(r.id);
+    });
+
+    it("takes a mark back in round 1's late answers though the hand-over that made it lost its answer after the desk kept it", async () => {
+      const { r, ready, pick, nextRound } = optionsReview("rv-lost-late", "Lost late answer", ["A", "B"], ["1"]);
+      const page = await openReview("Lost late answer");
+      await ready(page);
+      nextRound();
+      await page.waitFor("document.querySelector('.rv-sync')?.textContent.includes('A new round was published')");
+      await page.eval(loseFirstAnswer("/late"));
+      const lateMarks = () => store.earlierRoundAnswers(r.id)[0]?.late?.changes[OPTIONS_KEY];
+      // Marked in the frame still showing round 1: its late answers; the desk keeps them, its answer is lost.
+      await pick(page, "A", "choose");
+      await until(() => lateMarks()?.includes('"label":"A"') === true, "the desk kept the choice as round 1's");
+      await page.waitFor("window.lost === 1 && document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')");
+      await pick(page, "A", "choose");
+      await page.eval(RUN_HELD);
+      await page.waitFor(`window.bodies.length === 3 && !${keptEntry(r.id)}?.stale?.length`);
+      const bodies = await page.eval<{ id: string }[]>("window.bodies");
+      assert.equal(bodies[1]?.id, bodies[0]?.id, "the first sent again under its id");
+      assert.equal(lateMarks(), null, "the choice taken back: the key removed");
+      assert.equal(store.getReview(r.id)?.late?.[0]?.rev, 2, "kept twice: the first once");
+      await page.eval("window.fetch = window.realFetch");
+      // The lost answer, and the frame's round 1 changes refused into round 2 (409s), as the page logs them.
+      page.errors.splice(0);
+      store.closeReview(r.id);
+    });
+
+    it("keeps a change on its way when the page reloads before the desk answers, and the change made meanwhile: both saved", async () => {
+      const { r, ready, pick, marks, has } = optionsReview("rv-flight", "In flight", ["A", "B"], ["1"]);
+      const page = await openReview("In flight");
+      await ready(page);
+      // The desk saves the first change; its answer never comes back.
+      await page.eval(`(() => { const real = window.fetch; let n = 0; window.fetch = (url, init) => String(url).endsWith("/state") && init?.method === "POST" && n++ === 0 ? real(url, init).then(() => new Promise(() => {})) : real(url, init); })()`);
+      await pick(page, "A", "choose");
+      await until(() => has("A"), "the desk saved the first change");
+      // Marked while the first is on its way: it waits on the device beside it.
+      await pick(page, "B", "discard");
+      await page.waitFor(`${keptEntry(r.id)}?.sending?.ops?.length > 0 && ${keptEntry(r.id)}?.ops?.length > 0`);
+      // Another device takes back A meanwhile: the first change, sent again after the reload, must not choose it again.
+      store.changeReviewState(r.id, { round: 1, ops: [{ op: "mark", group: "Pay button", label: "A" }] }, "remote");
+      await page.reloadedBy(() => page.send("Page.reload"));
+      await page.waitFor(nothingWaits(r.id));
+      assert.deepEqual(marks(), { groups: [{ name: "Pay button", options: [discarded("B")] }] }, "B saved, A as the other device left it");
+      store.closeReview(r.id);
+    });
+
+    it("keeps one change a mark while the desk is out of reach, however many clicks, and saves the last of each once it answers", async () => {
+      const { r, ready, pick, marks } = optionsReview("rv-bounded", "Bounded", ["A", "B"], ["1"]);
+      const page = await openReview("Bounded");
+      await ready(page);
+      await page.eval(`(() => {
+        ${HOLD_RETRIES}
+        window.realFetch = window.fetch;
+        window.fetch = (url, init) => String(url).endsWith("/state") && init?.method === "POST" ? Promise.reject(new TypeError("Failed to fetch")) : window.realFetch(url, init);
+      })()`);
+      const picks = ["choose", "iterate", "discard"] as const;
+      for (let i = 0; i < 24; i++) {
+        await pick(page, i % 2 ? "A" : "B", picks[i % 3] ?? "choose");
+        if (i % 6 === 0) await new Promise((t) => setTimeout(t, 450)); // a pause past the batch: each try fails
+      }
+      await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')");
+      const kept = await page.eval<{ op: string }[]>(`JSON.parse(${waitingOps(r.id)})`);
+      assert.ok(kept.filter((o) => o.op === "mark").length <= 4, `at most one a mark on its way and one waiting: ${JSON.stringify(kept)}`);
+      assert.deepEqual(store.reviewState(r.id).data, {}, "nothing reached the desk");
+      await page.eval("window.fetch = window.realFetch");
+      await page.eval(RUN_HELD);
+      await page.waitFor(nothingWaits(r.id));
+      const shown = await page.inFrame<string>("/review/", `localStorage.getItem(${JSON.stringify(OPTIONS_KEY)})`);
+      assert.deepEqual(marks(), JSON.parse(shown), "the desk holds what the page shows");
+      page.errors.splice(0);
+      store.closeReview(r.id);
+    });
+
+    it("sends again as it went a change the desk failed (5xx, 421), never taking it as saved, and what changed meanwhile after it", async () => {
+      const { r, ready, pick, marks, has } = optionsReview("rv-sealed", "Not sealed", ["A", "B"], ["1"]);
+      const page = await openReview("Not sealed");
+      await ready(page);
+      await counted(page, r.id);
+      await page.eval(`(() => {
+        ${HOLD_RETRIES}
+        window.realFetch = window.fetch;
+        window.bodies = [];
+        window.answers = ["502", "421"];
+        const answer = (status) => Promise.resolve(new Response(JSON.stringify({ error: "status " + status }), { status, headers: { "Content-Type": "application/json" } }));
+        window.fetch = (url, init) => {
+          if (!(String(url).endsWith("/state") && init?.method === "POST")) return window.realFetch(url, init);
+          window.bodies.push(JSON.parse(init.body));
+          const next = window.answers.shift();
+          return next ? answer(Number(next)) : window.realFetch(url, init);
+        };
+      })()`);
+      await pick(page, "A", "choose");
+      await page.waitFor("window.bodies.length === 1 && document.querySelector('.rv-saved').textContent.startsWith('Not saved: status 502; kept on this device')");
+      // Marked meanwhile: the change that failed goes again first, as it went.
+      await pick(page, "B", "discard");
+      await page.waitFor("window.bodies.length === 2 && document.querySelector('.rv-saved').textContent.startsWith('Not saved: status 421; kept on this device')");
+      assert.equal(has("A") || has("B"), false, "nothing saved yet");
+      await page.eval(RUN_HELD);
+      await page.waitFor(`${nothingWaits(r.id)} && window.bodies.length === 4`);
+      const bodies = await page.eval<{ id: string; ops: { label?: string }[] }[]>("window.bodies");
+      assert.deepEqual(bodies.slice(0, 3).map((b) => b.id), Array(3).fill(bodies[0]?.id), "the same change each time");
+      assert.deepEqual(bodies.slice(0, 3).map((b) => b.ops.filter((o) => o.label).map((o) => o.label)), [["A"], ["A"], ["A"]], "as it went");
+      assert.deepEqual(bodies[3]?.ops.filter((o) => o.label).map((o) => o.label), ["B"], "the change made meanwhile after it, alone");
+      assert.deepEqual(marks(), { groups: [{ name: "Pay button", options: [chosen("A"), discarded("B")] }] });
+      page.errors.splice(0);
+      store.closeReview(r.id);
+    });
+
+    it("splits a change the desk refused as too large (413), dropping nothing that waits", async () => {
+      const { r, ready, pick, marks } = optionsReview("rv-large", "Too large", ["A", "B"], ["1"]);
+      const page = await openReview("Too large");
+      await ready(page);
+      // Offline first, so three marks wait as one change; then the desk refuses any change of more than one mark.
+      await page.eval(`(() => {
+        ${HOLD_RETRIES}
+        window.realFetch = window.fetch;
+        window.mode = "offline";
+        window.refused = 0;
+        window.bodies = [];
+        window.fetch = (url, init) => {
+          if (!(String(url).endsWith("/state") && init?.method === "POST")) return window.realFetch(url, init);
+          if (window.mode === "offline") return Promise.reject(new TypeError("Failed to fetch"));
+          const body = JSON.parse(init.body);
+          const refused = body.ops.filter((o) => o.op === "mark").length > 1;
+          window.bodies.push({ ...body, refused });
+          if (refused) return (window.refused++, Promise.resolve(new Response(JSON.stringify({ error: "request body larger than 5242880 bytes" }), { status: 413, headers: { "Content-Type": "application/json" } })));
+          return window.realFetch(url, init);
+        };
+      })()`);
+      await pick(page, "A", "choose");
+      await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')");
+      await pick(page, "B", "discard");
+      await pick(page, "1", "choose");
+      await new Promise((t) => setTimeout(t, 500));
+      await page.eval("window.mode = 'pass'");
+      await page.eval(RUN_HELD);
+      await page.waitFor(nothingWaits(r.id));
+      assert.ok((await page.eval<number>("window.refused")) >= 1, "refused once at least");
+      const bodies = await page.eval<{ id: string; sender: string; progress?: string; refused: boolean }[]>("window.bodies");
+      const at = bodies.findIndex((b) => b.refused);
+      const [whole, first, second] = bodies.slice(at, at + 3);
+      assert.ok(whole?.progress !== undefined && first && second, "a change with the page's counter refused, then its halves");
+      assert.equal(first.progress, undefined, "the counter in the later half only");
+      assert.equal(second.progress, whole.progress);
+      assert.equal(new Set(bodies.map((b) => b.id)).size, bodies.length, "each half an id of its own");
+      assert.deepEqual([...new Set(bodies.map((b) => b.sender))], [bodies[0]?.sender], "one sender, this page, its halves in order");
+      assert.deepEqual(marks(), { groups: [{ name: "Pay button", options: [chosen("A"), discarded("B")] }, { name: "Copy", options: [chosen("1")] }] }, "every mark saved");
+      page.errors.splice(0);
+      store.closeReview(r.id);
+    });
+
+    describe("two tabs of one browser", () => {
+      /**
+       * A tab's saves of reviews (POSTs to /state and /late), each recorded in `window.saves` with the desk's status,
+       * as `window.mode` says: "pass" to the desk, "offline" failed, "hang" held until `window.release()`; a change of
+       * more marks than `window.refuseMarks` refused as too large (413).
+       */
+      const SAVES = `(() => {
+        window.realFetch = window.fetch;
+        window.saves = [];
+        window.hung = [];
+        window.mode ??= "pass";
+        window.refuseMarks = Infinity;
+        window.fetch = (url, init) => {
+          const u = String(url);
+          if (!(u.startsWith("/api/reviews/") && init?.method === "POST" && /\\/(state|late)$/.test(u))) return window.realFetch(url, init);
+          const save = { url: u, body: JSON.parse(init.body), status: 0 };
+          window.saves.push(save);
+          if (window.mode === "offline") return Promise.reject(new TypeError("Failed to fetch"));
+          const go = () => {
+            if (save.body.ops.filter((o) => o.op === "mark").length > window.refuseMarks) {
+              save.status = 413;
+              return Promise.resolve(new Response(JSON.stringify({ error: "request body larger than 5242880 bytes" }), { status: 413, headers: { "Content-Type": "application/json" } }));
+            }
+            return window.realFetch(url, init).then((r) => ((save.status = r.status), r));
+          };
+          return window.mode === "hang" ? new Promise((done) => window.hung.push(() => done(go()))) : go();
+        };
+        window.release = () => { const all = window.hung.splice(0); all.forEach((f) => f()); return all.length; };
+      })()`;
+      /** Review `id`'s entries in every part of this device's keeping. */
+      const entries = (id: string) => `${PARTS}.map((k) => JSON.parse(localStorage.getItem(k))[${JSON.stringify(id)}]).filter(Boolean)`;
+      /** A tab whose change on its way holds a mark on `label`, and whose change waiting after it holds one on `after`. */
+      const keeps = (id: string, label: string, after?: string) =>
+        `${entries(id)}.some((e) => JSON.stringify(e.sending?.ops ?? []).includes('"label":${JSON.stringify(label)}')${after ? ` && JSON.stringify(e.ops ?? []).includes('"label":${JSON.stringify(after)}')` : ""})`;
+      /** The first tab, its review open, its saves out of reach, their next tries held (HOLD_RETRIES). */
+      async function firstTab(title: string, ready: (page: Page) => Promise<unknown>, id: string): Promise<Page> {
+        const page = await openReview(title);
+        await ready(page);
+        await counted(page, id);
+        await page.eval(`(() => { ${HOLD_RETRIES}; window.mode = "offline"; ${SAVES}; })()`);
+        return page;
+      }
+      /** Another tab of the same browser (one storage), its saves as `mode` says from its first script on. */
+      async function secondTab(mode: "pass" | "hang" | "offline"): Promise<Page> {
+        const page = await browser.newPage(1400, 900);
+        pages.push(page);
+        await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.mode = ${JSON.stringify(mode)}; ${SAVES}` });
+        await page.goto(base + "/");
+        await page.waitFor(DRAWN);
+        // Its first drawings, where it asks whether the pages that kept changes on the device are gone.
+        await new Promise((t) => setTimeout(t, 500));
+        return page;
+      }
+      const statuses = (page: Page, status: number) => page.eval<number>(`window.saves.filter((s) => s.status === ${status}).length`);
+
+      it("never sends again from another tab a change one tab kept on its way: a mark taken back after it stays taken back", async () => {
+        const { r, ready, pick, marks } = optionsReview("rv-tabs", "Two tabs", ["A", "B"], ["1"]);
+        const a = await firstTab("Two tabs", ready, r.id);
+        await pick(a, "A", "choose");
+        await a.waitFor(`${keeps(r.id, "A")} && document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')`);
+        // Opened while the first tab lives: what that one kept is its own, never this one's to send.
+        const b = await secondTab("hang");
+        await pick(a, "A", "choose");
+        await a.waitFor(`${entries(r.id)}.some((e) => e.sending && e.ops)`);
+        await a.eval("window.mode = 'pass'");
+        await a.eval(RUN_HELD);
+        await a.waitFor(`window.saves.filter((s) => s.status === 200).length === 2 && ${nothingWaits(r.id)}`);
+        assert.equal(marks(), null, "chosen, then taken back");
+        await b.eval("window.mode = 'pass', window.release()");
+        await fetchNow(b);
+        await new Promise((t) => setTimeout(t, 600));
+        assert.equal(marks(), null, "still taken back");
+        assert.deepEqual(await b.eval<unknown[]>("window.saves"), [], "the other tab sent nothing of it");
+        // The saves out of reach, as the first tab logs them.
+        a.errors.splice(0);
+        store.closeReview(r.id);
+      });
+
+      it("takes over once, in one tab, what a tab closed kept, with what it changed after the other tab opened", async () => {
+        const { r, ready, pick, has, marks } = optionsReview("rv-tab-gone", "Tab gone", ["A", "B"], ["1"]);
+        const a = await firstTab("Tab gone", ready, r.id);
+        await pick(a, "A", "choose");
+        await a.waitFor(`${keeps(r.id, "A")} && document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')`);
+        const b = await secondTab("offline");
+        await openReview("Tab gone", b);
+        await ready(b);
+        await b.eval(HOLD_RETRIES);
+        // Each tab marks; the second's write of its own changes keeps the first's on the device.
+        await pick(a, "B", "discard");
+        await a.waitFor(keeps(r.id, "A", "B"));
+        await pick(b, "1", "choose");
+        await b.waitFor(`${entries(r.id)}.some((e) => JSON.stringify(e).includes('"label":"1"')) && document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')`);
+        assert.equal(await b.eval<boolean>(keeps(r.id, "A", "B")), true, "the first tab's changes still kept");
+        const went = await a.eval<{ id: string; sender: string; ops: unknown[] }>(`${entries(r.id)}.find((e) => JSON.stringify(e.sending?.ops ?? []).includes('"label":"A"')).sending`);
+        // The first tab closes, its changes never sent: the second takes them over once its own is saved.
+        pages.splice(pages.indexOf(a), 1);
+        a.errors.splice(0); // its saves out of reach, as it logs them
+        await a.close();
+        await b.eval("window.mode = 'pass'");
+        await b.eval(RUN_HELD);
+        await until(() => has("A") && has("B") && has("1"), "every mark of both tabs saved");
+        await b.waitFor(`!${keptEntry(r.id)}`);
+        const sent = await b.eval<{ id: string; sender: string; ops: unknown[] }[]>("window.saves.map((s) => s.body)");
+        assert.deepEqual(sent.filter((s) => s.id === went.id).map(({ id, sender, ops }) => ({ id, sender, ops })), [{ id: went.id, sender: went.sender, ops: went.ops }], "the change the first tab sent, once, as it went: its id and sender");
+        assert.deepEqual(marks(), { groups: [{ name: "Pay button", options: [chosen("A"), discarded("B")] }, { name: "Copy", options: [chosen("1")] }] });
+        // A third tab: nothing of it left to send.
+        const c = await secondTab("pass");
+        await fetchNow(c);
+        await new Promise((t) => setTimeout(t, 300));
+        assert.deepEqual(await c.eval<unknown[]>("window.saves"), [], "the third tab sends nothing of it");
+        store.closeReview(r.id);
+      });
+
+      const ROOMLESS = "review changes a page gone kept under";
+      const UNTIL_ROOM = "stay there until this device's storage has room: The quota has been exceeded.";
+      it("leaves what a tab closed kept where it is while the device's storage has no room for it, and takes it over once there is: sent once", async () => {
+        const { r, ready, pick, has } = optionsReview("rv-tab-full", "Tab gone, storage full", ["A"], ["1"]);
+        const mine = optionsReview("rv-tab-full-own", "Own while full", ["C"], ["2"]);
+        const a = await firstTab("Tab gone, storage full", ready, r.id);
+        await pick(a, "A", "choose");
+        await a.waitFor(`${keeps(r.id, "A")} && document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')`);
+        const aKey = await a.eval<string>(`${PARTS}.find((k) => JSON.parse(localStorage.getItem(k))[${JSON.stringify(r.id)}])`);
+        const went = await a.eval<{ id: string; sender: string }>(`JSON.parse(localStorage.getItem(${JSON.stringify(aKey)}))[${JSON.stringify(r.id)}].sending`);
+        // The second tab keeps a change of its own, on another review, on the device; then the storage is full.
+        const b = await secondTab("offline");
+        await openReview("Own while full", b);
+        await mine.ready(b);
+        await b.eval(HOLD_RETRIES);
+        await mine.pick(b, "C", "choose");
+        await b.waitFor(`${keeps(mine.r.id, "C")} && document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')`);
+        await b.eval(loggedErrors(UNTIL_ROOM));
+        await b.eval(`(() => {
+          const part = /^agent-desk:reviews:[A-Za-z0-9_-]{16,64}$/;
+          const size = () => Object.keys(localStorage).filter((k) => part.test(k)).reduce((n, k) => n + localStorage.getItem(k).length, 0);
+          const room = size();
+          window.realSetItem = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (k, v) {
+            if (part.test(k) && size() - (this.getItem(k)?.length ?? 0) + String(v).length > room) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+            return window.realSetItem.call(this, k, v);
+          };
+        })()`);
+        // The first tab closes, its change never sent: the second gets its lock and has no room to take it over.
+        pages.splice(pages.indexOf(a), 1);
+        a.errors.splice(0); // its saves out of reach, as it logs them
+        await a.close();
+        const held = `navigator.locks.query().then((s) => s.held.some((l) => l.name === ${JSON.stringify(`agent-desk:sender:${aKey.slice("agent-desk:reviews:".length)}`)}))`;
+        for (const end = Date.now() + 5000; !(await b.eval<boolean>(held)); await new Promise((t) => setTimeout(t, 50))) {
+          assert.ok(Date.now() < end, "the second tab holds the closed tab's lock, within 5 s");
+          await fetchNow(b);
+        }
+        await fetchNow(b);
+        await new Promise((t) => setTimeout(t, 600));
+        assert.equal(await b.eval<boolean>(`localStorage.getItem(${JSON.stringify(aKey)}) !== null && ${keeps(r.id, "A")}`), true, "the closed tab's change still on the device, where it was");
+        assert.equal(await b.eval<boolean>(keeps(mine.r.id, "C")), true, "the second tab's own change still on the device");
+        assert.deepEqual(await b.eval<unknown[]>(`window.saves.filter((s) => s.body.id === ${JSON.stringify(went.id)})`), [], "not taken: not sent");
+        // Room again: taken over, then sent once as it went.
+        await b.eval("Storage.prototype.setItem = window.realSetItem");
+        await fetchNow(b);
+        await b.waitFor(`localStorage.getItem(${JSON.stringify(aKey)}) === null && ${keeps(r.id, "A")}`);
+        await b.eval("window.mode = 'pass'");
+        await b.eval(RUN_HELD);
+        await until(() => has("A") && mine.has("C"), "both tabs' marks saved");
+        await b.waitFor(`${nothingWaits(r.id)} && ${nothingWaits(mine.r.id)}`);
+        assert.equal(await b.eval<number>(`window.saves.filter((s) => s.body.id === ${JSON.stringify(went.id)} && s.body.sender === ${JSON.stringify(went.sender)} && s.status === 200).length`), 1, "the closed tab's change sent once, as it went");
+        assert.deepEqual(await b.eval<string[]>(`(dispatchEvent(new Event("pagehide")), window.logged)`), [`Page error: ${ROOMLESS} ${aKey} ${UNTIL_ROOM}`], "said once, in the desk's error log");
+        b.errors.splice(0); // the saves out of reach and the storage full, as the page logs them
+        store.closeReview(r.id);
+        store.closeReview(mine.r.id);
+      });
+
+      it("splits a change too large (413) in the one tab that kept it, never in another", async () => {
+        const { r, ready, pick, has } = optionsReview("rv-tabs-large", "Tabs too large", ["A", "B"], ["1"]);
+        const a = await firstTab("Tabs too large", ready, r.id);
+        await pick(a, "A", "choose");
+        await a.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')");
+        await pick(a, "B", "discard");
+        await pick(a, "1", "choose");
+        await a.waitFor(`${keeps(r.id, "A")} && ${entries(r.id)}.some((e) => e.ops?.filter((o) => o.op === "mark").length === 2)`);
+        const b = await secondTab("hang");
+        await b.eval("window.refuseMarks = 1");
+        await a.eval("window.refuseMarks = 1, window.mode = 'pass'");
+        await a.eval(RUN_HELD);
+        await until(() => has("A") && has("B") && has("1"), "every mark saved");
+        await a.waitFor(nothingWaits(r.id));
+        await b.eval("window.mode = 'pass', window.release()");
+        await fetchNow(b);
+        await new Promise((t) => setTimeout(t, 600));
+        assert.equal((await statuses(a, 413)) + (await statuses(b, 413)), 1, "refused once: split once");
+        assert.deepEqual(await b.eval<unknown[]>("window.saves"), [], "the other tab sent nothing of it");
+        a.errors.splice(0); // the saves out of reach and the 413, as the page logs them
+        store.closeReview(r.id);
+      });
+
+      it("shelves a change of a round replaced (409) in the one tab that kept it, never in another", async () => {
+        const { r, ready, pick, nextRound } = optionsReview("rv-tabs-stale", "Tabs stale", ["A", "B"], ["1"]);
+        const a = await firstTab("Tabs stale", ready, r.id);
+        await pick(a, "A", "choose");
+        await a.waitFor(`${keeps(r.id, "A")} && document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')`);
+        nextRound();
+        await a.waitFor("document.querySelector('.rv-sync')?.textContent.includes('A new round was published')");
+        const b = await secondTab("hang");
+        await a.eval("window.mode = 'pass'");
+        await a.eval(RUN_HELD);
+        await until(() => store.earlierRoundAnswers(r.id)[0]?.late?.changes[OPTIONS_KEY]?.includes('"label":"A"') === true, "kept as round 1's late answers");
+        await a.waitFor(`!${keptEntry(r.id)}?.stale?.length`);
+        await b.eval("window.mode = 'pass', window.release()");
+        await fetchNow(b);
+        await new Promise((t) => setTimeout(t, 600));
+        assert.equal((await statuses(a, 409)) + (await statuses(b, 409)), 1, "refused as stale once: shelved once");
+        assert.deepEqual(await b.eval<unknown[]>("window.saves"), [], "the other tab sent nothing of it");
+        assert.equal(store.getReview(r.id)?.late?.[0]?.rev, 1, "kept once as late answers");
+        a.errors.splice(0); // the saves out of reach and the 409, as the page logs them
+        store.closeReview(r.id);
+      });
+
+      it("without Web Locks, still sends after a reload what the page before it kept", async () => {
+        const { r, ready, pick, has } = optionsReview("rv-no-locks", "No locks", ["A"], ["1"]);
+        const page = await browser.newPage(1400, 900);
+        pages.push(page);
+        await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `Object.defineProperty(Navigator.prototype, "locks", { get: () => undefined }); ${SAVES}` });
+        await page.goto(base + "/");
+        await page.waitFor(DRAWN);
+        await openReview("No locks", page);
+        await ready(page);
+        await counted(page, r.id);
+        await page.eval(`(() => { ${HOLD_RETRIES}; window.mode = "offline"; })()`);
+        await pick(page, "A", "choose");
+        await page.waitFor(`${keeps(r.id, "A")} && document.querySelector('.rv-saved').textContent.startsWith('Kept on this device')`);
+        page.errors.splice(0); // the saves out of reach, as the page logs them
+        await page.reloadedBy(() => page.send("Page.reload"));
+        await until(() => has("A"), "sent after the reload");
+        await page.waitFor(nothingWaits(r.id));
+        store.closeReview(r.id);
+      });
+    });
+
+    it("says when the device's storage is full, and still saves the change from the page", async () => {
+      const { r, ready, pick, has } = optionsReview("rv-quota", "Quota", ["A"], ["1"]);
+      const page = await openReview("Quota");
+      await ready(page);
+      await page.eval(`(() => {
+        const real = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (k, v) { if (/^agent-desk:reviews:[A-Za-z0-9_-]{16,64}$/.test(k)) throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); return real.call(this, k, v); };
+        window.realFetch = window.fetch;
+        window.release = () => {};
+        let held = true;
+        window.fetch = (url, init) => String(url).endsWith("/state") && init?.method === "POST" && held ? new Promise((done) => (window.release = () => ((held = false), done(window.realFetch(url, init))))) : window.realFetch(url, init);
+      })()`);
+      await pick(page, "A", "choose");
+      await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Not kept on this device (The quota has been exceeded.)')");
+      await page.waitFor("window.release.toString().includes('held')");
+      await page.eval("window.release()");
+      await until(() => has("A"), "saved from the page");
+      await page.waitFor("document.querySelector('.rv-saved').textContent.startsWith('Saved')");
+      // The failure, as the page logs it.
+      for (let i = page.errors.findIndex((e) => e.includes("Not kept on this device")); i >= 0; i = page.errors.findIndex((e) => e.includes("Not kept on this device"))) page.errors.splice(i, 1);
+      await page.eval("delete Storage.prototype.setItem");
+      store.closeReview(r.id);
+    });
+
+    it("lets go of what it kept on the device once its storage is full: reloaded, it never sends again a change the desk saved since", async () => {
+      const { r, ready, pick, marks, has } = optionsReview("rv-quota-old", "Quota older copy", ["A"], ["1"]);
+      const page = await openReview("Quota older copy");
+      await ready(page);
+      // The device keeps the change while it waits; then its storage is full, the change still on the device.
+      await page.eval(`(() => {
+        const real = Storage.prototype.setItem;
+        let passed = 0;
+        Storage.prototype.setItem = function (k, v) { if (/^agent-desk:reviews:[A-Za-z0-9_-]{16,64}$/.test(k) && passed++ > 0) throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); return real.call(this, k, v); };
+      })()`);
+      await pick(page, "A", "choose");
+      await until(() => has("A"), "saved from the page");
+      await page.waitFor(`!${keptEntry(r.id)}`);
+      // Another device takes A back; this one, reloaded, must not choose it again from an older copy.
+      store.changeReviewState(r.id, { round: 1, ops: [{ op: "mark", group: "Pay button", label: "A" }] }, "remote");
+      for (let i = page.errors.findIndex((e) => e.includes("Not kept on this device")); i >= 0; i = page.errors.findIndex((e) => e.includes("Not kept on this device"))) page.errors.splice(i, 1);
+      await page.reloadedBy(() => page.send("Page.reload"));
+      await page.waitFor(DRAWN);
+      await new Promise((t) => setTimeout(t, 1000)); // past a batch: anything kept would have gone
+      assert.equal(marks(), null, "A stays taken back");
+      store.closeReview(r.id);
+    });
+
+    it("keeps a change of round 1 refused into round 2 under what the frame changed after it, as round 1's late answers", async () => {
+      const { r, ready, pick, nextRound } = optionsReview("rv-order", "Late order", ["A", "B"], ["1"]);
+      const page = await openReview("Late order");
+      await ready(page);
+      // The choice of A leaves for the desk and is held on the way while round 2 is published.
+      await page.eval(`(() => {
+        window.realFetch = window.fetch;
+        window.release = () => {};
+        let first = true;
+        window.posts = [];
+        window.fetch = (url, init) => {
+          if (init?.method === "POST" && ["state", "late"].includes(String(url).split("/").at(-1))) window.posts.push({ to: String(url).split("/").at(-1), ...JSON.parse(init.body) });
+          return String(url).endsWith("/state") && init?.method === "POST" && first ? ((first = false), new Promise((done) => (window.release = () => done(window.realFetch(url, init))))) : window.realFetch(url, init);
+        };
+      })()`);
+      await pick(page, "A", "choose");
+      await page.waitFor("typeof window.release === 'function' && window.release.toString().includes('done')");
+      nextRound();
+      await fetchNow(page);
+      await page.waitFor("document.querySelector('.rv-sync')?.textContent.includes('A new round was published')");
+      // The frame, still round 1, discards A: made after the choice, it must win in round 1's late answers.
+      await pick(page, "A", "discard");
+      await new Promise((t) => setTimeout(t, 500));
+      const lateMarks = () => store.earlierRoundAnswers(r.id)[0]?.late?.changes[OPTIONS_KEY];
+      assert.equal(lateMarks(), undefined, "nothing of round 1 handed over while its change is on its way");
+      await page.eval("window.release()");
+      await until(() => lateMarks() !== undefined, "round 1's late answers kept");
+      await page.waitFor(`!${keptEntry(r.id)}?.stale?.length && ${nothingWaits(r.id)}`);
+      assert.deepEqual(JSON.parse(lateMarks() ?? "null"), { groups: [{ name: "Pay button", options: [discarded("A")] }] }, "the later discard, not the earlier choice");
+      const posts = await page.eval<{ to: string; id: string; sender: string }[]>("window.posts");
+      const late = posts.filter((p) => p.to === "late");
+      assert.deepEqual([late[0]?.id, late[0]?.sender], [posts[0]?.id, posts[0]?.sender], "the change refused as stale handed over under its id, first");
+      assert.notEqual(late.at(-1)?.id, posts[0]?.id, "what the frame changed after it, a change of its own");
+      for (let i = page.errors.findIndex((e) => /409 \(Conflict\) .*\/state$/.test(e)); i >= 0; i = page.errors.findIndex((e) => /409 \(Conflict\) .*\/state$/.test(e))) page.errors.splice(i, 1);
+      store.closeReview(r.id);
+    });
+
     it("takes the round the frame shows as the round shown: a page older than the desk's latest gets the new round offered, Send refused, its changes kept on the device", async () => {
       const plain = "<!doctype html><html><head><title>plain</title></head><body><p>No answers to copy</p></body></html>";
       const r = publish("rv-older", "Older copy", {}, plain);
@@ -1048,7 +1682,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await page.waitFor("document.body.textContent.includes('A new round was published meanwhile: update the page, look at it, then send')");
       assert.equal(await page.eval<boolean>("document.getElementById('review-send').open"), false, "no sheet: round 2 was never shown");
       assert.deepEqual(store.getReview(r.id)?.sends, [], "nothing sent nor recorded as round 2");
-      const entry = `JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(r.id)}]`;
+      const entry = keptEntry(r.id);
       await page.inFrame("/review/", `localStorage.setItem("answers", '{"0":"yes"}'), true`);
       for (const end = Date.now() + 5000; store.getReview(r.id)?.late === undefined && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
       assert.deepEqual(store.earlierRoundAnswers(r.id)[0]?.late?.changes, { answers: '{"0":"yes"}' }, "kept as round 1's late answers");
@@ -1061,15 +1695,15 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       const plain = "<!doctype html><html><head><title>plain</title></head><body><p>No answers to copy</p></body></html>";
       // The frame's page says no round at all, as a copy cached before pages said theirs.
       const noRound = `(window.realParent = parent, window.parent = { postMessage: (m, o) => realParent.postMessage((({ round, ...rest }) => rest)(m), o) }, parent.postMessage({ agentDesk: 1, type: "shown" }, "*"), true)`;
-      const entry = (id: string) => `JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(id)}]`;
-      const setRaw = (id: string) => `(() => { const all = JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}'); all[${JSON.stringify(id)}] = { ...all[${JSON.stringify(id)}], raw: 1 }; localStorage.setItem('agent-desk:reviews', JSON.stringify(all)); })()`;
+      const entry = keptEntry;
+      const setRaw = (id: string) => `(() => { const all = JSON.parse(localStorage.getItem('agent-desk:reviews:device') ?? '{}'); all[${JSON.stringify(id)}] = { ...all[${JSON.stringify(id)}], raw: 1 }; localStorage.setItem('agent-desk:reviews:device', JSON.stringify(all)); })()`;
       for (const [sid, kept] of [["rv-raw", true], ["rv-unknown", false]] as const) {
         const r = publish(sid, `Copy ${sid}`, {}, plain);
         store.publishReview({ sessionId: sid, title: `Copy ${sid}`, html: plain.replace("No", "Still no") });
         const page = await openReview(`Copy ${sid}`);
         // This device keeps the latest round's copy for offline first; then it is made round 1's, or none.
-        await page.waitFor(`${entry(r.id)}?.raw === 2 || !navigator.serviceWorker?.controller`);
-        await page.eval(kept ? setRaw(r.id) : `(() => { const all = JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}'); delete all[${JSON.stringify(r.id)}]; localStorage.setItem('agent-desk:reviews', JSON.stringify(all)); })()`);
+        await page.waitFor(`${deviceEntry(r.id)}?.raw === 2 || !navigator.serviceWorker?.controller`);
+        await page.eval(kept ? setRaw(r.id) : `(() => { const all = JSON.parse(localStorage.getItem('agent-desk:reviews:device') ?? '{}'); delete all[${JSON.stringify(r.id)}]; localStorage.setItem('agent-desk:reviews:device', JSON.stringify(all)); })()`);
         await page.inFrame("/review/", noRound);
         await page.waitFor("document.querySelector('.rv-sync')");
         await page.inFrame("/review/", `localStorage.setItem("answers", '{"0":"yes"}'), true`);
@@ -1098,8 +1732,8 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       const ops = [{ op: "set", key: "answers", value: '{"0":"yes"}' }];
       await page.eval(`localStorage.setItem("agent-desk:reviews", JSON.stringify({ ${JSON.stringify(one.id)}: { ops: ${JSON.stringify(ops)} }, ${JSON.stringify(two.id)}: { ops: ${JSON.stringify(ops)} } }))`);
       await page.reloadedBy(() => page.send("Page.reload"));
-      const entry = (id: string) => `JSON.parse(localStorage.getItem('agent-desk:reviews') ?? '{}')[${JSON.stringify(id)}]`;
-      await page.waitFor(`!${entry(one.id)}?.ops && !${entry(two.id)}?.ops && ${entry(two.id)}?.stale?.length === 1`);
+      const entry = keptEntry;
+      await page.waitFor(`${nothingWaits(one.id)} && ${nothingWaits(two.id)} && ${entry(two.id)}?.stale?.length === 1`);
       for (const end = Date.now() + 5000; store.reviewState(one.id).rev === 0 && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
       assert.deepEqual(store.reviewState(one.id).data, { answers: '{"0":"yes"}' }, "one round: they are its");
       assert.deepEqual(await page.eval<unknown>(`${entry(two.id)}.stale`), [{ round: 0, ops }], "two rounds: which one they answer is not known, so they stay here");

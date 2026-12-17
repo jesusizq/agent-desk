@@ -12,17 +12,22 @@ import { bindDraft, draftKind, draftWent, textOf } from "./drafts.js";
 import { DeskError, getJson, OfflineError, post, postJson, refresh, run, statusLine, unlockEnded } from "./server.js";
 import { absent, data, ID, isLive, label, ON_THIS_MACHINE, page, S, takesMessages, ui } from "./state.js";
 import { LOCAL_URL, LOCAL_URL_MAX } from "./input-rules.js";
-import { inToReview, lateLine, lateUnseen, OPTION_LABEL_MAX, parseProgress, REVIEW_KEY_MAX, REVIEW_MISSING_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, latestRoundAt, reviewLine, roundSent, roundUnopened } from "./review-rules.js";
+import { CHANGE_ID, foldOps, opKey, readGroups, readReviewOp, REVIEW_OPS_MAX } from "./review-ops.js";
+import { inToReview, lateLine, lateUnseen, OPTION_LABEL_MAX, OPTIONS_KEY, parseProgress, REVIEW_KEY_MAX, REVIEW_MISSING_MAX, REVIEW_NOTE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, latestRoundAt, reviewLine, roundSent, roundUnopened } from "./review-rules.js";
 
 /** @typedef {import("../core/protocol.ts").Review} Review */
 /** @typedef {import("../core/protocol.ts").ReviewLate} ReviewLate */
 /** `options`: what the options marked in the page read as, built by the desk (src/core/options.ts). @typedef {{ data: Record<string, string>, summary?: string, options?: string, rev: number }} Saved */
-/** @typedef {{ op: "set", key: string, value: string } | { op: "remove", key: string } | { op: "clear" }} Op */
+/** @typedef {import("./review-ops.js").ReviewOp} Op */
 /**
- * What the page changed and the desk has not saved yet: a clear first, then the last change of each key
- * (the desk keeps the last write of a key, so earlier ones need not travel).
- * `round`: the round the page that made them shows (none: kept by a page older than rounds on changes).
- * @typedef {{ clear: boolean, keys: Map<string, string | null>, progress?: string, summary?: string, round?: number }} Pending
+ * What the page changed and the desk has not saved yet: its operations folded, one a field (foldOps), as each
+ * sets its field whole. `round`: the round the page that made them shows (none: kept by a page older than rounds on changes).
+ * @typedef {{ ops: Op[], progress?: string, summary?: string, round?: number }} Pending
+ */
+/**
+ * Changes sent to the desk whose answer has not come: sent again as they are, with their `id` and `sender`, until the
+ * desk answers (it applies a sender's last change once); what changes meanwhile waits apart, in Pending.
+ * @typedef {Pending & { id: string, sender: string, round: number }} Batch
  */
 
 /** The longest notice the page has the desk show. */
@@ -51,72 +56,186 @@ const otherDevice = () => (ON_THIS_MACHINE ? "phone" : "computer");
 
 // ---------- Kept on this device ----------
 
+/** A change's id, for the desk to apply it once however often it is sent (CHANGE_ID). */
+const newChangeId = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18)))).replace(/\+/g, "-").replace(/\//g, "_");
 /**
+ * This page as the sender of the changes it makes (CHANGE_ID): one change on its way at a time to a review's state,
+ * and to each of its rounds' late answers, each after the one before was answered, so the desk keeps only its
+ * last. Never kept: another load of the page (a reload, another tab) is another sender, and a change kept on the
+ * device goes again under the sender it went with.
+ */
+const SENDER = newChangeId();
+/**
+ * This page's part of what the device keeps of its reviews' changes, written by this page alone while it lives
+ * (its lock held, OWNER): another tab's is another key, so no tab writes over another's, and what a page gone left
+ * is taken over by one page only (adopt).
+ */
+const OWN_KEY = `${REVIEWS_KEY}:${SENDER}`;
+/** Where this device was in each review, and the round of the copy it keeps for offline: the device's, any tab writes it. */
+const DEVICE_KEY = `${REVIEWS_KEY}:device`;
+/**
+ * `ops`, `progress`, `summary`, `round`: what waits (Pending). `sending`: what went to the desk without its answer
+ * yet (Batch), sent again as it is until the desk answers.
  * `stale`: changes made in a round a newer one replaced before the desk saved them, never sent as the newer
  * round's: handed to the desk as their round's late answers (handOver) and dropped here once it keeps them;
  * `refused`, why the desk refused them, kept here until more changes of that round come. Those of no known
- * round (`round` 0) stay here.
- * `raw`: the round of the copy of the page this device keeps for offline (sw.js).
- * @typedef {{ round: number, ops: Op[], progress?: string, summary?: string, refused?: string }} Shelved
- * @typedef {{ ops?: Op[], progress?: string, summary?: string, round?: number, stale?: Shelved[], at?: number, raw?: number }} Kept
+ * round (`round` 0) stay here. A round's entries go in the order kept: those with an `id` and `sender` (sent, or a
+ * change refused as stale on its way to the state, which keeps them), then one not sent yet, which what is shelved
+ * meanwhile joins.
+ * @typedef {{ round: number, ops: Op[], progress?: string, summary?: string, refused?: string, id?: string, sender?: string }} Shelved
+ * @typedef {{ ops?: Op[], progress?: string, summary?: string, round?: number, sending?: Batch, stale?: Shelved[] }} Kept
  */
-/** @returns {Record<string, Kept>} */
-function kept() {
-  const raw = localStorage.getItem(REVIEWS_KEY);
+/**
+ * A review's entry under DEVICE_KEY: `at`, where this device was in it (0..1); `raw`, the round of the copy of the
+ * page this device keeps for offline (sw.js). An older desk page kept them beside its changes, under REVIEWS_KEY.
+ * @typedef {{ at?: number, raw?: number }} OnDevice
+ */
+/**
+ * What this page could not write to the device's storage (full), by key, used in its place until a write succeeds,
+ * and why, which the bar says while anything of the review open waits. @type {Map<string, string>}
+ */
+const unwritten = new Map();
+/** @type {string | undefined} */
+let notKeptWhy;
+/** What the device keeps under `key`, by review. @param {string} key @returns {Record<string, Kept & OnDevice>} */
+function keptAt(key) {
+  const raw = unwritten.get(key) ?? localStorage.getItem(key);
   if (raw === null) return {};
   try {
     const v = /** @type {unknown} */ (JSON.parse(raw));
     if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error("not an object");
-    return /** @type {Record<string, Kept>} */ (Object.fromEntries(Object.entries(v).filter(([id]) => ID.test(id))));
+    return /** @type {Record<string, Kept & OnDevice>} */ (Object.fromEntries(Object.entries(v).filter(([id]) => ID.test(id))));
   } catch (error) {
-    localStorage.removeItem(REVIEWS_KEY);
+    localStorage.removeItem(key);
+    unwritten.delete(key);
     report(TEXT.pageError(`saved review changes unreadable, dropped: ${/** @type {Error} */ (error).message}`), error);
     return {};
   }
 }
-/** @param {string} id @param {(k: Kept) => Kept} change */
-function keep(id, change) {
+/** This page's part (OWN_KEY). @returns {Record<string, Kept>} */
+const kept = () => keptAt(OWN_KEY);
+/** @returns {Record<string, OnDevice>} */
+const onDevice = () => keptAt(DEVICE_KEY);
+/** `all` written under `key`, none left: the key removed. @param {string} key @param {Record<string, Kept & OnDevice>} all @param {string} id the review it was written for */
+function writeAt(key, all, id) {
   if (unlockEnded) return; // the reload to the PIN page must not write them back
-  const all = kept();
-  const next = change(all[id] ?? {});
+  const error = put(key, all);
+  if (error === undefined) return;
+  // Full (a phone's quota): this page goes on from its memory, and what waits still goes to the desk from it. The
+  // older copy goes: reloaded, it would send again, under a new id, what this page sent since (the bar says so).
+  localStorage.removeItem(key);
+  unwritten.set(key, JSON.stringify(all));
+  const first = notKeptWhy === undefined;
+  notKeptWhy = TEXT.review.notKeptHere(/** @type {Error} */ (error).message);
+  if (first) (current?.id === id ? logError : report)(notKeptWhy, error);
+  paintBar();
+}
+/**
+ * `all` written under `key`, none left: the key removed; the storage's error when it is full, the key then left as
+ * it was (a failed setItem changes nothing). @param {string} key @param {Record<string, Kept & OnDevice>} all @returns {unknown}
+ */
+function put(key, all) {
+  try {
+    if (Object.keys(all).length) localStorage.setItem(key, JSON.stringify(all));
+    else localStorage.removeItem(key);
+  } catch (error) {
+    return error ?? new Error("the storage refused the write");
+  }
+  unwritten.delete(key);
+  if (!unwritten.size) notKeptWhy = undefined;
+  return undefined;
+}
+/** What the device keeps under `key`, review `id`'s entry changed as `change` says. @template {Kept & OnDevice} T @param {string} key @param {string} id @param {(k: T) => T} change */
+function changedAt(key, id, change) {
+  const all = keptAt(key);
+  const next = change(/** @type {T} */ (all[id] ?? {}));
   if (Object.values(next).some((v) => v !== undefined)) all[id] = next;
   else delete all[id];
-  if (Object.keys(all).length) localStorage.setItem(REVIEWS_KEY, JSON.stringify(all));
-  else localStorage.removeItem(REVIEWS_KEY);
+  return all;
 }
-/** @param {Pending} p @returns {Op[]} */
-const opsOf = (p) => [...(p.clear ? [/** @type {Op} */ ({ op: "clear" })] : []), ...[...p.keys].map(([key, value]) => /** @type {Op} */ (value === null ? { op: "remove", key } : { op: "set", key, value }))];
-/** @param {Kept} k @returns {Pending | undefined} */
-function pendingOf(k) {
+/** Review `id`'s entry under `key` changed as `change` says. @template {Kept & OnDevice} T @param {string} key @param {string} id @param {(k: T) => T} change */
+const keepAt = (key, id, change) => writeAt(key, changedAt(key, id, change), id);
+/** In this page's part. @param {string} id @param {(k: Kept) => Kept} change */
+const keep = (id, change) => keepAt(OWN_KEY, id, change);
+/** In the device's. @param {string} id @param {(k: OnDevice) => OnDevice} change */
+const keepOnDevice = (id, change) => keepAt(DEVICE_KEY, id, change);
+/** The operations kept, read as a page's are (an older desk page's set, remove and clear among them). @param {string} id @param {unknown} ops @returns {Op[]} */
+function opsKept(id, ops) {
+  if (!Array.isArray(ops)) return [];
+  return ops.flatMap((o, i) => {
+    const read = readReviewOp(o, `ops[${i}]`);
+    if ("op" in read) return [read.op];
+    report(TEXT.pageError(`a change of review ${id} kept on this device is unreadable, dropped: ${read.problem}`));
+    return [];
+  });
+}
+/** @param {string} id @param {Kept} k @returns {Pending | undefined} */
+function pendingOf(id, k) {
   if (!k.ops?.length && k.progress === undefined && k.summary === undefined) return undefined;
   /** @type {Pending} */
-  const p = { clear: false, keys: new Map() };
-  for (const o of k.ops ?? []) {
-    if (o.op === "clear") ((p.clear = true), p.keys.clear());
-    else if (o.op === "set" && typeof o.key === "string" && typeof o.value === "string") p.keys.set(o.key, o.value);
-    else if (o.op === "remove" && typeof o.key === "string") p.keys.set(o.key, null);
-  }
+  const p = { ops: foldOps([], opsKept(id, k.ops)) };
   if (typeof k.progress === "string") p.progress = k.progress;
   if (typeof k.summary === "string") p.summary = k.summary;
   if (typeof k.round === "number") p.round = k.round;
   return p;
 }
-/** `later` on top of `earlier`, both of one round. @param {Pending} earlier @param {Pending} later @returns {Pending} */
-function combine(earlier, later) {
-  const keys = later.clear ? new Map(later.keys) : new Map([...earlier.keys, ...later.keys]);
-  return { clear: earlier.clear || later.clear, keys, progress: later.progress ?? earlier.progress, summary: later.summary ?? earlier.summary, round: later.round ?? earlier.round };
+/** @param {string} id @param {Kept} k @returns {Batch | undefined} */
+function batchOf(id, k) {
+  const b = k.sending;
+  if (!b) return undefined;
+  if (typeof b.id !== "string" || !CHANGE_ID.test(b.id) || typeof b.sender !== "string" || !CHANGE_ID.test(b.sender) || !Number.isSafeInteger(b.round) || b.round < 1) {
+    report(TEXT.pageError(`a change of review ${id} on its way to the desk, kept on this device, is unreadable, dropped`));
+    return undefined;
+  }
+  return { ...pendingOf(id, b), ops: opsKept(id, b.ops), id: b.id, sender: b.sender, round: b.round };
 }
-/** What waits for a review, as kept on this device. @param {Pending} p */
-const keptOf = (p) => ({ ops: opsOf(p), progress: p.progress, summary: p.summary, round: p.round });
-const nothingWaits = { ops: undefined, progress: undefined, summary: undefined, round: undefined };
+/** `later` on top of `earlier`, both of one round. @param {Pending | undefined} earlier @param {Pending} later @returns {Pending} */
+function combine(earlier, later) {
+  /** @type {Pending} */
+  const p = { ops: foldOps(earlier?.ops ?? [], later.ops) };
+  const progress = later.progress ?? earlier?.progress;
+  const summary = later.summary ?? earlier?.summary;
+  const round = later.round ?? earlier?.round;
+  if (progress !== undefined) p.progress = progress;
+  if (summary !== undefined) p.summary = summary;
+  if (round !== undefined) p.round = round;
+  return p;
+}
+/** `later` on top of `earlier` (combine) as a shelved change of `round`. @param {number} round @param {Pending | undefined} earlier @param {Pending} later @returns {Shelved} */
+function shelvedOf(round, earlier, later) {
+  const both = combine(earlier, later);
+  /** @type {Shelved} */
+  const x = { round, ops: both.ops };
+  if (both.progress !== undefined) x.progress = both.progress;
+  if (both.summary !== undefined) x.summary = both.summary;
+  return x;
+}
+/** `p` as two changes in a row: its first `n` operations, then the rest with its counter and copied text. @param {Pending} p @param {number} n @returns {[Pending, Pending]} */
+function cut(p, n) {
+  /** @type {[Pending, Pending]} */
+  const both = [{ ops: p.ops.slice(0, n) }, { ops: p.ops.slice(n) }];
+  for (const x of both) if (p.round !== undefined) x.round = p.round;
+  if (p.progress !== undefined) both[1].progress = p.progress;
+  if (p.summary !== undefined) both[1].summary = p.summary;
+  return both;
+}
 
 // ---------- Saving to the desk ----------
 
 /** @type {Map<string, Pending>} changes of each review waiting to travel */
 const pending = new Map();
-for (const [id, k] of Object.entries(kept())) {
-  const p = pendingOf(k);
-  if (p) pending.set(id, p);
+/** @type {Map<string, Batch>} changes of each review sent, the desk's answer not had yet */
+const sending = new Map();
+/** Whether anything of a review has not reached the desk yet. @param {string} id */
+const waits = (id) => pending.has(id) || sending.has(id);
+/** What waits for a review and what is on its way, kept on this device as they are in this page. @param {string} id */
+function keepQueue(id) {
+  keep(id, (k) => queued(id, k));
+}
+/** `k` with what waits for review `id` and what is on its way as they are in this page. @param {string} id @param {Kept} k @returns {Kept} */
+function queued(id, k) {
+  const p = pending.get(id);
+  return { ...k, ops: p?.ops.length ? p.ops : undefined, progress: p?.progress, summary: p?.summary, round: p?.round, sending: sending.get(id) };
 }
 /** @type {Set<string>} reviews whose changes are on their way */
 const flying = new Set();
@@ -124,11 +243,142 @@ const flying = new Set();
 const timers = new Map();
 /** `error`, `note`: what the bar says, `error` as a failure. @type {Map<string, "saving" | "saved" | "kept" | { error: string } | { note: string }>} */
 const status = new Map();
+/** Late answers on their way to the desk, by review and round (`<id> <round>`, handOver). @type {Set<string>} */
+const handing = new Set();
+
+// ---------- One live owner a part ----------
+
 /**
- * Late answers on their way to the desk, by review and round (`<id> <round>`, handOver): the entry sent, as kept
- * (JSON), so what is shelved meanwhile is kept apart from it and goes next, alone. @type {Map<string, string>}
+ * The lock (Web Locks) a desk page holds while it lives, named by its sender: a part of the device's keeping whose
+ * lock is free is a page gone's, and the one page that gets its lock takes it over (adopt) and holds that lock while
+ * it lives too, so a change kept there goes from one page only, as it went. What an older desk page kept, under
+ * REVIEWS_KEY, goes the same way under REVIEWS_KEY's lock.
  */
-const handing = new Map();
+const OWNER = "agent-desk:sender:";
+/** @param {string} key a part's */
+const lockOf = (key) => (key === REVIEWS_KEY ? REVIEWS_KEY : OWNER + key.slice(REVIEWS_KEY.length + 1));
+/** "locks": this page holds its own lock and asks for the others' (claim); "alone": a browser without Web Locks. @type {"locks" | "alone" | undefined} */
+let owning;
+/** Parts whose lock this page holds (claim), as long as it lives: what they keep is this page's to take over. @type {Set<string>} */
+const locked = new Set();
+/** Parts whose lock this page asked for, no answer yet. @type {Set<string>} */
+const claiming = new Set();
+/** The keys of every part but this page's: other desk pages' (gone or not), and what an older desk page kept. */
+const othersParts = () => Object.keys(localStorage).filter((k) => k === REVIEWS_KEY || (k !== OWN_KEY && k.startsWith(`${REVIEWS_KEY}:`) && CHANGE_ID.test(k.slice(REVIEWS_KEY.length + 1))));
+/**
+ * Without Web Locks no page can tell a part of a page gone from a live tab's: this page takes over every part there
+ * is as it loads, which is what a reload left, and none later.
+ */
+function alone() {
+  owning = "alone";
+  for (const key of othersParts()) locked.add(key);
+}
+/** Asks for a part's lock, had only if no page holds it, and then held while this page lives. @param {string} key */
+function claim(key) {
+  if (claiming.has(key)) return;
+  claiming.add(key);
+  navigator.locks
+    .request(lockOf(key), { ifAvailable: true }, (lock) => {
+      claiming.delete(key);
+      if (!lock) return undefined;
+      locked.add(key);
+      queueMicrotask(sendKept);
+      return new Promise(() => {});
+    })
+    .catch((/** @type {unknown} */ error) => {
+      claiming.delete(key);
+      report(TEXT.pageError(`could not tell whether the page that kept review changes under ${key} is gone: ${/** @type {Error} */ (error).message}`), error);
+    });
+}
+/** Whether this page has anything of review `id` waiting, on its way, or being handed over as late answers. @param {string} id */
+const busy = (id) => waits(id) || flying.has(id) || timers.has(id) || [...handing].some((k) => k.startsWith(`${id} `));
+/**
+ * Takes over what the part `key` of a page gone keeps, review by review, each once this page has nothing of it
+ * waiting or on its way (busy; else at a later sendKept): its change on its way goes first, as it went, under its
+ * sender, then what waited after it, and its shelved changes go before this page's (joinStale). Kept here first, then
+ * dropped there. What an older desk page kept of where the device was goes to the device's (DEVICE_KEY).
+ * @param {string} key
+ */
+function adopt(key) {
+  const theirs = keptAt(key);
+  let changed = false;
+  for (const [id, entry] of Object.entries(theirs)) {
+    const { at, raw, ...k } = entry;
+    if (at !== undefined || raw !== undefined) keepOnDevice(id, (d) => ({ ...d, at: d.at ?? at, raw: d.raw ?? raw }));
+    const waiting = Object.values(k).some((v) => v !== undefined);
+    if (waiting && (busy(id) || !adopted(key, id, k))) {
+      if (at !== undefined || raw !== undefined) ((theirs[id] = k), (changed = true));
+      continue;
+    }
+    delete theirs[id];
+    changed = true;
+  }
+  if (changed) writeAt(key, theirs, "");
+}
+/** Parts this page could not take over for want of room, said once each. @type {Set<string>} */
+const untaken = new Set();
+/**
+ * Review `id`'s entry `k` of part `key` taken into this page and written into its own part, at once: false, nothing
+ * taken and this page's part left as it was, when that write fails (the storage full), as kept only in this page's
+ * memory it would be lost with it while the part it came from goes; the part keeps it, taken at a later sendKept.
+ * @param {string} key @param {string} id @param {Kept} k
+ */
+function adopted(key, id, k) {
+  if (unlockEnded) return false; // the reload to the PIN page writes nothing: it stays where it is
+  const p = pendingOf(id, k);
+  if (p) pending.set(id, p);
+  const b = batchOf(id, k);
+  if (b) sending.set(id, b);
+  const error = put(
+    OWN_KEY,
+    changedAt(OWN_KEY, id, (own) => {
+      const stale = joinStale(Array.isArray(k.stale) ? k.stale : [], own.stale ?? []);
+      return queued(id, { ...own, stale: stale.length ? stale : undefined });
+    }),
+  );
+  if (error === undefined) return true;
+  // Not busy: this page had nothing of it waiting or on its way.
+  pending.delete(id);
+  sending.delete(id);
+  if (!untaken.has(key)) (untaken.add(key), logError(TEXT.pageError(`review changes a page gone kept under ${key} stay there until this device's storage has room: ${/** @type {Error} */ (error).message}`), error));
+  return false;
+}
+/**
+ * Two lists of shelved changes as one, `earlier`'s before `later`'s: of each round, those sent in that order, then
+ * the two not sent yet as one (refused only when both were: else offered again, as shelve does).
+ * @param {Shelved[]} earlier @param {Shelved[]} later @returns {Shelved[]}
+ */
+function joinStale(earlier, later) {
+  const all = [...earlier, ...later];
+  /** @type {Map<number, Shelved>} */
+  const open = new Map();
+  for (const x of all) {
+    if (x.id !== undefined) continue;
+    const was = open.get(x.round);
+    if (!was) {
+      open.set(x.round, x);
+      continue;
+    }
+    const joined = shelvedOf(x.round, was, x);
+    if (was.refused !== undefined && x.refused !== undefined) joined.refused = x.refused;
+    open.set(x.round, joined);
+  }
+  return [...all.filter((x) => x.id !== undefined), ...open.values()];
+}
+/** The parts of pages gone taken over: those whose lock this page holds, and the others' lock asked for. */
+function takeOver() {
+  for (const key of othersParts()) {
+    if (locked.has(key)) adopt(key);
+    else if (owning === "locks") claim(key);
+  }
+}
+if (navigator.locks)
+  navigator.locks
+    // Held while the page lives; sendKept after the callback, so a failure of it never lets the lock go.
+    .request(OWNER + SENDER, () => ((owning = "locks"), queueMicrotask(sendKept), new Promise(() => {})))
+    // Refused before it was had (an opaque origin): as without Web Locks. Once had, it is never let go.
+    .catch(alone);
+else alone();
 
 /**
  * The round of changes an older desk page kept without one: unambiguous only while the review has one
@@ -139,18 +389,26 @@ const roundOfOld = (id) => (R(id)?.rounds.length === 1 ? 1 : undefined);
 /** @param {string} id @param {Pending} change */
 function queue(id, change) {
   // Of a round the desk knows a newer one replaced, or of none known: the desk would refuse it, or could misplace it.
-  if (change.round === undefined || change.round < latestRound(R(id))) return (shelve(id, change), paintBar());
+  if (change.round === undefined || change.round < latestRound(R(id))) {
+    const waiting = pending.get(id);
+    // What waits of that round was changed before this: it goes to the round's late answers first.
+    if (waiting && change.round !== undefined && (waiting.round ?? roundOfOld(id)) === change.round) {
+      pending.delete(id);
+      keepQueue(id);
+      shelve(id, { ...waiting, round: change.round }, "after");
+    }
+    return (shelve(id, change, "after"), paintBar());
+  }
   const waiting = pending.get(id);
   if (waiting) waiting.round ??= roundOfOld(id);
   // Changes of another round still waiting: kept apart, the older one never sent.
   if (waiting && waiting.round !== change.round) {
-    if (waiting.round !== undefined && change.round < waiting.round) return (shelve(id, change), paintBar());
+    if (waiting.round !== undefined && change.round < waiting.round) return (shelve(id, change, "after"), paintBar());
     pending.delete(id);
-    shelve(id, waiting);
+    shelve(id, waiting, "after");
   }
-  const p = combine(pending.get(id) ?? { clear: false, keys: new Map() }, change);
-  pending.set(id, p);
-  keep(id, (k) => ({ ...k, ...keptOf(p) }));
+  pending.set(id, combine(pending.get(id), change));
+  keepQueue(id);
   status.set(id, "saving");
   paintBar();
   clearTimeout(timers.get(id));
@@ -160,9 +418,19 @@ function queue(id, change) {
 /**
  * A refusal the desk would repeat for these very answers (a closed review 409, a body it cannot read 400): final.
  * Anything else may pass later: the desk out of reach, failing (a busy lock, a full disk, Tailscale Serve's 502 while
- * it restarts), refusing this device (421) or behind the PIN. @param {unknown} error
+ * it restarts), refusing this device (421) or behind the PIN. A body too large (413) is split first (splitOf).
+ * @param {unknown} error
  */
 const refusedForGood = (error) => error instanceof DeskError && error.status >= 400 && error.status < 500 && error.status !== 421 && !error.locked;
+/**
+ * A change the desk refused as too large to read (413, so it applied none of it), in two that each carry less, in
+ * order, its counter and copied text in the second; undefined when it is one operation alone, which no request
+ * can carry. @param {Pending} p @param {unknown} error @returns {[Pending, Pending] | undefined}
+ */
+function splitOf(p, error) {
+  if (!(error instanceof DeskError && error.status === 413)) return undefined;
+  return p.ops.length >= 2 || (p.ops.length === 1 && p.summary !== undefined) ? cut(p, Math.max(1, p.ops.length >> 1)) : undefined;
+}
 
 /** After the desk failed a review's save, sendKept tries it again this long after, doubled each failure in a row up to RETRY_MAX_MS. */
 const RETRY_MS = 1000;
@@ -199,61 +467,77 @@ function answered(id, what) {
 const due = (id, what) => !retries.get(`${id} ${what}`)?.timer;
 
 /**
- * Sends what waits for one review. Out of reach or failing (refusedForGood), it stays on this device and goes
- * when the desk answers again or at the next try (retryLater); refused, it is dropped and the bar says why (it would
- * be refused again).
+ * Sends what waits for one review: what is on its way first, as it went (its answer lost, the desk applies it
+ * once), then what waits, as a change of its own. Out of reach or failing (refusedForGood), it stays on this
+ * device as it is and goes when the desk answers again or at the next try (retryLater); refused, it is dropped
+ * and the bar says why (it would be refused again); what waits besides it stays.
  * @param {string} id
  */
 async function flush(id) {
   clearTimeout(timers.get(id));
   timers.delete(id);
-  const p = pending.get(id);
-  if (!p || flying.has(id)) return;
-  pending.delete(id);
-  flying.add(id);
-  const round = p.round ?? roundOfOld(id);
-  if (round === undefined) {
-    flying.delete(id);
-    shelve(id, p);
-    if (!pending.has(id)) keep(id, (k) => ({ ...k, ...nothingWaits }));
-    return paintBar();
+  if (flying.has(id)) return;
+  let batch = sending.get(id);
+  if (!batch) {
+    const waiting = pending.get(id);
+    if (!waiting) return;
+    pending.delete(id);
+    const round = waiting.round ?? roundOfOld(id);
+    if (round === undefined) {
+      keepQueue(id);
+      shelve(id, waiting, "after");
+      return paintBar();
+    }
+    // Past what one change may carry (folded from many writes), the first ones go now and the rest after them.
+    const [p, rest] = waiting.ops.length > REVIEW_OPS_MAX ? cut(waiting, REVIEW_OPS_MAX) : [waiting, undefined];
+    if (rest) pending.set(id, { ...rest, round });
+    batch = { ...p, round, id: newChangeId(), sender: SENDER };
+    sending.set(id, batch);
+    keepQueue(id);
   }
-  // A 2xx: the desk saved them, so they are never sent again, even when what follows fails.
-  let saved = false;
-  /** Kept on this device to go again: not sent again by this call. */
+  flying.add(id);
+  /** Kept on this device to go again at its next try: not sent again by this call. */
   let keptBack = false;
   try {
-    const reply = await postJson(`/api/reviews/${id}/state`, { ops: opsOf(p), ...(round !== undefined ? { round } : {}), ...(p.progress !== undefined ? { progress: p.progress } : {}), ...(p.summary !== undefined ? { summary: p.summary } : {}) });
-    saved = true;
+    const { ops, round, progress, summary } = batch;
+    const reply = await postJson(`/api/reviews/${id}/state`, { id: batch.id, sender: batch.sender, ops, round, ...(progress !== undefined ? { progress } : {}), ...(summary !== undefined ? { summary } : {}) });
+    // A 2xx: the desk saved them, so they are never sent again, even when what follows fails.
+    sending.delete(id);
+    keepQueue(id);
     answered(id, "state");
     if (typeof (/** @type {{ rev?: unknown }} */ (reply).rev) !== "number") tellFailed(id, TEXT.review.savedOddReply(JSON.stringify(reply)));
     else status.set(id, pending.has(id) ? "saving" : "saved");
-    if (!pending.has(id)) keep(id, (k) => ({ ...k, ...nothingWaits }));
   } catch (error) {
+    const split = splitOf(batch, error);
     if (error instanceof DeskError && error.status === 409 && /** @type {{ stale?: unknown }} */ (error.body)?.stale === true) {
       answered(id, "state");
-      shelve(id, { ...p, round });
-      if (!pending.has(id)) keep(id, (k) => ({ ...k, ...nothingWaits }));
-    } else if (!saved && !refusedForGood(error)) {
-      keptBack = true;
+      sending.delete(id);
+      keepQueue(id);
+      // Made before anything shelved of its round since it left: it goes under it, with its id (shelve).
+      shelve(id, batch, "before");
+    } else if (split) {
+      const [first, second] = split;
+      sending.set(id, { ...first, round: batch.round, id: newChangeId(), sender: SENDER });
       const later = pending.get(id);
-      // Changed meanwhile in a newer round: these, of the round before, the desk would refuse.
-      const replaced = later?.round !== undefined && later.round !== round;
-      if (replaced) shelve(id, { ...p, round });
-      const back = replaced ? later : combine({ ...p, round }, later ?? { clear: false, keys: new Map() });
-      pending.set(id, back);
-      keep(id, (k) => ({ ...k, ...keptOf(back) }));
+      if (later && later.round !== batch.round) shelve(id, second, "before");
+      else pending.set(id, combine(second, later ?? { ops: [] }));
+      keepQueue(id);
+    } else if (!refusedForGood(error)) {
+      keptBack = true;
       keptForLater(id, "state", error);
     } else {
       answered(id, "state");
+      sending.delete(id);
+      keepQueue(id);
       tellNotSaved(id, /** @type {Error} */ (error).message, error);
-      keep(id, (k) => (pending.has(id) ? k : { ...k, ...nothingWaits }));
     }
   } finally {
     flying.delete(id);
   }
   paintBar();
-  if (pending.has(id) && !keptBack) await flush(id);
+  // Late answers of its round waited for it, as it may have been refused into them.
+  if (!sending.has(id) && due(id, "late") && kept()[id]?.stale?.length) void handOver(id);
+  if (waits(id) && !keptBack) await flush(id);
   else await refresh(); // the review's progress, as the desk now reads it, before anything relies on it (Send's line)
 }
 /** A review's save failed: its window's bar says why while it is open; closed, the status line does. @param {string} id @param {string} why @param {unknown} error */
@@ -276,77 +560,112 @@ function keptForLater(id, what, error) {
   tellNotSaved(id, TEXT.review.failedKept(/** @type {Error} */ (error).message), error);
 }
 /**
- * Changes made in a round a newer one replaced (or of a round not known), which the desk refuses or
- * could record as the newer round's: kept on this device, one entry a round (and apart, the one on its way
- * to the desk), never sent as the newer
- * round's; those of a known round handed to the desk as its late answers (handOver), the others kept
- * here and the developer told once; a counter's text alone is let go.
- * @param {string} id @param {Pending} p
+ * Changes made in a round a newer one replaced (or of a round not known), which the desk refuses or could record
+ * as the newer round's: kept on this device in the round's entry not sent yet, never sent as the newer round's;
+ * `where` they go in it: `after` what it holds, or `before` it (made before it). A change refused as stale on its
+ * way (a Batch) keeps its id and sender, as an entry of its own after the round's others sent, ahead of the one
+ * not sent yet: the desk keeps it once however often it goes. Those of a known round are handed to the desk as its
+ * late answers (handOver), the others kept here and the developer told once; a counter's text alone is let go.
+ * @param {string} id @param {Pending | Batch} p @param {"before" | "after"} where
  */
-function shelve(id, p) {
+function shelve(id, p, where) {
   // A counter alone is no answer: the newer round's page counts its own.
-  if (!p.clear && p.keys.size === 0 && p.summary === undefined) {
-    if (status.get(id) === "saving" && !pending.has(id)) status.delete(id);
+  if (!p.ops.length && p.summary === undefined) {
+    if (status.get(id) === "saving" && !waits(id)) status.delete(id);
     return;
   }
   const round = p.round ?? 0;
-  const sending = handing.get(`${id} ${round}`);
-  /** Of this round and not on its way: merged with `p`; the one on its way stays as sent. @param {Shelved} x */
-  const merged = (x) => x.round === round && JSON.stringify(x) !== sending;
-  const earlier = (kept()[id]?.stale ?? []).filter(merged);
-  const all = earlier.reduceRight((later, x) => combine(pendingOf(x) ?? { clear: false, keys: new Map() }, later), p);
-  // Without `refused`: more changes of the round are offered to the desk again, with what it refused before.
-  keep(id, (k) => ({ ...k, stale: [...(k.stale ?? []).filter((x) => !merged(x)), { round, ops: opsOf(all), progress: all.progress, summary: all.summary }] }));
+  let known = false;
+  keep(id, (k) => {
+    const all = k.stale ?? [];
+    const open = all.find((x) => x.round === round && x.id === undefined);
+    known = open !== undefined;
+    if ("id" in p) {
+      /** @type {Shelved} */
+      const sent = { round, ops: p.ops, id: p.id, sender: p.sender };
+      if (p.progress !== undefined) sent.progress = p.progress;
+      if (p.summary !== undefined) sent.summary = p.summary;
+      return { ...k, stale: [...all, sent] };
+    }
+    const [earlier, later] = where === "before" ? [p, open] : [open, p];
+    // Without `refused`: more changes of the round are offered to the desk again, with what it refused before.
+    const entry = shelvedOf(round, earlier, later ?? { ops: [] });
+    return { ...k, stale: [...all.filter((x) => x !== open), entry] };
+  });
   if (current?.id === id) showSync();
   if (round >= 1) {
     status.set(id, "saving");
     return void handOver(id);
   }
   status.set(id, { error: TEXT.review.notSaved(TEXT.review.staleRound(round)) });
-  if (!earlier.length && current?.id !== id) inform(TEXT.review.staleRound(round));
+  if (!known && current?.id !== id) inform(TEXT.review.staleRound(round));
 }
 /**
  * Hands the desk what this device keeps of rounds a newer one replaced, each as its round's late answers, one
- * entry a round at a time, oldest first: dropped here once the desk keeps them (what was shelved meanwhile is an
- * entry of its own, sent next: the desk merges by arrival, so nothing it kept is sent twice); refused, kept here
- * with why, and offered again only with more changes of that round; anything else (refusedForGood), kept as it
- * was and tried again at the next sendKept (retryLater). @param {string} id
+ * entry at a time, oldest round first, and none of a round whose change to the state is still on its way (it may
+ * be refused into them, before them). An entry sent keeps its id until the desk answers, so sent again it is kept
+ * once; what is shelved meanwhile is an entry of its own, sent after it. Kept, it is dropped here; refused, kept
+ * here with why, and offered again only with more changes of that round; anything else (refusedForGood), kept as
+ * it was and tried again at the next sendKept (retryLater). @param {string} id
  */
 async function handOver(id) {
   // Each entry once a call: one this device could not settle (its storage locked out, another tab) is not sent again.
   const tried = new Set();
   for (;;) {
-    const x = (kept()[id]?.stale ?? []).find((y) => y.round >= 1 && y.refused === undefined && !handing.has(`${id} ${y.round}`) && !tried.has(JSON.stringify(y)));
+    const all = kept()[id]?.stale ?? [];
+    const onItsWay = sending.get(id)?.round;
+    // A round's entries go one at a time, in the order kept: the first with an id, else the one not sent yet.
+    const x = all.find((y) => y.round >= 1 && y.refused === undefined && y.round !== onItsWay && !handing.has(`${id} ${y.round}`) && y === (all.find((z) => z.round === y.round && z.id !== undefined) ?? y) && !tried.has(`${y.round} ${y.id ?? ""}`));
     if (!x) return;
-    const key = `${id} ${x.round}`;
-    const sent = JSON.stringify(x);
-    tried.add(sent);
-    /** The entry sent, changed as `change` says (undefined: dropped); those shelved meanwhile left as they are. @param {(y: Shelved) => Shelved | undefined} change */
-    const settle = (change) =>
-      keep(id, (k) => {
-        const at = k.stale?.findIndex((y) => JSON.stringify(y) === sent) ?? -1;
-        const was = k.stale?.[at];
-        if (!k.stale || !was) return k;
-        const next = change(was);
-        return { ...k, stale: [...k.stale.slice(0, at), ...(next ? [next] : []), ...k.stale.slice(at + 1)] };
-      });
-    handing.set(key, sent);
+    tried.add(`${x.round} ${x.id ?? ""}`);
+    /** @type {Shelved & { id: string, sender: string }} */
+    let entry;
+    if (x.id === undefined) {
+      // Past what one change may carry, the first ones go now and the rest stay, not sent yet, after them.
+      const [p, rest] = x.ops.length > REVIEW_OPS_MAX ? cut(x, REVIEW_OPS_MAX) : [x, undefined];
+      entry = { ...p, round: x.round, id: newChangeId(), sender: SENDER };
+      tried.add(`${entry.round} ${entry.id}`);
+      const now = entry;
+      keep(id, (k) => ({ ...k, stale: (k.stale ?? []).flatMap((y) => (y.round === x.round && y.id === undefined ? (rest ? [now, { ...rest, round: x.round }] : [now]) : [y])) }));
+    } else entry = { ...x, id: x.id, sender: x.sender ?? SENDER }; // none: kept before changes said theirs
+    /** The entry sent, changed as `change` says (undefined: dropped); those shelved meanwhile left as they are. @param {(y: Shelved) => Shelved[]} change */
+    const settle = (change) => keep(id, (k) => ({ ...k, stale: (k.stale ?? []).flatMap((y) => (y.round === entry.round && y.id === entry.id ? change(y) : [y])) }));
+    const key = `${id} ${entry.round}`;
+    handing.add(key);
     try {
-      const reply = await postJson(`/api/reviews/${id}/late`, { round: x.round, ops: x.ops, ...(x.summary !== undefined ? { summary: x.summary } : {}) });
+      const reply = await postJson(`/api/reviews/${id}/late`, { id: entry.id, sender: entry.sender, round: entry.round, ops: entry.ops, ...(entry.summary !== undefined ? { summary: entry.summary } : {}) });
       // An answer of 2xx: the desk kept them, so they go from here even when its reply is malformed.
-      settle(() => undefined);
+      settle(() => []);
       answered(id, "late");
       if (typeof (/** @type {{ rev?: unknown }} */ (reply).rev) === "number") {
-        status.set(id, { note: TEXT.review.lateKept(x.round) });
-        if (current?.id !== id) inform(TEXT.review.lateKept(x.round));
-      } else tellFailed(id, TEXT.review.lateOddReply(x.round, JSON.stringify(reply)));
+        status.set(id, { note: TEXT.review.lateKept(entry.round) });
+        if (current?.id !== id) inform(TEXT.review.lateKept(entry.round));
+      } else tellFailed(id, TEXT.review.lateOddReply(entry.round, JSON.stringify(reply)));
     } catch (error) {
+      const split = splitOf(entry, error);
+      if (split) {
+        // Not one of them kept: both go in its place, each as an entry of its own, ahead of the round's later ones.
+        settle(() => split.map((half) => ({ ...half, round: entry.round, id: newChangeId(), sender: SENDER })));
+        continue;
+      }
       if (!refusedForGood(error)) {
         keptForLater(id, "late", error);
         return void paintBar();
       }
-      const why = TEXT.review.lateRefused(x.round, /** @type {Error} */ (error).message);
-      settle((y) => ({ ...y, refused: why }));
+      const why = TEXT.review.lateRefused(entry.round, /** @type {Error} */ (error).message);
+      // Kept here with why; the round's next entry (one never sent: entries go in order) takes it under its own
+      // changes, keeping its id, and the whole is offered again.
+      keep(id, (k) => {
+        const all = k.stale ?? [];
+        const sent = all.find((y) => y.round === entry.round && y.id === entry.id);
+        if (!sent) return k;
+        const later = all.find((y) => y !== sent && y.round === entry.round && y.id !== undefined) ?? all.find((y) => y.round === entry.round && y.id === undefined);
+        const { id: _sent, sender: _by, ...rest } = sent;
+        if (!later) return { ...k, stale: all.map((y) => (y === sent ? { ...rest, refused: why } : y)) };
+        const { refused: _before, ...next } = later;
+        const joined = { ...next, ...shelvedOf(entry.round, rest, next) };
+        return { ...k, stale: all.flatMap((y) => (y === sent ? [] : y === later ? [joined] : [y])) };
+      });
       answered(id, "late");
       tellNotSaved(id, why, error);
     } finally {
@@ -358,7 +677,7 @@ async function handOver(id) {
 /** Everything one review has waiting, sent now, and the desk's state fetched after. @param {string} id */
 async function flushNow(id) {
   while (flying.has(id)) await new Promise((r) => setTimeout(r, 50));
-  if (pending.has(id)) await flush(id);
+  if (waits(id)) await flush(id);
 }
 /**
  * Everything one review has waiting, saved before an action that takes the desk's state as the developer's (Send,
@@ -367,17 +686,21 @@ async function flushNow(id) {
  */
 async function savedFirst(id) {
   await flushNow(id);
-  if (pending.has(id)) throw new Error(TEXT.review.unsaved);
+  if (waits(id)) throw new Error(TEXT.review.unsaved);
 }
-/** Changes kept offline go once the desk answers again (those the desk failed, at their next try), and those of rounds a newer one replaced as their late answers. */
+/**
+ * Changes kept offline go once the desk answers again (those the desk failed, at their next try), and those of rounds
+ * a newer one replaced as their late answers; what pages gone kept is taken over first (takeOver).
+ */
 export function sendKept() {
+  takeOver();
   if (ui.offline || !ui.loaded) return void (wasAway = true);
   if (wasAway) for (const r of retries.values()) if (r.away) (clearTimeout(r.timer), (r.timer = 0));
   wasAway = false;
-  for (const id of [...pending.keys()]) {
+  for (const id of new Set([...sending.keys(), ...pending.keys()])) {
     if (flying.has(id) || timers.has(id) || !due(id, "state")) continue;
     if (R(id)) void flush(id);
-    else (pending.delete(id), keep(id, (k) => ({ stale: k.stale }))); // the review is gone from the desk: its changes have nowhere to go, those kept apart stay
+    else (pending.delete(id), sending.delete(id), keep(id, (k) => ({ stale: k.stale }))); // the review is gone from the desk: its changes have nowhere to go, those kept apart stay
   }
   for (const [id, k] of Object.entries(kept())) if (due(id, "late") && k.stale?.some((x) => x.round >= 1 && x.refused === undefined && !handing.has(`${id} ${x.round}`))) void handOver(id);
 }
@@ -412,7 +735,7 @@ function untellHidden() {
 
 /** Where this device was in a review, 0..1. @param {string} id */
 const scrolledTo = (id) => {
-  const at = Number(kept()[id]?.at);
+  const at = Number(onDevice()[id]?.at);
   return at > 0 && at <= 1 ? at : 0;
 };
 /** @param {string} id */
@@ -506,9 +829,9 @@ export function openReview(id, { fromRoute = false, restored = false } = {}) {
 
 /** The page, its saved state and the shim kept by this device's service worker (sw.js), to open it offline. @param {Review} r */
 function keepForOffline(r) {
-  if (!navigator.serviceWorker?.controller || kept()[r.id]?.raw === latestRound(r)) return;
+  if (!navigator.serviceWorker?.controller || onDevice()[r.id]?.raw === latestRound(r)) return;
   const get = (/** @type {string} */ url) => fetch(url).then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`${url}: ${res.status}`))));
-  run(Promise.all([get(`/review/${encodeURIComponent(r.id)}/raw`), get("/review-shim.js")]).then(() => keep(r.id, (k) => ({ ...k, raw: latestRound(r) }))));
+  run(Promise.all([get(`/review/${encodeURIComponent(r.id)}/raw`), get("/review-shim.js")]).then(() => keepOnDevice(r.id, (k) => ({ ...k, raw: latestRound(r) }))));
 }
 
 /** Leaves the page: what it changed is sent, the frame emptied. */
@@ -518,7 +841,7 @@ function closeFrame() {
   current = null;
   untellHidden();
   frame.remove();
-  if (pending.has(id)) void flush(id);
+  if (waits(id)) void flush(id);
 }
 
 /** The bar and the frame, drawn again: the frame is kept unless replaced (Update). */
@@ -529,7 +852,7 @@ function drawView() {
   if (!r) return;
   const t = TEXT.review;
   const s = S(r.sessionId);
-  const st = status.get(r.id);
+  const st = notKeptWhy !== undefined && waits(r.id) ? { error: notKeptWhy } : status.get(r.id);
   const failed = typeof st === "object" && "error" in st;
   const saved = st === "saving" ? t.saving : st === "kept" ? t.offlineSaved : typeof st === "object" ? ("error" in st ? st.error : st.note) : t.saved;
   const everywhere = st === undefined || st === "saved" ? (ON_THIS_MACHINE ? h("span", { class: "lbl-long" }, t.savedEverywhere) : null) : null;
@@ -666,8 +989,17 @@ function reloadPage() {
   );
 }
 
+/** The marks whatever their order: the desk keeps them in the order they reached it, the page in its own. @param {string} raw */
+const marksAsSet = (raw) => {
+  const by = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
+  return JSON.stringify(readGroups(raw).map((g) => ({ ...g, options: g.options.toSorted((a, b) => by(a.label, b.label)) })).toSorted((a, b) => by(a.name, b.name)));
+};
 /** @param {Record<string, string>} saved @param {Map<string, string>} mine */
-const sameData = (saved, mine) => Object.keys(saved).length === mine.size && Object.entries(saved).every(([k, v]) => mine.get(k) === v);
+const sameData = (saved, mine) =>
+  Object.keys(saved).length === mine.size && Object.entries(saved).every(([k, v]) => {
+    const m = mine.get(k);
+    return m === v || (k === OPTIONS_KEY && m !== undefined && marksAsSet(m) === marksAsSet(v));
+  });
 
 /** The review open, redrawn with the desk's latest: its progress, and whether another device changed it. */
 export function renderReview() {
@@ -682,7 +1014,7 @@ export function renderReview() {
   }
   if (sheet?.open) drawSheet();
   if (!r) return d.close(); // gone from the desk (closed elsewhere)
-  if (r.updatedAt !== current.seen && !flying.has(r.id) && !pending.has(r.id) && !current.sync) {
+  if (r.updatedAt !== current.seen && !flying.has(r.id) && !waits(r.id) && !current.sync) {
     current.seen = r.updatedAt;
     const shown = current;
     const edits = shown.edits;
@@ -695,7 +1027,7 @@ export function renderReview() {
       }),
     );
   }
-  if (current.progress && r.progress && !pending.has(r.id) && !flying.has(r.id)) current.progress = r.progress;
+  if (current.progress && r.progress && !waits(r.id) && !flying.has(r.id)) current.progress = r.progress;
   drawView();
 }
 /** The bar's progress and Saved, after a change. */
@@ -718,6 +1050,25 @@ addEventListener("popstate", () => {
 
 // ---------- The page's messages ----------
 
+/**
+ * The operations a write of `key` by the page makes (`value`; null, removed): those the shim says, each a field of
+ * that key (review-shim.js), or, from a shim that says none (older), the key whole; or why they do not read.
+ * @param {string} key @param {string | null} value @param {unknown} said @returns {Op[] | string}
+ */
+function changesOf(key, value, said) {
+  if (said === undefined) return [value === null ? { op: "remove", key } : { op: "set", key, value }];
+  if (!Array.isArray(said) || said.length > REVIEW_OPS_MAX) return `changes of "${key.slice(0, 40)}" that are not a list of at most ${REVIEW_OPS_MAX}`;
+  /** @type {Op[]} */
+  const ops = [];
+  for (const [i, o] of said.entries()) {
+    const read = readReviewOp(o, `ops[${i}]`);
+    if ("problem" in read) return read.problem;
+    if (opKey(read.op) !== key) return `a change of another key than "${key.slice(0, 40)}"`;
+    ops.push(read.op);
+  }
+  return ops;
+}
+
 /** @param {unknown} v @param {number} max */
 const text = (v, max) => typeof v === "string" && v.length <= max;
 
@@ -731,7 +1082,7 @@ addEventListener("message", (e) => {
   // The round the frame's page is: as the desk served it, else as this device kept its copy (keepForOffline);
   // it is the round shown, which Send names, and none known keeps the page's changes here.
   const said = typeof m.round === "number" && Number.isSafeInteger(m.round) && m.round >= 1 ? m.round : undefined;
-  const raw = said === undefined ? Number(kept()[id]?.raw) : NaN;
+  const raw = said === undefined ? Number(onDevice()[id]?.raw) : NaN;
   const round = said ?? (Number.isSafeInteger(raw) && raw >= 1 ? raw : undefined);
   if (round === undefined && !current.roundUnknown) {
     current.roundUnknown = true;
@@ -744,19 +1095,21 @@ addEventListener("message", (e) => {
   const bad = (/** @type {string} */ what) => report(TEXT.review.badMessage(what));
   switch (m.type) {
     case "set":
-      if (!text(m.key, REVIEW_KEY_MAX) || !text(m.value, REVIEW_STATE_MAX)) return bad(`a value for "${String(m.key).slice(0, 40)}" too large or not text`);
-      current.data.set(/** @type {string} */ (m.key), /** @type {string} */ (m.value));
+    case "remove": {
+      const { key, value } = m;
+      if (typeof key !== "string" || !text(key, REVIEW_KEY_MAX)) return bad("a key too long or not text");
+      if (m.type === "set" && (typeof value !== "string" || !text(value, REVIEW_STATE_MAX))) return bad(`a value for "${key.slice(0, 40)}" too large or not text`);
+      const ops = changesOf(key, m.type === "set" && typeof value === "string" ? value : null, m.ops);
+      if (typeof ops === "string") return bad(ops);
+      if (typeof value === "string") current.data.set(key, value);
+      else current.data.delete(key);
       current.edits++;
-      return queue(id, { clear: false, keys: new Map([[/** @type {string} */ (m.key), /** @type {string} */ (m.value)]]), round });
-    case "remove":
-      if (!text(m.key, REVIEW_KEY_MAX)) return bad("a key too long or not text");
-      current.data.delete(/** @type {string} */ (m.key));
-      current.edits++;
-      return queue(id, { clear: false, keys: new Map([[/** @type {string} */ (m.key), null]]), round });
+      return ops.length ? queue(id, { ops, round }) : paintBar();
+    }
     case "clear":
       current.data.clear();
       current.edits++;
-      return queue(id, { clear: true, keys: new Map(), round });
+      return queue(id, { ops: [{ op: "clear" }], round });
     case "progress": {
       if (!text(m.text, REVIEW_PROGRESS_MAX)) return bad("a progress text too long");
       const p = parseProgress(/** @type {string} */ (m.text));
@@ -764,19 +1117,19 @@ addEventListener("message", (e) => {
       if (p) current.progress = p;
       // The counter as the page loads says what the desk already knows: nothing to save.
       if (p && known && p.done === known.done && p.total === known.total && !pending.get(id)?.progress) return paintBar();
-      return queue(id, { clear: false, keys: new Map(), progress: /** @type {string} */ (m.text), round });
+      return queue(id, { ops: [], progress: /** @type {string} */ (m.text), round });
     }
     case "scroll": {
       const at = Number(m.at);
       if (!(at >= 0 && at <= 1)) return bad("a scroll position out of 0..1");
-      return keep(id, (k) => ({ ...k, at: at || undefined }));
+      return keepOnDevice(id, (k) => ({ ...k, at: at || undefined }));
     }
     case "copy": {
       if (!text(m.text, REVIEW_SUMMARY_MAX)) return bad("answers too long to keep");
       const answers = /** @type {string} */ (m.text);
       if (answers) {
         current.summary = answers;
-        queue(id, { clear: false, keys: new Map(), summary: answers, round });
+        queue(id, { ops: [], summary: answers, round });
       }
       // The page's own "copy answers" opens Send too: it is what the developer was going to do with them.
       clearTimeout(current.collecting);

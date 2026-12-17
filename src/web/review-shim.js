@@ -27,12 +27,16 @@
     const store = {
       getItem: (k) => data.get(String(k)) ?? null,
       setItem: (k, v) => {
-        data.set(String(k), String(v));
-        if (kept) send({ type: "set", key: String(k), value: String(v) });
+        const [key, value] = [String(k), String(v)];
+        const before = data.get(key);
+        data.set(key, value);
+        if (kept) send({ type: "set", key, value, ...fieldsOf(key, before, value) });
       },
       removeItem: (k) => {
-        data.delete(String(k));
-        if (kept) send({ type: "remove", key: String(k) });
+        const key = String(k);
+        const before = data.get(key);
+        data.delete(key);
+        if (kept) send({ type: "remove", key, ...fieldsOf(key, before, null) });
       },
       clear: () => {
         data.clear();
@@ -44,6 +48,50 @@
       },
     };
     return store;
+  };
+  /** @typedef {"choose" | "iterate" | "discard"} Pick */
+  /** @typedef {{ label: string, pick: Pick, note?: string }} Mark */
+  /** @typedef {{ name: string, none?: string, options: Mark[] }} Group */
+  /** The marks a value holds, as the shim writes them; undefined when it holds something else (the page wrote over the key). @param {string | null | undefined} raw @returns {Group[] | undefined} */
+  const groupsOf = (raw) => {
+    if (raw === null || raw === undefined) return [];
+    try {
+      const v = JSON.parse(raw);
+      return v && Array.isArray(v.groups) ? v.groups : undefined;
+    } catch {
+      return undefined; // not the shim's JSON: the page wrote over the key; it travels whole
+    }
+  };
+  /**
+   * What a write of `key` changed, said field by field so the desk keeps what another device changed in the same key
+   * (src/web/review-ops.js): the option marks one mark and one None of these at a time, from what this frame held,
+   * each set whole, never as a difference, and the page's order of the groups and of each group changed. None said:
+   * the key whole.
+   * @param {string} key @param {string | undefined} before @param {string | null} after
+   */
+  const fieldsOf = (key, before, after) => {
+    if (key !== rules.optionsKey) return {};
+    const [was, now] = [groupsOf(before), groupsOf(after)];
+    if (!was || !now) return {};
+    /** @type {Record<string, unknown>[]} */
+    const ops = [];
+    /** @type {Set<string>} groups changed, whose order the desk is told */
+    const changed = new Set();
+    for (const name of new Set([...was, ...now].map((g) => g.name))) {
+      const [b, a] = [was.find((g) => g.name === name), now.find((g) => g.name === name)];
+      for (const label of new Set([...(b?.options ?? []), ...(a?.options ?? [])].map((m) => m.label))) {
+        const [x, y] = [b?.options.find((m) => m.label === label), a?.options.find((m) => m.label === label)];
+        if (x?.pick === y?.pick && (x?.note ?? "") === (y?.note ?? "")) continue;
+        changed.add(name);
+        ops.push(y ? { op: "mark", group: name, label, mark: y.note ? { pick: y.pick, note: y.note } : { pick: y.pick } } : { op: "mark", group: name, label });
+      }
+      if (b?.none !== a?.none) ops.push(a?.none === undefined ? { op: "none", group: name } : { op: "none", group: name, none: a.none });
+    }
+    if (!ops.length) return { ops };
+    const page = shown();
+    for (const name of changed) ops.push({ op: "order", group: name, names: page.find((g) => g.name === name)?.options.map((o) => o.label) ?? [] });
+    ops.push({ op: "order", names: page.map((g) => g.name) });
+    return { ops };
   };
   Object.defineProperty(window, "localStorage", { value: storage(new Map(Object.entries(saved.data)), true), configurable: true });
   Object.defineProperty(window, "sessionStorage", { value: storage(new Map(), false), configurable: true });
@@ -131,20 +179,10 @@
   const { optionsKey: OPTIONS_KEY, labelMax: LABEL_MAX, noteMax: NOTE_MAX } = rules;
   const CONTROL_RUNS = new RegExp(`${rules.control}+`, rules.controlFlags);
   const routed = window.localStorage;
-  /** @typedef {"choose" | "iterate" | "discard"} Pick */
-  /** @typedef {{ label: string, pick: Pick, note?: string }} Mark */
-  /** @typedef {{ name: string, none?: string, options: Mark[] }} Group */
   /** @typedef {{ name: string, at: Element | null, options: { label: string, el: Element }[] }} Shown */
 
   /** The marks kept, or none: a value the page itself wrote there that does not read is replaced at the next pick (the desk refuses it on save). @returns {Group[]} */
-  const marks = () => {
-    try {
-      const v = JSON.parse(routed.getItem(OPTIONS_KEY) ?? "null");
-      return v && Array.isArray(v.groups) ? v.groups : [];
-    } catch {
-      return []; // not the shim's JSON: the page wrote over the key; the next pick replaces it
-    }
-  };
+  const marks = () => groupsOf(routed.getItem(OPTIONS_KEY)) ?? [];
   /** @param {string | null} v */
   const oneLine = (v) => (v ?? "").replace(CONTROL_RUNS, " ").replace(/\s+/g, " ").trim().slice(0, LABEL_MAX);
 

@@ -1503,6 +1503,15 @@ describe("the shim in a browser", { skip: chrome ? false : "no Chrome found (set
       await page.waitFor("seen.some((m) => m.type === 'progress' && m.text === '2/2')");
       const last = await page.eval<string>(`seen.filter((m) => m.type === 'set' && m.key === ${JSON.stringify(OPTIONS_KEY)}).at(-1).value`);
       assert.equal(optionsText({ [OPTIONS_KEY]: last }), ['Options marked in the page:', '[Headline] Chosen: "A"', '[Headline] Iterate "C": warmer', "[Button] None of these"].join("\n"));
+      // Each write says only the mark it changed, whole, and the page's order: another device's marks in the same key stay on the desk.
+      const headline = { op: "order", group: "Headline", names: ["A", "B", "C"] };
+      const groups = { op: "order", names: ["Headline", "Button"] };
+      assert.deepEqual(await page.eval<unknown>(`seen.filter((m) => m.type === 'set' && m.key === ${JSON.stringify(OPTIONS_KEY)}).map((m) => m.ops)`), [
+        [{ op: "mark", group: "Headline", label: "A", mark: { pick: "choose" } }, headline, groups],
+        [{ op: "mark", group: "Headline", label: "C", mark: { pick: "iterate" } }, headline, groups],
+        [{ op: "mark", group: "Headline", label: "C", mark: { pick: "iterate", note: "warmer" } }, headline, groups],
+        [{ op: "none", group: "Button", none: "" }, groups],
+      ]);
       // Saved on the desk, the page opens with them, on any device.
       store.changeReviewState(review.id, { round: 1, ops: [{ op: "set", key: OPTIONS_KEY, value: last }] }, "remote");
       await page.goto(`${server.base}/review/${review.id}`);
@@ -1514,6 +1523,15 @@ describe("the shim in a browser", { skip: chrome ? false : "no Chrome found (set
       // The page redraws an option: its controls come back, as picked.
       await page.eval(`document.querySelector('[data-agent-desk-option="A"]').innerHTML = '<h2>A again</h2>'`);
       await page.waitFor(`${control("A")}?.querySelector('button.choose').getAttribute('aria-pressed') === 'true'`);
+      // Every mark taken back: the key goes from the frame, and the desk is told mark by mark, never the key whole.
+      await page.eval(`(window.seen = [], addEventListener("message", (e) => e.data?.agentDesk && seen.push(e.data)), true)`);
+      await page.eval(`(${control("A")}.querySelector('button.choose').click(), ${control("C")}.querySelector('button.iterate').click(), ${button}.querySelector('button.none').click(), true)`);
+      await page.waitFor("seen.some((m) => m.type === 'remove')");
+      assert.deepEqual(await page.eval<unknown>("seen.filter((m) => m.type === 'set' || m.type === 'remove').map((m) => [m.type, m.ops])"), [
+        ["set", [{ op: "mark", group: "Headline", label: "A" }, headline, groups]],
+        ["set", [{ op: "mark", group: "Headline", label: "C" }, headline, groups]],
+        ["remove", [{ op: "none", group: "Button" }, groups]],
+      ]);
       assert.deepEqual(page.errors, []);
     } finally {
       await page.close();

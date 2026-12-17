@@ -518,7 +518,7 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     const [ends, left] = await page.eval<[number, number]>(`[Number(sessionStorage.getItem("ends")), Number(sessionStorage.getItem("left"))]`);
     assert.ok(ends > 0 && left >= ends, `not before the end (left at ${left}, the unlock ended at ${ends})`);
     assert.ok(await page.eval<boolean>(DRAFTS_FORGOTTEN), "its drafts went with the unlock");
-    assert.equal(await page.eval<string | null>("localStorage.getItem('agent-desk:reviews')"), null, "and the review changes kept on the device");
+    assert.deepEqual(await page.eval<string[]>("Object.keys(localStorage).filter((k) => k.startsWith('agent-desk:reviews'))"), [], "and the review changes kept on the device, an older page's or taken over by this one");
     assert.equal(await page.eval<string | null>("localStorage.getItem('agent-desk:projects')"), null, "and the projects chosen on it");
   });
 
@@ -702,7 +702,8 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     };
     const first = await tab();
     const second = await tab();
-    const streams = (page: Page) => page.eval<number[]>("navigator.locks.query().then((s) => [s.held.length, s.pending.length])");
+    // The stream's lock alone: each tab holds its own lock of review changes too (review.js).
+    const streams = (page: Page) => page.eval<number[]>("navigator.locks.query().then((s) => [s.held, s.pending].map((all) => all.filter((l) => l.name === 'agent-desk:events').length))");
     assert.deepEqual(await streams(second), [1, 1], "one tab holds the stream, the other waits to take it over");
     const shows = (text: string) => `${WAITING}?.textContent.includes(${JSON.stringify(text)})`;
     const q1 = store.ask({ sessionId: "demo-iva", kind: "question", text: "Heard in both tabs?" });
