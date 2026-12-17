@@ -97,8 +97,8 @@ export async function openWindowMenu(page: Page, touch = false): Promise<void> {
 }
 
 /** The desk loaded at a window size, its data drawn. */
-export async function open(width = 1400, height = 900): Promise<Page> {
-  const page = await browser.newPage(width, height);
+export async function open(width = 1400, height = 900, of: { tabOf?: Page | undefined } = {}): Promise<Page> {
+  const page = await browser.newPage(width, height, of);
   pages.push(page);
   await page.goto(base + "/");
   await page.waitFor(DRAWN);

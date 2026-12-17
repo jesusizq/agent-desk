@@ -90,6 +90,43 @@ describe("page: what it says of what it did", SKIP, () => {
     assert.equal(await page.eval<string>("document.activeElement?.id"), "status");
   });
 
+  it("shows again a failure that still stands once the one said over it is taken back, and not one taken back or dismissed", async () => {
+    const page = await open();
+    const failure = "(document.querySelector('#status .status-line[data-key=said] .status-text')?.textContent ?? null)";
+    await page.eval(`import("/pieces.js").then((m) => { window.undo = {}; window.say = (text) => (window.undo[text] = m.report(text)); })`);
+    const say = async (text: string) => {
+      await page.eval(`void window.say(${JSON.stringify(text)})`);
+      await page.waitFor(`${failure} === ${JSON.stringify(text)}`);
+    };
+    const undo = (text: string) => page.eval(`window.undo[${JSON.stringify(text)}]()`);
+    await say("a draft is not kept");
+    await say("a review is not kept");
+    await undo("a review is not kept");
+    await page.waitFor(`${failure} === 'a draft is not kept'`);
+    await undo("a review is not kept"); // once only
+    await undo("a draft is not kept");
+    await page.waitFor(`${failure} === null`);
+    // Taken back under the other.
+    await say("a draft is not kept");
+    await say("a review is not kept");
+    await undo("a draft is not kept");
+    await undo("a review is not kept");
+    await page.waitFor(`${failure} === null`);
+    // Dismissed, then another said.
+    await say("a draft is not kept");
+    await page.click("#status .status-line[data-key=said] .status-x");
+    await page.waitFor(`${failure} === null`);
+    await say("a review is not kept");
+    await undo("a review is not kept");
+    await page.waitFor(`${failure} === null`);
+    // Many in a row: only the one before is remembered.
+    for (const text of ["first", "second", "third"]) await say(text);
+    await undo("third");
+    await page.waitFor(`${failure} === 'second'`);
+    await undo("second");
+    await page.waitFor(`${failure} === null`);
+  });
+
   it("keeps a note under its element when a redraw moves it, and takes it away when a redraw removes it", async () => {
     const page = await open();
     const drawn = await page.eval<string[]>(`Promise.all([import("/dom.js"), import("/pieces.js")]).then(([d, p]) => {

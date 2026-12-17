@@ -2,7 +2,7 @@
 // What the page knows: the desk's state as last fetched, the page's own state, and the lookups on them.
 import { shownUnder } from "./agent-rules.js";
 import { stoppedAt } from "./board-status.js";
-import { PROJECTS_KEY } from "./dom.js";
+import { deviceStorage, keepsDevice, onKeepsAgain, PROJECTS_KEY } from "./device.js";
 import { color, distinctColors } from "./format.js";
 import { TEXT } from "./text.js";
 import { awaitsDeveloper, inToReview, latestRoundAt, projectsOf, pushedKeys, reviewNeedsYou } from "./review-rules.js";
@@ -279,9 +279,11 @@ export const inProject = (sid) => inSelected(S(sid)?.project.name);
 /** Chooses the projects the board shows (none: all of them), kept on this device. @param {Iterable<string>} names */
 export function chooseProjects(names) {
   ui.projects = new Set(names);
-  if (ui.projects.size) localStorage.setItem(PROJECTS_KEY, JSON.stringify([...ui.projects]));
+  if (!keepsDevice()) return; // this page's only, until it may write again
+  if (ui.projects.size) deviceStorage.setItem(PROJECTS_KEY, JSON.stringify([...ui.projects]));
   else localStorage.removeItem(PROJECTS_KEY);
 }
+onKeepsAgain(() => localStorage.getItem(PROJECTS_KEY) === null && chooseProjects(ui.projects));
 /** Shows project `name` with those chosen, which stay; a project the desk cannot name shows every one. @param {string | undefined} name */
 export function addProject(name) {
   chooseProjects(name === undefined ? [] : [...ui.projects, name]);

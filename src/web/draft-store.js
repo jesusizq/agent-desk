@@ -22,12 +22,13 @@ import { SEND_ID } from "./input-rules.js";
  */
 /**
  * `name`: the storage's keys of the drafts begin with it; `tab`: an id no other tab has, nor this one once loaded again;
- * `keeping`: whether the device may still be written to; `changed`: a box has another text now; `refused`: the device
- * did not take a text, said once until it has all; `unreadable`: what was dropped for being so.
+ * `changed`: a box has another text now; `refused`: the device did not take a text (its storage threw: full, or locked
+ * since), said once, and what it returns called once the device has all; `locked`: whether it takes none from this tab
+ * now, its unlock having ended; `unreadable`: what was dropped for being so.
  * @typedef {{
- *   storage: Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">, name: string, tab: string, now: () => number, keeping: () => boolean,
+ *   storage: Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">, name: string, tab: string, now: () => number,
  *   standing: (key: string, draft: Draft) => Standing,
- *   changed: (key: string) => void, refused: (error: unknown) => void, unreadable: (what: string) => void,
+ *   changed: (key: string) => void, refused: (error: unknown) => () => void, locked: () => boolean, unreadable: (what: string) => void,
  * }} Surroundings
  */
 
@@ -131,14 +132,15 @@ function entriesIn({ drafts, images, unsent }) {
 // ---------- The store ----------
 
 /** The drafts of a tab, read from the device. @param {Surroundings} surroundings */
-export function draftStore({ storage, name, tab, now, keeping, standing, changed, refused, unreadable }) {
+export function draftStore({ storage, name, tab, now, standing, changed, refused, locked, unreadable }) {
   /** @type {Map<string, Entry>} */
   const held = new Map();
   /** Those the device may not have as they are here: written with the next write. @type {Set<string>} */
   const behind = new Set();
   /** The boxes this tab said are gone, until each is back or its text went, with the write it marked `told`: once, as another tab that has the box takes that away. @type {Map<string, string>} */
   const saidGone = new Map();
-  let refusing = false;
+  /** Takes back that the device refused a text, until it has all. @type {(() => void) | undefined} */
+  let unsay;
   let last = 0;
 
   /** @param {string} key */
@@ -226,7 +228,6 @@ export function draftStore({ storage, name, tab, now, keeping, standing, changed
   }
   /** @param {string} key */
   function flush(key) {
-    if (!keeping()) return;
     /** @type {{ error: unknown } | undefined} */
     let failed;
     for (const k of [...behind]) {
@@ -243,8 +244,16 @@ export function draftStore({ storage, name, tab, now, keeping, standing, changed
         failed = { error };
       }
     }
-    if (failed && !refusing) refused(failed.error);
-    refusing = failed !== undefined;
+    if (failed) unsay ??= refused(failed.error);
+    else if (!behind.size) {
+      unsay?.();
+      unsay = undefined;
+    }
+  }
+  /** The device dropped all it kept and takes writes again (unlocked again): what is held here goes back to it. */
+  function keepAgain() {
+    for (const [key, { texts }] of held) if (Object.keys(texts).length) behind.add(key);
+    flush("");
   }
 
   /** The entry of `key` after a write of this tab, later than any it has seen there: `write` goes, `draft` is in its place. @param {string} key @param {string | undefined} write @param {Draft} [draft] @returns {Entry} */
@@ -275,7 +284,8 @@ export function draftStore({ storage, name, tab, now, keeping, standing, changed
     if (!write || !draft) return;
     saidGone.delete(goneName(key, write, draft));
     put(key, written(key, write));
-    const theirs = behind.has(key) && keeping() ? read(key) : undefined;
+    // Locked, as put() said: it went from there with the unlock, and what is there is not this tab's to change.
+    const theirs = behind.has(key) && !locked() ? read(key) : undefined;
     if (!theirs) return;
     // Refused, for what else is here: it goes from there all the same, with what it was before. Less always fits.
     const left = Object.entries(theirs.texts).filter(([w]) => w !== write && (draft.aside || w in entryOf(key).texts));
@@ -285,7 +295,7 @@ export function draftStore({ storage, name, tab, now, keeping, standing, changed
   /** Marks a text the device has, whatever else of its entry was refused. @param {string} key @param {string} write @param {Draft} draft */
   function mark(key, write, draft) {
     const theirs = read(key);
-    if (!keeping() || !theirs?.texts[write]) return;
+    if (!theirs?.texts[write]) return;
     const entry = marked(theirs, write, draft);
     try {
       storage.setItem(nameOf(key), JSON.stringify(entry));
@@ -370,6 +380,7 @@ export function draftStore({ storage, name, tab, now, keeping, standing, changed
     get,
     write,
     flush,
+    keepAgain,
     drop,
     hear,
     unsent,

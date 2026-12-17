@@ -91,7 +91,10 @@ function draftsOf(values: Iterable<[string, string | null]>): [string, Draft][] 
 /** A page: its store, what it knows of each box, and what it said. */
 class Tab {
   open: Record<string, boolean | undefined> = {};
+  /** Times it says now that the device refused a text. */
   refused = 0;
+  /** Its unlock ended, the device takes nothing of it (device.js). */
+  locked = false;
   dropped: string[] = [];
   view;
   store;
@@ -106,10 +109,13 @@ class Tab {
       name: NAME,
       tab: id,
       now: () => clock.now,
-      keeping: () => true,
       standing: this.standing,
       changed: () => {},
-      refused: () => void this.refused++,
+      refused: () => {
+        this.refused++;
+        return () => void this.refused--;
+      },
+      locked: () => this.locked,
       unreadable: (what) => void this.dropped.push(what),
     });
   }
@@ -238,7 +244,7 @@ function live(seed: number, steps: number): void {
     const here = new Set(draftsOf(device.values).map(([key, d]) => `${key === OLDER ? [...sends].find(([, text]) => text === d.text)?.[0] : key} ${d.text}`));
     const only = [...wordsIn(tab.store.all().filter(([key, d]) => !here.has(`${key} ${d.text}`)))].filter((w) => alive.has(w));
     const lost = only.filter((w) => !kept.has(w) && !others.has(w) && !said.has(w));
-    assert.ok(!lost.length || tab.refused > 0, `a reload lost ${lost.join()}, which the page never said it could not keep`);
+    assert.ok(!lost.length || tab.refused > 0, `a reload lost ${lost.join()}, which the page did not say it could not keep`);
     // Another tab may still show an older copy of it, to go when it hears.
     if (tab.refused) only.forEach((w) => said.add(w));
     check();
@@ -415,6 +421,54 @@ describe("unsent text on the device and between tabs", () => {
     b.store.drop("message-a");
     settled([a, b]);
     assert.deepEqual([draftsOf(device.values), textsOf(a), textsOf(b)], [[], [], [["message-a", "refused, so here only"]]]);
+  });
+
+  it("says the device locked since takes nothing, drops there no text of another's, and gives back all it holds once unlocked", () => {
+    const { device, open } = desk();
+    const a = open("a");
+    a.store.write("message-a", { text: "before the wipe" });
+    settled([a]);
+    // Wiped, then written under a new unlock the tab does not know of: its storage refuses any write (device.js).
+    for (const key of [...device.values.keys()]) device.take(a.view, { key, value: null });
+    a.view.values.clear();
+    const b = open("b");
+    b.store.write("message-b", { text: "under the new unlock" });
+    settled([b]);
+    while (a.view.coming.length) a.view.next(); // there for it to read, no word of it yet
+    const { setItem } = a.view;
+    a.locked = true;
+    a.view.setItem = () => {
+      throw new Error("locked");
+    };
+    a.store.write("message-c", { text: "meanwhile" });
+    a.store.write("message-b", { text: "in the same box" });
+    a.store.drop("message-b");
+    assert.equal(a.refused, 1, "said once");
+    assert.deepEqual(draftsOf(device.values).map(([, draft]) => draft.text), ["under the new unlock"]);
+    a.view.setItem = setItem;
+    a.locked = false;
+    a.store.keepAgain();
+    assert.equal(a.refused, 0, "no more, the device having all");
+    settled([a, b]);
+    assert.deepEqual(draftsOf(device.values).map(([key, draft]) => [key, draft.text]).sort(), [["message-a", "before the wipe"], ["message-b", "under the new unlock"], ["message-c", "meanwhile"]]);
+  });
+
+  it("says the device refused a text until it has that one, not once it takes another", () => {
+    const { device, clock, open } = desk();
+    const [a, b] = [open("a"), open("b")];
+    device.quota = 0;
+    a.store.write("message-a", { text: "refused" });
+    device.quota = Infinity;
+    clock.now++;
+    b.store.write("message-a", { text: "newer, in the same box" });
+    while (b.view.going.length) b.view.send();
+    const word = a.view.next(); // there for it to read, told of it later
+    assert.ok(word);
+    a.store.write("message-b", { text: "taken" });
+    assert.deepEqual([draftsOf(device.values).map(([, { text }]) => text), a.refused], [["newer, in the same box"], 1]);
+    a.store.hear(word.key, word.value);
+    settled([a, b]);
+    assert.deepEqual([draftsOf(device.values).map(([, { text }]) => text).sort(), a.refused], [["newer, in the same box", "refused", "taken"], 0]);
   });
 
   it("keeps what a tab now closed wrote, its write gone from the device before this one heard of it", () => {

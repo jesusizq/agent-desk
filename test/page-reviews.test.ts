@@ -975,8 +975,8 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       await fetchNow(page);
       const entry = keptEntry(r.id);
       await page.waitFor(`${entry}?.stale?.[0]?.refused`);
-      assert.equal(await page.eval<string>(`${entry}.stale[0].refused`), "round 1's late answers were refused (review «Late marks» was closed, so round 1's late answers were not kept); kept on this device");
-      await page.waitFor("document.getElementById('status').textContent.includes(\"Not saved: round 1's late answers were refused\")");
+      assert.equal(await page.eval<string>(`${entry}.stale[0].refused`), "round 1's late answers were refused (review «Late marks» was closed, so round 1's late answers were not kept)");
+      await page.waitFor("document.getElementById('status').textContent.includes(\"Not saved: round 1's late answers were refused (review «Late marks» was closed, so round 1's late answers were not kept); kept on this device\")");
       await fetchNow(page);
       await new Promise((done) => setTimeout(done, 600));
       assert.equal(await page.eval<number>("window.lateTries"), 1, "not offered again until more changes of round 1 come");
@@ -1472,6 +1472,166 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
         store.closeReview(r.id);
       });
 
+      /** The desk's state, asked for from now on, held in this tab until `window.answerState()`: it cannot know whether the device is unlocked. */
+      const HOLD_STATE = `(() => {
+        const real = window.fetch, held = [];
+        let holding = true;
+        window.fetch = (url, init) => (String(url) === "/api/state" && holding ? new Promise((done) => held.push(() => done(real(url, init)))) : real(url, init));
+        window.answerState = () => ((holding = false), held.splice(0).forEach((answer) => answer()));
+      })()`;
+      /** The device wiped in `tab`, as its unlock's end or the PIN page does, and the desk loaded again in it. */
+      async function wipedIn(tab: Page): Promise<void> {
+        await tab.eval("import('/device.js').then((m) => m.forgetDevice())");
+        await tab.reloadedBy(() => tab.send("Page.reload"));
+        await tab.waitFor(DRAWN);
+      }
+      const bar = (says: string) => `document.querySelector('.rv-saved').textContent.startsWith(${JSON.stringify(says)})`;
+      const LOCKED_SINCE = "Not kept on this device (the PIN was asked for in another tab since)";
+
+      it("writes back nothing of a review once another tab wiped the device, says so, and keeps it again once the desk answers as unlocked", async () => {
+        const { r, ready, pick, has } = optionsReview("rv-tab-wiped", "Tab wiped", ["A", "B"], ["1"]);
+        const a = await firstTab("Tab wiped", ready, r.id);
+        await pick(a, "A", "choose");
+        await a.waitFor(`${keeps(r.id, "A")} && ${bar("Kept on this device")}`);
+        const b = await secondTab(a, "pass");
+        await a.eval(HOLD_STATE);
+        await wipedIn(b);
+        await pick(a, "B", "discard");
+        await a.waitFor(bar(LOCKED_SINCE));
+        await a.eval("dispatchEvent(new PageTransitionEvent('pagehide'))");
+        assert.deepEqual(await a.eval<string[]>("Object.keys(localStorage).filter((k) => k.startsWith('agent-desk:reviews'))"), [], "nothing of it on the device");
+        await a.eval("window.answerState()");
+        await a.waitFor(`${keeps(r.id, "A", "B")} && ${bar("Kept on this device")}`);
+        await a.eval("window.mode = 'pass'");
+        await a.eval(RUN_HELD);
+        await until(() => has("A") && has("B"), "both marks saved");
+        a.errors.splice(0); // its saves out of reach, as it logs them
+        store.closeReview(r.id);
+      });
+
+      it("loses no mark made in a round replaced, in a tab that may not write to the device: said, kept once it may, and handed to the desk", async () => {
+        const { r, ready, pick, nextRound } = optionsReview("rv-tab-stale", "Tab stale", ["A"], ["1"]);
+        const a = await openReview("Tab stale");
+        await ready(a);
+        await counted(a, r.id);
+        // Its late answers fail until told: what is shelved lives only on the device, or in the page.
+        await a.eval(`(() => {
+          ${HOLD_RETRIES};
+          const real = window.fetch;
+          window.lateFails = true;
+          window.lateFailed = 0;
+          window.fetch = (url, init) => (String(url).endsWith("/late") && window.lateFails ? (window.lateFailed++, Promise.reject(new TypeError("Failed to fetch"))) : real(url, init));
+        })()`);
+        await a.eval(HOLD_STATE);
+        const b = await secondTab(a, "pass");
+        await wipedIn(b);
+        nextRound();
+        await pick(a, "A", "choose");
+        // Refused as of a round replaced, then not taken as a late answer: nothing on its way any more.
+        await a.waitFor("window.lateFailed > 0");
+        await new Promise((t) => setTimeout(t, 300));
+        assert.equal(await a.eval<boolean>(bar(LOCKED_SINCE)), true, await a.eval<string>("document.querySelector('.rv-saved').textContent"));
+        assert.equal(await a.eval<boolean>(`!!${keptEntry(r.id)}`), false);
+        // At once, with no change made after it.
+        const back = `JSON.stringify(${keptEntry(r.id)}?.stale ?? []).includes('"label":"A"')`;
+        assert.equal(await a.eval<boolean>(`import('/device.js').then((m) => (m.unlockedUnder(m.deviceMark()), ${back}))`), true, "on the device once the page knows it unlocked");
+        // Kept by the device now and wiped by the other tab again: gone from there, as the bar says, and never from this page.
+        await a.waitFor(bar("Kept on this device"));
+        await wipedIn(b);
+        await a.waitFor(bar(LOCKED_SINCE));
+        assert.equal(await a.eval<boolean>(`!!${keptEntry(r.id)}`), false);
+        await a.eval("window.answerState()");
+        await a.waitFor(`${back} && ${bar("Kept on this device")}`);
+        await a.eval("window.lateFails = false");
+        await a.eval(RUN_HELD);
+        await until(() => (store.earlierRoundAnswers(r.id)[0]?.late?.changes[OPTIONS_KEY] ?? "").includes('"label":"A"'), "the mark handed to the desk");
+        a.errors.splice(0);
+        store.closeReview(r.id);
+      });
+
+      it("says why the desk refused a round's late answers though the device does not keep them either, promising no send, and with more of them that they go", async () => {
+        const { r, ready, pick, nextRound } = optionsReview("rv-tab-refused", "Tab refused", ["A", "B"], ["1"]);
+        const a = await openReview("Tab refused");
+        await ready(a);
+        await counted(a, r.id);
+        await a.eval(`(() => {
+          ${HOLD_RETRIES};
+          const real = window.fetch;
+          window.lateAnswer = () => Promise.resolve(new Response('{"error":"unreadable"}', { status: 400, headers: { "Content-Type": "application/json" } }));
+          window.fetch = (url, init) => (String(url).endsWith("/late") ? window.lateAnswer() : real(url, init));
+        })()`);
+        await a.eval(HOLD_STATE);
+        const b = await secondTab(a, "pass");
+        await wipedIn(b);
+        nextRound();
+        await pick(a, "A", "choose");
+        const said = "document.querySelector('.rv-saved').textContent";
+        const REFUSED = "Not saved: round 1's late answers were refused (unreadable)";
+        await a.waitFor(`${said} === ${JSON.stringify(`${REFUSED}; ${LOCKED_SINCE}: what the desk did not take stays in this page only, until you close it`)}`);
+        // More of the round, which the desk is still offered: that goes, what it refused does not.
+        await a.eval("window.lateAnswer = () => Promise.reject(new TypeError('Failed to fetch'))");
+        await pick(a, "B", "choose");
+        await a.waitFor(`${said} === ${JSON.stringify(`${LOCKED_SINCE}: your last changes go to the desk from this page while it stays open; what the desk did not take stays in this page only, until you close it`)}`);
+        await a.eval(`window.lateAnswer = () => Promise.resolve(new Response('{"error":"unreadable"}', { status: 400, headers: { "Content-Type": "application/json" } }))`);
+        await a.eval(RUN_HELD);
+        await a.eval("window.answerState()");
+        await a.waitFor(`${said} === ${JSON.stringify(`${REFUSED}; kept on this device`)} && ${keptEntry(r.id)}?.stale?.length === 1`);
+        a.errors.splice(0);
+        store.closeReview(r.id);
+      });
+
+      it("says on the status line, its window closed, that the device keeps no change of a review, until it does", async () => {
+        const { r, ready, pick, has } = optionsReview("rv-tab-line", "Tab line", ["A"], ["1"]);
+        const a = await firstTab("Tab line", ready, r.id);
+        await pick(a, "A", "choose");
+        await a.waitFor(`${keeps(r.id, "A")} && ${bar("Kept on this device")}`);
+        await a.press("Escape");
+        await a.waitFor("!document.getElementById('review').open");
+        // Wiped by another tab and full by the time this one may write again.
+        const b = await secondTab(a, "pass");
+        await a.eval(`(() => {
+          window.realSetItem = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (k, v) { if (/^agent-desk:reviews:[A-Za-z0-9_-]{16,64}$/.test(k)) throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); return window.realSetItem.call(this, k, v); };
+        })()`);
+        await wipedIn(b);
+        const line = "document.getElementById('status').textContent.includes('Not kept on this device (The quota has been exceeded.): your last changes go to the desk from this page while it stays open')";
+        await a.waitFor(line);
+        await a.eval("Storage.prototype.setItem = window.realSetItem");
+        await a.eval("window.mode = 'pass'");
+        await a.eval(RUN_HELD);
+        await until(() => has("A"), "saved from the page");
+        await a.waitFor(`!${line}`);
+        a.errors.splice(0);
+        store.closeReview(r.id);
+      });
+
+      it("leaves what a tab closed kept to a tab that may write to the device, never holding it while it may not", async () => {
+        const { r, ready, pick, has } = optionsReview("rv-tab-unfit", "Tab unfit", ["A"], ["1"]);
+        // Loaded before the wipe, and the desk never heard since.
+        const stale = await open();
+        await stale.eval(HOLD_STATE);
+        const b = await secondTab(stale, "offline");
+        await wipedIn(b);
+        await openReview("Tab unfit", b);
+        await ready(b);
+        await pick(b, "A", "choose");
+        await b.waitFor(`${entries(r.id)}.some((e) => JSON.stringify(e).includes('"label":"A"')) && ${bar("Kept on this device")}`);
+        const part = await b.eval<string>(`${PARTS}.find((k) => JSON.parse(localStorage.getItem(k))[${JSON.stringify(r.id)}])`);
+        pages.splice(pages.indexOf(b), 1);
+        b.errors.splice(0); // its saves out of reach, as it logs them
+        await b.close();
+        // The lock of the tab gone let go, and then asked for by none: a drawing of the stale tab is where it would.
+        const held = `navigator.locks.query().then((s) => s.held.some((l) => l.name === ${JSON.stringify(`agent-desk:sender:${part.slice("agent-desk:reviews:".length)}`)}))`;
+        for (const end = Date.now() + 5000; await stale.eval<boolean>(held); await new Promise((t) => setTimeout(t, 50))) assert.ok(Date.now() < end, "the lock of the tab closed let go within 5 s");
+        await stale.eval("import('/review.js').then((m) => m.sendKept())");
+        await new Promise((t) => setTimeout(t, 300));
+        assert.equal(await stale.eval<boolean>(held), false, "not held by a tab that could not keep it");
+        const c = await secondTab(stale, "pass");
+        await until(() => has("A"), "taken over and sent by the tab that may");
+        await c.waitFor(`!${keptEntry(r.id)}`);
+        store.closeReview(r.id);
+      });
+
       const ROOMLESS = "review changes a page gone kept under";
       const UNTIL_ROOM = "stay there until this device's storage has room: The quota has been exceeded.";
       it("leaves what a tab closed kept where it is while the device's storage has no room for it, and takes it over once there is: sent once", async () => {
@@ -1500,12 +1660,15 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
             return window.realSetItem.call(this, k, v);
           };
         })()`);
+        /** The tab that holds the lock of what the first one keeps, undefined between two. */
+        const holder = () => b.eval<string | undefined>(`navigator.locks.query().then((s) => s.held.find((l) => l.name === ${JSON.stringify(`agent-desk:sender:${aKey.slice("agent-desk:reviews:".length)}`)})?.clientId)`);
+        const first = await holder();
+        assert.ok(first, "the first tab holds its own");
         // The first tab closes, its change never sent: the second gets its lock and has no room to take it over.
         pages.splice(pages.indexOf(a), 1);
         a.errors.splice(0); // its saves out of reach, as it logs them
         await a.close();
-        const held = `navigator.locks.query().then((s) => s.held.some((l) => l.name === ${JSON.stringify(`agent-desk:sender:${aKey.slice("agent-desk:reviews:".length)}`)}))`;
-        for (const end = Date.now() + 5000; !(await b.eval<boolean>(held)); await new Promise((t) => setTimeout(t, 50))) {
+        for (const end = Date.now() + 5000; [undefined, first].includes(await holder()); await new Promise((t) => setTimeout(t, 50))) {
           assert.ok(Date.now() < end, "the second tab holds the closed tab's lock, within 5 s");
           await fetchNow(b);
         }

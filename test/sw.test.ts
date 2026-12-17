@@ -184,9 +184,16 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
   let browser: Browser;
   let server: http.Server;
   let base: string;
-  let mode: "up" | "hung" | "gateway" | "dropped" | "locked" | "slow" | "held" = "up";
-  /** The state's answers held (mode "held"), each sending its answer as the desk gave it when asked. */
+  let mode: "up" | "hung" | "gateway" | "dropped" | "locked" | "slow" | "held" | "heldLocked" = "up";
+  /** The state's answers held (modes "held" and "heldLocked"), each sending its answer as the desk gave it when asked. */
   const heldStates: (() => void)[] = [];
+  /** Once the desk holds a request for the state. */
+  async function stateHeld(): Promise<void> {
+    for (const end = Date.now() + 5000; !heldStates.length; ) {
+      assert.ok(Date.now() < end, "the desk got the state's request");
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
   /** Set, the desk answers as to a device that entered the PIN: with when its unlock ends. Unset, as to this computer. */
   let unlockEnds: number | undefined;
   const SAVED_TEXT = "the desk";
@@ -237,7 +244,9 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
         if (mode === "dropped") return req.socket.destroy(); // no network at all
         const unlock = unlockEnds === undefined ? {} : { "X-Agent-Desk-Unlock-Ends": String(unlockEnds) };
         if (req.url === "/api/state") {
-          if (mode === "locked") return res.writeHead(401, { "Content-Type": "application/json", "X-Agent-Desk-Locked": "1" }).end('{"error":"locked: enter the PIN"}');
+          const locked = () => res.writeHead(401, { "Content-Type": "application/json", "X-Agent-Desk-Locked": "1" }).end('{"error":"locked: enter the PIN"}');
+          if (mode === "locked") return locked();
+          if (mode === "heldLocked") return void heldStates.push(locked);
           // Answered at once, then carried slowly, as a large state over a weak link to a phone.
           if (mode === "held") return void heldStates.push(() => res.writeHead(200, { "Content-Type": "application/json", ...unlock }).end('{"desk":true}'));
           if (mode === "slow") return void (res.writeHead(200, { "Content-Type": "application/json", ...unlock }).write('{"desk":'), setTimeout(() => res.end('"slow"}'), 6000));
@@ -379,15 +388,30 @@ describe("service worker", { skip: chrome ? false : "no Chrome found (set AGENT_
     assert.equal(await fetched("/api/state"), "failed", "nor shown offline");
   });
 
+  it("leaves what a device saved under a newer unlock at a locked answer that arrives after it", async () => {
+    unlockEnds = Date.now() + 3600_000;
+    const { page, fetched, settled, savedCount, savedPaths } = await openDesk();
+    mode = "heldLocked";
+    await page.eval(`void (window.late = fetch("/api/state").then((r) => r.text()))`);
+    await stateHeld();
+    mode = "locked";
+    assert.equal(await fetched("/"), "pin");
+    assert.equal(await savedCount(), 0);
+    // The PIN entered: the desk is saved again.
+    mode = "up";
+    assert.equal(await fetched("/"), "desk");
+    heldStates.shift()?.();
+    assert.match(await page.eval<string>("window.late"), /locked/);
+    await settled();
+    assert.deepEqual(await savedPaths(), ["/"]);
+  });
+
   it("keeps nothing of an answer whose headers arrive after the desk answered it is locked", async () => {
     unlockEnds = Date.now() + 3600_000;
     const { page, fetched, settled, savedCount } = await openDesk();
     mode = "held";
     await page.eval(`void (window.late = fetch("/api/state").then((r) => r.text()))`);
-    for (const end = Date.now() + 5000; !heldStates.length; ) {
-      assert.ok(Date.now() < end, "the desk got the state's request");
-      await new Promise((r) => setTimeout(r, 20));
-    }
+    await stateHeld();
     mode = "locked";
     assert.equal(await fetched("/"), "pin");
     heldStates.shift()?.();

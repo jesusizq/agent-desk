@@ -1,6 +1,7 @@
 // @ts-check
 // Talking to the desk server: the state fetched, writes with the secret.
-import { forgetDevice, h, icon, patch, topDialog, windowHead } from "./dom.js";
+import { deviceMark, FORGOTTEN_KEY, forgetDevice, unlockedUnder } from "./device.js";
+import { h, icon, patch, topDialog, windowHead } from "./dom.js";
 import { LOCKED_HEADER, SAVED_AT_HEADER, SECRET_HEADER, UNLOCK_ENDS_HEADER } from "./headers.js";
 import { TEXT } from "./text.js";
 import { stamp } from "./format.js";
@@ -17,32 +18,52 @@ const NO_ANSWER_MS = 8000;
 /** Once the desk answers: the state over a slow link to a phone. */
 const BODY_MS = 60_000;
 
-/** Set once a device behind the PIN learns its unlock ended (endUnlock): nothing is kept on the device after. */
-export let unlockEnded = false;
-
 /** The unlock ended: the reload brings the PIN page, and the same view after it. @param {Response} res */
 const needsPin = (res) => res.status === 401 && res.headers.has(LOCKED_HEADER);
 
-/** Nothing written on a device behind the PIN outlives its unlock: drafts, unsent messages and review changes go with the saved desk. */
-function endUnlock() {
-  unlockEnded = true;
-  forgetDevice();
+/**
+ * Nothing written on a device behind the PIN outlives its unlock: drafts, unsent messages and review changes go with
+ * the saved desk. `mark`: the device's as what says so was asked of the desk. Another there now, this is heard late (a
+ * tab frozen, the computer asleep): the device was wiped since, what it has may be a newer unlock's, and `late` runs.
+ * @param {string | null} mark @param {() => void} late
+ */
+function endUnlock(mark, late) {
+  if (deviceMark() !== mark) return late();
+  try {
+    forgetDevice();
+  } catch (error) {
+    report(TEXT.lockUntold(/** @type {Error} */ (error).message), error);
+  }
   location.reload();
 }
+/**
+ * The desk answered as locked a request sent under `mark`. Late, it is asked again: locked still, that answer comes
+ * under the device's mark; unlocked since, the page goes on with what it holds, which a reload would lose.
+ * Returns nothing to wait for: load() calls it, and that fetch is queued behind it. @param {string | null} mark
+ */
+const heardLocked = (mark) => endUnlock(mark, () => void refresh());
+// Another tab wiped the device: the desk says whether this one is locked too, or may go on keeping what is written.
+addEventListener("storage", (e) => e instanceof StorageEvent && e.key === FORGOTTEN_KEY && refresh());
 
-let unlockEnds = 0;
 let unlockTimer = 0;
 /**
- * On a device that entered the PIN, the page reloads when the unlock ends: online that brings the PIN
- * page, offline nothing, since the device deletes its saved desk then (sw.js). @param {Response} res
+ * What an answer not locked, to a request sent while the device held `mark` (deviceMark), says of the unlock: from the
+ * desk itself, not a copy saved (sw.js), that the device is unlocked; and on a device that entered the PIN, when that
+ * ends: the page reloads then, which online brings the PIN page, offline nothing, since the device deletes its saved
+ * desk then (sw.js). Both at once, so the timer of an unlock over never runs on a page that writes under the next one.
+ * @param {Response} res @param {string | null} mark
  */
-function reloadAtUnlockEnd(res) {
-  const ends = Number(res.headers.get(UNLOCK_ENDS_HEADER));
+function hearUnlock(res, mark) {
+  const said = res.headers.get(UNLOCK_ENDS_HEADER);
+  const ends = Number(said);
   // Already past by this device's clock (ahead of the computer's): left to the desk's locked answer, as a reload now would repeat.
-  if (!(ends > Date.now()) || ends === unlockEnds) return;
-  unlockEnds = ends;
-  clearTimeout(unlockTimer);
-  unlockTimer = setTimeout(endUnlock, ends - Date.now() + 1);
+  if (said !== null && !(ends > Date.now())) return;
+  if (said !== null) {
+    clearTimeout(unlockTimer);
+    // Late, no answer came since the wipe: maybe offline, where only a reload leaves nothing of the desk shown.
+    unlockTimer = setTimeout(() => endUnlock(mark, () => location.reload()), ends - Date.now() + 1);
+  }
+  if ((res.ok || res.status === 304) && !res.headers.has(SAVED_AT_HEADER)) unlockedUnder(mark);
 }
 
 /** The desk could not be reached: what was sent may be sent again once it answers. */
@@ -50,12 +71,13 @@ export class OfflineError extends Error {}
 
 /** A request to the desk; no connection is said as such, not as fetch's own "Load failed". @param {string} route @param {RequestInit} [init] */
 async function write(route, init) {
+  const mark = deviceMark();
   const res = await fetch(route, init).catch(() => {
     // Given up by the page itself (a bound, or the developer): its own reason, not the desk being away.
     if (init?.signal?.aborted) throw init.signal.reason;
     throw new OfflineError(offlineReason());
   });
-  if (needsPin(res)) endUnlock();
+  if (needsPin(res)) heardLocked(mark);
   return res;
 }
 
@@ -160,7 +182,9 @@ async function replyOf(res) {
   if (res.ok) return body;
   const answer = typeof body === "object" && body !== null ? body : {};
   const error = "error" in answer && typeof answer.error === "string" ? answer.error : null;
-  throw new DeskError(error ?? `${res.status} ${res.statusText}`, res.status, answer, needsPin(res));
+  const locked = needsPin(res);
+  // Not the desk's own "enter the PIN": the page is still here only when the device may be unlocked since (heardLocked).
+  throw new DeskError(locked ? TEXT.lockedWhenAsked : (error ?? `${res.status} ${res.statusText}`), res.status, answer, locked);
 }
 /**
  * Whether a request's failure goes to the desk's error log: not a 409, the desk's state having moved on
@@ -255,10 +279,12 @@ export function refresh() {
 
 /**
  * A read of the state or its history. The answer must begin within NO_ANSWER_MS (a computer asleep
- * leaves the request hanging) and then arrive within BODY_MS: a slow link carries it, slowly.
+ * leaves the request hanging) and then arrive within BODY_MS: a slow link carries it, slowly. `mark`: the device's as
+ * it was sent (endUnlock, hearUnlock).
  * @param {string} route @param {string} version the one shown, answered by a 304 while it is current
  */
 async function read(route, version) {
+  const mark = deviceMark();
   const stop = new AbortController();
   const noAnswer = AbortSignal.timeout(NO_ANSWER_MS);
   const giveUp = () => stop.abort(noAnswer.reason);
@@ -266,7 +292,7 @@ async function read(route, version) {
   const res = await fetch(route, { headers: version ? { "If-None-Match": version } : {}, signal: stop.signal }).finally(() => noAnswer.removeEventListener("abort", giveUp));
   const slow = AbortSignal.timeout(BODY_MS);
   slow.addEventListener("abort", () => stop.abort(slow.reason));
-  return { res, body: res.ok ? /** @type {unknown} */ (await res.json()) : null };
+  return { res, mark, body: res.ok ? /** @type {unknown} */ (await res.json()) : null };
 }
 
 /** The state with its history in it, as the page reads the desk: a record in both is the history's, fetched after. @param {LiveState} live @param {DeskHistory} past @returns {DeskState} */
@@ -293,9 +319,9 @@ async function load() {
   requestsWaiting++;
   askedAt = Date.now();
   try {
-    const { res, body } = await read("/api/state", etag);
-    if (needsPin(res)) return endUnlock();
-    reloadAtUnlockEnd(res);
+    const { res, mark, body } = await read("/api/state", etag);
+    if (needsPin(res)) return heardLocked(mark);
+    hearUnlock(res, mark);
     ui.refused = res.status === 421;
     savedAt = res.headers.get(SAVED_AT_HEADER);
     if (res.status !== 304) {
@@ -303,7 +329,7 @@ async function load() {
       const live = /** @type {LiveState} */ (body);
       if (live.history !== history.version) {
         const past = await read("/api/history", history.version);
-        if (needsPin(past.res)) return endUnlock();
+        if (needsPin(past.res)) return heardLocked(past.mark);
         if (!past.res.ok && past.res.status !== 304) throw new DeskError(`GET /api/history: the desk answered ${past.res.status}`, past.res.status, {});
         if (past.res.ok) history = /** @type {DeskHistory} */ (past.body);
       }

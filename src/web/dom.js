@@ -447,20 +447,6 @@ export function byId(id) {
 export const inTextField = (el) => !!el?.closest("input, textarea, select, [contenteditable]");
 /** Every box of a draft on the page (bindDraft, drafts.js): the window and the board's card can each show a question. @param {string} key */
 export const boxesOf = (key) => /** @type {(HTMLInputElement | HTMLTextAreaElement)[]} */ ([...document.querySelectorAll(`[data-draft="${CSS.escape(key)}"]`)]);
-/** What begins the name of each draft kept on this device (draft-store.js); a device behind the PIN drops them when its unlock ends. */
-export const DRAFTS_KEY = "agent-desk:drafts";
-/**
- * What begins the keys where the page keeps, per review, the changes not saved to the desk yet (a key a desk page,
- * `<REVIEWS_KEY>:<sender>`; the key alone holds what an older desk page kept) and where it was scrolled
- * (`<REVIEWS_KEY>:device`); dropped with the drafts.
- */
-export const REVIEWS_KEY = "agent-desk:reviews";
-/** Where the page keeps the projects chosen in its filter on this device; dropped with the drafts. */
-export const PROJECTS_KEY = "agent-desk:projects";
-/** Drops what a device behind the PIN keeps of the desk in its storage, once its unlock ended (endUnlock, the PIN page). */
-export function forgetDevice() {
-  for (const key of Object.keys(localStorage)) if ([DRAFTS_KEY, REVIEWS_KEY, PROJECTS_KEY].some((kept) => key === kept || key.startsWith(`${kept}:`))) localStorage.removeItem(key);
-}
 
 /** The page's windows (index.html): a backdrop click and going back to the board treat them alike. */
 export const WINDOWS = /** @type {const} */ (["result", "session", "zoom", "review", "review-send", "replies-edit", "msg-focus", "board-move", "board-waits", "board-archive", "project-note", "start-session", "switcher", "board-file"]);

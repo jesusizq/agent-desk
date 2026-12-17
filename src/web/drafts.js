@@ -3,12 +3,12 @@
 // typing in it writes the draft, and a write from anywhere shows in every field of it. Nothing moves or drops a draft
 // but the developer (or the unlock's end): one whose box cannot show now is listed as unsent text (unsent.js), and back
 // in its box once that can. How it is kept on the device, and between tabs, is the store's (draft-store.js).
-import { boxesOf, DRAFTS_KEY, onKept } from "./dom.js";
+import { deviceStorage, DRAFTS_KEY, keepsDevice, onKeepsAgain } from "./device.js";
+import { boxesOf, onKept } from "./dom.js";
 import { TEXT } from "./text.js";
 import { draftStore } from "./draft-store.js";
 import { fitBox } from "./layout.js";
 import { report } from "./pieces.js";
-import { unlockEnded } from "./server.js";
 
 /** @typedef {import("./draft-store.js").Draft} Draft */
 /** @typedef {import("./draft-store.js").Sending} Sending */
@@ -36,20 +36,21 @@ function standing(key, draft) {
 /** @type {string[]} */
 const dropped = [];
 const store = draftStore({
-  storage: localStorage,
+  storage: deviceStorage,
   name: DRAFTS_KEY,
   tab: crypto.randomUUID().slice(0, 6),
   now: Date.now,
   standing,
-  keeping: () => !unlockEnded, // the reload to the PIN page must not write them back
   changed: (key) => boxesOf(key).forEach(show),
   refused: (error) => report(TEXT.draftsUnkept(/** @type {Error} */ (error).message), error),
+  locked: () => !keepsDevice(),
   unreadable(what) {
     dropped.push(what); // the status line shows the last report only
     report(TEXT.pageError(`saved drafts unreadable, dropped: ${dropped.join(", ")}`));
   },
 });
 addEventListener("storage", (e) => e instanceof StorageEvent && store.hear(e.key, e.newValue));
+onKeepsAgain(store.keepAgain);
 
 // ---------- Its boxes ----------
 

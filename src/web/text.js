@@ -530,6 +530,12 @@ export const TEXT = {
   pageError: (m) => `Page error: ${m}`,
   /** @param {string} m */
   draftsUnkept: (m) => `This browser cannot keep what you write (${m}): it stays on this page until you close it.`,
+  /** Why this page does not keep something on the device: it may still be locked, for all the page knows. */
+  lockedSince: "the PIN was asked for in another tab since",
+  /** Why the desk refused a request sent before the device was unlocked again. */
+  lockedWhenAsked: "this device was locked when the desk was asked",
+  /** The unlock ended, and the device had no room to tell its other tabs. @param {string} why */
+  lockUntold: (why) => `This device could not tell its other tabs that the PIN is needed (${why}): close them, as they may still keep what you write.`,
   /** @param {string} m */
   noSavedDesk: (m) => `This browser cannot keep the desk to show while the computer is off (${m}); the desk works as usual.`,
   /** The board: one kanban of every project's board, cards grouped by project in each column. */
@@ -1247,12 +1253,19 @@ export const TEXT = {
     /** @param {string} why */
     notSaved: (why) => `Not saved: ${why}`,
     offlineSaved: "Kept on this device: saved to the desk once it answers",
-    /** @param {string} why */
-    failedKept: (why) => `${why}; kept on this device and tried again shortly`,
-    /** The device's storage refused what waits for the desk (full): it still goes from this page. @param {string} why */
-    notKeptHere: (why) => `Not kept on this device (${why}): your last changes go to the desk from this page while it stays open`,
-    /** Send or Close refused: the desk does not hold the last changes yet. */
-    unsaved: "Not saved to the desk yet: your last changes are kept on this device; try again shortly",
+    /** After why a change is not saved, what becomes of it while the device keeps it. */
+    keptHere: "kept on this device",
+    keptTrying: "kept on this device and tried again shortly",
+    /**
+     * The device's storage refuses what the desk does not hold (full, or locked since): `goes`, some of it is still sent
+     * from this page; `stays`, some is not, refused by the desk or of a round not known. @param {string} why @param {boolean} goes @param {boolean} stays
+     */
+    notKeptHere: (why, goes, stays) => {
+      const what = [goes ? "your last changes go to the desk from this page while it stays open" : "", stays ? "what the desk did not take stays in this page only, until you close it" : ""].filter(Boolean).join("; ");
+      return `Not kept on this device (${why})${what ? `: ${what}` : ""}`;
+    },
+    /** Send or Close refused: the desk does not hold the last changes yet. @param {string} [unkept] that the device does not keep them */
+    unsaved: (unkept) => `Not saved to the desk yet: ${unkept ?? "your last changes are kept on this device; try again shortly"}`,
     /** @param {string} reply */
     savedOddReply: (reply) => `Saved, but the desk's reply was malformed (no revision): ${reply}`,
     /** @param {number} n @param {string} reply */
@@ -1261,11 +1274,11 @@ export const TEXT = {
     sync: (from) => (from ? `New changes from your ${from}` : "New changes made elsewhere"),
     newRound: "A new round was published",
     /** @param {number} n */
-    staleRound: (n) => `A new round was published: your last changes${n ? ` to round ${n}` : ""} were not saved into it (kept on this device)`,
+    staleRound: (n) => `A new round was published: your last changes${n ? ` to round ${n}` : ""} were not saved into it`,
     /** @param {number} n */
     lateKept: (n) => `A new round was published: your last changes to round ${n} were kept as its late answers, apart from the new round`,
     /** @param {number} n @param {string} why */
-    lateRefused: (n, why) => `round ${n}'s late answers were refused (${why}); kept on this device`,
+    lateRefused: (n, why) => `round ${n}'s late answers were refused (${why})`,
     /** @param {number} n */
     late: (n) => `Round ${n} has late answers, changed after the next round was published: the session has not seen them`,
     /** @param {number} n */

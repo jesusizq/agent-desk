@@ -108,10 +108,12 @@ async function networkOrSaved(e, key, saved = savedCopy, stop) {
   const era = forgotten;
   const network = fetch(request, { signal: giveUp.signal }).then(async (res) => {
     // The PIN page is not the desk, and says this device's unlock ended: what it kept goes too.
+    // Not at an answer read late (the computer asleep), all it kept then gone since: what it has is a newer unlock's.
     // A failed delete is logged, not thrown: thrown, it would have the saved copy answer instead of the PIN page.
-    if (res.headers.has(LOCKED_HEADER)) await forget().catch((error) => console.error("agent-desk: could not delete the saved desk once locked:", error));
-    // Kept as it arrives, not before answering: the computer answered, and a slow link may take long to carry it all.
-    else if (res.ok && !unlockEnded(res) && saved === savedCopy) {
+    if (res.headers.has(LOCKED_HEADER)) {
+      if (era === forgotten) await forget().catch((error) => console.error("agent-desk: could not delete the saved desk once locked:", error));
+    } else if (res.ok && !unlockEnded(res) && saved === savedCopy) {
+      // Kept as it arrives, not before answering: the computer answered, and a slow link may take long to carry it all.
       const keeping = keep(key, res.clone(), era);
       try {
         e.waitUntil(keeping);

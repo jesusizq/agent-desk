@@ -115,6 +115,7 @@ const STATIC: Record<string, string> = {
   "/dictate-worklet.js": "text/javascript; charset=utf-8",
   "/wave.js": "text/javascript; charset=utf-8",
   "/dom.js": "text/javascript; charset=utf-8",
+  "/device.js": "text/javascript; charset=utf-8",
   "/motion.js": "text/javascript; charset=utf-8",
   "/theme.js": "text/javascript; charset=utf-8",
   "/text.js": "text/javascript; charset=utf-8",
@@ -141,7 +142,7 @@ export const SEEN_BODY_LIMIT = SEEN_IDS_MAX * 132 + 64;
  * What a device may load before it is unlocked: the PIN page's assets, and the modules the service worker
  * imports, which Safari fetches without the unlock cookie (sw.js itself comes with it). Code, never data.
  */
-const UNLOCK_ASSETS = new Set(["/saved.js", "/headers.js", "/error-rules.js", "/review-rules.js", "/review-ops.js", "/unlock.js", "/dom.js", "/input-rules.js", "/mark-rules.js", "/runs.js", "/text.js", "/theme.js", "/style.css", "/favicon.svg", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"]);
+const UNLOCK_ASSETS = new Set(["/saved.js", "/headers.js", "/error-rules.js", "/review-rules.js", "/review-ops.js", "/unlock.js", "/dom.js", "/device.js", "/input-rules.js", "/mark-rules.js", "/runs.js", "/text.js", "/theme.js", "/style.css", "/favicon.svg", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"]);
 /** Marks what a locked device gets: the device never keeps the PIN page as the desk, and drops the desk it kept (sw.js). */
 const LOCKED = { [LOCKED_HEADER]: "1" };
 const YEAR_S = 31_536_000;

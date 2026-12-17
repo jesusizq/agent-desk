@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import ts from "typescript";
 import { filesUnder } from "./sources.ts";
 
 // CLAUDE.md › Hard constraints: a provider enters only through its adapter in adapters/<provider>/, so the
@@ -70,6 +71,28 @@ function adapterRefs(file: string, source: string): string[] {
     .split("\n")
     .map((line) => codeOf(file, line))
     .filter((code) => ADAPTERS_FOLDER.test(code));
+}
+
+/**
+ * Each use of a browser's storage in a page's module that could write it, or hand it to what would: its code, a write's
+ * up to its key. Read as code, not by the line: a string may hold what looks like a comment.
+ */
+function storageWrites(source: string): string[] {
+  const out: string[] = [];
+  const visit = (node: ts.Node): void => {
+    ts.forEachChild(node, visit);
+    // Also by its owner's name: window.localStorage, window["localStorage"].
+    const inBrackets = ts.isStringLiteralLike(node) && ts.isElementAccessExpression(node.parent);
+    if (!(ts.isIdentifier(node) || inBrackets) || !/^(?:local|session)Storage$/.test(node.text)) return;
+    const storage = inBrackets || (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) ? node.parent : node;
+    const use = storage.parent;
+    const call = use.parent;
+    if (ts.isPropertyAccessExpression(use) && ts.isCallExpression(call) && call.expression === use) {
+      if (use.name.text !== "getItem" && use.name.text !== "removeItem") out.push(`${use.getText()}(${call.arguments[0]?.getText() ?? ""}`);
+    } else if (!ts.isCallExpression(use) || use.expression.getText() !== "Object.keys") out.push(use.getText());
+  };
+  visit(ts.createSourceFile("page.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS));
+  return out;
 }
 
 /** Whether a launcher in bin/ runs a file under adapters/, as an adapter's own entry must. */
@@ -240,5 +263,25 @@ describe("architecture", () => {
       NAMES_ADAPTERS.map(({ file, line }) => ({ file, line })),
       "an adapter talks to the core through the protocol (files, the CLI, the HTTP API), never the other way",
     );
+  });
+
+  it("writes what the device keeps only through its guarded storage, but for what holds no text of the developer's or a session's", () => {
+    const unguarded = under("src/web", /\.js$/)
+      .filter((file) => file !== "src/web/device.js" && file !== "src/web/review-shim.js") // its own copy, in a review's frame, of no storage
+      .flatMap((file) => storageWrites(read(file)).map((use) => `${path.basename(file)} ${use}`));
+    assert.deepEqual(unguarded.sort(), [
+      "alerts.js localStorage.setItem(ALERTS[k]", // which alerts are on
+      "dictate.js localStorage.setItem(MIC_GRANTED_KEY", // the microphone was allowed
+      "header.js localStorage.setItem(key", // the theme and the text size
+      "saved.js localStorage.setItem(FAILED_KEY", // why the browser refused the service worker
+    ]);
+  });
+
+  it("sees each use of the browser's storage that could write it, wherever it stands on its line", () => {
+    assert.deepEqual(storageWrites('const at = "a // b"; localStorage.setItem(AT, at);'), ["localStorage.setItem(AT"]);
+    assert.deepEqual(storageWrites("sessionStorage.setItem(KEY, text); window.localStorage.setItem(KEY, text);"), ["sessionStorage.setItem(KEY", "window.localStorage.setItem(KEY"]);
+    assert.deepEqual(storageWrites('window["localStorage"].setItem(KEY, text); window["localStorage"].getItem(KEY);'), ['window["localStorage"].setItem(KEY']);
+    assert.deepEqual(storageWrites("const s = localStorage; keep(sessionStorage); localStorage[KEY] = text;"), ["s = localStorage", "keep(sessionStorage)", "localStorage[KEY]"]);
+    assert.deepEqual(storageWrites("/* localStorage.setItem(KEY, text) */ localStorage.getItem(KEY); localStorage.removeItem(KEY); Object.keys(localStorage); // localStorage.clear()"), []);
   });
 });

@@ -2,7 +2,8 @@
 // Quick add: «+ Add» opens one line at the top of To do; Enter adds the card it names to the end of its project's
 // To do and the line stays, empty, for the next; Escape or a press outside closes it. The add is sent, drawn
 // and said as every edit of a board is (edits.js), but a title the desk refuses, said under the line that holds it.
-import { h, PROJECTS_KEY } from "./dom.js";
+import { deviceStorage, keepsDevice, PROJECTS_KEY } from "./device.js";
+import { h } from "./dom.js";
 import { lineTrim } from "./input-rules.js";
 import { TEXT } from "./text.js";
 import { sendEdit, unrecordedOr } from "./edits.js";
@@ -126,7 +127,7 @@ function add(project, title) {
       lands: () => {
         // Written, it has an id the page does not know yet: named by its title, which still names it then (isCard).
         glow(project, { title });
-        localStorage.setItem(LAST_KEY, project);
+        if (keepsDevice()) deviceStorage.setItem(LAST_KEY, project);
         const typed = box();
         if (typed && lineTrim(typed.value) === title) typed.value = "";
         arrived(title);

@@ -2,14 +2,15 @@
 // Reviews: a page a session made for the developer to review, published to the desk. It opens filling
 // the window in a sandboxed frame, under a slim bar; what the page saves goes to the desk, so the
 // review goes on from any device, days later, and its answers are sent to the session from here.
-import { dialog, h, icon, patch, REVIEWS_KEY } from "./dom.js";
+import { deviceStorage, FORGOTTEN_KEY, keepsDevice, onKeepsAgain, REVIEWS_KEY } from "./device.js";
+import { dialog, h, icon, patch } from "./dom.js";
 import { logError } from "./errors.js";
 import { TEXT } from "./text.js";
 import { ago, dayLabel, stamp } from "./format.js";
 import { armedButton } from "./control.js";
 import { badge, inform, localLink, projectMark, report, sayIn, sheetError, shortUrl } from "./pieces.js";
 import { bindDraft, draftKind, draftWent, textOf } from "./drafts.js";
-import { DeskError, getJson, OfflineError, post, postJson, refresh, run, statusLine, unlockEnded } from "./server.js";
+import { DeskError, getJson, OfflineError, post, postJson, refresh, run, statusLine } from "./server.js";
 import { absent, data, ID, isLive, label, ON_THIS_MACHINE, page, S, takesMessages, ui } from "./state.js";
 import { LOCAL_URL, LOCAL_URL_MAX } from "./input-rules.js";
 import { CHANGE_ID, foldOps, opKey, readGroups, readReviewOp, REVIEW_OPS_MAX } from "./review-ops.js";
@@ -91,15 +92,19 @@ const DEVICE_KEY = `${REVIEWS_KEY}:device`;
  * @typedef {{ at?: number, raw?: number }} OnDevice
  */
 /**
- * What this page could not write to the device's storage (full), by key, used in its place until a write succeeds,
- * and why, which the bar says while anything of the review open waits. @type {Map<string, string>}
+ * What this page could not write to the device's storage (full, or locked since: deviceStorage), by key, used in its
+ * place until a write succeeds, and why, which the bar says while anything of the review open waits. @type {Map<string, string>}
  */
 const unwritten = new Map();
 /** @type {string | undefined} */
 let notKeptWhy;
+/** Takes it back from the status line, if said there. @type {(() => void) | undefined} */
+let unsay;
+/** This page's part as last written (OWN_KEY), read here and not there: another tab's wipe takes it from the device while this page stays open. @type {string | null} */
+let ownPart = null;
 /** What the device keeps under `key`, by review. @param {string} key @returns {Record<string, Kept & OnDevice>} */
 function keptAt(key) {
-  const raw = unwritten.get(key) ?? localStorage.getItem(key);
+  const raw = unwritten.get(key) ?? (key === OWN_KEY ? ownPart : localStorage.getItem(key));
   if (raw === null) return {};
   try {
     const v = /** @type {unknown} */ (JSON.parse(raw));
@@ -118,31 +123,41 @@ const kept = () => keptAt(OWN_KEY);
 const onDevice = () => keptAt(DEVICE_KEY);
 /** `all` written under `key`, none left: the key removed. @param {string} key @param {Record<string, Kept & OnDevice>} all @param {string} id the review it was written for */
 function writeAt(key, all, id) {
-  if (unlockEnded) return; // the reload to the PIN page must not write them back
   const error = put(key, all);
   if (error === undefined) return;
-  // Full (a phone's quota): this page goes on from its memory, and what waits still goes to the desk from it. The
-  // older copy goes: reloaded, it would send again, under a new id, what this page sent since (the bar says so).
+  // Full (a phone's quota) or locked since: this page goes on from its memory, and what waits still goes to the desk
+  // from it. The older copy goes: reloaded, it would send again, under a new id, what this page sent since (the bar
+  // says so).
   localStorage.removeItem(key);
   unwritten.set(key, JSON.stringify(all));
   const first = notKeptWhy === undefined;
-  notKeptWhy = TEXT.review.notKeptHere(/** @type {Error} */ (error).message);
-  if (first) (current?.id === id ? logError : report)(notKeptWhy, error);
+  notKeptWhy = /** @type {Error} */ (error).message;
+  if (first) {
+    const text = unkeptText(notKeptWhy, id ? [id] : Object.keys(kept()));
+    if (current?.id === id) logError(text, error);
+    else unsay = report(text, error);
+  }
   paintBar();
 }
 /**
- * `all` written under `key`, none left: the key removed; the storage's error when it is full, the key then left as
+ * `all` written under `key`, none left: the key removed; the storage's error when it refuses, the key then left as
  * it was (a failed setItem changes nothing). @param {string} key @param {Record<string, Kept & OnDevice>} all @returns {unknown}
  */
 function put(key, all) {
+  const raw = Object.keys(all).length ? JSON.stringify(all) : null;
   try {
-    if (Object.keys(all).length) localStorage.setItem(key, JSON.stringify(all));
+    if (raw !== null) deviceStorage.setItem(key, raw);
     else localStorage.removeItem(key);
   } catch (error) {
     return error ?? new Error("the storage refused the write");
   }
+  if (key === OWN_KEY) ownPart = raw;
   unwritten.delete(key);
-  if (!unwritten.size) notKeptWhy = undefined;
+  if (!unwritten.size) {
+    notKeptWhy = undefined;
+    unsay?.();
+    unsay = undefined;
+  }
   return undefined;
 }
 /** What the device keeps under `key`, review `id`'s entry changed as `change` says. @template {Kept & OnDevice} T @param {string} key @param {string} id @param {(k: T) => T} change */
@@ -157,8 +172,8 @@ function changedAt(key, id, change) {
 const keepAt = (key, id, change) => writeAt(key, changedAt(key, id, change), id);
 /** In this page's part. @param {string} id @param {(k: Kept) => Kept} change */
 const keep = (id, change) => keepAt(OWN_KEY, id, change);
-/** In the device's. @param {string} id @param {(k: OnDevice) => OnDevice} change */
-const keepOnDevice = (id, change) => keepAt(DEVICE_KEY, id, change);
+/** In the device's, nothing the developer wrote: let go while the device may be locked, as its copy of the page (`raw`) went at the wipe. @param {string} id @param {(k: OnDevice) => OnDevice} change */
+const keepOnDevice = (id, change) => void (keepsDevice() && keepAt(DEVICE_KEY, id, change));
 /** The operations kept, read as a page's are (an older desk page's set, remove and clear among them). @param {string} id @param {unknown} ops @returns {Op[]} */
 function opsKept(id, ops) {
   if (!Array.isArray(ops)) return [];
@@ -228,6 +243,20 @@ const pending = new Map();
 const sending = new Map();
 /** Whether anything of a review has not reached the desk yet. @param {string} id */
 const waits = (id) => pending.has(id) || sending.has(id);
+/** Whether a shelved change goes to the desk from here (handOver): its round known, and not refused since more was added to it. @param {Shelved} x */
+const offered = (x) => x.round >= 1 && x.refused === undefined;
+/** That the device does not keep, for `why`, what reviews `ids` have not saved to the desk, and what becomes of it. @param {string} why @param {string[]} ids */
+function unkeptText(why, ids) {
+  const stale = ids.flatMap((id) => kept()[id]?.stale ?? []);
+  return TEXT.review.notKeptHere(why, ids.some(waits) || stale.some(offered), !stale.every(offered));
+}
+/** The same of review `id`, if so: undefined while the device keeps it, or nothing of it waits, its earlier rounds' late answers among it. @param {string} id */
+function unkeptOf(id) {
+  const why = notKeptWhy ?? (keepsDevice() ? undefined : TEXT.lockedSince);
+  return why !== undefined && (waits(id) || kept()[id]?.stale?.length) ? unkeptText(why, [id]) : undefined;
+}
+/** What is said of review `id`, then what becomes of what it tells of: `ifKept` while the device keeps it, else that it does not. @param {string} id @param {string} text @param {string} [ifKept] */
+const withKept = (id, text, ifKept) => [text, unkeptOf(id) ?? ifKept].filter(Boolean).join("; ");
 /** What waits for a review and what is on its way, kept on this device as they are in this page. @param {string} id */
 function keepQueue(id) {
   keep(id, (k) => queued(id, k));
@@ -237,11 +266,19 @@ function queued(id, k) {
   const p = pending.get(id);
   return { ...k, ops: p?.ops.length ? p.ops : undefined, progress: p?.progress, summary: p?.summary, round: p?.round, sending: sending.get(id) };
 }
+// Wiped meanwhile, the device takes back all of this page's part; where it was in each review was of the copies wiped with it.
+onKeepsAgain(() => {
+  unwritten.delete(DEVICE_KEY);
+  for (const key of new Set([OWN_KEY, ...unwritten.keys()])) writeAt(key, keptAt(key), "");
+  paintBar();
+});
+// And until then, the bar says it is not kept.
+addEventListener("storage", (e) => e instanceof StorageEvent && e.key === FORGOTTEN_KEY && paintBar());
 /** @type {Set<string>} reviews whose changes are on their way */
 const flying = new Set();
 /** @type {Map<string, number>} */
 const timers = new Map();
-/** `error`, `note`: what the bar says, `error` as a failure. @type {Map<string, "saving" | "saved" | "kept" | { error: string } | { note: string }>} */
+/** `error`, `note`: what the bar says, `error` as a failure, and `ifKept` after it (withKept). @type {Map<string, "saving" | "saved" | "kept" | { error: string, ifKept?: string | undefined } | { note: string }>} */
 const status = new Map();
 /** Late answers on their way to the desk, by review and round (`<id> <round>`, handOver). @type {Set<string>} */
 const handing = new Set();
@@ -324,7 +361,6 @@ const untaken = new Set();
  * @param {string} key @param {string} id @param {Kept} k
  */
 function adopted(key, id, k) {
-  if (unlockEnded) return false; // the reload to the PIN page writes nothing: it stays where it is
   const p = pendingOf(id, k);
   if (p) pending.set(id, p);
   const b = batchOf(id, k);
@@ -365,8 +401,9 @@ function joinStale(earlier, later) {
   }
   return [...all.filter((x) => x.id !== undefined), ...open.values()];
 }
-/** The parts of pages gone taken over: those whose lock this page holds, and the others' lock asked for. */
+/** The parts of pages gone taken over: those whose lock this page holds, and the others' lock asked for; none while this page could not keep them, for a page that can. */
 function takeOver() {
+  if (!keepsDevice()) return;
   for (const key of othersParts()) {
     if (locked.has(key)) adopt(key);
     else if (owning === "locks") claim(key);
@@ -540,13 +577,12 @@ async function flush(id) {
   if (waits(id) && !keptBack) await flush(id);
   else await refresh(); // the review's progress, as the desk now reads it, before anything relies on it (Send's line)
 }
-/** A review's save failed: its window's bar says why while it is open; closed, the status line does. @param {string} id @param {string} why @param {unknown} error */
-const tellNotSaved = (id, why, error) => tellFailed(id, TEXT.review.notSaved(why), error);
-/** What went wrong saving a review, said in its window's bar while it is open, else on the status line. @param {string} id @param {string} text @param {unknown} [error] */
-function tellFailed(id, text, error = new Error(text)) {
-  status.set(id, { error: text });
-  if (current?.id === id) logError(text, error);
-  else report(text, error);
+/** A review's save failed: its window's bar says why while it is open; closed, the status line does. @param {string} id @param {string} why @param {unknown} error @param {string} [ifKept] */
+const tellNotSaved = (id, why, error, ifKept) => tellFailed(id, TEXT.review.notSaved(why), error, ifKept);
+/** What went wrong saving a review, said in its window's bar while it is open, else on the status line. @param {string} id @param {string} text @param {unknown} [error] @param {string} [ifKept] (withKept) */
+function tellFailed(id, text, error = new Error(text), ifKept) {
+  status.set(id, { error: text, ifKept });
+  (current?.id === id ? logError : report)(withKept(id, text, ifKept), error);
 }
 /**
  * A save of review `id` kept on this device to go again at its next try (retryLater): out of reach, also once the
@@ -557,7 +593,7 @@ function keptForLater(id, what, error) {
   const away = error instanceof OfflineError;
   retryLater(id, what, away);
   if (away) return void status.set(id, "kept");
-  tellNotSaved(id, TEXT.review.failedKept(/** @type {Error} */ (error).message), error);
+  tellNotSaved(id, /** @type {Error} */ (error).message, error, TEXT.review.keptTrying);
 }
 /**
  * Changes made in a round a newer one replaced (or of a round not known), which the desk refuses or could record
@@ -597,8 +633,8 @@ function shelve(id, p, where) {
     status.set(id, "saving");
     return void handOver(id);
   }
-  status.set(id, { error: TEXT.review.notSaved(TEXT.review.staleRound(round)) });
-  if (!known && current?.id !== id) inform(TEXT.review.staleRound(round));
+  status.set(id, { error: TEXT.review.notSaved(TEXT.review.staleRound(round)), ifKept: TEXT.review.keptHere });
+  if (!known && current?.id !== id) inform(withKept(id, TEXT.review.staleRound(round), TEXT.review.keptHere));
 }
 /**
  * Hands the desk what this device keeps of rounds a newer one replaced, each as its round's late answers, one
@@ -615,7 +651,7 @@ async function handOver(id) {
     const all = kept()[id]?.stale ?? [];
     const onItsWay = sending.get(id)?.round;
     // A round's entries go one at a time, in the order kept: the first with an id, else the one not sent yet.
-    const x = all.find((y) => y.round >= 1 && y.refused === undefined && y.round !== onItsWay && !handing.has(`${id} ${y.round}`) && y === (all.find((z) => z.round === y.round && z.id !== undefined) ?? y) && !tried.has(`${y.round} ${y.id ?? ""}`));
+    const x = all.find((y) => offered(y) && y.round !== onItsWay && !handing.has(`${id} ${y.round}`) && y === (all.find((z) => z.round === y.round && z.id !== undefined) ?? y) && !tried.has(`${y.round} ${y.id ?? ""}`));
     if (!x) return;
     tried.add(`${x.round} ${x.id ?? ""}`);
     /** @type {Shelved & { id: string, sender: string }} */
@@ -667,7 +703,7 @@ async function handOver(id) {
         return { ...k, stale: all.flatMap((y) => (y === sent ? [] : y === later ? [joined] : [y])) };
       });
       answered(id, "late");
-      tellNotSaved(id, why, error);
+      tellNotSaved(id, why, error, TEXT.review.keptHere);
     } finally {
       handing.delete(key);
     }
@@ -686,7 +722,7 @@ async function flushNow(id) {
  */
 async function savedFirst(id) {
   await flushNow(id);
-  if (waits(id)) throw new Error(TEXT.review.unsaved);
+  if (waits(id)) throw new Error(TEXT.review.unsaved(unkeptOf(id)));
 }
 /**
  * Changes kept offline go once the desk answers again (those the desk failed, at their next try), and those of rounds
@@ -702,7 +738,7 @@ export function sendKept() {
     if (R(id)) void flush(id);
     else (pending.delete(id), sending.delete(id), keep(id, (k) => ({ stale: k.stale }))); // the review is gone from the desk: its changes have nowhere to go, those kept apart stay
   }
-  for (const [id, k] of Object.entries(kept())) if (due(id, "late") && k.stale?.some((x) => x.round >= 1 && x.refused === undefined && !handing.has(`${id} ${x.round}`))) void handOver(id);
+  for (const [id, k] of Object.entries(kept())) if (due(id, "late") && k.stale?.some((x) => offered(x) && !handing.has(`${id} ${x.round}`))) void handOver(id);
 }
 
 // ---------- The review open ----------
@@ -852,10 +888,12 @@ function drawView() {
   if (!r) return;
   const t = TEXT.review;
   const s = S(r.sessionId);
-  const st = notKeptWhy !== undefined && waits(r.id) ? { error: notKeptWhy } : status.get(r.id);
-  const failed = typeof st === "object" && "error" in st;
-  const saved = st === "saving" ? t.saving : st === "kept" ? t.offlineSaved : typeof st === "object" ? ("error" in st ? st.error : st.note) : t.saved;
-  const everywhere = st === undefined || st === "saved" ? (ON_THIS_MACHINE ? h("span", { class: "lbl-long" }, t.savedEverywhere) : null) : null;
+  const unkept = unkeptOf(r.id);
+  const st = status.get(r.id);
+  const refused = typeof st === "object" && "error" in st ? st : undefined;
+  const failed = refused !== undefined || unkept !== undefined;
+  const saved = typeof st === "object" ? withKept(r.id, "error" in st ? st.error : st.note, refused?.ifKept) : (unkept ?? (st === "saving" ? t.saving : st === "kept" ? t.offlineSaved : t.saved));
+  const everywhere = !failed && (st === undefined || st === "saved") ? (ON_THIS_MACHINE ? h("span", { class: "lbl-long" }, t.savedEverywhere) : null) : null;
   const name = projectMark(r.project.name)[1];
   const sent = sentMark(r);
   const line = h("i", {});
@@ -884,7 +922,7 @@ function drawView() {
           missingCount(current, countOf(current.progress ?? r.progress)),
           sent ? [h("span", { class: "rv-dot" }, "·"), h("span", { class: "rv-sent-at" }, sent)] : null,
           h("span", { class: "rv-dot" }, "·"),
-          h("span", { class: `rv-saved${st === "saving" ? " saving" : failed ? " failed" : st === undefined || st === "saved" ? " ok" : ""}`, title: saved, role: "status" }, failed ? icon("x") : icon("check"), h("span", {}, saved, everywhere)),
+          h("span", { class: `rv-saved${failed ? " failed" : st === "saving" ? " saving" : st === undefined || st === "saved" ? " ok" : ""}`, title: saved, role: "status" }, failed ? icon("x") : icon("check"), h("span", {}, saved, everywhere)),
         ),
       ),
       current.sync

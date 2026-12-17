@@ -457,6 +457,50 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     await page.press("Escape");
   });
 
+  /** What the server answers from now on a device whose 24 hours ended; a reload loads the page's real fetch again. */
+  const LOCKED_NEXT = `(() => {
+    window.beforeReload = true;
+    const real = window.fetch;
+    window.fetch = (url, init) => String(url) === "/api/state" ? Promise.resolve(new Response("{}", { status: 401, headers: { "X-Agent-Desk-Locked": "1" } })) : real(url, init);
+  })()`;
+  /** The desk's state asked for from now on answered only by `window.answerState(saved)`, the requests so far, `saved` as the copy a device keeps of it (sw.js). */
+  const STATE_HELD = `(() => {
+    const real = window.fetch;
+    const held = [];
+    window.fetch = (url, init) => String(url) === "/api/state" ? real(url).then(async (r) => [await r.text(), r.headers.get("ETag")]).then(([body, tag]) => new Promise((done) => held.push((saved) => done(new Response(body, { headers: saved ? { "X-Agent-Desk-Saved-At": new Date().toISOString() } : { ETag: tag } }))))) : real(url, init);
+    window.stateAsked = () => held.length;
+    window.answerState = (saved = false) => held.splice(0).forEach((answer) => answer(saved));
+  })()`;
+  /** A session's box written in, as the developer's typing does, and left, which keeps it on the device at once. */
+  const write = (page: Page, text: string) => page.eval(`(() => { const box = ${CHAT_BOX}; box.focus(); box.value = ${JSON.stringify(text)}; box.dispatchEvent(new InputEvent("input", { bubbles: true })); dispatchEvent(new PageTransitionEvent("pagehide")); })()`);
+  const CHAT_BOX = "document.querySelector('#session .chat-footer textarea')";
+  const keptOnDevice = (text: string) => `JSON.stringify(${KEPT_DRAFTS}).includes(${JSON.stringify(text)})`;
+  const NOT_KEPT = "document.querySelector('#session .status-line')?.textContent.includes('cannot keep what you write (the PIN was asked for in another tab since)')";
+  /** Two tabs of one browser, sharing its storage, each with the session `id` open. */
+  async function twoTabsOn(id: string): Promise<[Page, Page]> {
+    store.upsertSession({ id, provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: `${id} session`, takesMessagesWhileWorking: true });
+    const first = await open();
+    const tabs: [Page, Page] = [first, await open(1400, 900, { tabOf: first })];
+    for (const tab of tabs) {
+      await tab.click(".pv-ses", `${id} session`);
+      await tab.waitFor(CHAT_BOX);
+    }
+    return tabs;
+  }
+  /** The device wiped in `tab`, as its unlock's end or the PIN page does, and the desk loaded again in it. */
+  async function wipedIn(tab: Page): Promise<void> {
+    await tab.eval("import('/device.js').then((m) => m.forgetDevice())");
+    await tab.reloadedBy(() => tab.send("Page.reload"));
+    await tab.waitFor(DRAWN);
+  }
+
+  /** Closed for good: open, it would write again on the device what it holds. */
+  async function closed(tab: Page): Promise<void> {
+    pages.splice(pages.indexOf(tab), 1);
+    await tab.close();
+    assert.deepEqual(tab.errors, []);
+  }
+
   it("asks for the PIN again when the unlock ends, and drops what was being written", async () => {
     store.upsertSession({ id: "pin-ended", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "pin ended", takesMessagesWhileWorking: true });
     const page = await open();
@@ -464,18 +508,187 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     await page.click("#session .chat-footer textarea");
     await page.type("half a thought");
     await page.waitFor(`JSON.stringify(${KEPT_DRAFTS}).includes("half a thought")`);
-    // What the server answers a device whose 24 hours ended; a reload loads the page's real fetch again.
-    await page.eval(`(() => {
-      window.beforeReload = true;
-      const real = window.fetch;
-      window.fetch = (url, init) => String(url) === "/api/state" ? Promise.resolve(new Response("{}", { status: 401, headers: { "X-Agent-Desk-Locked": "1" } })) : real(url, init);
-    })()`);
+    await page.eval(LOCKED_NEXT);
     await page.reloadedBy(() => fetchNow(page));
     await page.waitFor(`window.beforeReload === undefined && ${DRAWN}`);
     assert.ok(await page.eval<boolean>(DRAFTS_FORGOTTEN), "nothing written outlives the unlock");
     await page.click(".pv-ses", "pin ended");
     await page.waitFor("document.querySelector('#session .chat-footer textarea')");
     assert.equal(await page.eval<string>("document.querySelector('#session .chat-footer textarea').value"), "");
+  });
+
+  it("lets no tab write back what was being written once another tab ended the unlock, though it has not learnt of it", async () => {
+    store.upsertSession({ id: "pin-ended-tabs", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "pin ended tabs", takesMessagesWhileWorking: true });
+    const box = "document.querySelector('#session .chat-footer textarea')";
+    const typed = "Object.values(localStorage).some((v) => v.includes('thought'))";
+    // Two tabs of one browser, sharing its storage; A hears nothing more of the desk, which would answer it as unlocked.
+    const a = await open();
+    const b = await open(1400, 900, { tabOf: a });
+    await a.eval(STATE_HELD);
+    for (const tab of [a, b]) {
+      await tab.click(".pv-ses", "pin ended tabs");
+      await tab.waitFor(box);
+    }
+    await a.eval(`(() => { const box = ${box}; box.focus(); box.value = "first thought"; box.dispatchEvent(new InputEvent("input", { bubbles: true })); dispatchEvent(new PageTransitionEvent("pagehide")); })()`);
+    assert.ok(await a.eval<boolean>(`JSON.stringify(${KEPT_DRAFTS}).includes("first thought")`), "while the unlock lasts the page's end keeps what was typed");
+    // Typed again, A's second to keep it outlasts what follows: the timers its typing starts wait until the end.
+    await a.eval(`(() => {
+      window.held = [];
+      const real = window.setTimeout;
+      window.setTimeout = (run, _ms, ...args) => (held.push(() => run(...args)), 0);
+      try {
+        const box = ${box};
+        box.value += ", then a second thought";
+        box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      } finally {
+        window.setTimeout = real;
+      }
+    })()`);
+    assert.ok(!(await a.eval<boolean>(`JSON.stringify(${KEPT_DRAFTS}).includes("second thought")`)), "what A typed waits for its second");
+    // B is told the unlock ended: it drops what the device keeps and reloads.
+    await b.eval(LOCKED_NEXT);
+    await b.reloadedBy(() => fetchNow(b));
+    await b.waitFor(`window.beforeReload === undefined && ${DRAWN}`);
+    assert.ok(!(await b.eval<boolean>(typed)), "the device kept nothing once the unlock ended");
+    // A closes before any word of it reaches it, then would be typed in again.
+    await a.eval(`(() => { dispatchEvent(new PageTransitionEvent("pagehide")); held.forEach((run) => run()); })()`);
+    await a.eval(`(() => { const box = ${box}; box.value += ", and a third thought"; box.dispatchEvent(new InputEvent("input", { bubbles: true })); box.blur(); })()`);
+    assert.ok(!(await b.eval<boolean>(typed)), "nothing A held is written back to the device");
+    // A page loaded since keeps what is typed in it again.
+    await b.click(".pv-ses", "pin ended tabs");
+    await b.click("#session .chat-footer textarea");
+    await b.type("a new thought");
+    await b.waitFor(`JSON.stringify(${KEPT_DRAFTS}).includes("a new thought")`);
+    await b.eval(`(() => { const box = ${box}; box.value = ""; box.dispatchEvent(new InputEvent("input", { bubbles: true })); box.blur(); })()`);
+    await b.waitFor(NO_DRAFT_KEPT);
+  });
+
+  it("keeps on the device again what a tab holds and is typed in it, once the desk itself answers it after another tab's wipe", async () => {
+    const PROJECTS = "localStorage.getItem('agent-desk:projects')";
+    const [a, b] = await twoTabsOn("unlocked-again");
+    await write(a, "before the wipe");
+    assert.ok(await a.eval<boolean>(keptOnDevice("before the wipe")));
+    await a.eval(STATE_HELD);
+    // Asked before the wipe and answered after it: no proof the device is unlocked since.
+    await fetchNow(a);
+    await a.waitFor("window.stateAsked() === 1");
+    await wipedIn(b);
+    await a.eval("window.answerState()");
+    // The wipe heard of, A asks the desk by itself; the copy the device saved is no proof either.
+    await a.waitFor("window.stateAsked() === 1");
+    await write(a, "typed while it may be locked");
+    assert.ok(await a.eval<boolean>(DRAFTS_FORGOTTEN), "an answer to a request older than the wipe proves nothing");
+    await a.eval("import('/state.js').then((m) => m.chooseProjects(['web-shop']))");
+    assert.equal(await a.eval<string | null>(PROJECTS), null, "nor does the choice of projects stay on the device");
+    await a.waitFor(NOT_KEPT);
+    await a.eval("window.answerState(true)");
+    await fetchNow(a);
+    await a.waitFor("window.stateAsked() === 1");
+    await write(a, "typed over the saved desk");
+    assert.ok(await a.eval<boolean>(DRAFTS_FORGOTTEN), "nor does the device's own copy of the desk");
+    await a.eval("window.answerState()");
+    await a.waitFor(keptOnDevice("typed over the saved desk"));
+    await a.waitFor(`!${NOT_KEPT}`);
+    assert.equal(await a.eval<string | null>(PROJECTS), '["web-shop"]');
+    await a.eval("import('/state.js').then((m) => m.chooseProjects([]))");
+    await write(a, "typed once unlocked");
+    assert.ok(await a.eval<boolean>(keptOnDevice("typed once unlocked")));
+    await write(a, "");
+    await a.waitFor(NO_DRAFT_KEPT);
+  });
+
+  it("only reloads a tab whose timer runs after its unlock ended and another began, what that one keeps left on the device", async () => {
+    const [a, b] = await twoTabsOn("woke-late");
+    // A's first answer names an unlock's end an hour away, whose timer it sleeps through; none comes after.
+    await a.eval(`(() => {
+      const [real, later] = [window.fetch, window.setTimeout];
+      let asked = 0;
+      window.fetch = (url, init) => String(url) !== "/api/state" ? real(url, init) : asked++ ? new Promise(() => {}) : real(url).then(async (r) => new Response(await r.text(), { headers: { ETag: r.headers.get("ETag"), "X-Agent-Desk-Unlock-Ends": String(Date.now() + 36e5) } }));
+      window.setTimeout = (run, ms, ...args) => (ms > 35e5 && ms < 37e5 ? ((window.unlockOver = run), 0) : later(run, ms, ...args));
+    })()`);
+    await fetchNow(a);
+    await a.waitFor("window.unlockOver");
+    await wipedIn(b);
+    await b.click(".pv-ses", "woke-late session");
+    await b.waitFor(CHAT_BOX);
+    await write(b, "under the new unlock");
+    await closed(b);
+    await a.reloadedBy(() => a.eval("setTimeout(window.unlockOver)"));
+    await a.waitFor(DRAWN);
+    assert.ok(await a.eval<boolean>(keptOnDevice("under the new unlock")));
+    await a.click(".pv-ses", "woke-late session");
+    await a.waitFor(CHAT_BOX);
+    await write(a, "");
+    await a.waitFor(NO_DRAFT_KEPT);
+  });
+
+  /**
+   * From now on `route` is answered in `tab` only by `window.answerLate()`: as locked, as a tab frozen meanwhile reads
+   * it, and by the desk what it asked after, its state too.
+   */
+  const heldIn = (tab: Page, route: string) =>
+    tab.eval(`(() => {
+      const real = window.fetch, held = [];
+      let answered = false;
+      window.fetch = (url, init) => {
+        if (answered) return real(url, init);
+        if (String(url) === ${JSON.stringify(route)} || (held.length > 0 && String(url) === "/api/state")) return new Promise((done) => held.push((late) => done(late ? new Response('{"error":"locked: enter the PIN"}', { status: 401, headers: { "X-Agent-Desk-Locked": "1" } }) : real(url, init))));
+        // The history is asked for when the state names another version of it.
+        if (${JSON.stringify(route)} === "/api/history" && String(url) === "/api/state") return real(url).then(async (r) => new Response(JSON.stringify({ ...(await r.json()), history: "another" }), { headers: { ETag: "another" } }));
+        return real(url, init);
+      };
+      window.heldAnswers = held;
+      window.answerLate = () => { answered = true; held.forEach((answer, i) => answer(i === 0)); };
+      window.notReloaded = true;
+    })()`);
+
+  /** Another once the device is wiped (device.js). */
+  const MARK = "localStorage.getItem('agent-desk:forgotten')";
+  for (const [asked, route, ask] of [
+    ["its state", "/api/state", (page: Page) => fetchNow(page)],
+    ["its history", "/api/history", (page: Page) => fetchNow(page)],
+    ["a write", "/api/late-answer", (page: Page) => page.eval("void import('/server.js').then((m) => m.post('/api/late-answer')).catch(() => {})")],
+  ] as const) {
+    it(`leaves on the device what a newer unlock kept when a tab reads late that ${asked} met the end of the one before, and keeps there what is typed in that tab, not loaded again`, async () => {
+      store.upsertSession({ id: "other-box", provider: "Test", project: { name: "web-shop", dir: "/home/demo/Projects/web-shop" }, title: "other box session" });
+      const [a, b] = await twoTabsOn("heard-late");
+      await heldIn(a, route);
+      await ask(a);
+      await a.waitFor("window.heldAnswers.length > 0");
+      await wipedIn(b);
+      await b.click(".pv-ses", "other box session");
+      await b.waitFor(CHAT_BOX);
+      await write(b, "under the newer unlock");
+      await closed(b);
+      const mark = await a.eval<string>(MARK);
+      await write(a, "typed in the late tab");
+      await a.waitFor(NOT_KEPT);
+      assert.ok(!(await a.eval<boolean>(keptOnDevice("typed in the late tab"))), "refused until the desk answers it as unlocked");
+      await a.eval("setTimeout(window.answerLate)");
+      await a.waitFor(keptOnDevice("typed in the late tab"));
+      assert.ok(await a.eval<boolean>(keptOnDevice("under the newer unlock")));
+      await a.waitFor(`!${NOT_KEPT}`);
+      assert.deepEqual(await a.eval(`[window.notReloaded, ${CHAT_BOX}.value, ${MARK}]`), [true, "typed in the late tab", mark], "neither loaded again nor wiped");
+      await a.eval("import('/device.js').then((m) => m.forgetDevice())");
+    });
+  }
+
+  it("says that a message was not sent when its tab reads late that it met the end of the unlock before, and keeps it to send again", async () => {
+    const [a, b] = await twoTabsOn("sent-late");
+    await heldIn(a, "/api/sessions/sent-late/message");
+    await write(a, "refused late");
+    // By the page itself: behind the other tab, it has no frames for a mouse's click to wait on.
+    await a.eval("document.querySelector('#session .chat-footer .send').click()");
+    await a.waitFor("window.heldAnswers.length === 1");
+    await wipedIn(b);
+    await closed(b);
+    await a.eval("setTimeout(window.answerLate)");
+    await a.waitFor("document.querySelector('#session .msg.out.failed')?.textContent.includes('this device was locked when the desk was asked')");
+    await a.waitFor(keptOnDevice("refused late"));
+    assert.ok(await a.eval<boolean>("window.notReloaded"));
+    await a.eval("[...document.querySelectorAll('#session .msg.out.failed button')].find((b) => b.textContent.includes('Retry')).click()");
+    await a.waitFor(NO_DRAFT_KEPT);
+    assert.deepEqual(store.takeInbox("sent-late").map((e) => e.answer), ["refused late"]);
   });
 
   it("keeps what was being written when the app closes while the desk is unlocked", async () => {
@@ -522,12 +735,12 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     assert.equal(await page.eval<string | null>("localStorage.getItem('agent-desk:projects')"), null, "and the projects chosen on it");
   });
 
-  it("drops on the PIN page all a device kept of the desk, also when its unlock ended while the desk was closed", async () => {
+  /** The desk behind its PIN, as Tailscale Serve reaches it for the developer's own device, which has not entered it: every page is the PIN page. */
+  async function behindPin(test: (openPin: (how?: { source?: string; tabOf?: Page }) => Promise<Page>) => Promise<void>): Promise<void> {
     const remote = { host: "laptop.tail1234.ts.net:8443", user: "dev@example.com" };
     const served = await serve(store, remote);
-    // As Tailscale Serve reaches the desk for the developer's own device.
     const proxy = http.createServer((req, res) => {
-      const out = http.request({ host: "127.0.0.1", port: served.port, path: req.url, method: req.method, headers: { ...req.headers, host: remote.host, "tailscale-user-login": remote.user } }, (up) => {
+      const out = http.request({ host: "127.0.0.1", port: served.port, path: req.url, method: req.method, headers: { ...req.headers, host: remote.host, "tailscale-user-login": remote.user, ...(req.headers.origin ? { origin: `https://${remote.host}` } : {}) } }, (up) => {
         res.writeHead(up.statusCode ?? 502, up.headers);
         up.pipe(res);
       });
@@ -535,23 +748,90 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
       req.pipe(out);
     });
     await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
-    const keys = JSON.stringify(["agent-desk:drafts", "agent-desk:drafts:message-gone", "agent-desk:reviews", "agent-desk:projects", "agent-desk:projects:added"]);
+    const opened: Page[] = [];
     try {
-      const page = await browser.newPage(390, 800);
-      pages.push(page);
-      await page.goto(`http://127.0.0.1:${(proxy.address() as import("node:net").AddressInfo).port}/`);
-      await page.waitFor("document.querySelector('#unlock input[type=password]')");
-      await page.eval(`${keys}.forEach((k) => localStorage.setItem(k, "kept"))`);
-      await page.goto(await page.eval<string>("location.href"));
-      await page.waitFor("document.querySelector('#unlock input[type=password]')");
-      assert.deepEqual(await page.eval<(string | null)[]>(`${keys}.map((k) => localStorage.getItem(k))`), [null, null, null, null, null]);
-      await page.close();
-      pages.splice(pages.indexOf(page), 1);
-      assert.deepEqual(page.errors, []);
+      await test(async ({ source, tabOf } = {}) => {
+        const page = await browser.newPage(390, 800, { tabOf });
+        opened.push(page);
+        if (source) await page.send("Page.addScriptToEvaluateOnNewDocument", { source });
+        await page.goto(`http://127.0.0.1:${(proxy.address() as import("node:net").AddressInfo).port}/`);
+        await page.waitFor(PIN_FORM);
+        return page;
+      });
+      for (const page of opened) assert.deepEqual(page.errors, []);
     } finally {
+      for (const page of opened) await page.close();
       proxy.closeAllConnections();
       await new Promise((r) => proxy.close(r));
       await served.close();
+    }
+  }
+  const PIN_FORM = "document.querySelector('#unlock input[type=password]')";
+
+  it("drops on the PIN page all a device kept of the desk, also when its unlock ended while the desk was closed", () =>
+    behindPin(async (openPin) => {
+      const keys = JSON.stringify(["agent-desk:drafts", "agent-desk:drafts:message-gone", "agent-desk:reviews", "agent-desk:projects", "agent-desk:projects:added"]);
+      const page = await openPin();
+      await page.eval(`${keys}.forEach((k) => localStorage.setItem(k, "kept"))`);
+      await page.goto(await page.eval<string>("location.href"));
+      await page.waitFor(PIN_FORM);
+      assert.deepEqual(await page.eval<(string | null)[]>(`${keys}.map((k) => localStorage.getItem(k))`), [null, null, null, null, null]);
+    }));
+
+  it("drops on the PIN page, while it is open, what a tab that had not seen the wipe yet still writes", () =>
+    behindPin(async (openPin) => {
+      // Two tabs of one browser, sharing its storage.
+      const pin = await openPin();
+      const late = await openPin({ tabOf: pin });
+      await pin.reloadedBy(() => late.eval("localStorage.setItem('agent-desk:drafts:message-late', 'typed under the unlock that ended')"));
+      await pin.waitFor(`${PIN_FORM} && localStorage.getItem('agent-desk:drafts:message-late') === null`);
+    }));
+
+  it("marks the device anew once the PIN is taken, so a locked answer to what another tab asked meanwhile, read later, is known as old", async () => {
+    const { setPin } = await import("../src/server/remote-unlock.ts");
+    setPin(store.paths.pin, "424242");
+    try {
+      await behindPin(async (openPin) => {
+        // With no service worker: Chrome asks for its script without the unlock's cookie, which the desk refuses.
+        const page = await openPin({ source: "delete Navigator.prototype.serviceWorker" });
+        const MARK = "localStorage.getItem('agent-desk:forgotten')";
+        const locked = await page.eval<string | null>(MARK);
+        assert.ok(locked, "marked as the PIN page wiped it");
+        await page.eval(`(() => { const pin = ${PIN_FORM}; pin.value = "424242"; pin.form.requestSubmit(); })()`);
+        await page.waitFor(DRAWN);
+        assert.notEqual(await page.eval<string | null>(MARK), locked);
+      });
+    } finally {
+      fs.rmSync(store.paths.pin);
+    }
+  });
+
+  it("asks for the PIN, and says why, on a device with no room to tell its other tabs its unlock ended", () =>
+    behindPin(async (openPin) => {
+      const page = await openPin({ source: "Storage.prototype.setItem = () => { throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); }" });
+      assert.match(await page.eval<string>("document.querySelector('#unlock .unlock-msg').textContent"), /could not tell its other tabs .*\(The quota has been exceeded\.\)/);
+    }));
+
+  /** Fills this browser's storage to its last character, but for what `free` names, under one key of no page's. */
+  const FILL = `(() => {
+    let all = "";
+    for (let size = 2 ** 22; size >= 1; size = size > 1 ? size / 2 : 0) for (;;) try { localStorage.setItem("test:fill", all + "x".repeat(size)); all += "x".repeat(size); } catch { break; }
+    return all.length;
+  })()`;
+  it("asks for the PIN again when the unlock ends though the device's storage has no room left", async () => {
+    const page = await open();
+    try {
+      // A device never wiped: no mark there yet, whose place its new one could take.
+      await page.eval("localStorage.clear()");
+      await page.reloadedBy(() => page.send("Page.reload"));
+      await page.waitFor(DRAWN);
+      assert.ok((await page.eval<number>(FILL)) > 1e6, "full");
+      await page.eval(LOCKED_NEXT);
+      await page.reloadedBy(() => fetchNow(page));
+      await page.waitFor(`window.beforeReload === undefined && ${DRAWN}`);
+      assert.equal(await page.eval<string | null>("localStorage.getItem('agent-desk:forgotten')"), null, "no room for the mark");
+    } finally {
+      await page.eval("localStorage.removeItem('test:fill')");
     }
   });
 

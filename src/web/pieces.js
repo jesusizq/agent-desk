@@ -159,7 +159,10 @@ export const sayUnderBox = (from, text, { bad = false, ...how } = {}) => sayAt(f
 /** Why the last try of a sheet or an editor failed, in it above its buttons: read out as it is written. @param {string} text */
 export const sheetError = (text) => h("p", { class: "sheet-error", role: "alert", "data-key": "sheet-error" }, text);
 
-/** @typedef {{ text: string, count: number }} Said */
+/**
+ * `count`: how many times it was said and not taken back; `under`: what it replaced, shown again once this is taken
+ * back if that still stands. Only one deep, so failures in a row keep nothing more. @typedef {{ text: string, count: number, under: Said | null }} Said
+ */
 /**
  * What the status line says besides the connection, with no element behind it: the last failure, and the
  * last notice on a line of its own, so a notice (one a review page sent among them) never hides a failure.
@@ -178,17 +181,18 @@ function redrawSoon() {
 }
 /**
  * A failure no element of the page stands for (a background fetch, a page error): said on the status line
- * until dismissed, and kept in the desk's error log (errors.js) with what caused it. @param {string} msg @param {unknown} [cause]
+ * until dismissed, and kept in the desk's error log (errors.js) with what caused it.
+ * @param {string} msg @param {unknown} [cause] @returns {() => void} takes it away, once it is no longer so
  */
 export function report(msg, cause) {
-  tell(msg, true, cause);
+  return tell(msg, true, cause);
 }
 /**
  * Something to know that no element on the page stands for, said on the status line until dismissed; not an
  * error, never logged. @param {string} msg @returns {() => void} takes it away
  */
 export const inform = (msg) => tell(msg, false);
-/** @param {string} text @param {boolean} bad @param {unknown} [cause] @returns {() => void} takes it away (untell), unless something else was said since */
+/** @param {string} text @param {boolean} bad @param {unknown} [cause] @returns {() => void} takes it away (untell) */
 function tell(text, bad, cause) {
   if (bad) logError(text, cause);
   const slot = bad ? "failure" : "notice";
@@ -199,26 +203,26 @@ function tell(text, bad, cause) {
     showCount(slot, now);
     return untell(slot, now);
   }
-  const entry = { text, count: 1 };
+  if (now) now.under = null;
+  const entry = { text, count: 1, under: now };
   said[slot] = entry;
   redrawSoon();
   return untell(slot, entry);
 }
 /**
- * Takes away, once, what was said in `slot` as `entry`: one of its count when it was said again since, and
- * nothing when something else was said since. @param {"failure" | "notice"} slot @param {Said} entry
+ * Takes away, once, what was said in `slot` as `entry`: one of its count when it was said again since; under
+ * something else said since, it only does not come back (Said). @param {"failure" | "notice"} slot @param {Said} entry
  */
 function untell(slot, entry) {
   let taken = false;
   return () => {
-    if (taken || said[slot] !== entry) return;
+    if (taken) return;
     taken = true;
-    if (entry.count > 1) {
-      entry.count--;
-      return showCount(slot, entry);
-    }
-    said[slot] = null;
-    page.render();
+    entry.count--;
+    if (said[slot] !== entry) return;
+    if (entry.count > 0) return showCount(slot, entry);
+    said[slot] = entry.under?.count ? entry.under : null;
+    redrawSoon(); // not at once: what was said may stop being so while drawing
   };
 }
 /** Writes `entry`'s count on the status lines that show it. @param {"failure" | "notice"} slot @param {Said} entry */
