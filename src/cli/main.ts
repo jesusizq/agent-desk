@@ -156,6 +156,10 @@ Board (one per project, outside every repository; works without the desk):
                     at the end of its title line ("- <title> #a3f9c1 [lock] <session>"), given at the
                     first write that finds it without one and never given to another card; a title
                     may not end in one
+                    A card and its note say how the work stands now, not how it got there: a line or a
+                    note section a write changes is refused with a commit hash or a date already past (a
+                    deadline still to come stands); rounds and who said what stay out too. Git, the
+                    archive and the desk keep the history
 
 Reading and serving:
   agent-desk needs            open questions, oldest first

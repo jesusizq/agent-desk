@@ -730,6 +730,22 @@ const everyCardHasId = (text: string): boolean => parseBoard(text).cards.every((
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 describe("board CLI", () => {
+  it("refuses a hash or a past date in what it writes, writing nothing, and says so in its help", async () => {
+    const { env, file, folder } = deskEnv();
+    const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
+    folder();
+    fs.writeFileSync(file(), "# shop\n\n## Doing\n\n## Waiting\n- Campaign of 2020-01-05\n  waits: the bank\n  - [ ] send by 2020-01-04\n  - [x] draft by 2020-01-03\n\n## Todo\n- Launch on 2099-01-01\n\n## Done\n- Old sale 2020-01-02\n");
+    assert.equal((await run("lock", "Launch", "--session", "s1")).code, 0, "a write gives the cards their ids");
+    const before = fs.readFileSync(file(), "utf8");
+    const refused = await run("add", "Reglas 1 y 2 aplicadas (070e3c2, id de 6 hex)", "--to", "Launch");
+    assert.equal(refused.code, 2, "refused as an input");
+    assert.equal(refused.stderr, `agent-desk: board: board of shop (${file()}): subtask: "070e3c2" reads as a commit hash. A card says how it stands now and git keeps the hashes: write what that commit did. Nothing was written.\n`);
+    assert.match((await run("edit", "Campaign", "--title", "Campaign sent 2020-01-05")).stderr, /: title: "2020-01-05" is a date already past\. .* Nothing was written\.\n$/);
+    assert.equal(fs.readFileSync(file(), "utf8"), before, "nothing written");
+    assert.equal((await run("edit", "Campaign", "--waits", "the owner")).code, 0, "a line it does not change is not judged");
+    assert.match((await exec(process.execPath, [CLI, "board", "--help"], { env })).stdout, / {20}A card and its note say how the work stands now, not how it got there: a line or a\n {20}note section a write changes is refused with a commit hash or a date already past/);
+  });
+
   it("adds, moves, ticks and locks, each write a history line saying what it did and who", async () => {
     const { env, file, boards } = deskEnv();
     const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);

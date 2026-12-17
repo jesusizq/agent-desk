@@ -6,6 +6,7 @@ import { compact, fields, InputError, int, isoTime, list, optional, text } from 
 import { id } from "../core/ids.ts";
 import { readCheckoutState } from "../core/model.ts";
 import type { CheckoutState } from "../core/protocol.ts";
+import { staleRefusal } from "./board.ts";
 import { codePointOf, hiddenAdvice, hiddenIn } from "../web/input-rules.js";
 import { CARD_NOTE as CARD_SECTIONS, PROJECT_NOTE as PROJECT_SECTIONS } from "../web/note-rules.js";
 
@@ -22,6 +23,8 @@ export const NOTE_FILE_MAX = 32 * 1024;
 export const NOTE_TEXT_MAX = 2000;
 export const NOTE_ITEM_MAX = 500;
 export const NOTE_ITEMS_MAX = 30;
+/** The most a card's note may hold whole, as its file reads (noteFileText): a screen and a half, of how the card stands now. */
+export const NOTE_CHARS_MAX = 4000;
 
 /** A text or an item of a note, with when and by which session it was written (none: the developer or the CLI). */
 export type NoteEntry = { text: string; at: string; session?: string };
@@ -119,6 +122,7 @@ const entryOf = (said: string, by: NoteWriter): NoteEntry => compact({ text: sai
  */
 export function mergeNote(note: Note | undefined, input: NoteInput, by: NoteWriter, kind: NoteKind, { addOnly = false } = {}): { note: Note; said: string[] } {
   const was = note ?? emptyNote(by);
+  refuseStale(was, input, new Date(by.at), kind);
   const texts = { ...was.texts };
   const lists = { ...was.lists };
   const said: string[] = [];
@@ -145,7 +149,32 @@ export function mergeNote(note: Note | undefined, input: NoteInput, by: NoteWrit
   if (said.length === 0) return { note: was, said };
   // The stamp is the writer's whole: a write with no session or tree keeps none of the previous writer's.
   const { session: _session, tree: _tree, ...unstamped } = was;
-  return { note: { ...unstamped, ...stampOf(by), rev: was.rev + 1, texts, lists }, said };
+  const merged = { ...unstamped, ...stampOf(by), rev: was.rev + 1, texts, lists };
+  if (kind === "card") refuseLong(was, merged);
+  return { note: merged, said };
+}
+
+/**
+ * Refuses (staleRefusal) a text or an item of `input` holding a commit hash or a date already past on `today`;
+ * one the note already holds as written is not judged again, so a write never refuses what it does not change.
+ */
+function refuseStale(was: Note, input: NoteInput, today: Date, kind: NoteKind): void {
+  for (const section of SECTIONS[kind]) {
+    const value = input.get(section.key);
+    const kept = new Set([was.texts[section.key]?.text, ...(was.lists[section.key] ?? []).map((i) => i.text)]);
+    for (const said of typeof value === "string" ? [value] : (value ?? [])) {
+      const refused = kept.has(said) ? undefined : staleRefusal(said, `note, section ${JSON.stringify(section.heading)}`, today, kind);
+      if (refused !== undefined) throw new InputError(refused);
+    }
+  }
+}
+
+/** Refuses a card's note that would hold more than NOTE_CHARS_MAX and more than it held (`was`): one already over may still shrink. */
+function refuseLong(was: Note, note: Note): void {
+  const chars = (n: Note) => [...noteFileText(n, "card")].length;
+  const size = chars(note);
+  if (size <= NOTE_CHARS_MAX || size <= chars(was)) return;
+  throw new InputError(`note: ${size.toLocaleString("en")} characters, over the ${NOTE_CHARS_MAX.toLocaleString("en")} a note holds. A note is how the card stands now, each section written replacing the one before: keep what the next session needs (next step, state, decisions in force); git, the desk and the archive keep how it got there. Nothing was written.`);
 }
 
 /** `note` with its next step replaced by `step`, read from the reply that ended a turn; the stamp of a write from a file stays (a note's first write takes it). */

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { addCard, addSubtask, boardLine, changeSubtask, editCard, LineRefused, moveCard, parseBoard, type ParsedBoard, staleRefusal, tickSubtask, TitleRefused } from "../src/board/board.ts";
+import { mergeNote, NOTE_CHARS_MAX, noteFileText, parseNoteFile } from "../src/board/note.ts";
 import { staleWord } from "../src/web/board-rules.js";
 import { withoutIds } from "./helpers.ts";
 
@@ -124,5 +125,42 @@ describe("a write to a board that already holds a hash or a past date", () => {
       ["card added with a waits line", () => addCard(board(), { title: "Gift cards", column: "Waiting", waits: "since 2020-02-01" }), Error, 'waits: "2020-02-01" is a date already past'],
     ] as const) assert.throws(write, (e: Error) => e instanceof Refused && e.message.startsWith(said) && e.message.endsWith("Nothing was written."), `${what} on ${today.toISOString()}`);
     assert.match(text(addCard(board(), { title: "Gift cards until 2099-01-01", column: "Todo" })), /- Gift cards until 2099-01-01\n/, "a deadline still to come");
+  });
+});
+
+describe("a note", () => {
+  const by = (at: string, session?: string) => ({ at, ...(session === undefined ? {} : { session }) });
+  const T1 = "2026-12-14T10:00:00.000Z";
+  const T2 = "2026-12-21T10:00:00.000Z";
+  const note = (file: string, at = T1, was?: Parameters<typeof mergeNote>[0]) => mergeNote(was, parseNoteFile(file, "card", "f"), by(at, "s1"), "card").note;
+
+  it("refuses a text or item with a hash or a date past on the write's own day, naming its section; what it holds already stays", () => {
+    const first = note("## Next step\nShip before 20/12\n## Decisions\n- ids of 6 hex\n", T1);
+    assert.equal(first.texts.next?.text, "Ship before 20/12", "a deadline still to come on the 14th");
+    assert.throws(() => note("## Next step\nShip it, then 20/12 review\n", T2, first), { message: 'note, section "Next step": "20/12" is a date already past. A card says how it stands now, not when things happened: leave the date out (a deadline still to come is kept). If it is a deadline still to come, write its year ("20/12/2027"). If it is not a date, write it otherwise ("3 of 3", "24x7"). Nothing was written.' });
+    assert.throws(() => note("## Decisions\n- ids of 6 hex\n- landed in 070e3c2\n", T2, first), { message: /^note, section "Decisions": "070e3c2" reads as a commit hash\./ });
+    const kept = note("## Next step\nShip before 20/12\n## Decisions\n- ids of 6 hex\n- one id per card\n", T2, first);
+    assert.deepEqual([kept.texts.next, kept.lists.decisions?.map((i) => i.text)], [first.texts.next, ["ids of 6 hex", "one id per card"]], "the old next step, written again as it is, passes");
+    assert.throws(() => mergeNote(undefined, parseNoteFile("## Pitfalls\n- broke on 2020-01-05\n", "project", "f"), by(T2), "project"), { message: /^note, section "Pitfalls": "2020-01-05" is a date already past/ }, "the project's note too");
+    assert.throws(() => mergeNote(undefined, parseNoteFile("## Pitfalls\n- landed in 070e3c2\n", "project", "f"), by(T2), "project"), { message: 'note, section "Pitfalls": "070e3c2" reads as a commit hash. A note says how things stand now and git keeps the hashes: write what that commit did. Nothing was written.' });
+  });
+
+  it("counts a note's characters as code points, as it says: 3,000 emoji fit, though they are 6,000 UTF-16 units", () => {
+    const emoji = note(`## State\n${"😀".repeat(1000)}\n## Next step\n${"😀".repeat(1000)}\n## Decisions\n${Array.from({ length: 4 }, (_, i) => `- ${i}${"😀".repeat(240)}\n`).join("")}`);
+    assert.ok(noteFileText(emoji, "card").length > NOTE_CHARS_MAX && [...noteFileText(emoji, "card")].length <= NOTE_CHARS_MAX);
+  });
+
+  it(`refuses a card's note that would grow over ${NOTE_CHARS_MAX} characters, as its file reads; one already over may still shrink`, () => {
+    const decisions = (n: number, size: number) => `## Decisions\n${Array.from({ length: n }, (_, i) => `- ${i} ${"y".repeat(size)}`).join("\n")}\n`;
+    const full = note(`## Next step\nGo on\n${decisions(9, 400)}`);
+    assert.ok(noteFileText(full, "card").length <= NOTE_CHARS_MAX);
+    assert.throws(() => note(`## State\n${"x".repeat(1000)}\n`, T1, full), { message: /^note: 4,\d{3} characters, over the 4,000 a note holds\. A note is how the card stands now, each section written replacing the one before: keep what the next session needs \(next step, state, decisions in force\); git, the desk and the archive keep how it got there\. Nothing was written\.$/ });
+    // A note written before the cap, over it: a write that does not grow it goes through.
+    const over = { ...full, texts: { ...full.texts, state: { text: "x".repeat(1500), at: T1 } } };
+    assert.ok(noteFileText(over, "card").length > NOTE_CHARS_MAX);
+    assert.equal(note("## State\nShorter\n", T1, over).texts.state?.text, "Shorter");
+    assert.equal(note("## Next step\nGo\n", T1, over).texts.next?.text, "Go", "a write elsewhere that does not grow it");
+    assert.throws(() => note("## Next step\nGo on again\n", T1, over), { message: /^note: 5,\d{3} characters, over the 4,000/ }, "one that grows it, though by a few characters");
+    assert.equal(mergeNote(undefined, parseNoteFile(decisions(12, 400).replace("Decisions", "Pitfalls"), "project", "f"), by(T1), "project").note.lists.pitfalls?.length, 12, "the project's note keeps its own caps");
   });
 });
