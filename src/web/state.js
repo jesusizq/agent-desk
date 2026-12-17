@@ -65,12 +65,49 @@ let projectColors = new Map();
 let shownOf = (a) => a.sessionId;
 /** The session agent `a` shows under, as the server's state does (shownUnder): its card counts and lists it. @param {Agent} a */
 export const shownIn = (a) => shownOf(a);
+/**
+ * A session's records in the state drawn, each in the state's order: its agents (shownIn), its questions, those
+ * still open, its results and its reviews. Built once per state, so that what is asked of each session reads its
+ * own records, not all of them: at a few hundred sessions, filtering every list per session cost seconds a redraw.
+ * @typedef {{ agents: Agent[], questions: Question[], open: Question[], results: Result[], reviews: Review[] }} SessionRecords
+ */
+/** @type {Map<string, SessionRecords>} */
+let records = new Map();
+/** @type {SessionRecords} */
+const NO_RECORDS = { agents: [], questions: [], open: [], results: [], reviews: [] };
+for (const list of Object.values(NO_RECORDS)) Object.freeze(list);
+/** @param {string} sid */
+const recordsOf = (sid) => records.get(sid) ?? NO_RECORDS;
+/** @type {Map<string, Session>} the state's sessions by id, the first of each */
+let sessionById = new Map();
+/** heldFor of each session asked, for the state drawn: it reads only the state, which no code changes in place. @type {Map<string, Held>} */
+let heldNow = new Map();
 /** The agents shown under session `sid` (shownIn), in the state's order. @param {string} sid */
-export const shownAgents = (sid) => data.agents.filter((a) => shownOf(a) === sid);
+export const shownAgents = (sid) => recordsOf(sid).agents.slice();
 /** @param {DeskState} next */
 export function setData(next) {
   data = next;
   shownOf = shownUnder(next.sessions, new Set(next.sessions.filter(isLive).map((s) => s.id)));
+  sessionById = new Map();
+  for (const s of next.sessions) if (!sessionById.has(s.id)) sessionById.set(s.id, s);
+  records = new Map();
+  const add = (/** @type {string} */ sid) => {
+    const known = records.get(sid);
+    if (known) return known;
+    /** @type {SessionRecords} */
+    const fresh = { agents: [], questions: [], open: [], results: [], reviews: [] };
+    records.set(sid, fresh);
+    return fresh;
+  };
+  for (const a of next.agents) add(shownOf(a)).agents.push(a);
+  for (const q of next.questions) {
+    const own = add(q.sessionId);
+    own.questions.push(q);
+    if (q.status === "open") own.open.push(q);
+  }
+  for (const r of next.results) add(r.sessionId).results.push(r);
+  for (const r of next.reviews) add(r.sessionId).reviews.push(r);
+  heldNow = new Map();
   // Projects keep their colour as new ones arrive: the oldest session of each decides its turn.
   const firstSeen = new Map();
   for (const s of [...next.sessions].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) if (!firstSeen.has(s.project.name)) firstSeen.set(s.project.name, s.startedAt);
@@ -148,7 +185,7 @@ export const ui = {
 export const shownSession = () => ui.shown?.sid ?? null;
 
 /** @param {string} id */
-export const S = (id) => data.sessions.find((s) => s.id === id);
+export const S = (id) => sessionById.get(id);
 /** Whether what the desk does not list can show: it cannot, unless the desk could not read some of its records, or is a saved copy, which do not say. */
 export const absent = () => (data.problems.length || ui.savedAt ? undefined : false);
 /** The session said something the developer has not opened yet. @param {Session} s */
@@ -173,8 +210,9 @@ function toldByResults(s) {
   const known = toldOf.get(s);
   if (known) return known;
   const since = s.turnEndedAt === undefined ? -Infinity : Date.parse(s.turnEndedAt);
-  const failures = shownAgents(s.id).filter((a) => a.state === "failed" && Date.parse(failedAt(a)) > since).map((a) => ({ at: Date.parse(failedAt(a)), a }));
-  const results = data.results.filter((r) => r.sessionId === s.id && r.status === "failed").map((r) => ({ at: Date.parse(r.at), a: undefined }));
+  const own = recordsOf(s.id);
+  const failures = own.agents.filter((a) => a.state === "failed" && Date.parse(failedAt(a)) > since).map((a) => ({ at: Date.parse(failedAt(a)), a }));
+  const results = own.results.filter((r) => r.status === "failed").map((r) => ({ at: Date.parse(r.at), a: undefined }));
   // At the same time, the failure comes first: the result tells of it.
   const events = [...failures, ...results].sort((x, y) => x.at - y.at || (x.a ? -1 : 0) - (y.a ? -1 : 0));
   /** @type {Agent[]} failures so far that no result stood for yet */
@@ -214,7 +252,7 @@ export const failedUnseen = (a) => {
  * @param {Session} s
  */
 export function readUpTo(s) {
-  const failed = onDesk(s) ? [] : shownAgents(s.id).filter(failedUnseen).map(failedAt);
+  const failed = onDesk(s) ? [] : recordsOf(s.id).agents.filter(failedUnseen).map(failedAt);
   const times = [...(s.lastMessage && unread(s) ? [s.lastMessage.at] : []), ...failed].map(Date.parse);
   return times.length ? Math.max(...times) : null;
 }
@@ -289,7 +327,7 @@ export const itemKey = (q) => (q.group ? `g-${q.group.id}` : q.id);
 /** The item a question belongs to, with all its questions in the order asked. @param {Question} q @returns {Item} */
 export function itemOf(q) {
   const group = q.group?.id;
-  const questions = group ? data.questions.filter((x) => x.sessionId === q.sessionId && x.group?.id === group).sort((a, b) => (a.group?.index ?? 0) - (b.group?.index ?? 0)) : [q];
+  const questions = group ? recordsOf(q.sessionId).questions.filter((x) => x.group?.id === group).sort((a, b) => (a.group?.index ?? 0) - (b.group?.index ?? 0)) : [q];
   return { key: itemKey(q), questions, open: questions.filter((x) => x.status === "open") };
 }
 /** Open questions as items, in their order, one per group. @param {Question[]} open */
@@ -347,9 +385,9 @@ export const midTurn = (s) => inTurn(s) && s.takesMessagesWhileWorking === true;
 export const takesMessages = (s) => data.listening.includes(s.id) || midTurn(s);
 
 /** What a session asks that is still open, in the order asked. @param {string} sid */
-export const asksOf = (sid) => data.questions.filter((q) => q.status === "open" && q.sessionId === sid);
+export const asksOf = (sid) => recordsOf(sid).open.slice();
 /** On the desk: it runs, or its process is gone while it still asks or ended unseen, so what it asked can be forgotten with it. @param {Session} s */
-export const onDesk = (s) => isLive(s) || endedUnseen(s) || asksOf(s.id).length > 0;
+export const onDesk = (s) => isLive(s) || endedUnseen(s) || recordsOf(s.id).open.length > 0;
 
 /** An answer or message is on its way to the desk, or an image to the store: leaving now would lose it. */
 export const inFlight = () => ui.sending.size > 0 || [...ui.uploading.values()].some((n) => n > 0);
@@ -372,20 +410,28 @@ export function selectedItem(items) {
   return selected;
 }
 
+/** @typedef {{ items: readonly Item[], reviews: readonly Review[], failures: readonly Result[], failedAgents: readonly Agent[], results: readonly Result[] }} Held */
 /**
  * What a session has for the developer, shown in the card it holds: its questions still open, as items, its
  * open reviews, its failures not looked at yet (results, and agents failed it has not told of: failedUnseen) and its
- * other results not seen yet. @param {string} sid
+ * other results not seen yet. Read once per state, its lists frozen: every caller gets the same ones.
+ * @param {string} sid @returns {Held}
  */
 export function heldFor(sid) {
-  const fresh = data.results.filter((r) => r.sessionId === sid && isNew(r));
-  return {
-    items: itemsOf(asksOf(sid)),
-    reviews: data.reviews.filter((r) => r.sessionId === sid && inToReview(r)),
+  const known = heldNow.get(sid);
+  if (known) return known;
+  const own = recordsOf(sid);
+  const fresh = own.results.filter(isNew);
+  const held = {
+    items: itemsOf(own.open),
+    reviews: own.reviews.filter(inToReview),
     failures: fresh.filter((r) => r.status === "failed"),
-    failedAgents: shownAgents(sid).filter(failedUnseen),
+    failedAgents: own.agents.filter(failedUnseen),
     results: fresh.filter((r) => r.status !== "failed"),
   };
+  for (const list of Object.values(held)) Object.freeze(list);
+  heldNow.set(sid, held);
+  return held;
 }
 /**
  * What a session waits on the developer for, by kind in the order that needs them most (AGENTS.md, Decisions
@@ -398,7 +444,7 @@ export function heldFor(sid) {
 function waitsBy(sid, { reviews, failures, failedAgents }) {
   const oldest = (/** @type {string[]} */ times) => times.sort()[0];
   return [
-    oldest(data.questions.filter((q) => q.sessionId === sid && (q.status === "open" || answeredNow(q))).map((q) => q.askedAt)),
+    oldest(recordsOf(sid).questions.filter((q) => q.status === "open" || answeredNow(q)).map((q) => q.askedAt)),
     oldest(reviews.filter(needsYou).map(latestRoundAt)),
     oldest([...failures.map((r) => r.at), ...failedAgents.map(failedAt)]),
     runs(sid) ? undefined : oldest(reviews.filter(awaitsDeveloper).map(latestRoundAt)),

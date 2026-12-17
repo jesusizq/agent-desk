@@ -10,7 +10,7 @@ import { badge, dot, kindOf, newChip } from "./pieces.js";
 import { dismissResult, openResult } from "./result.js";
 import { reviewCardLine } from "./review.js";
 import { imageUrl } from "./server.js";
-import { endedUnseen, heldFor, nameOf, unread } from "./state.js";
+import { endedUnseen, nameOf, unread } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Agent} Agent */
 /** @typedef {import("../core/protocol.ts").Result} Result */
@@ -19,7 +19,7 @@ import { endedUnseen, heldFor, nameOf, unread } from "./state.js";
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {import("../core/protocol.ts").ColumnName} ColumnName */
 /** @typedef {import("./state.js").Item} Item */
-/** @typedef {ReturnType<typeof heldFor>} Held */
+/** @typedef {import("./state.js").Held} Held */
 
 /** What a card carries when it holds no session. @type {Held} */
 export const NOTHING_HELD = { items: [], reviews: [], failures: [], failedAgents: [], results: [] };
@@ -62,7 +62,7 @@ export const otherNeeds = (held, review = reviewCardLine) => [...held.reviews.fl
 /** What a session needs from the developer, a line each, but the item shown open elsewhere (`open`). @param {Held} held @param {Item | undefined} [open] */
 export const needLines = (held, open) => [held.items.filter((it) => it !== open && it.key !== open?.key).map(questionLine), otherNeeds(held)];
 
-/** Results not seen yet, each by its first picture (or today's plain mark) and title, marked new; opening one marks it seen. @param {Result[]} results */
+/** Results not seen yet, each by its first picture (or today's plain mark) and title, marked new; opening one marks it seen. @param {readonly Result[]} results */
 export function newResults(results) {
   if (!results.length) return null;
   return h(

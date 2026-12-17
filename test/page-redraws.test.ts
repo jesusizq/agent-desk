@@ -742,4 +742,108 @@ describe("page: a quiet desk and its redraws", SKIP, () => {
     });
   });
 
+  describe("the desk at the live desk's scale", () => {
+    /**
+     * The demo desk's state cloned to 278 sessions with 4801 agents finished and 2582 questions closed, a failed
+     * agent not told of in every fifth session and two questions asked together in every seventh, set as the page's data.
+     */
+    const AT_SCALE = `(async () => {
+      const st = await import("/state.js");
+      const d = st.data;
+      const K = Math.ceil(278 / d.sessions.length);
+      const ids = new Set([...d.sessions.map((s) => s.id), ...d.questions.map((q) => q.id), ...d.questions.flatMap((q) => (q.group ? [q.group.id] : [])), ...d.results.map((r) => r.id), ...d.reviews.map((r) => r.id)]);
+      const parts = ["sessions", "agents", "questions", "results", "reviews", "services", "metrics", "gone", "listening", "checking", "awaited", "undelivered", "branches", "noCard"];
+      const one = JSON.stringify(Object.fromEntries(parts.map((p) => [p, d[p]])));
+      const big = { ...d };
+      for (const p of parts) big[p] = [...d[p]];
+      for (let k = 1; k < K; k++) {
+        let text = one;
+        for (const id of ids) text = text.split('"' + id + '"').join('"' + id + "-k" + k + '"');
+        const c = JSON.parse(text);
+        for (const p of parts) big[p].push(...c[p]);
+      }
+      big.sessions = big.sessions.slice(0, 278);
+      const over = (a) => a.state === "done" || a.state === "failed";
+      const done = big.agents.filter(over);
+      for (let n = 0, count = done.length; count < 4801; n++, count++) {
+        const a = done[n % done.length];
+        big.agents.push({ ...a, name: a.name + "-r" + n, sessionId: big.sessions[n % big.sessions.length].id, state: "done" });
+      }
+      const closed = big.questions.filter((q) => q.status !== "open");
+      for (let n = 0, count = closed.length; count < 2582; n++, count++) {
+        const q = closed[n % closed.length];
+        big.questions.push({ ...q, id: q.id + "-r" + n, group: undefined, sessionId: big.sessions[n % big.sessions.length].id });
+      }
+      const asked = big.questions.find((q) => q.status === "open" && !q.group);
+      const now = new Date().toISOString();
+      big.sessions.forEach((s, i) => {
+        if (i % 5 === 0) big.agents.push({ ...done[0], name: "failed-" + i, sessionId: s.id, state: "failed", endedAt: now, updatedAt: now });
+        if (i % 7 === 0) for (const index of [1, 0]) big.questions.push({ ...asked, id: "grouped-" + i + "-" + index, sessionId: s.id, askedAt: now, group: { id: "group-" + i, index, size: 2 } });
+      });
+      st.setData(big);
+    })()`;
+    /** Each session's records read through the page's index, against filtering the whole state as before it: the differences, and how much of each kind the desk holds. */
+    const COMPARED = `(async () => {
+      const st = await import("/state.js");
+      const { inToReview } = await import("/review-rules.js");
+      const d = st.data;
+      const same = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]);
+      const asks = (sid) => d.questions.filter((q) => q.status === "open" && q.sessionId === sid);
+      const groupOf = (q) => (q.group ? d.questions.filter((x) => x.sessionId === q.sessionId && x.group?.id === q.group.id).sort((a, b) => (a.group?.index ?? 0) - (b.group?.index ?? 0)) : [q]);
+      const differ = [];
+      const held = { items: 0, grouped: 0, reviews: 0, failures: 0, failedAgents: 0, results: 0 };
+      for (const s of d.sessions) {
+        const h = st.heldFor(s.id);
+        const fresh = d.results.filter((r) => r.sessionId === s.id && st.isNew(r));
+        const keys = [...new Set(asks(s.id).map(st.itemKey))];
+        const checks = {
+          S: st.S(s.id) === d.sessions.find((x) => x.id === s.id),
+          shownAgents: same(st.shownAgents(s.id), d.agents.filter((a) => st.shownIn(a) === s.id)),
+          asksOf: same(st.asksOf(s.id), asks(s.id)),
+          itemOf: asks(s.id).every((q) => same(st.itemOf(q).questions, groupOf(q))),
+          items: same(h.items.map((it) => it.key), keys) && h.items.every((it) => same(it.questions, groupOf(it.questions[0]))),
+          reviews: same(h.reviews, d.reviews.filter((r) => r.sessionId === s.id && inToReview(r))),
+          failures: same(h.failures, fresh.filter((r) => r.status === "failed")),
+          failedAgents: same(h.failedAgents, d.agents.filter((a) => st.shownIn(a) === s.id && st.failedUnseen(a))),
+          results: same(h.results, fresh.filter((r) => r.status !== "failed")),
+          sameHeld: st.heldFor(s.id) === h,
+        };
+        for (const [name, ok] of Object.entries(checks)) if (!ok) differ.push(s.id + " " + name);
+        for (const kind of Object.keys(held)) if (kind !== "grouped" && h[kind].length) held[kind]++;
+        if (h.items.some((it) => it.questions.length > 1)) held.grouped++;
+      }
+      return { differ, held, sessions: d.sessions.length, agents: d.agents.length, questions: d.questions.length };
+    })()`;
+
+    it("reads each session's records as filtering the whole state does, and follows a new state and what the page does since", async () => {
+      const page = await open();
+      await page.eval(AT_SCALE);
+      const read = await page.eval<{ differ: string[]; held: Record<string, number>; sessions: number; agents: number; questions: number }>(COMPARED);
+      assert.deepEqual(read.differ, []);
+      assert.equal(read.sessions, 278);
+      assert.ok(read.agents > 4801 && read.questions > 2582, `${read.agents} agents, ${read.questions} questions`);
+      for (const [kind, n] of Object.entries(read.held)) assert.ok(n > 0, `some session holds ${kind}: ${JSON.stringify(read.held)}`);
+      // A new state is read afresh: a session's results seen, its question answered from the desk a moment ago.
+      const followed = await page.eval<{ before: [number, string | null]; seen: [number, string | null]; answered: string | null; resolved: string | null; differ: string[] }>(`(async () => {
+        const st = await import("/state.js");
+        const s = st.data.sessions.find((x) => st.heldFor(x.id).results.length > 0 && st.asksOf(x.id).length === 1 && !st.asksOf(x.id)[0].group);
+        const state = () => [st.heldFor(s.id).results.length, st.needRank(s.id)];
+        const before = state();
+        const [q] = st.asksOf(s.id);
+        st.setData({ ...st.data, results: st.data.results.map((r) => (r.sessionId === s.id ? { ...r, seenAt: new Date().toISOString() } : r)) });
+        const seen = state();
+        st.ui.resolved.set(q.id, Date.now() + 60_000);
+        st.setData({ ...st.data, questions: st.data.questions.map((x) => (x === q ? { ...x, status: "answered" } : x)) });
+        const answered = st.needRank(s.id);
+        st.ui.resolved.delete(q.id);
+        const resolved = st.needRank(s.id);
+        return { before, seen, answered, resolved, differ: (await (${COMPARED})).differ };
+      })()`);
+      assert.equal(followed.before[0] > 0 && followed.before[1]?.startsWith("0 "), true, JSON.stringify(followed));
+      assert.deepEqual(followed.seen, [0, followed.before[1]], "its results seen in the new state, its question still first");
+      assert.equal(followed.answered, followed.before[1], "answered from the desk a moment ago: it still shows as waiting");
+      assert.notEqual(followed.resolved, followed.before[1], "that moment over, with no new state: no longer the question");
+      assert.deepEqual(followed.differ, []);
+    });
+  });
 });

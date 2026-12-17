@@ -37,7 +37,7 @@ export function markRead(s) {
   if (upTo !== null) markOnce([`read ${s.id} ${upTo}`], () => post(`/api/sessions/${encodeURIComponent(s.id)}/read`));
 }
 
-/** Marks seen the results drawn, those arrived since the window opened too. @param {Result[]} results not seen yet */
+/** Marks seen the results drawn, those arrived since the window opened too. @param {readonly Result[]} results not seen yet */
 export const seeResults = (results) => markOnce(results.map((r) => r.id), (due) => markResultsSeen(results.filter((r) => due.includes(r.id))));
 
 /** Back to the board with the session new again: left open, the window would mark it read at once. @param {Session} s */

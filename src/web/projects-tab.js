@@ -39,8 +39,9 @@ import { startingChips } from "./start.js";
 /** @typedef {import("./dom.js").Child} Child */
 
 /**
- * A project as the board shows it: its board, its sessions on the desk, and its columns.
- * @typedef {{ name: string, board: DeskBoard | undefined, sessions: Session[], groups: Group[] }} Project
+ * A project as the board shows it: its board, its sessions on the desk, its columns, and how much it needs the
+ * developer (needOf), read once for the projects' order.
+ * @typedef {{ name: string, board: DeskBoard | undefined, sessions: Session[], groups: Group[], need: string | undefined }} Project
  */
 
 /** @param {string} name @param {boolean} whole Done unfolded @returns {Project} */
@@ -56,14 +57,14 @@ function projectOf(name, whole) {
     ...(readable ? data.noCard.filter((id) => S(id)?.project.name === name) : []),
   ]);
   const groups = projectStatusOf({ board, ...deskSessions, needs: needRank, quiet: waitsAtTheirPace, shown: [...shown], whole });
-  return { name, board, sessions: sessions.filter(onDesk), groups };
+  return { name, board, sessions: sessions.filter(onDesk), groups, need: needOf({ groups }) };
 }
 
-/** @param {Project} p @param {ColumnName} name */
+/** @param {Pick<Project, "groups">} p @param {ColumnName} name */
 const rowsIn = (p, name) => p.groups.find((g) => g.name === name)?.rows ?? [];
-/** Its cards that need the developer now, above its Waiting cards. @param {Project} p */
+/** Its cards that need the developer now, above its Waiting cards. @param {Pick<Project, "groups">} p */
 const needing = (p) => rowsIn(p, "Waiting").filter(needsNow);
-/** How much the project needs the developer: the rank (needRank) of its card that needs them most; none without one. @param {Project} p */
+/** How much the project needs the developer: the rank (needRank) of its card that needs them most; none without one. @param {Pick<Project, "groups">} p */
 const needOf = (p) =>
   needing(p)
     .map((r) => {
@@ -79,7 +80,7 @@ const needOf = (p) =>
  * In progress, then by name. @param {Project} a @param {Project} b
  */
 function byNeed(a, b) {
-  const [x, y] = [needOf(a), needOf(b)];
+  const [x, y] = [a.need, b.need];
   const since = x === y ? 0 : x === undefined ? 1 : y === undefined ? -1 : x < y ? -1 : 1;
   const some = (/** @type {number} */ n) => Number(n > 0);
   return since || some(rowsIn(b, "Waiting").length) - some(rowsIn(a, "Waiting").length) || some(rowsIn(b, "Doing").length) - some(rowsIn(a, "Doing").length) || a.name.localeCompare(b.name);
@@ -471,7 +472,7 @@ function looseCard(r, drawnIn, lead) {
  * A session holding no card that needs the developer, read by what it asks: how many questions to answer, review
  * rounds to open and failures to look at; its questions a line each, its reviews a row each, the rounds not
  * opened first; the session it is, at its foot.
- * @param {string} id @param {ReturnType<typeof heldFor>} held @param {Record<string, string | EventListener>} attrs
+ * @param {string} id @param {import("./state.js").Held} held @param {Record<string, string | EventListener>} attrs
  * @param {Node | null} fresh its New mark @param {string | null} since
  */
 function asksCard(id, held, attrs, fresh, since) {
