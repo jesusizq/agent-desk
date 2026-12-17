@@ -678,6 +678,8 @@ export const TEXT = {
     boardUnread: "Its board can't be read",
     waitsAnswer: "Waits for your answer",
     waitsFor: "Waits for",
+    /** @param {string[]} dates a deadline the card carries, already past */
+    datePassed: (dates) => `${dates.map((d) => `"${d}"`).join(", ")}: ${dates.length === 1 ? "this date has" : "these dates have"} passed`,
     /** @param {number} done @param {number} total */
     subtasksDone: (done, total) => `Subtasks · ${done} of ${total}`,
     subtasks: "Subtasks",

@@ -1,10 +1,10 @@
 // "State, not a diary" (AGENTS.md, Principles): a card and its note refuse a commit hash or a date already past in
-// what a write changes, and keep what they already hold.
+// what a write changes, keep what they already hold, and say when a deadline they carry has passed.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { addCard, addSubtask, boardLine, changeSubtask, editCard, LineRefused, moveCard, parseBoard, type ParsedBoard, staleRefusal, tickSubtask, TitleRefused } from "../src/board/board.ts";
 import { mergeNote, NOTE_CHARS_MAX, noteFileText, parseNoteFile } from "../src/board/note.ts";
-import { staleWord } from "../src/web/board-rules.js";
+import { cardPassed, passedDates, staleWord } from "../src/web/board-rules.js";
 import { withoutIds } from "./helpers.ts";
 
 /** 17 December 2026, mid-morning local time: the day the tests read "today" as. */
@@ -71,6 +71,13 @@ describe("English words that are also months", () => {
       assert.deepEqual(word(text, new Date(2026, 11, 31)), ["date", date], text);
     }
     assert.deepEqual(word("4 Mar", JULY), ["date", "4 Mar"], "capitalised");
+  });
+
+  it("gives the first of several, in the text's order, and every past date of a deadline-carrying text", () => {
+    assert.deepEqual(word("2026-12-01 then 070e3c2"), ["date", "2026-12-01"]);
+    assert.deepEqual(passedDates("from 1/12 to 20/12, not 070e3c2, and 2026-11-30", TODAY), ["1/12", "2026-11-30"]);
+    const card = { title: "Campaña del 15/12", waits: "the bank, since 2026-12-01", subtasks: [{ text: "send by 16/12", done: false }, { text: "draft by 10/12", done: true }, { text: "deadline 15/12", done: false }] };
+    assert.deepEqual(cardPassed(card, TODAY), ["15/12", "2026-12-01", "16/12"], "each once; a done subtask's says nothing");
   });
 });
 

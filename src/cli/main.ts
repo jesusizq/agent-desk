@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import * as path from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { compact, InputError, int, localUrl, nonEmpty, oneOf } from "../core/check.ts";
-import { addCard, addSubtask, AmbiguousName, type Board, type BoardWriteCommand, type BoardWriter, boardView, type Card, CardLocked, type Change, type Written, columnName, editCard, findCard, type GivenId, heldToday, lockCard, moveCard, OpenSubtasks, parseBoard, type LockRules, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../board/board.ts";
+import { addCard, addSubtask, AmbiguousName, type Board, type BoardWriteCommand, type Column, type BoardWriter, boardView, type Card, CardLocked, type Change, type Written, columnName, editCard, findCard, type GivenId, heldToday, lockCard, moveCard, OpenSubtasks, parseBoard, type LockRules, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../board/board.ts";
 import { type NoticeCard, noticeCardOf, noticeText } from "../board/notice.ts";
 import { BOARD_FILE, boardFile, boardProject, boardsRoot, changeBoard, loadBoard, onBoard, projectOfDir } from "../board/file.ts";
 import { loadNote } from "../board/card-folder.ts";
@@ -15,6 +15,7 @@ import { readCard, writeCardNote, writeProjectNote } from "../board/card-files.t
 import { cardBrief, workFolder } from "../board/brief.ts";
 import { noteWrite } from "../board/pass.ts";
 import { NOTE_FILE_MAX, noteFileText, noteTemplate, parseNoteFile } from "../board/note.ts";
+import { cardPassed } from "../web/board-rules.js";
 import { treeOf } from "../project/tree.ts";
 import { ID_PATTERN, id } from "../core/ids.ts";
 import { AGENT_STATES, withoutRemoved, type Review, type ReviewProgress, reviewReason, reviewStatus, reviewTitle } from "../core/model.ts";
@@ -158,8 +159,8 @@ Board (one per project, outside every repository; works without the desk):
                     may not end in one
                     A card and its note say how the work stands now, not how it got there: a line or a
                     note section a write changes is refused with a commit hash or a date already past (a
-                    deadline still to come stands); rounds and who said what stay out too. Git, the
-                    archive and the desk keep the history
+                    deadline still to come stands; board show says once it has passed); rounds and who
+                    said what stay out too. Git, the archive and the desk keep the history
 
 Reading and serving:
   agent-desk needs            open questions, oldest first
@@ -689,19 +690,21 @@ function hinted(operation: () => Change, takeOver: string): Change {
 }
 
 /** The board as a session reads it: each column with its cards, subtasks, waits, links and notes. */
-function describeBoard(board: Board, project: string, file: string): string {
-  const card = (c: Card) => {
+function describeBoard(board: Board, project: string, file: string, today = new Date()): string {
+  const card = (c: Card, column: Column) => {
     const done = c.subtasks.filter((s) => s.done).length;
+    const passed = column.name === "Done" ? [] : cardPassed(c, today);
     const head = [`- ${c.id === undefined ? "" : `#${c.id} `}${c.title}`, ...(c.lock === undefined ? [] : [`locked by ${c.lock}`]), ...(c.subtasks.length === 0 ? [] : [`${done}/${c.subtasks.length} done`])].join(" · ");
     return [
       head,
+      ...(passed.length === 0 ? [] : [`    date passed: ${passed.map((d) => JSON.stringify(d)).join(", ")}`]),
       ...(c.waits === undefined ? [] : [`    waits: ${c.waits}`]),
       ...c.subtasks.map((s) => `    [${s.done ? "x" : " "}] ${s.text}`),
       ...c.links.map((l) => `    link: ${l}`),
       ...c.notes.map((n) => `    ${n}`),
     ].join("\n");
   };
-  const columns = board.columns.map((col) => [`${col.name} (${col.cards.length})`, ...col.cards.map(card)].join("\n"));
+  const columns = board.columns.map((col) => [`${col.name} (${col.cards.length})`, ...col.cards.map((c) => card(c, col))].join("\n"));
   return [`Board of ${project} (${file})`, ...columns].join("\n\n");
 }
 

@@ -5,6 +5,7 @@ import { codePointMarks, h, icon } from "./dom.js";
 import { TEXT } from "./text.js";
 import { agentAtWork, agentRows, agentsCost, agentsLeft, agentsPart, sessionAgents } from "./agents.js";
 import { countOf } from "./board-status.js";
+import { cardPassed } from "./board-rules.js";
 import { subtasksEdit, waitsEdit } from "./card-edits.js";
 import { otherNeeds } from "./cards.js";
 import { attachLine, cannotType, dialogKeys, endButton, forgetButton } from "./control.js";
@@ -43,6 +44,7 @@ export function cardPart({ project, s, title, at, unreadable }, redraw) {
   const services = s ? data.services.filter((v) => v.sessionId === s.id) : [];
   // A failure not looked at yet is a line of its own (needs).
   const results = s ? data.results.filter((r) => r.sessionId === s.id && !(r.status === "failed" && isNew(r))) : [];
+  const passed = at && at.column !== "Done" ? cardPassed(at.card, new Date()) : [];
   return [
     unreadable === null ? null : h("div", { class: "cw-why", "data-key": "unread" }, `${t.boardUnread}: ${unreadable}`),
     // What its sessions left for the next one, on top: folded to its next step while a live session holds it.
@@ -50,6 +52,7 @@ export function cardPart({ project, s, title, at, unreadable }, redraw) {
     card && (card.notes.length || card.links.length) ? h("div", { class: "cw-note", "data-key": "note" }, card.notes.length ? h("p", {}, card.notes.join(" ")) : null, card.links.map((l) => h("span", { class: "chip link" }, l))) : null,
     // Only a card in Waiting has a waits line to change, or to write when it was written without one.
     editing && editing.at.column === "Waiting" ? part(t.waitsFor, waitsEdit(editing, editing.at.card.waits), "waits") : card?.waits !== undefined ? part(t.waitsFor, h("p", {}, codePointMarks(card.waits)), "waits") : null,
+    passed.length ? h("div", { class: "cw-why", "data-key": "passed" }, t.datePassed(passed)) : null,
     s ? needs(s) : null,
     editing ? subtasks(editing, s !== undefined) : null,
     s ? agents(s, redraw) : null,

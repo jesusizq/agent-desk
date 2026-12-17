@@ -241,6 +241,20 @@ describe("page: board cards carry the session that holds them", SKIP, () => {
     ),
   );
 
+  it("says in a card's window which deadline it carries has passed, while it is still to finish", () =>
+    withBoards({ "web-shop": SHOP.replace("- Coupon field\n  - [ ] Field\n", "- Coupon field by 2020-01-05\n  - [ ] Field by 2020-01-04\n  - [ ] Copy by 2099-01-01\n").replace("## Done\n", "## Done\n- Sale of 2020-01-02\n") }, () =>
+      ownDesk(async (page) => {
+        const passed = "document.querySelector('#session .win-card [data-key=passed]')?.textContent ?? null";
+        await page.waitFor(`!!${card("Coupon field by 2020-01-05")}`);
+        await openCard(page, "Coupon field by 2020-01-05");
+        assert.equal(await page.eval(passed), '"2020-01-05", "2020-01-04": these dates have passed');
+        await page.press("Escape");
+        await page.waitFor(`!${win}`);
+        await openCard(page, "Sale of 2020-01-02");
+        assert.equal(await page.eval(passed), null, "a card done says nothing of it");
+      }),
+    ));
+
   it("shows each invisible character a card's title, subtask or waits line holds in the file marked by its code point: in its line, its window and its «Move to…» sheet", () =>
     withBoards({ "web-shop": SHOP.replace("- Coupon field\n  - [ ] Field\n", "- Coupon\u{200B} field\n  - [ ] Fi\u{2060}eld\n").replace("waits: you decide", "waits: you\u{200E} decide") }, () =>
       ownDesk(async (page) => {

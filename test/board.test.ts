@@ -730,7 +730,7 @@ const everyCardHasId = (text: string): boolean => parseBoard(text).cards.every((
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 describe("board CLI", () => {
-  it("refuses a hash or a past date in what it writes, writing nothing, and says so in its help", async () => {
+  it("refuses a hash or a past date in what it writes, writing nothing, and says in show which deadline a card still to finish carries has passed", async () => {
     const { env, file, folder } = deskEnv();
     const run = (...args: string[]) => cli(env, [...args, "--project", "shop"]);
     folder();
@@ -743,6 +743,8 @@ describe("board CLI", () => {
     assert.match((await run("edit", "Campaign", "--title", "Campaign sent 2020-01-05")).stderr, /: title: "2020-01-05" is a date already past\. .* Nothing was written\.\n$/);
     assert.equal(fs.readFileSync(file(), "utf8"), before, "nothing written");
     assert.equal((await run("edit", "Campaign", "--waits", "the owner")).code, 0, "a line it does not change is not judged");
+    const shown = await run("show");
+    assert.equal(shownWithoutIds(shown.stdout), `Board of shop (${file()})\n\nDoing (0)\n\nWaiting (1)\n- Campaign of 2020-01-05 · 1/2 done\n    date passed: "2020-01-05", "2020-01-04"\n    waits: the owner\n    [ ] send by 2020-01-04\n    [x] draft by 2020-01-03\n\nTodo (1)\n- Launch on 2099-01-01 · locked by s1\n\nDone (1)\n- Old sale 2020-01-02\n`);
     assert.match((await exec(process.execPath, [CLI, "board", "--help"], { env })).stdout, / {20}A card and its note say how the work stands now, not how it got there: a line or a\n {20}note section a write changes is refused with a commit hash or a date already past/);
   });
 

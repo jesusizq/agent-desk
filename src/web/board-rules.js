@@ -118,3 +118,19 @@ export function staleWord(text, today) {
   const from = midnight(today).getTime();
   return datedIn(text, today).find((x) => x.kind === "hash" || x.date.getTime() < from);
 }
+
+/** The dates of `text` already past on `today`: a deadline a card still carries once its day has gone. @param {string} text @param {Date} today @returns {string[]} */
+export function passedDates(text, today) {
+  const from = midnight(today).getTime();
+  return datedIn(text, today).flatMap((x) => (x.kind === "date" && x.date.getTime() < from ? [x.word] : []));
+}
+
+/**
+ * The deadlines a card still to finish carries past `today`, as written: in its title, its waits line and its open
+ * subtasks, each once. What `board show` and the card's window say of it.
+ * @param {Pick<import("../core/protocol.ts").Card, "title" | "waits" | "subtasks">} card @param {Date} today @returns {string[]}
+ */
+export function cardPassed(card, today) {
+  const lines = [card.title, card.waits ?? "", ...card.subtasks.filter((s) => !s.done).map((s) => s.text)];
+  return [...new Set(lines.flatMap((line) => passedDates(line, today)))];
+}
