@@ -49,6 +49,9 @@ export class StorePaths {
   get projectsDir() { return path.join(this.home, "projects"); }
   get handoffsDir() { return path.join(this.home, "handoffs"); }
   handoff(sessionId: string) { return this.inside(this.handoffsDir, `${id(sessionId, "session id")}.json`); }
+  /** The card each session the desk started is to take at its first SessionStart (CardTake), by the new session's id. */
+  get cardTakesDir() { return path.join(this.home, "card-takes"); }
+  cardTake(sessionId: string) { return this.inside(this.cardTakesDir, `${id(sessionId, "session id")}.json`); }
   /** What adapters note for themselves per session (src/store/store.ts updateNote). */
   get notesDir() { return path.join(this.home, "notes"); }
   notesOf(sessionId: string) { return this.inside(this.notesDir, id(sessionId, "session id")); }

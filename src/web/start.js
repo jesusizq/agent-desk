@@ -17,7 +17,7 @@ import { DeskError, OfflineError, postJson, postShown } from "./server.js";
 import { data, ID, isLive, leftSince, metricsOf, page, projectNames, S, sessionName, ui } from "./state.js";
 import { TEXT } from "./text.js";
 import { openSession } from "./window.js";
-import { START_MESSAGE_MAX_BYTES } from "./input-rules.js";
+import { START_MESSAGE_MAX_BYTES, STARTING_KEPT_MS } from "./input-rules.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */
 /** @typedef {{ id: string, label: string }} Choice */
@@ -31,16 +31,14 @@ const FOLDERS_SHOWN = 3;
 const PAST_SHOWN = 5;
 /** How long a start may take to show its first sign before the page says to look at its window. */
 const STARTING_MS = 30_000;
-/** How long a start that never showed stays said in its project's header: past it, its window is long gone or closed. */
-const STARTING_KEPT_MS = 5 * 60_000;
 
 /**
  * What the window holds: what can be started (being read, read, or why not), where, the search typed while the
  * list is open, the conversation to resume, the card it goes on with, the model and effort chosen, and the id of
  * this opening's start, so a start posted again starts nothing more.
- * @type {{ options: { kind: "reading" } | { kind: "read", options: Options } | { kind: "failed", why: string }, where: Where | null, listing: boolean, query: string, resume: string | null, pastAll: boolean, card: { project: string, title: string, id?: string } | null, model: string, effort: string, startId: string, opening: number }}
+ * @type {{ options: { kind: "reading" } | { kind: "read", options: Options } | { kind: "failed", why: string }, where: Where | null, listing: boolean, query: string, resume: string | null, pastAll: boolean, card: { project: string, title: string, id?: string } | null, takeFrom: string | null, model: string, effort: string, startId: string, opening: number }}
  */
-const view = { options: { kind: "reading" }, where: null, listing: false, query: "", resume: null, pastAll: false, card: null, model: "", effort: "", startId: "", opening: 0 };
+const view = { options: { kind: "reading" }, where: null, listing: false, query: "", resume: null, pastAll: false, card: null, takeFrom: null, model: "", effort: "", startId: "", opening: 0 };
 
 /** The window's boxes: a new session's message, and one per card it goes on with (which opens written). */
 // A new session's box shows whenever the window opens again; a card's, while the card can be continued: once it
@@ -87,14 +85,15 @@ export function continueButton(project, { title, id }) {
 }
 
 /**
- * Opens the window: on `project` when one is given or the filter holds only one, on its card for «Continue».
- * @param {{ project?: string, card?: { project: string, title: string, id?: string } }} how
+ * Opens the window: on `project` when one is given or the filter holds only one, on its card for «Continue»; the
+ * card's lock passes from session `takeFrom` to the new session as it starts («Continue in a new session»).
+ * @param {{ project?: string, card?: { project: string, title: string, id?: string }, takeFrom?: string }} how
  */
-export function openStart({ project, card }) {
+export function openStart({ project, card, takeFrom }) {
   closeWindows(d);
   const chosen = project ?? (ui.projects.size === 1 ? [...ui.projects][0] : undefined);
   const where = chosen === undefined ? null : projectPlace(chosen);
-  Object.assign(view, { options: { kind: "reading" }, where, listing: where === null, query: "", resume: null, pastAll: false, card: card ?? null, model: "", effort: "", startId: crypto.randomUUID(), opening: view.opening + 1 });
+  Object.assign(view, { options: { kind: "reading" }, where, listing: where === null, query: "", resume: null, pastAll: false, card: card ?? null, takeFrom: takeFrom ?? null, model: "", effort: "", startId: crypto.randomUUID(), opening: view.opening + 1 });
   draw();
   if (!d.open) d.showModal();
   void readOptions(view.opening);
@@ -337,8 +336,10 @@ function startRow(o, tool) {
  */
 async function start(tool, w, past, message, name) {
   const key = keyOf();
-  // A model or effort only as changed here: untouched, the tool runs with its own settings.
-  const body = { adapter: tool.adapter, startId: view.startId, ...(view.model ? { model: view.model } : {}), ...(view.effort ? { effort: view.effort } : {}), message, ...(past ? { resume: past.id } : { folder: w?.path }) };
+  // A model or effort only as changed here: untouched, the tool runs with its own settings. The card's lock passes
+  // only to a session started in its project: started elsewhere, it goes on with the card's words alone.
+  const takes = view.takeFrom !== null && view.card?.id !== undefined && w?.project === view.card.project;
+  const body = { adapter: tool.adapter, startId: view.startId, ...(view.model ? { model: view.model } : {}), ...(view.effort ? { effort: view.effort } : {}), message, ...(past ? { resume: past.id } : { folder: w?.path, ...(takes ? { takeFrom: view.takeFrom, card: view.card?.id } : {}) }) };
   // A refusal says why under the button; the desk keeps it in no error log, it is the page's to show.
   const answer = /** @type {{ sessionId?: unknown, window?: unknown }} */ (await postShown("/api/start", body, [400]));
   const sid = typeof answer.sessionId === "string" && ID.test(answer.sessionId) ? answer.sessionId : null;

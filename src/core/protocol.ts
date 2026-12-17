@@ -608,6 +608,13 @@ export type SessionBranches = { sessionId: string; projectId: string; baseBranch
 /** The mechanical half of a session's handoff, recorded by its adapter before its context is compacted. */
 export type Handoff = { sessionId: string; at: string; trigger: CompactionTrigger; text: string };
 
+/**
+ * A card passed to a session the desk starts («Continue in a new session» of session `from`): written at the
+ * start under the id the desk gives the new session (`sessionId`), taken at its first SessionStart, when the
+ * lock of card `card` on `project`'s board passes from `from` to it, only if `from` holds it still.
+ */
+export type CardTake = { sessionId: string; project: string; card: string; from: string; at: string };
+
 /** A filesystem holding active projects that is running out of space. */
 export type DiskWarning = { dir: string; projects: string[]; freeBytes: number; totalBytes: number };
 
@@ -727,9 +734,10 @@ export const CARD_CHANGES = ["renamed", "ticked", "unticked", "subtaskAdded", "s
  * Waiting, the card is locked by the session; in Todo or Done, the desk released it from the session and no other
  * has held it since (the desk's next move to Doing or Waiting locks it for the session again). `gone`: the desk
  * then took the card off the board, so the notice is kept apart from its card (a card added under its title later
- * is another card). Never an inbox entry: it wakes no session.
+ * is another card). `passed`: the latest move left the card where it was and passed its lock: the developer
+ * continued it in session `passed` («Continue in a new session»). Never an inbox entry: it wakes no session.
  */
-export type BoardNotice = { sessionId: string; project: string; card: string; id?: string; from: ColumnName; to: ColumnName; yours: boolean; waits?: string; edits?: CardChange[]; more?: true; gone?: CardGone; at: string };
+export type BoardNotice = { sessionId: string; project: string; card: string; id?: string; from: ColumnName; to: ColumnName; yours: boolean; waits?: string; edits?: CardChange[]; more?: true; gone?: CardGone; passed?: string; at: string };
 
 /**
  * «Edit file» (src/board/file-edit.ts): an answer the developer gives on one line of a question: "keep", this line keeps the id two lines carry; "id", the

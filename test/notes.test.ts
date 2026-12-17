@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
 import { addCard, CardLocked, lockCard, moveCard, parseBoard } from "../src/board/board.ts";
-import { cardFolder, loadFacts, loadNote, recordHolders } from "../src/board/card-folder.ts";
+import { cardFolder, loadFacts, loadNote, passedAwaySince, recordHolders } from "../src/board/card-folder.ts";
 import { NoteChanged, readCard, recordNextStep, removeProjectNoteItem, writeCardNote, writeProjectNote } from "../src/board/card-files.ts";
 import { changeBoard, loadBoard, boardFile } from "../src/board/file.ts";
 import { mergeNote, NOTE_ITEMS_MAX, noteFileText, noteTemplate, parseNoteFile, withNextStep } from "../src/board/note.ts";
@@ -77,6 +77,17 @@ function boardWithCard(): { root: string; id: string } {
 }
 
 describe("a card's folder", () => {
+  it("tells a pass away from a session by the times its spell and the turn name, not by how their texts sort", () => {
+    const dir = fs.realpathSync(tempHome());
+    fs.mkdirSync(cardFolder(dir, "a1b2c3"), { recursive: true });
+    // Passed at 08:00:00.000, written without its milliseconds; the turn began half a second later.
+    fs.writeFileSync(path.join(cardFolder(dir, "a1b2c3"), "facts.json"), JSON.stringify({ holders: [{ session: "cc-1", from: "2026-10-28T07:00:00Z", to: "2026-10-28T08:00:00Z", passed: "cc-2" }] }));
+    const problems: string[] = [];
+    assert.equal(passedAwaySince(dir, ["a1b2c3"], (s) => s === "cc-1", "2026-10-28T08:00:00.500Z", problems), undefined, "passed before the turn began");
+    assert.equal(passedAwaySince(dir, ["a1b2c3"], (s) => s === "cc-1", "2026-10-28T07:59:59.500Z", problems), "cc-2");
+    assert.deepEqual(problems, []);
+  });
+
   it("records each spell a session held the card, as its lock is written and released", () => {
     const { root, id } = boardWithCard();
     changeBoard(root, "shop", (p) => lockCard(p, id, "s1"));

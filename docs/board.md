@@ -149,7 +149,8 @@ of the card it holds by its adapter at the end of the turn (docs/protocol.md, th
 rules), keeping the stamp of the last write from a file.
 
 Beside it, `cards/<id>/facts.json` is what code records of the card: each spell a session held it
-(`holders`: from the write that gave it the lock to the one that took it away, the latest 100), the note
+(`holders`: from the write that gave it the lock to the one that took it away, the latest 100; `passed`, the
+session the developer continued the card in when that ended the spell), the note
 revision each session last read (`reads`; a turn's next step counts as read only by a session that had
 read the revision before, so a change it never read still refuses its next write), and the work since the note was last written from a file
 (`since`: at a turn's end of a session holding it, the turns ended since (each once, however many of its ends were refused), the commits since the note's

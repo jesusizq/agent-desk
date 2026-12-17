@@ -11,11 +11,15 @@ export const NEXT_STEP_OPENING = 'agent-desk: this turn changed files and its re
 /** How each rule's refusal begins. */
 export const RULE_OPENINGS: Readonly<Record<TurnRule, string>> = { "no-card": NO_CARD_OPENING, "next-step": NEXT_STEP_OPENING };
 
-/** What the rules judge of an end: whether the turn changed the checkout, how many cards the session holds, and whether its reply ends with its next step. */
-export type TurnEnd = { changed: boolean; holds: number; nextStep: boolean };
+/**
+ * What the rules judge of an end: whether the turn changed the checkout, how many cards the session holds, whether
+ * the developer passed a card it held to another session during the turn (`passed`: its work went on there), and
+ * whether its reply ends with its next step.
+ */
+export type TurnEnd = { changed: boolean; holds: number; passed: boolean; nextStep: boolean };
 
 const BROKEN: Readonly<Record<TurnRule, (end: TurnEnd) => boolean>> = {
-  "no-card": (e) => e.changed && e.holds === 0,
+  "no-card": (e) => e.changed && e.holds === 0 && !e.passed,
   "next-step": (e) => e.changed && e.holds > 0 && !e.nextStep,
 };
 

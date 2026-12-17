@@ -5,6 +5,7 @@ import { DESK_TYPED_KEPT } from "./typing.ts";
 import type { PlanHistory, PlanWindowHistory } from "./limits.ts";
 import { ATTACHED_IMAGES_MAX } from "../web/image-rules.js";
 import { FORMER_PROCESSES_KEPT } from "../web/agent-rules.js";
+import { CARD_ID } from "../web/board-rules.js";
 import { CONTROL, hiddenIn, INVISIBLE, SAVED_REPLIES_MAX, SAVED_REPLY_MAX, SHELL_LINE_MAX, shellLineProblem } from "../web/input-rules.js";
 import { answeredInTerminal, REVIEW_KEY_MAX, REVIEW_NOTE_MAX, REVIEW_REASON_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, REVIEW_TITLE_MAX } from "../web/review-rules.js";
 import {
@@ -32,6 +33,7 @@ import {
   type InboxEntry,
   type BranchState,
   type Handoff,
+  type CardTake,
   type ClosedProject,
   type ProjectScan,
   type Worktree,
@@ -600,6 +602,14 @@ export function readHandoff(value: unknown, where = "handoff"): Handoff {
     trigger: oneOf(COMPACTION_TRIGGERS)(f.trigger, `${where}.trigger`),
     text: text(f.text, `${where}.text`, HANDOFF_MAX),
   };
+}
+
+/** A card passed to a session the desk starts (CardTake), as the store keeps it. */
+export function readCardTake(value: unknown, where = "card take"): CardTake {
+  const f = fields(value, where);
+  const card = text(f.card, `${where}.card`, 64);
+  if (!CARD_ID.test(card)) throw new InputError(`${where}.card: expected a card's id, got ${JSON.stringify(card)}`);
+  return { sessionId: id(f.sessionId, `${where}.sessionId`), project: projectName(f.project, `${where}.project`), card, from: id(f.from, `${where}.from`), at: isoTime(f.at, `${where}.at`) };
 }
 
 /** The most a handoff says, in characters: what a compacted session reads first stays short. */

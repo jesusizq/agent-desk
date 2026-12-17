@@ -904,7 +904,7 @@ const ATTACHED_IMAGES_HOURS = 24;
 const TIDY_EVERY_MS = 6 * 3600_000;
 
 /**
- * Keeps the store small: the images attached on the desk to what a session received are deleted 24 h
+ * Keeps the store small: the card takes no started session took are dropped, the images attached on the desk to what a session received are deleted 24 h
  * after it ended, what was archived over 30 days ago is deleted from archive/, what is older than 60 days
  * moves there, and then what was archived first while archive/ holds more than 500 MB. A pass that throws
  * is reported and the others still run; the next run tries them all again.
@@ -921,6 +921,8 @@ export function tidyStore(store: Store, now = Date.now()): void {
   };
   // A session that ended without its end hook (its process gone), or a move told as it ended, leaves notices nobody takes.
   pass("settling the board notices of ended sessions", (problems) => store.dropEndedNotices(problems));
+  // A session started to take a card that never started, or never took it: its card stays with its holder.
+  pass("dropping the cards no started session took", (problems) => store.dropLateCardTakes(problems));
   const daysAgo = (days: number) => new Date(now - days * 86_400_000);
   // A session archived and then deleted from the archive ended before this.
   const deletedBefore = daysAgo(ARCHIVE_AFTER_DAYS + ARCHIVE_KEEP_DAYS);

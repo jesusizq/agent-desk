@@ -34,8 +34,11 @@ function plainCardFolder(dir: string, cardId: string): string {
   return folder;
 }
 
-/** A spell a session held the card: from when its lock was written, to when it went (open while it holds it). */
-export type Holder = { session: string; from: string; to?: string };
+/**
+ * A spell a session held the card: from when its lock was written, to when it went (open while it holds it);
+ * `passed`, the session the developer continued the card in when the spell ended by that pass (passCard).
+ */
+export type Holder = { session: string; from: string; to?: string; passed?: string };
 /**
  * The work since the note was last written from a file (`of`, its `at`), as the latest turn end of a session holding
  * the card measured it at `at`: the turns ended since (`turn`, when the latest counted one started, so its ends
@@ -70,7 +73,7 @@ function readFacts(value: unknown, where: string): CardFacts {
   const f = fields(value, where);
   const holder = (v: unknown, w: string): Holder => {
     const h = fields(v, w);
-    return compact({ session: id(h.session, `${w}.session`), from: isoTime(h.from, `${w}.from`), to: optional(h.to, `${w}.to`, isoTime) });
+    return compact({ session: id(h.session, `${w}.session`), from: isoTime(h.from, `${w}.from`), to: optional(h.to, `${w}.to`, isoTime), passed: optional(h.passed, `${w}.passed`, id) });
   };
   const reads = fields(f.reads ?? {}, `${where}.reads`);
   const since = (v: unknown, w: string): NoteWork => {
@@ -84,7 +87,12 @@ function readFacts(value: unknown, where: string): CardFacts {
   });
 }
 
-export const cardNoteFile = (dir: string, cardId: string): string => path.join(plainCardFolder(dir, cardId), NOTE_FILE);
+/** Where card `cardId`'s note is, its folder not checked: for a reader told the path (cardNoteFile reads and writes it). */
+export const cardNotePath = (dir: string, cardId: string): string => path.join(cardFolder(dir, cardId), NOTE_FILE);
+export const cardNoteFile = (dir: string, cardId: string): string => {
+  plainCardFolder(dir, cardId);
+  return cardNotePath(dir, cardId);
+};
 export const projectNoteFile = (dir: string): string => path.join(dir, NOTE_FILE);
 const factsFile = (dir: string, cardId: string): string => path.join(plainCardFolder(dir, cardId), FACTS_FILE);
 
@@ -122,6 +130,38 @@ export function changeFacts(dir: string, cardId: string, change: (facts: CardFac
   const facts = change(loadFacts(dir, cardId));
   writeFile(factsFile(dir, cardId), { ...facts, holders: facts.holders.slice(-HOLDERS_KEPT) });
   return facts;
+}
+
+/**
+ * Marks the open spell of `lock` on card `cardId` as ending by a pass to session `to` (Holder.passed), before the
+ * write's recordHolders ends it at its own time. Under the board's lock. A card whose holder's spell was never
+ * recorded (locked before cards had facts) gets one from `at`, so the pass is still known.
+ */
+export function markPassed(dir: string, cardId: string, lock: string, to: string, at: string): void {
+  changeFacts(dir, cardId, (facts) => {
+    const open = facts.holders.some((h) => h.to === undefined && h.session === lock);
+    const holders = open ? facts.holders.map((h) => (h.to === undefined && h.session === lock ? { ...h, passed: to } : h)) : [...facts.holders, { session: lock, from: at, passed: to }];
+    return { ...facts, holders };
+  });
+}
+
+/**
+ * The session a card of `cardIds` passed to from a spell `mine` names (a lock its session holds by), ended at or
+ * after `since`: the card the session held as its turn began and lost to a pass (markPassed); undefined when none.
+ * A card whose facts cannot be read is said in `problems`, the others still read.
+ */
+export function passedAwaySince(dir: string, cardIds: readonly string[], mine: (session: string) => boolean, since: string, problems: string[]): string | undefined {
+  const from = Date.parse(since);
+  if (Number.isNaN(from)) throw new InputError(`the turn's start ${JSON.stringify(since)} is not a time, so whether a card passed away since is not known`);
+  for (const cardId of cardIds) {
+    try {
+      const spell = loadFacts(dir, cardId).holders.findLast((h) => h.passed !== undefined && h.to !== undefined && Date.parse(h.to) >= from && mine(h.session));
+      if (spell?.passed !== undefined) return spell.passed;
+    } catch (error) {
+      problems.push(`could not read who held card #${cardId}, so a pass of it away from this session is not known: ${reasonOf(error)}`);
+    }
+  }
+  return undefined;
 }
 
 /** The lock each card with an id carries on a board, by id. */

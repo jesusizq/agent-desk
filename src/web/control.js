@@ -359,14 +359,15 @@ export function contextGauge(s, m) {
 
 /**
  * Over a cold cache on a large context: «Continue in a new session», the start window in the session's project with
- * the card it holds written as its message ("go on with #<id>"), so the new session takes the card from its note.
+ * the card it holds written as its message ("go on with #<id>"); the desk passes the card's lock from this session
+ * to the new one at its start (`takeFrom`), so the new session holds it and this one, still open, no longer does.
  * @param {Session} s @param {Metrics} m
  */
 function continueNew(s, m) {
   const project = s.project.name;
   const held = cardCarrying(data.boards.find((b) => b.project === project), s.id)?.card;
   const card = held === undefined ? undefined : { project, title: held.title, ...(held.id === undefined ? {} : { id: held.id }) };
-  return h("button", { class: "chip warn", "data-key": "continue-new", title: TEXT.continueNewHint(m), "aria-haspopup": "dialog", onclick: () => openStart(card === undefined ? { project } : { project, card }) }, TEXT.continueNew(m));
+  return h("button", { class: "chip warn", "data-key": "continue-new", title: TEXT.continueNewHint(m), "aria-haspopup": "dialog", onclick: () => openStart(card === undefined ? { project } : { project, card, ...(card.id === undefined ? {} : { takeFrom: s.id }) }) }, TEXT.continueNew(m));
 }
 
 /** @param {Session} s @param {Metrics} m @param {import("../core/protocol.ts").Suggestion} suggestion */

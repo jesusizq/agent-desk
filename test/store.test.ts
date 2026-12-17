@@ -10,7 +10,7 @@ import { InputError } from "../src/core/check.ts";
 import { readAgent, readConversationEntry, readSession } from "../src/core/model.ts";
 import { procInfo } from "../src/core/proc.ts";
 import { appendRotating, claimFile, isCode, LockBusy, rotatedFile, treeBytes, withLock } from "../src/store/fsx.ts";
-import { LOCAL_ORIGIN } from "../src/web/input-rules.js";
+import { LOCAL_ORIGIN, STARTING_KEPT_MS } from "../src/web/input-rules.js";
 import { AlreadyDelivered, AlreadySent, fixedReason, HeldElsewhere, MissingError, NoticesUntold, StaleReplies, Store } from "../src/store/store.ts";
 import { addSession, PNG, tempHome, testStore, withFsMock } from "./helpers.ts";
 import { type DeskMove, noticeKey, noticeText, readBoardNotice } from "../src/board/notice.ts";
@@ -4446,5 +4446,30 @@ describe("checks at a turn's end", () => {
     for (const bad of [{ times: 0, reason: "x", at }, { times: 1, reason: "", at }, { times: 1, reason: "x", at: "yesterday" }, { times: 1, reason: "x".repeat(2001), at }]) {
       assert.throws(() => store.updateSession("s1", (s) => ({ ...s, checkReopened: bad })), /checkReopened/, JSON.stringify(bad).slice(0, 80));
     }
+  });
+});
+
+describe("store: cards passed to started sessions", () => {
+  it("drops at the tidy pass the card takes no session took in time, and the claims a dead reader left, keeping a recent one", () => {
+    let now = Date.parse("2026-12-17T10:00:00.000Z");
+    const store = new Store(tempHome(), () => new Date(now));
+    const take = (sessionId: string) => ({ sessionId, project: "shop", card: "a1b2c3", from: "holder" });
+    store.putCardTake(take("gone-1"));
+    store.putCardTake(take("gone-2"));
+    claimFile(store.paths.cardTake("gone-2"), "taken", undefined, now); // a reader that died with it claimed
+    fs.writeFileSync(path.join(store.paths.cardTakesDir, "broken.json"), "{");
+    now += STARTING_KEPT_MS + 1;
+    store.putCardTake(take("fresh"));
+    store.putCardTake(take("reading"));
+    const reading = claimFile(store.paths.cardTake("reading"), "taken", undefined, now); // a reader at it now
+    const problems: string[] = [];
+    assert.equal(store.dropLateCardTakes(problems), 3);
+    assert.deepEqual(fs.readdirSync(store.paths.cardTakesDir).sort(), [path.basename(reading ?? ""), "fresh.json"].sort(), "a recent claim kept");
+    assert.match(problems.join("\n"), /broken\.json: .*; dropped, so the session it names takes no card/);
+    assert.deepEqual(store.takeCardTake("fresh"), { take: { ...take("fresh"), at: new Date(now).toISOString() }, late: false });
+    store.putCardTake(take("late"));
+    now += STARTING_KEPT_MS + 1;
+    assert.equal(store.takeCardTake("late")?.late, true, "read late, said so");
+    assert.equal(store.takeCardTake("late"), undefined, "and taken once");
   });
 });

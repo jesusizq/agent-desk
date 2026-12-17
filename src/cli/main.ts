@@ -7,12 +7,13 @@ import { createInterface } from "node:readline";
 import * as path from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { compact, InputError, int, localUrl, nonEmpty, oneOf } from "../core/check.ts";
-import { addCard, addSubtask, AmbiguousName, type Board, type BoardWriteCommand, type BoardWriter, boardView, type Card, CardLocked, type Change, cardsWithId, columnName, editCard, findCard, type GivenId, heldToday, lockCard, moveCard, OpenSubtasks, parseBoard, type LockRules, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../board/board.ts";
+import { addCard, addSubtask, AmbiguousName, type Board, type BoardWriteCommand, type BoardWriter, boardView, type Card, CardLocked, type Change, type Written, columnName, editCard, findCard, type GivenId, heldToday, lockCard, moveCard, OpenSubtasks, parseBoard, type LockRules, type ParsedBoard, tickSubtask, UnknownName, WaitsMissing, WaitsOutsideWaiting } from "../board/board.ts";
 import { type NoticeCard, noticeCardOf, noticeText } from "../board/notice.ts";
 import { BOARD_FILE, boardFile, boardProject, boardsRoot, changeBoard, loadBoard, onBoard, projectOfDir } from "../board/file.ts";
 import { loadNote } from "../board/card-folder.ts";
 import { readCard, writeCardNote, writeProjectNote } from "../board/card-files.ts";
 import { cardBrief, workFolder } from "../board/brief.ts";
+import { noteWrite } from "../board/pass.ts";
 import { NOTE_FILE_MAX, noteFileText, noteTemplate, parseNoteFile } from "../board/note.ts";
 import { treeOf } from "../project/tree.ts";
 import { ID_PATTERN, id } from "../core/ids.ts";
@@ -605,6 +606,11 @@ function writeBoard(store: Store, flags: BoardFlags, operation: (parsed: ParsedB
   const rules = lockRules(sessions);
   const writer = caller === undefined ? undefined : { session: caller, ...rules };
   let taken: string[] = [];
+  const written = (done: Written, adopted: readonly GivenId[]) => {
+    const problems: string[] = [];
+    noteWrite(store, project, done, adopted, rules.holder, problems);
+    for (const p of problems) warn("board", p);
+  };
   const { change } = onBoard(project, file, () =>
     changeBoard(boardsRoot(), project, (parsed, _archive, { adopted }) => {
       // Under the board's lock, as the desk writes a move and its notice: none can slip in between.
@@ -612,7 +618,7 @@ function writeBoard(store: Store, flags: BoardFlags, operation: (parsed: ParsedB
       const done = hinted(() => operation(parsed, writer), takeOver);
       taken = caller === undefined || !done.changed ? [] : takenBy(parsed, parseBoard(done.text, BOARD_FILE), caller, rules.holder);
       return done;
-    }, { by: caller === undefined ? { cli: true } : { session: caller }, written: (done, adopted) => noteWrite(store, project, done, adopted, rules.holder), lost: (lost, back) => store.keepBoardLosses(lost, back) }),
+    }, { by: caller === undefined ? { cli: true } : { session: caller }, written, lost: (lost, back) => store.keepBoardLosses(lost, back) }),
   );
   if (!change.changed) return print(change.why);
   print(`board(${project}): ${change.what}`);
@@ -629,25 +635,6 @@ function takenBy(before: ParsedBoard, after: ParsedBoard, session: string, holde
   const held = (lock: string | undefined) => lock !== undefined && holder(lock) === session;
   const was = new Map(before.cards.flatMap((c) => (c.card.id === undefined ? [] : [[c.card.id, held(c.card.lock)] as const])));
   return after.cards.flatMap((c) => (c.card.id !== undefined && was.get(c.card.id) === false && held(c.card.lock) ? [c.card.id] : []));
-}
-
-/**
- * What the desk's store keeps of a write, under the board's lock as the desk writes its notices: the notices
- * kept under the title of a card the write gave an id (`adopted`) follow it to its id (Store.adoptBoardNotices);
- * a rename moves the sessions' notices of the card to its new title (Store.renameBoardNotices); a card left
- * locked by a session is given back by the desk's later moves to no other session (Store.noteBoardLock).
- */
-function noteWrite(store: Store, project: string, change: Change & { changed: true }, adopted: readonly GivenId[], holder: LockRules["holder"]): void {
-  const problems: string[] = [];
-  store.adoptBoardNotices(project, adopted, problems);
-  if (change.card !== undefined) {
-    const card = noticeCardOf({ id: change.id, title: change.card });
-    if (change.was !== undefined) store.renameBoardNotices(project, change.was, card, problems);
-    const parsed = parseBoard(change.text, BOARD_FILE);
-    const lock = (change.id === undefined ? parsed.cards.find((c) => c.card.title === change.card) : cardsWithId(parsed, change.id)[0])?.card.lock;
-    if (lock !== undefined) store.noteBoardLock(project, card, holder(lock), problems);
-  }
-  for (const p of problems) warn("board", p);
 }
 
 /** A session's write refused once because the developer moved the card on the desk since: its message is the notice. */

@@ -269,7 +269,9 @@ paste, which Enter would send to the model instead of running `/compact`) and wi
 closes a file menu a last `@word` opens); with none, it types `/compact` alone.
 Over a cold prompt cache on a large context, the chip beside the context offers «Continue in a new
 session» instead of resuming: the start window, in the session's project, with the card it holds
-written as the message (`go on with #<card id>`), so the new session takes the card from its note.
+written as the message (`go on with #<card id>`). The card's lock passes to the new session at its
+start, with its brief in the new session's context; the old session stays open without it, its board
+writes to the card refused as for any card taken from it, and nothing is ended.
 When the reply that ended the session's turn asks the developer to run a shell command (a code block
 of one line starting with `! `, the terminal's shell prefix; the last one when the reply holds
 several), that code block of its reply in the conversation can be run: a double click on it (two taps on a phone), or "Run in its terminal…" under

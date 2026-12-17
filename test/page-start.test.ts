@@ -40,7 +40,7 @@ describe("page: starting a session", SKIP, () => {
     folder = path.join(f.projects, "personal", "miniaturz");
   });
   after(() => f.close());
-  const own = (test: (page: Page) => Promise<void>, phone = false, prepare: Parameters<typeof ownDesk>[1] = () => {}) => ownDesk(test, prepare, { start: sessionStarter(f.setup), phone });
+  const own = (test: Parameters<typeof ownDesk>[0], phone = false, prepare: Parameters<typeof ownDesk>[1] = () => {}) => ownDesk(test, prepare, { start: sessionStarter(f.setup), phone });
 
   it("starts from the top bar in a folder of ~/Projects found by search, after a second click, with the message as typed", () =>
     own(async (page) => {
@@ -122,6 +122,67 @@ describe("page: starting a session", SKIP, () => {
         await openCard(page, "Order summary beside the cart");
         assert.equal(await page.eval("!!document.querySelector('#session [data-key=continue]')"), false);
       }, false, (store) => store.updateSession("demo-pagos", (x) => ({ ...x, state: "ended" }))),
+    ));
+
+  /** recipes' board with a card the running session "cold", its cache cold, holds; and the chip that continues it, clicked. */
+  const coldCard = { recipes: "# recipes\n\n## Doing\n- Warm the cache #a1b2c3 [lock] cold\n" };
+  const coldSession: Parameters<typeof ownDesk>[1] = (store) => {
+    store.upsertSession({ id: "cold", provider: "Claude Code", project: { name: "recipes", dir: path.join(f.projects, "personal", "recipes") }, title: "cold cache session", state: "waiting" });
+    store.mergeMetrics({ sessionId: "cold", contextTokens: 180_000, contextPercent: 18, cacheExpiresAt: new Date(Date.now() - 60_000).toISOString(), coldResume: { costUsd: 1.44 } });
+  };
+  const continueCold = async (page: Page) => {
+    await page.eval("[...document.querySelectorAll('#projects button')].find((b) => b.textContent.includes('recipes')).click()");
+    await openCard(page, "Warm the cache");
+    const chip = "document.querySelector('#session .dhead [data-key=continue-new]')";
+    await page.waitFor(chip);
+    await page.eval(`${chip}.click()`);
+    await page.waitFor(`${arrived("start-session")} && ${WINDOW}.querySelector('.st-msg textarea')?.value === 'go on with #a1b2c3' && !${START}.disabled`);
+  };
+  /** The run of the session started with the card's message once `before` were (the fake tool's runs are the suite's). */
+  const onCard = () => f.runs().filter((r) => r.argv.at(-1) === "go on with #a1b2c3");
+  const startedOnCard = async (before: number) => {
+    await until(() => onCard().length > before);
+    return onCard().at(-1) ?? assert.fail("no run");
+  };
+
+  it("continues a cold session's card in a new session that takes it from that session", () =>
+    withBoards(coldCard, () =>
+      own(
+        async (page, store) => {
+          await continueCold(page);
+          const before = onCard().length;
+          await page.eval(`${START}.click()`);
+          await page.waitFor(`${START}.matches('.armed')`);
+          await page.eval(`${START}.click()`);
+          const sid = (await startedOnCard(before)).argv[1] ?? "";
+          const take = store.takeCardTake(sid)?.take;
+          assert.deepEqual(take && { ...take, at: "" }, { sessionId: sid, project: "recipes", card: "a1b2c3", from: "cold", at: "" }, "its first SessionStart takes the card from the cold session");
+        },
+        false,
+        coldSession,
+      ),
+    ));
+
+  it("passes no card to a session the developer starts in another project from the card's window", () =>
+    withBoards(coldCard, () =>
+      own(
+        async (page, store) => {
+          await continueCold(page);
+          await page.eval(`${WINDOW}.querySelector('.st-where').click()`);
+          await page.eval(`(() => { const s = ${WINDOW}.querySelector('.st-search'); s.value = 'mini'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+          await page.waitFor(`${ROWS}.length === 1`);
+          await page.eval(`${WINDOW}.querySelector('.st-row').click()`);
+          await page.waitFor(`${WINDOW}.querySelector('.st-where').textContent.includes('personal/miniaturz')`);
+          const before = onCard().length;
+          await confirmStart(page, "Start in personal/miniaturz?", () => f.runs().length);
+          const run = await startedOnCard(before);
+          const sid = run.argv[1] ?? "";
+          assert.equal(run.cwd, folder);
+          assert.equal(store.takeCardTake(sid), undefined, "started with the card's words, its lock left with its holder");
+        },
+        false,
+        coldSession,
+      ),
     ));
 
   it("is a «+» on the phone, and starts from there behind the same second click", () =>

@@ -130,6 +130,43 @@ describe("start: the endpoint", () => {
     assert.deepEqual(f.runs()[0], { argv: ["--resume", "past"], cwd: worktree });
   });
 
+  it("records the card a new session takes from a running session, and refuses one from a session not running or for a resume", async () => {
+    store.upsertSession({ id: "holder", provider: "Test", project: { name: "web-shop", dir: shop } });
+    const res = await start({ takeFrom: "holder", card: "a1b2c3", message: "go on with #a1b2c3" });
+    assert.equal(res.status, 200, await res.clone().text());
+    const { sessionId } = (await res.json()) as { sessionId: string };
+    const take = store.takeCardTake(sessionId)?.take;
+    assert.deepEqual(take && { ...take, at: "" }, { sessionId, project: "web-shop", card: "a1b2c3", from: "holder", at: "" }, "recorded under the new session's id before its window opened");
+    assert.equal(store.takeCardTake(sessionId), undefined, "taken once");
+    const refused = async (body: Record<string, unknown>, why: RegExp) => {
+      const r = await start(body);
+      assert.equal(r.status, 400);
+      assert.match(((await r.json()) as { error: string }).error, why);
+    };
+    await refused({ takeFrom: "holder", card: "Pay button" }, /^card: expected a card's id/);
+    await refused({ takeFrom: "nobody", card: "a1b2c3" }, /^takeFrom: no running session nobody/);
+    store.upsertSession({ id: "past", provider: "Test", project: { name: "web-shop", dir: shop } });
+    store.updateSession("past", (s) => ({ ...s, state: "ended" }));
+    await refused({ takeFrom: "past", card: "a1b2c3" }, /^takeFrom: no running session past/);
+    await refused({ resume: "past", folder: undefined, message: "", takeFrom: "holder", card: "a1b2c3" }, /^takeFrom: a resumed conversation takes no card/);
+    await until(() => f.runs().length === 1);
+    assert.deepEqual(fs.readdirSync(store.paths.cardTakesDir), [], "a refused start records nothing");
+  });
+
+  it("refuses a card taken into a folder of another project, and drops the take when tmux opens no window, starting nothing", async () => {
+    store.upsertSession({ id: "holder", provider: "Test", project: { name: "web-shop", dir: shop } });
+    const recipes = path.join(fs.realpathSync(f.projects), "recipes");
+    fs.mkdirSync(recipes);
+    const res = await start({ folder: recipes, takeFrom: "holder", card: "a1b2c3", message: "go on with #a1b2c3" });
+    assert.equal(res.status, 400);
+    assert.match(((await res.json()) as { error: string }).error, new RegExp(`^folder: card #a1b2c3 is of web-shop, and a session started in ${recipes} works on recipes, so it could not take it from session holder; .*nothing was started$`));
+    const broken = sessionStarter({ ...f.setup, tmux: { socket: path.join(f.dir, "no-such-folder", "tmux.sock") } });
+    await assert.rejects(broken.start(store, { adapter: "test", folder: shop, message: "go on with #a1b2c3", startId: crypto.randomUUID(), takeFrom: "holder", card: "a1b2c3" }), /tmux could not open the session's window/);
+    assert.deepEqual(fs.readdirSync(store.paths.cardTakesDir), [], "the take of a window that did not open is dropped");
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual(f.runs(), [], "nothing started");
+  });
+
   it("resumes one conversation once at a time, whatever device posts it", async () => {
     store.upsertSession({ id: "past", provider: "Test", project: { name: "web-shop", dir: shop } });
     store.updateSession("past", (s) => ({ ...s, state: "ended" }));

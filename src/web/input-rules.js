@@ -93,3 +93,9 @@ export const SEND_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-
  * tool's own arguments included.
  */
 export const START_MESSAGE_MAX_BYTES = 12_000;
+
+/**
+ * How long a session started from the page counts as starting: past it, its window is long gone or closed. The
+ * page stops saying it starts, and the desk drops the card it was to take at its first start (CardTake).
+ */
+export const STARTING_KEPT_MS = 5 * 60_000;

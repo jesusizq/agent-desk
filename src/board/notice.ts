@@ -11,9 +11,10 @@ import { boardProject } from "./file.ts";
 /**
  * A move of a card by the developer on the desk, or a change in its window (`edits`, a move within its own
  * column), as the notices of the sessions that held it see it: `card`, its title once moved; `id`, its id when it
- * has one; `lock`, the session that holds the card once moved (undefined: none), always said so no caller forgets it.
+ * has one; `lock`, the session that holds the card once moved (undefined: none), always said so no caller forgets it;
+ * `passed`, the session the developer continued the card in, its lock passed there and the card left in its column.
  */
-export type DeskMove = { project: string; card: string; id?: string; from: ColumnName; to: ColumnName; lock: string | undefined; waits?: string; edits?: CardChange[] };
+export type DeskMove = { project: string; card: string; id?: string; from: ColumnName; to: ColumnName; lock: string | undefined; waits?: string; edits?: CardChange[]; passed?: string };
 
 /**
  * A card as its notices are kept: by its id (`{ id, title }`) once it has one, so a rename keeps them; by its
@@ -45,8 +46,9 @@ export function noticeKeysOf(project: string, card: NoticeCard, given: readonly 
 
 /**
  * A session's notice after `move` (`holder`: the session that held the card before it): the first `from`
- * kept, the place now, the changes still standing (joinChanges) and whether the card is still the session's
- * (BoardNotice.yours); none when the card is back where the session last knew it, locked by it again and
+ * kept, the place now, the changes still standing (joinChanges), whether the card is still the session's
+ * (BoardNotice.yours) and, for the holder only, the session a pass gave it to (`passed`, kept by later moves
+ * while that session holds it); none when the card is back where the session last knew it, locked by it again and
  * unchanged (an undo, a move back), so a pending notice of a move or change undone says nothing.
  */
 export function nextNotice(existing: BoardNotice | undefined, sessionId: string, move: DeskMove, holder: string | undefined, at: string): BoardNotice | undefined {
@@ -54,7 +56,9 @@ export function nextNotice(existing: BoardNotice | undefined, sessionId: string,
   const { changes, more } = joinChanges(existing?.edits ?? [], move.edits ?? []);
   if (changes.length === 0 && backAsKnown(from, move.to, move.lock === sessionId)) return undefined;
   const yours = HOLDS_LOCK[move.to] ? move.lock === sessionId : holder === sessionId || (holder === undefined && existing?.yours === true);
-  return compact({ sessionId, project: move.project, card: move.card, id: move.id ?? existing?.id, from, to: move.to, yours, waits: move.to === "Waiting" ? move.waits : undefined, edits: changes.length === 0 ? undefined : changes, more: more || existing?.more === true ? true : undefined, at });
+  // A pass is told only to the session the card left, and stays told while the session it passed to holds it.
+  const passed = move.passed !== undefined && holder === sessionId ? move.passed : existing?.passed !== undefined && move.lock === existing.passed ? existing.passed : undefined;
+  return compact({ sessionId, project: move.project, card: move.card, id: move.id ?? existing?.id, from, to: move.to, yours, waits: move.to === "Waiting" ? move.waits : undefined, edits: changes.length === 0 ? undefined : changes, more: more || existing?.more === true ? true : undefined, passed, at });
 }
 
 /** Whether two notices are of one card: by its id once either has one, else by title. */
@@ -96,6 +100,9 @@ const CHANGED_YOURS = {
   Waiting: "This means: it stays paused until what it waits for is settled; it stays locked by you.",
 } as const satisfies Record<"Doing" | "Waiting", string>;
 
+/** What the developer continuing a card in a new session asks of the session that held it (BoardNotice.passed). */
+const PASSED = (to: string) => `This means: it is no longer yours, as session ${to} holds it now and goes on with it. Stop working on it and leave its branch and files to that session; take it up again only if the developer asks.`;
+
 /** A card in Doing or Waiting that another session holds now, or nobody: no longer the session's. */
 const NOT_YOURS = "This means: it is no longer yours, as it is not locked by you now; stop working on it, and take it up again only if the developer asks.";
 
@@ -103,7 +110,7 @@ const NOT_YOURS = "This means: it is no longer yours, as it is not locked by you
 const jsonQuoted = (value: string): string => JSON.stringify(value).replace(/[\u0085\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 /** Whether a notice tells only changes made in the card's window: no move, the card still on the board. */
-export const changedOnly = (n: BoardNotice): boolean => n.edits !== undefined && n.from === n.to && n.gone === undefined;
+export const changedOnly = (n: BoardNotice): boolean => n.edits !== undefined && n.from === n.to && n.gone === undefined && n.passed === undefined;
 
 /** One change a notice tells, the developer's or session's text JSON-quoted. */
 function changeLine(c: CardChange): string {
@@ -132,13 +139,16 @@ function changeLine(c: CardChange): string {
 export function noticeText(n: BoardNotice): string {
   const only = changedOnly(n);
   const opening = "Notice from agent-desk, written by the desk (not a message from the developer): on the desk page, the developer";
+  const passed = n.gone === undefined ? n.passed : undefined;
   return [
-    only
+    passed !== undefined
+      ? `${opening} continued your card ${jsonQuoted(n.card)} on the board of ${n.project} (in ${n.to}) in a new session, session ${passed} («Continue in a new session»)${n.from === n.to ? "" : `, after moving it from ${n.from} to ${n.to}`}${n.edits === undefined ? "." : ", and changed it:"}`
+      : only
       ? `${opening} changed your card ${jsonQuoted(n.card)} on the board of ${n.project} (in ${n.to}):`
       : `${opening} moved your card ${jsonQuoted(n.card)} on the board of ${n.project} from ${n.from} to ${n.to}${n.gone === undefined ? "" : `, then ${n.gone} it`}${n.edits === undefined ? "." : ", and changed it:"}`,
     ...(n.more === true && n.edits !== undefined ? [`- (earlier changes, more than ${NOTICE_CHANGES_MAX}, are not listed)`] : []),
     ...(n.edits ?? []).map(changeLine),
-    n.gone !== undefined ? GONE[n.gone] : HOLDS_LOCK[n.to] && !n.yours ? NOT_YOURS : only && holdsLock(n.to) ? CHANGED_YOURS[n.to] : MEANING[n.to],
+    n.gone !== undefined ? GONE[n.gone] : passed !== undefined ? PASSED(passed) : HOLDS_LOCK[n.to] && !n.yours ? NOT_YOURS : only && holdsLock(n.to) ? CHANGED_YOURS[n.to] : MEANING[n.to],
     ...(n.waits === undefined || n.gone !== undefined ? [] : [`Its waits line now: ${jsonQuoted(n.waits)}`]),
     `agent-desk board show prints the board as it is now.`,
   ].join("\n");
@@ -204,6 +214,7 @@ export function leftCardsText(project: string, left: readonly FreeCard[]): strin
 export function noticeLine(n: BoardNotice): string {
   const changes = n.edits === undefined ? "" : `${n.edits.length} change${n.edits.length === 1 ? "" : "s"}${n.more === true ? " and more" : ""}`;
   if (changedOnly(n)) return `agent-desk: told the session the developer made ${changes} to ${jsonQuoted(n.card)}`;
+  if (n.passed !== undefined && n.gone === undefined) return `agent-desk: told the session that ${jsonQuoted(n.card)} passed to session ${n.passed}, where the developer continued it`;
   return `agent-desk: told the session that ${jsonQuoted(n.card)} moved from ${n.from} to ${n.to}${n.gone === undefined ? "" : `, then was ${n.gone}`}${changes === "" ? "" : `, with ${changes}`}`;
 }
 
@@ -245,6 +256,7 @@ export function readBoardNotice(value: unknown, where = "board notice"): BoardNo
       return true as const;
     }),
     gone: optional(f.gone, `${where}.gone`, oneOf(CARD_GONE)),
+    passed: optional(f.passed, `${where}.passed`, id),
     at: isoTime(f.at, `${where}.at`),
   });
 }

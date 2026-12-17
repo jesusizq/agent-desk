@@ -2,7 +2,7 @@
 // card named as the board commands name it. Git and the store are read by the callers before.
 import { InputError } from "../core/check.ts";
 import { type BoardWriter, type Card, type CardAt, CardLocked, findCard, type LockRules, type ParsedBoard, refuseHeld } from "./board.ts";
-import { changeFacts, type CardFacts, loadFacts, loadNote, type NoteWork, saveNote } from "./card-folder.ts";
+import { changeFacts, type CardFacts, loadFacts, loadNote, type NoteWork, passedAwaySince, saveNote } from "./card-folder.ts";
 import { withBoardLock } from "./file.ts";
 import { mergeNote, type Note, type NoteInput, noteFileText, type NoteWriter, withNextStep, withoutItem } from "./note.ts";
 
@@ -136,4 +136,13 @@ export function recordNoteWork(root: string, project: string, cardId: string, wo
       return { ...f, since: { ...work, turns: (was?.turns ?? 0) + (counted ? 0 : 1) } };
     });
   });
+}
+
+/**
+ * The session a card of `project`'s board passed to (passCard) from a spell `mine` names, ended at or after `since`
+ * (passedAwaySince), read under the board's lock: a pass is written whole under it (the board, then the card's
+ * facts), so one being written is read once it is done, never half.
+ */
+export function passedAway(root: string, project: string, mine: (session: string) => boolean, since: string, problems: string[]): string | undefined {
+  return withBoardLock(root, project, (dir, parsed) => passedAwaySince(dir, parsed.cards.flatMap((c) => (c.card.id === undefined ? [] : [c.card.id])), mine, since, problems));
 }

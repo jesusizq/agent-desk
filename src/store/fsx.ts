@@ -268,6 +268,9 @@ const LOCK_STALE_MS = 15_000;
 const LOCK_EMPTY_MS = 1_000;
 const LOCK_VANISHED_RETRIES = 100;
 
+/** What is left of a wait until `by` (ms since the epoch): several lock waits under one deadline, each given the rest. */
+export const msLeft = (by: number): number => Math.max(0, by - Date.now());
+
 /** Another process holds the lock, and held it past the wait. */
 export class LockBusy extends Error {
   override name = "LockBusy";

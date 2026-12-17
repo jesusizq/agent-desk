@@ -5,14 +5,15 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { fields, InputError, optional } from "../core/check.ts";
+import { type Fields, fields, InputError, optional, text } from "../core/check.ts";
 import { id, sendId } from "../core/ids.ts";
 import { locateProject } from "../project/locate.ts";
 import { type Place, placesIn, projectsRoot, SCRATCH, startFolder } from "../project/places.ts";
 import { sessionFinished } from "../core/proc.ts";
 import { chosen, readStartOffer, type StartCommandRequest, startArgv, startMessage, type StartOffer } from "../core/start.ts";
 import { openTmuxWindow, type OpenedWindow, stderrOf, type TmuxServer, type TmuxSession, tmuxSessionOf, TmuxTooLong } from "../core/tmux.ts";
-import type { Session } from "../core/protocol.ts";
+import type { CardTake, Session } from "../core/protocol.ts";
+import { CARD_ID } from "../web/board-rules.js";
 import { reasonOf } from "../store/error-log.ts";
 import type { Store } from "../store/store.ts";
 
@@ -119,6 +120,7 @@ async function startOne(setup: StartSetup, store: Store, f: Readonly<Record<stri
   if (!adapter) throw new InputError(`adapter: ${JSON.stringify(f.adapter)} is not one this desk starts sessions with; nothing was started`);
   const resume = optional(f.resume, "resume", id);
   const message = startMessage(f.message, "message");
+  const taking = cardTaking(store, f, resume);
   const problems: string[] = [];
   const sessions = store.listSessions(problems);
   // A session that cannot be read leaves its folder out of those a start may use: said, not hidden.
@@ -132,6 +134,10 @@ async function startOne(setup: StartSetup, store: Store, f: Readonly<Record<stri
   }
   const place = () => (resume !== undefined ? resumedFolder(store.getSession(resume), resume, f.folder) : startFolder(f.folder, knownFolders(sessions), root));
   const folder = place();
+  const there = taking && locateProject(folder).name;
+  if (taking !== undefined && there !== taking.project) {
+    throw new InputError(`folder: card #${taking.card} is of ${taking.project}, and a session started in ${folder} works on ${there}, so it could not take it from session ${taking.from}; start it in ${taking.project}, or without the card; nothing was started`);
+  }
   const offer = await adapter.offer();
   if (resume !== undefined && store.getSession(resume)?.provider !== offer.tool) {
     throw new InputError(`resume: that conversation was not recorded from ${offer.tool}; nothing was started`);
@@ -149,16 +155,36 @@ async function startOne(setup: StartSetup, store: Store, f: Readonly<Record<stri
   const argv = startArgv(await adapter.command(asked), asked, `the command agent-desk-${adapter.name} answered`);
   // Checked again after the adapter's two runs (it throws why): a folder gone meanwhile would start the session in tmux's home.
   place();
+  // Before the window opens, so the session's first SessionStart finds it.
+  if (taking !== undefined) store.putCardTake({ sessionId: asked.sessionId, ...taking });
   try {
     const opened = openTmuxWindow(setup.tmux, tmuxPlace(sessions, folder), folder, argv);
     return { sessionId: asked.sessionId, folder, tool: offer.tool, resumed: resume !== undefined, ...opened };
   } catch (error) {
+    // A window tmux opened all the same starts without the card: its holder keeps it.
+    if (taking !== undefined) store.dropCardTake(asked.sessionId);
     if (error instanceof TmuxTooLong) throw new InputError(`the first message is too long for tmux to start the session with: ${error.message}; shorten it and send the rest once the session runs`);
     // A failed tmux run's message holds the whole command line, the developer's message with it: only tmux's own words then.
     const ran = error instanceof Error && "cmd" in error;
     const said = ran ? stderrOf(error).slice(0, 500) || (error as NodeJS.ErrnoException).code || "no reason given" : reasonOf(error);
     throw new TmuxFailed(`tmux could not open the session's window in ${folder}: ${said}`);
   }
+}
+
+/**
+ * The card a new session takes from session `takeFrom` at its first SessionStart («Continue in a new session»):
+ * only for a new session, from a recorded session still running, in a folder of its project (checked once the
+ * folder is); whether that one holds the card still is checked as it passes, under the board's lock.
+ */
+function cardTaking(store: Store, f: Fields, resume: string | undefined): Omit<CardTake, "sessionId" | "at"> | undefined {
+  const from = optional(f.takeFrom, "takeFrom", id);
+  if (from === undefined) return undefined;
+  if (resume !== undefined) throw new InputError("takeFrom: a resumed conversation takes no card from another session; nothing was started");
+  const card = text(f.card, "card", 64);
+  if (!CARD_ID.test(card)) throw new InputError(`card: expected a card's id, got ${JSON.stringify(card)}; nothing was started`);
+  const s = store.getSession(from);
+  if (s === undefined || sessionFinished(s)) throw new InputError(`takeFrom: no running session ${from} to take card #${card} from; nothing was started`);
+  return { project: s.project.name, card, from };
 }
 
 /**

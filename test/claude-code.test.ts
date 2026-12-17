@@ -15,10 +15,10 @@ import { inToReview } from "../src/web/review-rules.js";
 import { shownUnder } from "../src/web/agent-rules.js";
 import { AGENT_BRIEF_MAX, type Store } from "../src/store/store.ts";
 import { boldSpans } from "../src/web/mark-rules.js";
-import { gitIn, landedRepo, LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, running, tempHome, testStore, toShow } from "./helpers.ts";
+import { gitIn, landedRepo, LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, running, tempHome, testStore, toShow, withFsMock } from "./helpers.ts";
 import { addCard, lockCard } from "../src/board/board.ts";
 import { boardFile, changeBoard, loadBoard } from "../src/board/file.ts";
-import { loadFacts, loadNote } from "../src/board/card-folder.ts";
+import { cardNoteFile, loadFacts, loadNote } from "../src/board/card-folder.ts";
 import { writeCardNote } from "../src/board/card-files.ts";
 import { parseNoteFile } from "../src/board/note.ts";
 import { nextStepText } from "../src/board/turn-rules.ts";
@@ -27,6 +27,7 @@ import { leftCardsText, noCardText, noticeKey } from "../src/board/notice.ts";
 import { deskState } from "../src/server/server.ts";
 
 const MAIN = path.join(import.meta.dirname, "..", "adapters", "claude-code", "main.ts");
+const WORKER = path.join(import.meta.dirname, "fixtures", "worker.ts");
 const CLI = path.join(import.meta.dirname, "..", "src", "cli", "main.ts");
 
 // A live pid: a session whose process is gone is finished, and Needs you holds none of its questions.
@@ -3789,6 +3790,247 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     assert.match(reason ?? "", /Its "Next step:" line was refused, so the desk wrote it into no note: it has a hidden or control character \(U\+202E\)/);
     assert.equal(loadNote(path.dirname(boardFile(root, "shop")), id), undefined);
     assert.match(turn(2, false).stderr ?? "", new RegExp(`next step this turn's reply gave was refused, so it was written into no note of the board of shop: ${why.replace(/[()+]/g, "\\$&")}`));
+  });
+
+  /** «Continue in a new session»: a board of shop with "Pay button" held by cc-1 and "Logo" by cc-3, both running. */
+  const continued = () => {
+    const store = testStore();
+    const root = path.join(fs.realpathSync(tempHome()), "boards");
+    const { main } = landedRepo();
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Pay button", column: "Doing" }, { session: "cc-1", ...running("cc-1") }));
+    changeBoard(root, "shop", (p) => addCard(p, { title: "Logo", column: "Doing" }, { session: "cc-3", ...running("cc-3") }));
+    const [id = "", logo = ""] = loadBoard(boardFile(root, "shop"), "shop").parsed.cards.map((c) => c.card.id ?? "");
+    const lockOf = (cardId: string) => loadBoard(boardFile(root, "shop"), "shop").parsed.cards.find((c) => c.card.id === cardId)?.card.lock;
+    const c = ctx(store, { AGENT_DESK_BOARDS: root, CLAUDE_PROJECT_DIR: main });
+    const inRepo = (name: string, sid: string, extra: object = {}) => event(name, { cwd: main, session_id: sid, ...extra });
+    const context = (out: HookOutput) => (JSON.parse(out.stdout ?? "{}") as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext ?? "";
+    for (const sid of ["cc-1", "cc-3"]) handleHook(inRepo("SessionStart", sid, { source: "startup" }), c);
+    return { store, root, main, id, logo, lockOf, c, inRepo, context };
+  };
+
+  it("passes the card a session was started to continue from the session that held it, which then writes to it no more", () => {
+    const { store, root, main, id, logo, lockOf, c, inRepo, context } = continued();
+    // «Continue in a new session» of cc-1: the desk recorded the card for the session it started, cc-2.
+    store.putCardTake({ sessionId: "cc-2", project: "shop", card: id, from: "cc-1" });
+    const started = handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), c);
+    assert.equal(lockOf(id), "cc-2", "the new session holds it from its start");
+    assert.match(context(started), new RegExp(`agent-desk: the developer continued card #${id} in this session \\(from session cc-1, which goes on running without it\\): it is yours now[^]*Pay button`));
+    assert.equal(store.takeCardTake("cc-2"), undefined, "taken once");
+    // The old session, still running, holds it no more: its next write is refused once with the pass's notice, then as for any card taken from it.
+    const boardMove = () => spawnSync(process.execPath, [CLI, "board", "move", `#${id}`, "Done", "--project", "shop", "--session", "cc-1"], { env: { ...process.env, AGENT_DESK_HOME: store.paths.home, AGENT_DESK_BOARDS: root }, encoding: "utf8" });
+    const first = boardMove();
+    assert.equal(first.status, 2);
+    assert.match(first.stderr, /^agent-desk board: refused once, nothing written[^]*the developer continued your card "Pay button"[^]*session cc-2/);
+    const again = boardMove();
+    assert.equal(again.status, 2);
+    assert.match(again.stderr, /"Pay button" is locked by session cc-2, which is still running/);
+    assert.doesNotMatch(again.stderr, /refused once/);
+    assert.equal(lockOf(id), "cc-2");
+    // Nor does its turn's end ask it for a next step on it, or write one there: it holds no card now.
+    const file = transcript([rows.prompt("go", at(1)), rows.said("Done.", at(2))]);
+    handleHook(inRepo("UserPromptSubmit", "cc-1", { prompt: "turn 1" }), c);
+    fs.writeFileSync(path.join(main, "a.txt"), "turn 1\n");
+    write(file, [rows.turnEnd(at(3)), rows.prompt("turn 1", at(4)), rows.said("Done.\n\nNext step: ship it.", at(5))]);
+    const ended = JSON.parse(handleHook(inRepo("Stop", "cc-1", { transcript_path: file, last_assistant_message: "Done.\n\nNext step: ship it." }), c).stdout ?? "{}") as { reason?: string };
+    assert.match(ended.reason ?? "", /^agent-desk: this turn changed files or committed while you hold no card/);
+    assert.equal(loadNote(path.dirname(boardFile(root, "shop")), id), undefined);
+    // A card its holder no longer holds is not passed: the new session is told so, and the card stays as it is.
+    store.putCardTake({ sessionId: "cc-4", project: "shop", card: logo, from: "cc-1" });
+    const refused = handleHook(inRepo("SessionStart", "cc-4", { source: "startup" }), c);
+    assert.equal(lockOf(logo), "cc-3");
+    assert.match(context(refused), new RegExp(`card #${logo} of session cc-1, but it was not passed to you: card #${logo} "Logo" is held by session cc-3 now, not by session cc-1\\. Take it only if the developer asks\\.`));
+    assert.match(refused.stderr ?? "", new RegExp(`card #${logo} of shop was not passed from session cc-1 to session cc-4`));
+  });
+
+  it("does not ask a session whose card passed away during its turn to put its work on a card, but does at its next turn", () => {
+    const { store, root, main, id, c, inRepo } = continued();
+    const file = transcript([rows.prompt("go", at(1)), rows.said("Done.", at(2))]);
+    const stop = (said: string) => JSON.parse(handleHook(inRepo("Stop", "cc-1", { transcript_path: file, last_assistant_message: said }), c).stdout ?? "{}") as { decision?: string; reason?: string };
+    // cc-1 holds the card as its turn begins and changes files; the developer continues the card in cc-2 meanwhile.
+    handleHook(inRepo("UserPromptSubmit", "cc-1", { prompt: "turn 1" }), c);
+    fs.writeFileSync(path.join(main, "a.txt"), "turn 1\n");
+    store.putCardTake({ sessionId: "cc-2", project: "shop", card: id, from: "cc-1" });
+    handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), c);
+    write(file, [rows.turnEnd(at(3)), rows.prompt("turn 1", at(4)), rows.said("Done.", at(5))]);
+    assert.deepEqual(stop("Done."), {}, "its work went on in cc-2: no refusal, no card to add");
+    assert.equal(store.getSession("cc-1")?.workedWithoutCardAt, undefined, "not shown as working without a card");
+    assert.equal(loadFacts(path.dirname(boardFile(root, "shop")), id).holders.find((h) => h.session === "cc-1")?.passed, "cc-2");
+    // Its next turn holds no card from its start: changing files then is work without one.
+    handleHook(inRepo("UserPromptSubmit", "cc-1", { prompt: "turn 2" }), c);
+    fs.writeFileSync(path.join(main, "a.txt"), "turn 2\n");
+    write(file, [rows.turnEnd(at(6)), rows.prompt("turn 2", at(7)), rows.said("Done again.", at(8))]);
+    assert.match(stop("Done again.").reason ?? "", /^agent-desk: this turn changed files or committed while you hold no card/);
+  });
+
+  it("marks the pass in the card's facts before the pass writes any notice", () => {
+    const { store, root, id, c, inRepo } = continued();
+    // What the facts say of cc-1's spell at the pass's first notice write, under the board's lock.
+    let atFirstNotice: string | undefined | null = null;
+    const watched = new Proxy(store, {
+      get: (target, key) => {
+        const value: unknown = Reflect.get(target, key);
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]): unknown => {
+          if (atFirstNotice === null && ["adoptBoardNotices", "renameBoardNotices", "noteBoardLock", "noteBoardMove"].includes(String(key)))
+            atFirstNotice = loadFacts(path.dirname(boardFile(root, "shop")), id).holders.findLast((h) => h.session === "cc-1")?.passed;
+          return Reflect.apply(value, target, args);
+        };
+      },
+    });
+    store.putCardTake({ sessionId: "cc-2", project: "shop", card: id, from: "cc-1" });
+    handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), { ...c, store: watched });
+    assert.equal(atFirstNotice, "cc-2", "marked before the first notice: a hook cut short in the notices' wait leaves it marked");
+  });
+
+  it("reads whether a card passed away during the turn under the board's lock, so a pass being written counts once whole", async () => {
+    const { store, root, main, id, c, inRepo } = continued();
+    const file = transcript([rows.prompt("go", at(1)), rows.said("Done.", at(2))]);
+    handleHook(inRepo("UserPromptSubmit", "cc-1", { prompt: "turn 1" }), c);
+    fs.writeFileSync(path.join(main, "a.txt"), "turn 1\n");
+    write(file, [rows.turnEnd(at(3)), rows.prompt("turn 1", at(4)), rows.said("Done.", at(5))]);
+    // Another process passes the card to cc-2 and stops under the board's lock, board.md written, its facts not yet whole.
+    const [ready, go] = [path.join(store.paths.home, "pass.ready"), path.join(store.paths.home, "pass.go")];
+    const child = spawn(process.execPath, [WORKER, store.paths.home, "card-pass", id], { env: { ...process.env, AGENT_DESK_HOME: store.paths.home, AGENT_DESK_BOARDS: root }, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+    const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+    try {
+      const until = Date.now() + 60_000;
+      while (!fs.existsSync(ready)) {
+        if (Date.now() > until) assert.fail(`the pass never stopped under the board's lock: ${stderr}`);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      }
+      // cc-1's Stop reads the board (no longer its card), then lets the pass go on: what it reads next is after that.
+      const reading = new Proxy(store, {
+        get: (target, key) => {
+          const value: unknown = Reflect.get(target, key);
+          if (typeof value !== "function") return value;
+          return (...args: unknown[]): unknown => {
+            if (key === "listSessions" && new Error().stack?.includes("readBoard")) fs.writeFileSync(go, "");
+            return Reflect.apply(value, target, args);
+          };
+        },
+      });
+      const out = handleHook(inRepo("Stop", "cc-1", { transcript_path: file, last_assistant_message: "Done." }), { ...c, store: reading });
+      assert.ok(fs.existsSync(go), "the Stop read the board while the pass held its lock");
+      assert.deepEqual(JSON.parse(out.stdout ?? "{}"), {}, "its work went on in cc-2: no refusal");
+      assert.equal(store.getSession("cc-1")?.workedWithoutCardAt, undefined);
+    } finally {
+      fs.writeFileSync(go, "");
+      assert.equal(await exited, 0, stderr);
+    }
+  });
+
+  it("marks a pass from a session whose spell its facts never recorded (locked before cards had facts)", () => {
+    const { store, root, id, c, inRepo } = continued();
+    const dir = path.dirname(boardFile(root, "shop"));
+    fs.rmSync(path.join(dir, "cards", id, "facts.json"));
+    store.putCardTake({ sessionId: "cc-2", project: "shop", card: id, from: "cc-1" });
+    handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), c);
+    const [spell] = loadFacts(dir, id).holders;
+    assert.equal(spell?.session, "cc-1");
+    assert.equal(spell?.passed, "cc-2");
+    assert.ok(spell?.to !== undefined && Date.parse(spell.to) >= Date.parse(spell.from), "ended by the pass's write");
+  });
+
+  it("tells the session a card passed from, once, at its next prompt, that the developer continued it in another session", () => {
+    const { store, id, c, inRepo, context } = continued();
+    // cc-5 held it before cc-1 and has not read the desk's move of it yet: the pass is not its to be told.
+    handleHook(inRepo("SessionStart", "cc-5", { source: "startup" }), c);
+    store.noteBoardMove({ project: "shop", card: "Pay button", id, from: "Todo", to: "Doing", lock: "cc-1" }, "cc-5");
+    store.putCardTake({ sessionId: "cc-2", project: "shop", card: id, from: "cc-1" });
+    handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), c);
+    const third = context(handleHook(inRepo("UserPromptSubmit", "cc-5", { prompt: "go on" }), c));
+    assert.match(third, /moved your card "Pay button" on the board of shop from Todo to Doing\.\nThis means: it is no longer yours, as it is not locked by you now/);
+    assert.doesNotMatch(third, /continued your card|cc-2/, "not told of a pass from another session");
+    // A change on the desk before cc-1's next prompt keeps the pass in what it is told.
+    store.noteBoardMove({ project: "shop", card: "Pay button", id, from: "Doing", to: "Doing", lock: "cc-2", edits: [{ what: "subtaskAdded", subtask: "tests" }] }, "cc-2");
+    const told = handleHook(inRepo("UserPromptSubmit", "cc-1", { prompt: "go on" }), c);
+    assert.match(context(told), new RegExp(`the developer continued your card "Pay button" on the board of shop \\(in Doing\\) in a new session, session cc-2 \\(«Continue in a new session»\\), after moving it from Todo to Doing, and changed it:\n- added the subtask "tests"\nThis means: it is no longer yours, as session cc-2 holds it now and goes on with it\\. Stop working on it`));
+    assert.match((JSON.parse(told.stdout ?? "{}") as { systemMessage?: string }).systemMessage ?? "", /told the session that "Pay button" passed to session cc-2/);
+    assert.doesNotMatch(context(handleHook(inRepo("UserPromptSubmit", "cc-1", { prompt: "and now?" }), c)), /Pay button/, "told once");
+    const theirs = context(handleHook(inRepo("UserPromptSubmit", "cc-2", { prompt: "go" }), c));
+    assert.match(theirs, /changed your card "Pay button"[^]*go on working on it as it is now/, "the new session is told the desk's change only");
+    assert.doesNotMatch(theirs, /continued your card/);
+  });
+
+  it("passes the card within one hook's wait in all while the notices' lock stays taken, saying the session it left was not told", () => {
+    const { store, root, id, lockOf, c, inRepo, context } = continued();
+    // Two cards written by hand without an id: the pass gives them ids, and their notices are to follow them too.
+    const board = boardFile(root, "shop");
+    fs.writeFileSync(board, fs.readFileSync(board, "utf8").replace("## Todo\n", "## Todo\n- Hand one\n- Hand two\n"));
+    store.putCardTake({ sessionId: "cc-2", project: "shop", card: id, from: "cc-1" });
+    const lock = path.join(store.paths.home, ".notices.lock");
+    fs.writeFileSync(lock, `${process.ppid}.busy`); // another process's, live
+    const started = Date.now();
+    let out: HookOutput;
+    try {
+      out = handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), c);
+    } finally {
+      fs.rmSync(lock);
+    }
+    const took = Date.now() - started;
+    // One deadline (NOTICES_HOOK_WAIT_MS, 1 s) for its four waits; each its own would be 4 s.
+    assert.ok(took < 1_600, `SessionStart waited ${took} ms for the notices' lock`);
+    assert.equal(lockOf(id), "cc-2");
+    assert.equal(loadBoard(board, "shop").parsed.cards.filter((card) => card.card.title.startsWith("Hand ") && card.card.id !== undefined).length, 2, "the hand-written cards got ids");
+    assert.match(context(out), /it is yours now, its lock passed to you/);
+    assert.match(out.stderr ?? "", new RegExp(`card #${id} passed to session cc-2, but session cc-1 was not told of the pass, so it may go on working on the card`));
+  });
+
+  it("says a session with the card's notice waiting for its join was not told of the desk's move, and the one it left was told of the pass", () => {
+    const { store, id, lockOf, c, inRepo } = continued();
+    // cc-5 keeps a notice of the card, claimed by a dead taker, whose join with a newer one is decided but not finished.
+    handleHook(inRepo("SessionStart", "cc-5", { source: "startup" }), c);
+    store.noteBoardMove({ project: "shop", card: "Pay button", id, from: "Todo", to: "Doing", lock: "cc-1" }, "cc-5");
+    const notice = store.paths.notice("cc-5", noticeKey("shop", { id, title: "Pay button" }));
+    const claim = path.join(path.dirname(notice), `.${path.basename(notice)}.${2 ** 30}.${Date.now() - 1000}.c0ffee00.taken`);
+    fs.renameSync(notice, claim);
+    // A newer notice written at its file since, and the join of the two decided.
+    fs.writeFileSync(notice, fs.readFileSync(claim));
+    fs.writeFileSync(`${claim}.joined`, fs.readFileSync(claim));
+    store.putCardTake({ sessionId: "cc-2", project: "shop", card: id, from: "cc-1" });
+    let out: HookOutput | undefined;
+    // The join's rename fails, so it stays decided and unfinished all through the pass.
+    withFsMock("renameSync", (real) => (from, to) => (String(from).endsWith(".joined") ? (() => { throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" }); })() : real(from, to)), () => {
+      out = handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), c);
+    });
+    assert.equal(lockOf(id), "cc-2");
+    const said = out?.stderr ?? "";
+    assert.match(said, new RegExp(`card #${id} passed to session cc-2, but session\\(s\\) cc-5 were not told of the desk's move of it`));
+    assert.doesNotMatch(said, /not told of the pass/, "cc-1 was told of the pass; cc-5 was never the card's holder");
+  });
+
+  it("passes no card the desk recorded longer ago than a start takes, nor one a session reads at a later start, and drops both", () => {
+    const { store, id, lockOf, c, inRepo, context } = continued();
+    // A start whose window closed at once: its record stays, and its session id comes back to the desk much later.
+    fs.mkdirSync(store.paths.cardTakesDir, { recursive: true });
+    fs.writeFileSync(store.paths.cardTake("cc-2"), JSON.stringify({ sessionId: "cc-2", project: "shop", card: id, from: "cc-1", at: "2026-10-27T08:00:00.000Z" }));
+    const stale = handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), c);
+    assert.equal(lockOf(id), "cc-1", "the holder keeps it");
+    assert.match(context(stale), new RegExp(`card #${id} of session cc-1, but it was not passed to you: the desk recorded it at 2026-10-27T08:00:00\\.000Z, longer ago than a session takes to start\\.`));
+    assert.equal(store.takeCardTake("cc-2"), undefined, "dropped");
+    // A session registered without taking it (its hook cut short) reads it at a resume: not passed, dropped.
+    store.putCardTake({ sessionId: "cc-4", project: "shop", card: id, from: "cc-1" });
+    const resumed = handleHook(inRepo("SessionStart", "cc-4", { source: "resume" }), c);
+    assert.equal(lockOf(id), "cc-1");
+    assert.match(context(resumed), /but it was not passed to you: this session did not start afresh now/);
+    assert.match(resumed.stderr ?? "", new RegExp(`card #${id} of shop was not passed from session cc-1 to session cc-4`));
+    assert.equal(store.takeCardTake("cc-4"), undefined, "dropped");
+  });
+
+  it("tells a session the card passed to it is its, and how to read its brief, when the brief cannot be read at its start", () => {
+    const { store, root, id, lockOf, c, inRepo, context } = continued();
+    fs.mkdirSync(path.dirname(cardNoteFile(path.dirname(boardFile(root, "shop")), id)), { recursive: true });
+    fs.writeFileSync(cardNoteFile(path.dirname(boardFile(root, "shop")), id), "{ not a note");
+    store.putCardTake({ sessionId: "cc-2", project: "shop", card: id, from: "cc-1" });
+    const started = handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), c);
+    assert.equal(lockOf(id), "cc-2");
+    const note = cardNoteFile(path.dirname(boardFile(root, "shop")), id);
+    assert.match(context(started), new RegExp(`it is yours now, its lock passed to you\\. Its brief could not be read here \\([^]*\\): read the card with agent-desk board show and its note in ${note.replace(/[.]/g, "\\.")}, and go on from them\\.`));
+    assert.doesNotMatch(context(started), new RegExp(`board brief "#${id}"`), "which would fail the same way");
+    assert.match(context(started), /^agent-desk runs on this machine/, "the rest of the start's context is there");
+    assert.match(started.stderr ?? "", new RegExp(`card #${id} of shop passed to session cc-2, but its brief could not be read for it`));
   });
 
   it("writes no next step into a card another session took after the turn's end read the board, and says so", () => {

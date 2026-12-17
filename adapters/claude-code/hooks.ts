@@ -12,15 +12,17 @@ import { isAlive, lockRules } from "../../src/core/proc.ts";
 import { checkedOutBranch, locateProject } from "../../src/project/locate.ts";
 import { sessionStatus } from "../../src/project/refresh.ts";
 import { failureText, reasonOf } from "../../src/store/error-log.ts";
-import { isCode, withLock } from "../../src/store/fsx.ts";
-import type { CheckoutState, ColumnName, InboxEntry, ProcessId, Question, Session } from "../../src/core/protocol.ts";
+import { isCode, msLeft, withLock } from "../../src/store/fsx.ts";
+import type { CardTake, CheckoutState, ColumnName, InboxEntry, ProcessId, Question, Session } from "../../src/core/protocol.ts";
 import { brokenRule, isDeskRefusal, nextStepText } from "../../src/board/turn-rules.ts";
-import { recordNextStep, recordNoteWork } from "../../src/board/card-files.ts";
-import { loadFacts, loadNote } from "../../src/board/card-folder.ts";
+import { passedAway, recordNextStep, recordNoteWork } from "../../src/board/card-files.ts";
+import { cardNotePath, loadFacts, loadNote } from "../../src/board/card-folder.ts";
 import { commitsAfter, linkedMoved, treeOf } from "../../src/project/tree.ts";
 import { leftCardsText, noCardText, noticeLine, noticeText, quoted } from "../../src/board/notice.ts";
 import { type Board, BOARD_WRITES, type Card, freeCards, type LockRules } from "../../src/board/board.ts";
 import { boardFile, boardsRoot, isBoardProject, projectBoard } from "../../src/board/file.ts";
+import { passCard } from "../../src/board/pass.ts";
+import { cardBrief } from "../../src/board/brief.ts";
 import { type AgentFields, NOTICES_HOOK_WAIT_MS, plainWaiting, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
 import { publishOpenedPages } from "./pages.ts";
 import { agentProcess, aliveOnce, ranIn, sameProcess } from "../../src/web/agent-rules.js";
@@ -94,7 +96,8 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
       reviseEnvelopes(store, problems);
       // Started again (resumed, or the plugins reloaded): what its last end left no longer holds, the
       // shell command its last reply asked for included. Once compacted, its suggested instructions too.
-      const compacted = optional(f.source, "hook input.source", (v, w) => text(v, w, 100)) === "compact";
+      const source = optional(f.source, "hook input.source", (v, w) => text(v, w, 100));
+      const compacted = source === "compact";
       store.endCompaction(sid, { compacted }, (was) => {
         const { shellSuggestion: _shell, compactInstructions, ...s } = runningAgain(was);
         // An automatic compaction comes mid-turn, and the turn goes on after it; one the developer asked for comes while it waits.
@@ -102,7 +105,8 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
         return compact({ ...s, state: midTurn ? ("working" as const) : ("waiting" as const), compactInstructions: compacted ? undefined : compactInstructions });
       });
       retireContinued(input, ctx, problems);
-      return { code: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: [instructions(), unreadReviews(input, ctx, problems), handoffText(input, ctx), leftCards(input, ctx, problems)].filter(Boolean).join("\n\n") } }) };
+      const taken = takeCard(input, ctx, source === "startup", problems);
+      return { code: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: [instructions(), unreadReviews(input, ctx, problems), handoffText(input, ctx), taken, leftCards(input, ctx, problems)].filter(Boolean).join("\n\n") } }) };
     }
 
     case "UserPromptSubmit": {
@@ -282,7 +286,7 @@ function retireContinued(input: Common, ctx: HookContext, problems: string[]): v
     // Its agents stay as a SessionEnd leaves them, unfinished: Claude Code stops them when it moves the conversation (2.1.348, `/bg`).
     store.updateSession(s.id, (old) => ({ ...old, state: "ended", endedAt: new Date().toISOString(), continuedAs }));
     // Once it names the id it went on as: a desk move from here on tells that session, and what this one was still to be told passes to it.
-    store.passNotices(s.id, problems, Math.max(0, passBy - Date.now()));
+    store.passNotices(s.id, problems, msLeft(passBy));
   }
 }
 
@@ -490,7 +494,9 @@ type TurnWork = { changed: boolean; tree: CheckoutState | undefined };
  * has not refused this turn yet refuses it, recorded on the session with that end's time. A turn that changed
  * files while the session holds no card on its project's board (`held`) is refused once, the reason listing the
  * cards no running session holds so it takes its own instead of adding a twin (noCardText); its record says so
- * (`workedWithoutCardAt`) for the desk, until a turn ends with a card held. One that changed files and holds a
+ * (`workedWithoutCardAt`) for the desk, until a turn ends with a card held; not one whose card the developer
+ * passed to another session during the turn (passedAway, read under the board's lock so a pass being written
+ * counts once whole), told so by its notice. One that changed files and holds a
  * card is refused once when its reply ends with no next step (nextStepText). A next step goes into the note of
  * the card it names, else of the one card held, else of the one taken last (recordTurn); one naming a card the
  * session does not hold, or one nextStepIn refused, counts as none, its refusal saying so (said in `problems` when
@@ -507,12 +513,15 @@ function judgeEnd(input: Common, ctx: HookContext, work: TurnWork, { step, refus
   const read = readBoard(ctx, project, sid, "to judge this turn's end by the desk's rules, so it refuses nothing and records no next step", problems);
   if (read === undefined) return { code: 0 };
   if (read.held && session.workedWithoutCardAt !== undefined) store.updateSession(sid, ({ workedWithoutCardAt: _gone, ...s }) => s);
-  if (!read.held && work.changed) store.updateSession(sid, (s) => ({ ...s, workedWithoutCardAt: new Date().toISOString() }));
+  // A card held as the turn began and passed away during it (markPassed): its work went on in that session, not without a card.
+  const started = session.turnStart?.at;
+  const passed = !read.held && work.changed && started !== undefined && passedAwayOf(ctx, project, (lock) => read.holder(lock) === sid, started, problems);
+  if (!read.held && work.changed && !passed) store.updateSession(sid, (s) => ({ ...s, workedWithoutCardAt: new Date().toISOString() }));
   // A next step naming a card the session does not hold goes into no note: it counts as none.
   const strayCard = step?.card !== undefined && !read.mine.some((c) => c.id === step.card) ? step.card : undefined;
   const given = strayCard === undefined ? step : undefined;
   recordTurn(ctx, project, sid, workDir(input, ctx), read, { tree: work.tree, started: session.turnStart?.at }, given, problems);
-  const rule = brokenRule({ changed: work.changed, holds: read.mine.length, nextStep: given !== undefined }, (session.turnRefusals ?? []).map((r) => r.rule));
+  const rule = brokenRule({ changed: work.changed, holds: read.mine.length, passed, nextStep: given !== undefined }, (session.turnRefusals ?? []).map((r) => r.rule));
   if (rule !== "next-step" && strayCard !== undefined) problems.push(`the next step this turn's reply gave names card #${strayCard}, which session ${sid} does not hold on the board of ${project}, so it was written into no note`);
   if (rule !== "next-step" && refused !== undefined) problems.push(`the next step this turn's reply gave was refused, so it was written into no note of the board of ${project}: ${refused}`);
   if (rule === undefined) return { code: 0 };
@@ -520,6 +529,19 @@ function judgeEnd(input: Common, ctx: HookContext, work: TurnWork, { step, refus
   store.updateSession(sid, (s) => ({ ...s, turnRefusals: [...(s.turnRefusals ?? []), { rule, at }] }));
   const reason = rule === "no-card" ? noCardText(project, read.free(["Doing", "Waiting", "Todo"])) : nextStepText(read.mine, compact({ stray: strayCard, refused }));
   return { code: 0, stdout: JSON.stringify({ decision: "block", reason }) };
+}
+
+/**
+ * Whether a card the session held as its turn began (`started`) passed away from it since (passedAway); one that
+ * cannot be told (the board's lock held past its wait, the board gone) counts as not passed, said in `problems`.
+ */
+function passedAwayOf(ctx: HookContext, project: string, mine: (session: string) => boolean, started: string, problems: string[]): boolean {
+  try {
+    return passedAway(boardsRoot(ctx.env), project, mine, started, problems) !== undefined;
+  } catch (error) {
+    problems.push(`could not tell whether a card of ${project} passed away from this session during its turn, so its work counts as done without a card: ${reasonOf(error)}`);
+    return false;
+  }
 }
 
 /**
@@ -554,6 +576,51 @@ function recordTurn(ctx: HookContext, project: string, sid: string, checkout: st
     } catch (error) {
       problems.push(`the work since the note of card #${cardId} was not recorded: ${reasonOf(error)}`);
     }
+  }
+}
+
+/**
+ * The card the desk started this session to continue («Continue in a new session», CardTake): passed to it from
+ * the session that held it (passCard), which goes on running without it, and its brief; or why it was not. Taken
+ * only at the session's first start (`startup`), while the start is recent (not `late`): one a session reads
+ * later (a resume days after a hook cut short) is dropped, said so. Empty when the desk started it with none.
+ */
+function takeCard(input: Common, ctx: HookContext, startup: boolean, problems: string[]): string {
+  const { store } = ctx;
+  const sid = input.sessionId;
+  let read: { take: CardTake; late: boolean } | undefined;
+  try {
+    read = store.takeCardTake(sid);
+  } catch (error) {
+    problems.push(`could not read the card the desk started session ${sid} to continue, so it takes none: ${reasonOf(error)}`);
+    return "";
+  }
+  if (read === undefined) return "";
+  const { take, late } = read;
+  const notPassed = (why: string) => {
+    problems.push(`card #${take.card} of ${take.project} was not passed from session ${take.from} to session ${sid}: ${why}`);
+    return `agent-desk: the developer started this session to continue card #${take.card} of session ${take.from}, but it was not passed to you: ${why}. Take it only if the developer asks.`;
+  };
+  if (!startup) return notPassed("this session did not start afresh now, so the desk's start that was to pass it is over");
+  if (late) return notPassed(`the desk recorded it at ${take.at}, longer ago than a session takes to start`);
+  const project = store.getSession(sid)?.project.name;
+  if (project !== take.project) return notPassed(`this session works on ${project ?? "no known project"}, not on ${take.project}`);
+  const root = boardsRoot(ctx.env);
+  try {
+    const passed = passCard(store, root, project, take.card, { from: take.from, to: sid }, lockRules(store.listSessions(problems)), problems);
+    if (!passed.changed) return notPassed(passed.why);
+  } catch (error) {
+    return notPassed(reasonOf(error));
+  }
+  const yours = `agent-desk: the developer continued card #${take.card} in this session (from session ${take.from}, which goes on running without it): it is yours now, its lock passed to you.`;
+  try {
+    return `${yours} Its brief:\n\n${cardBrief(store, root, project, take.card, sid, workDir(input, ctx), problems)}`;
+  } catch (error) {
+    // Passed already: the session is told the card is its, and where its brief is, even when it cannot be read here.
+    problems.push(`card #${take.card} of ${project} passed to session ${sid}, but its brief could not be read for it: ${reasonOf(error)}`);
+    // `board brief` would fail the same way: the board and the note's file are read apart (an id CardTake validated).
+    const note = cardNotePath(path.dirname(boardFile(root, project)), take.card);
+    return `${yours} Its brief could not be read here (${reasonOf(error)}): read the card with agent-desk board show and its note in ${note}, and go on from them.`;
   }
 }
 

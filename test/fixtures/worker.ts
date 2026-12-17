@@ -5,6 +5,8 @@ import { syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
 import { addCard, archiveSeen, cardSha, restoreSeen } from "../../src/board/board.ts";
 import { boardsRoot, changeBoard } from "../../src/board/file.ts";
+import { passCard } from "../../src/board/pass.ts";
+import { lockRules } from "../../src/core/proc.ts";
 import { readJson, withLock, writeJson } from "../../src/store/fsx.ts";
 import { AlreadySent, StaleReview, Store } from "../../src/store/store.ts";
 
@@ -152,6 +154,29 @@ if (task === "board-add") {
     writeJson(file, { ...(readJson(file) as object), state: "waiting", turnEndedAt: new Date().toISOString() });
   });
   store.replaceOnceStands("s1", (q) => q.text === "Shall I fix only two?");
+} else if (task === "card-pass") {
+  // Passes card <count> of "shop" from cc-1 to cc-2 (passCard), stopping under the board's lock at the pass's first
+  // notice, board.md written: it writes <home>/pass.ready there, and goes on once <home>/pass.go exists.
+  const [ready, go] = [path.join(home, "pass.ready"), path.join(home, "pass.go")];
+  let stopped = false;
+  const paused = new Proxy(store, {
+    get: (target, key) => {
+      const value: unknown = Reflect.get(target, key);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]): unknown => {
+        if (key === "adoptBoardNotices" && !stopped) {
+          stopped = true;
+          fs.writeFileSync(ready, "");
+          while (!fs.existsSync(go)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+        }
+        return Reflect.apply(value, target, args);
+      };
+    },
+  });
+  const problems: string[] = [];
+  const passed = passCard(paused, boardsRoot(), "shop", count, { from: "cc-1", to: "cc-2" }, lockRules(store.listSessions(problems)), problems);
+  if (!passed.changed) throw new Error(`card-pass: not passed: ${passed.why}`);
+  if (!stopped) throw new Error("card-pass: the pass wrote no notice, so it never stopped");
 } else {
   throw new Error(`unknown task ${task}`);
 }

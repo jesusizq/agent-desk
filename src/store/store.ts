@@ -8,6 +8,7 @@ import { addSamples, type PlanHistory } from "../core/limits.ts";
 import { isAlive, procInfo, sessionFinished } from "../core/proc.ts";
 import { DESK_TYPED_KEPT, DESK_TYPED_MS, type TypeIn, type Typed, typedRun, TypedPartly } from "../core/typing.ts";
 import { stoppedAt } from "../web/board-status.js";
+import { STARTING_KEPT_MS } from "../web/input-rules.js";
 import { continuedFrom, lockHolder } from "../core/continued.ts";
 import {
   type Agent,
@@ -22,6 +23,7 @@ import {
   type MessageAuthor,
   type ConversationEntry,
   type Handoff,
+  type CardTake,
   type ClosedProject,
   type ProjectScan,
   type Question,
@@ -44,6 +46,7 @@ import {
   type PlanWindow,
   readConversationEntry,
   readHandoff,
+  readCardTake,
   readProjectScan,
   readQuestion,
   readResult,
@@ -66,7 +69,7 @@ import {
 } from "../core/model.ts";
 import { optionsText, readOptionMarks } from "../core/options.ts";
 import { latestRoundAt, OPTIONS_KEY, parseProgress, REVIEW_PAGE_MAX, REVIEW_PROGRESS_MAX, REVIEW_STATE_MAX, REVIEW_SUMMARY_MAX, lateLine, reviewLine, roundSent, roundUnopened } from "../web/review-rules.js";
-import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, LockBusy, moveInto, readJson, readPlainText, sleep, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
+import { type Claim, claimFile, claimsIn, ensureDir, isCode, jsonNames, listJson, listNames, LockBusy, moveInto, msLeft, readJson, readPlainText, sleep, treeBytes, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import { StorePaths } from "./paths.ts";
 import { changedOnly, type DeskMove, joinNotices, movedCard, nextNotice, type NoticeCard, noticeKey, noticeKeysOf, noticeTitle, readBoardNotice } from "../board/notice.ts";
 import type { BoardBack } from "../board/file.ts";
@@ -1093,9 +1096,10 @@ export class Store {
    * the notices' lock stays taken (the move is then told to nobody, and its caller says so), and NoticesUntold,
    * once the others are told, naming the sessions whose notice waits for its join (`joining`). Returns the
    * sessions left with a notice of the card to read (none for one the move took back where it knew it).
+   * `waitMs`: how long to wait for the notices' lock, shorter in a hook (NOTICES_HOOK_WAIT_MS).
    */
-  noteBoardMove(move: DeskMove, holder: string | undefined, problems?: string[]): string[] {
-    return this.underNotices(NOTICES_WAIT_MS, problems, (run) => {
+  noteBoardMove(move: DeskMove, holder: string | undefined, problems?: string[], waitMs = NOTICES_WAIT_MS): string[] {
+    return this.underNotices(waitMs, problems, (run) => {
       const key = noticeKey(move.project, movedCard(move));
       // No notice waits under an id whose conversation went on: passed before this move's are written, and after.
       this.passNoticesOf(run, key);
@@ -1198,10 +1202,10 @@ export class Store {
    * so `session`'s own, kept under an id it went on from, stay its, as they do when that pass fails: an id
    * `session` went on from is its own (lockHolder). Called under the board's lock, as noteBoardMove is.
    */
-  noteBoardLock(project: string, noticeCard: NoticeCard, session: string, problems?: string[]): void {
+  noteBoardLock(project: string, noticeCard: NoticeCard, session: string, problems?: string[], waitMs = NOTICES_WAIT_MS): void {
     const card = noticeTitle(noticeCard);
     try {
-      this.underNotices(NOTICES_WAIT_MS, problems, (run) => {
+      this.underNotices(waitMs, problems, (run) => {
         const key = noticeKey(project, noticeCard);
         this.passNoticesOf(run, key);
         const read = this.readOnce();
@@ -1253,9 +1257,10 @@ export class Store {
    * notices off the title: leaveBoardNotices). Left there it would refuse a write to the card that now takes the
    * title, and give it back, so the moving one, of the card on the board, replaces it, what it said kept in
    * `problems`; one kept under the card's id is of that card, so the two are joined (joinNotices), the newer's
-   * place winning. Called under the board's lock, as noteBoardLock is.
+   * place winning. Called under the board's lock, as noteBoardLock is; its steps wait `waitMs` for the notices' lock in all.
    */
-  renameBoardNotices(project: string, from: string, renamed: NoticeCard, problems: string[]): void {
+  renameBoardNotices(project: string, from: string, renamed: NoticeCard, problems: string[], waitMs = NOTICES_WAIT_MS): void {
+    const by = Date.now() + waitMs;
     const to = noticeTitle(renamed);
     const retitled = (n: BoardNotice): BoardNotice => (typeof renamed === "string" ? { ...n, card: to } : { ...n, card: to, id: renamed.id });
     if (typeof renamed !== "string") {
@@ -1266,14 +1271,14 @@ export class Store {
         stays: (sid) => `it still reaches session ${sid} and refuses its next write to the card once`,
         rewritten: `naming the card ${JSON.stringify(to)}`,
         replaced: () => "",
-      }, problems);
+      }, problems, undefined, msLeft(by));
     }
     this.moveNotices(noticeKey(project, from), noticeKey(project, renamed), retitled, {
       failed: `could not follow its card renamed from ${JSON.stringify(from)} to ${JSON.stringify(to)}, so it stays under the old title`,
       stays: (sid) => `it still reaches session ${sid}, but no longer refuses its next write to the card`,
       rewritten: `under the old title, naming the card ${JSON.stringify(to)}`,
       replaced: (sid, target, said) => `board notice ${target}, of a card titled ${JSON.stringify(to)} no longer on the board, ${said}, was replaced by session ${sid}'s notice of ${JSON.stringify(from)}, renamed so: it no longer reaches the session`,
-    }, problems, typeof renamed === "string" ? undefined : joinNotices);
+    }, problems, typeof renamed === "string" ? undefined : joinNotices, msLeft(by));
   }
 
   /**
@@ -1281,16 +1286,17 @@ export class Store {
    * kept under such a card's title (kept before cards had ids) follows it to its id, joined with one kept there
    * (joinNotices), so it still refuses that session's next write to the card once and gives it back
    * (boardKeeper). One that cannot move stays under the title, said in `problems`. Called under the board's lock,
-   * as noteBoardLock is.
+   * as noteBoardLock is; the cards' moves wait `waitMs` for the notices' lock in all.
    */
-  adoptBoardNotices(project: string, given: readonly { id: string; title: string }[], problems: string[]): void {
+  adoptBoardNotices(project: string, given: readonly { id: string; title: string }[], problems: string[], waitMs = NOTICES_WAIT_MS): void {
+    const by = Date.now() + waitMs;
     for (const card of given) {
       this.moveNotices(noticeKey(project, card.title), noticeKey(project, card), (n) => ({ ...n, id: card.id }), {
         failed: `could not follow its card ${JSON.stringify(card.title)} to the id ${card.id} the board gave it, so it stays under the title`,
         stays: (sid) => `it still reaches session ${sid}, but neither refuses its next write to the card nor gives the card back to it`,
         rewritten: `under the card's title, naming its id`,
         replaced: (sid, target, said) => `board notice ${target}, ${said}, was replaced by session ${sid}'s notice of ${JSON.stringify(card.title)}, kept under its title`,
-      }, problems, joinNotices);
+      }, problems, joinNotices, msLeft(by));
     }
   }
 
@@ -1330,9 +1336,9 @@ export class Store {
    * taker or waiting for its join with one a dead taker left (underNotices), and every one when the notices'
    * lock stays taken. Under that lock, so no take, pass or recovery runs behind the walk.
    */
-  private moveNotices(was: string, now: string, change: (n: BoardNotice) => BoardNotice, words: NoticeMoveWords, problems: string[], join?: NoticeJoin): void {
+  private moveNotices(was: string, now: string, change: (n: BoardNotice) => BoardNotice, words: NoticeMoveWords, problems: string[], join?: NoticeJoin, waitMs = NOTICES_WAIT_MS): void {
     try {
-      this.underNotices(NOTICES_WAIT_MS, problems, ({ said, stuck, joining }) => {
+      this.underNotices(waitMs, problems, ({ said, stuck, joining }) => {
         for (const sid of this.noticeSessions()) {
           const file = this.paths.notice(sid, was);
           if (stuck.has(file)) {
@@ -3486,6 +3492,69 @@ export class Store {
     return raw === undefined ? undefined : readHandoff(raw, file);
   }
 
+  // ── Cards passed to a started session ───────────────────────────────────
+
+  /** Records the card a session the desk starts takes at its first SessionStart (CardTake), dated now by this store's clock, the one that judges it late. */
+  putCardTake(take: Omit<CardTake, "at">): CardTake {
+    const next = readCardTake({ ...take, at: this.stamp() });
+    writeJson(this.paths.cardTake(next.sessionId), next);
+    return next;
+  }
+
+  /**
+   * The card session `sessionId` is to take, claimed and removed as it is read, so of two starts reading it one
+   * gets it: it is taken once, passed or not. `late`: recorded longer ago than a start takes (STARTING_KEPT_MS),
+   * so no longer the developer's choice to pass.
+   */
+  takeCardTake(sessionId: string): { take: CardTake; late: boolean } | undefined {
+    const claimed = this.claim(this.paths.cardTake(sessionId), TAKEN);
+    if (claimed === undefined) return undefined;
+    try {
+      const take = readCardTake(readJson(claimed), claimed);
+      return { take, late: this.cardTakeLate(take) };
+    } finally {
+      fs.rmSync(claimed, { force: true });
+    }
+  }
+
+  /** Whether a card take was recorded longer ago than a start takes (STARTING_KEPT_MS): its session never started, or never took it. */
+  private cardTakeLate(take: CardTake): boolean {
+    return this.now().getTime() - Date.parse(take.at) > STARTING_KEPT_MS;
+  }
+
+  /**
+   * The tidy pass: drops the card takes no session took in time (cardTakeLate, a start that failed before its
+   * first hook, a window closed at once), and the claims a reader that died left; returns how many. One that
+   * cannot be read is dropped too, said in `problems`.
+   */
+  dropLateCardTakes(problems: string[]): number {
+    const dir = this.paths.cardTakesDir;
+    const names = listNames(dir);
+    let dropped = 0;
+    for (const name of jsonNames(names)) {
+      const file = path.join(dir, name);
+      try {
+        const raw = readJson(file);
+        if (raw === undefined || !this.cardTakeLate(readCardTake(raw, file))) continue;
+      } catch (error) {
+        problems.push(`${file}: ${reasonOf(error)}; dropped, so the session it names takes no card`);
+      }
+      fs.rmSync(file, { force: true });
+      dropped++;
+    }
+    for (const claim of claimsIn(dir, names, [TAKEN])) {
+      if (claim.at !== undefined && this.now().getTime() - claim.at <= STARTING_KEPT_MS) continue;
+      fs.rmSync(claim.path, { force: true });
+      dropped++;
+    }
+    return dropped;
+  }
+
+  /** Removes what putCardTake recorded for a start that failed. */
+  dropCardTake(sessionId: string): void {
+    fs.rmSync(this.paths.cardTake(sessionId), { force: true });
+  }
+
   // ── Adapter notes ───────────────────────────────────────────────────────
 
   /**
@@ -3691,7 +3760,7 @@ export class Store {
   /** What is a session's own besides its record and its services: archived, and deleted from the archive, with it. */
   private sessionParts(sessionId: string): string[] {
     const p = this.paths;
-    return [p.agentDir(sessionId), p.metrics(sessionId), p.handoff(sessionId), p.messageDir(sessionId), p.notesOf(sessionId), p.agentBriefsOf(sessionId)];
+    return [p.agentDir(sessionId), p.metrics(sessionId), p.handoff(sessionId), p.cardTake(sessionId), p.messageDir(sessionId), p.notesOf(sessionId), p.agentBriefsOf(sessionId)];
   }
 
   /**
@@ -4211,7 +4280,7 @@ function withoutTyped({ deskTyped, ...s }: Session, drop: (t: { text: string; at
   return left.length > 0 ? { ...s, deskTyped: left } : s;
 }
 
-/** How an inbox entry is claimed: by a session taking it, or by the desk while it edits or deletes it. */
+/** How an inbox entry is claimed: by a session taking it (a card take too), or by the desk while it edits or deletes it. */
 
 const TAKEN = "taken";
 const HELD = "held";
