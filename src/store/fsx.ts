@@ -263,7 +263,7 @@ export function jsonNames(names: readonly string[]): string[] {
   return names.filter((n) => !n.startsWith(".") && n.endsWith(".json")).sort();
 }
 
-const LOCK_WAIT_MS = 5_000;
+export const LOCK_WAIT_MS = 5_000;
 const LOCK_STALE_MS = 15_000;
 const LOCK_EMPTY_MS = 1_000;
 const LOCK_VANISHED_RETRIES = 100;

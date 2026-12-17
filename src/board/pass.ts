@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { NOTICES_HOOK_WAIT_MS, NoticesUntold, type Store } from "../store/store.ts";
 import { compact } from "../core/check.ts";
 import { reasonOf } from "../store/error-log.ts";
-import { msLeft } from "../store/fsx.ts";
+import { LOCK_WAIT_MS, msLeft } from "../store/fsx.ts";
 import { type CardAt, type Change, cardsWithId, type GivenId, lockCard, type LockRules, parseBoard } from "./board.ts";
 import { BOARD_FILE, boardFile, changeBoard } from "./file.ts";
 import { markPassed } from "./card-folder.ts";
@@ -36,12 +36,12 @@ export function noteWrite(store: Store, project: string, change: Change & { chan
  * by a third session since the developer chose stays as it is, `why` saying so. Written as the session `to`;
  * `from` gets a notice of the pass (BoardNotice.passed), so it stops working on the card at its next prompt.
  * Made in a session's start, so the notices' lock is waited for no longer than a hook does (NOTICES_HOOK_WAIT_MS),
- * in all: one deadline for every notice the pass writes, under the board's lock. The pass is marked in the card's
- * facts before any of them (markPass), so a hook cut short in that wait leaves it marked.
+ * in all: one deadline for every notice the pass writes, started once the board is written under its lock, so the
+ * board's own wait spends none of it; that wait is shortened by as much, the pass's waits LOCK_WAIT_MS in all. The pass is marked in the card's facts before any of
+ * them (markPass), so a hook cut short in that wait leaves it marked.
  */
 export function passCard(store: Store, root: string, project: string, card: string, { from, to }: { from: string; to: string }, rules: LockRules, problems: string[]): Change {
   let passing: CardAt | undefined;
-  const by = Date.now() + NOTICES_HOOK_WAIT_MS;
   return changeBoard(
     root,
     project,
@@ -56,8 +56,10 @@ export function passCard(store: Store, root: string, project: string, card: stri
     },
     {
       create: false,
+      waitMs: LOCK_WAIT_MS - NOTICES_HOOK_WAIT_MS,
       by: { session: to },
       written: (done, adopted) => {
+        const by = Date.now() + NOTICES_HOOK_WAIT_MS;
         if (passing !== undefined) markPass(root, project, passing, { from, to }, problems);
         noteWrite(store, project, done, adopted, rules.holder, problems, by);
         if (passing !== undefined) tellPassed(store, project, passing, { from, to }, problems, by);

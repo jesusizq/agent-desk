@@ -9,11 +9,11 @@ import { splitLastParagraph, splitQuestion } from "../src/core/reply.ts";
 import { metricsFromStatusLine, sessionNameFromStatusLine } from "../adapters/claude-code/statusline.ts";
 import { compact } from "../src/core/check.ts";
 import { slug } from "../src/core/ids.ts";
-import { procInfo } from "../src/core/proc.ts";
+import { lockRules, procInfo } from "../src/core/proc.ts";
 import { reviewStatus } from "../src/core/model.ts";
 import { inToReview } from "../src/web/review-rules.js";
 import { shownUnder } from "../src/web/agent-rules.js";
-import { AGENT_BRIEF_MAX, type Store } from "../src/store/store.ts";
+import { AGENT_BRIEF_MAX, NOTICES_HOOK_WAIT_MS, type Store } from "../src/store/store.ts";
 import { boldSpans } from "../src/web/mark-rules.js";
 import { gitIn, landedRepo, LONG_ASK, markedParagraphs, PNG, QUIET_MACHINE, running, tempHome, testStore, toShow, withFsMock } from "./helpers.ts";
 import { addCard, lockCard } from "../src/board/board.ts";
@@ -21,6 +21,7 @@ import { boardFile, changeBoard, loadBoard } from "../src/board/file.ts";
 import { cardNoteFile, loadFacts, loadNote } from "../src/board/card-folder.ts";
 import { boardAndPassedAway, writeCardNote } from "../src/board/card-files.ts";
 import { parseNoteFile } from "../src/board/note.ts";
+import { passCard } from "../src/board/pass.ts";
 import { nextStepText } from "../src/board/turn-rules.ts";
 import { treeOf } from "../src/project/tree.ts";
 import { leftCardsText, noCardText, noticeKey } from "../src/board/notice.ts";
@@ -3993,6 +3994,40 @@ describe("checks at a turn's end (Stop hooks that refuse it)", () => {
     store.putCardTake({ sessionId: "cc-2", project: "shop", card: id, from: "cc-1" });
     handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), { ...c, store: watched });
     assert.equal(atFirstNotice, "cc-2", "marked before the first notice: a hook cut short in the notices' wait leaves it marked");
+  });
+
+  it("gives the pass's notices their whole wait however long the pass waited for the board's lock", () => {
+    const { store, root, id, c, inRepo } = continued();
+    handleHook(inRepo("SessionStart", "cc-2", { source: "startup" }), c);
+    // The wait each notice of the pass is given (its last argument), noteBoardMove's the pass's own.
+    const waits = new Map<string, unknown>();
+    const watched = new Proxy(store, {
+      get: (target, key) => {
+        const value: unknown = Reflect.get(target, key);
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]): unknown => {
+          if (["adoptBoardNotices", "noteBoardLock", "noteBoardMove"].includes(String(key))) waits.set(String(key), args.at(-1));
+          return Reflect.apply(value, target, args);
+        };
+      },
+    });
+    const problems: string[] = [];
+    const rules = lockRules(store.listSessions(problems));
+    // The board's lock taken twice the notices' whole budget after the pass began: the clock moves on as the pass reads the board under it.
+    let waited = 0;
+    const slow = { ...rules, holder: (lock: string) => ((waited = 2 * NOTICES_HOOK_WAIT_MS), rules.holder(lock)) };
+    const now = Date.now;
+    Date.now = () => now() + waited;
+    try {
+      assert.equal(passCard(watched, root, "shop", id, { from: "cc-1", to: "cc-2" }, slow, problems).changed, true);
+    } finally {
+      Date.now = now;
+    }
+    assert.deepEqual(problems, []);
+    for (const notice of ["adoptBoardNotices", "noteBoardLock", "noteBoardMove"]) {
+      const wait = waits.get(notice);
+      assert.ok(typeof wait === "number" && wait > NOTICES_HOOK_WAIT_MS / 2, `${notice} waits ${String(wait)} ms, not starved by the board's lock`);
+    }
   });
 
   it("reads whether a card passed away during the turn under the board's lock, so a pass being written counts once whole", async () => {
