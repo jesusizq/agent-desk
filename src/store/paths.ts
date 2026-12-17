@@ -48,8 +48,6 @@ export class StorePaths {
   notice(sessionId: string, key: string) { return this.inside(this.sessionNotices(sessionId), `${id(key, "notice key")}.json`); }
   get projectsDir() { return path.join(this.home, "projects"); }
   get handoffsDir() { return path.join(this.home, "handoffs"); }
-  get resumesDir() { return path.join(this.home, "resumes"); }
-  resumes(projectId: string) { return this.inside(this.resumesDir, `${id(projectId, "project id")}.json`); }
   handoff(sessionId: string) { return this.inside(this.handoffsDir, `${id(sessionId, "session id")}.json`); }
   /** What adapters note for themselves per session (src/store/store.ts updateNote). */
   get notesDir() { return path.join(this.home, "notes"); }

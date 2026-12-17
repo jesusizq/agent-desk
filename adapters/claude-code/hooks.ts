@@ -23,7 +23,6 @@ import { type Board, BOARD_WRITES, type Card, freeCards, type LockRules } from "
 import { boardFile, boardsRoot, isBoardProject, projectBoard } from "../../src/board/file.ts";
 import { type AgentFields, NOTICES_HOOK_WAIT_MS, plainWaiting, type Store, type TurnCheck, withSent } from "../../src/store/store.ts";
 import { publishOpenedPages } from "./pages.ts";
-import { inHandoffs, refreshResumes, resumesIdOf, sweepStaleResumes } from "./resumes.ts";
 import { agentProcess, aliveOnce, ranIn, sameProcess } from "../../src/web/agent-rules.js";
 import { readTally, type Tally, tallyTranscript } from "./usage.ts";
 
@@ -103,15 +102,12 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
         return compact({ ...s, state: midTurn ? ("working" as const) : ("waiting" as const), compactInstructions: compacted ? undefined : compactInstructions });
       });
       retireContinued(input, ctx, problems);
-      recordResumes(input, ctx, problems);
-      sweepResumes(input, ctx, problems);
       return { code: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: [instructions(), unreadReviews(input, ctx, problems), handoffText(input, ctx), leftCards(input, ctx, problems)].filter(Boolean).join("\n\n") } }) };
     }
 
     case "UserPromptSubmit": {
       const handed = text(f.prompt ?? "", "hook input.prompt", 10_000_000);
       const transcript = transcriptOf(input); // validated before anything is written
-      recordResumes(input, ctx, problems); // a turn interrupted after loading a handoff ran no Stop
       const typed = store.takeDeskTyped(sid, handed);
       if (typed?.before === "") {
         // The desk typed it (answers or messages from the page, already in the conversation as sent from
@@ -197,7 +193,6 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
       if (input.event !== "PermissionDenied") recordActivity(atHolder(input, ctx, problems), ctx, problems);
       if (input.event !== "PermissionDenied" && (f.tool_name === "Agent" || f.tool_name === "Task")) launchReturned(input, ctx);
       if (input.event === "PostToolUse" && f.tool_name === "TaskStop") stoppedBySession(input, ctx, problems);
-      if (input.event === "PostToolUse" && f.tool_name === "Write" && writesHandoff(f.tool_input, ctx.env)) recordResumes(input, ctx, problems);
       if (input.event === "PostToolUse" && f.tool_name === "Bash") return publishPages(input, ctx, problems);
       return { code: 0 };
 
@@ -238,7 +233,6 @@ function dispatch(input: Common, ctx: HookContext, problems: string[]): HookOutp
       endTurn(input, end, textsOf(blocks), ctx, problems);
       store.releaseQuestions(sid, problems); // last: with the turn's message already on them
       ctx.startScan?.(locateProject(workDir(input, ctx)).dir);
-      recordResumes(input, ctx, problems); // a handoff loaded this turn is gone
       return judgeEnd(input, ctx, turnChanged(input, ctx, blocks, problems), nextStepIn(end.message), problems);
     }
 
@@ -312,30 +306,6 @@ function continuedElsewhere(transcript: string, finder: string): string | undefi
   return undefined;
 }
 
-/** The project's pending handoffs, read again where one may have been written or loaded (see resumes.ts). */
-function recordResumes(input: Common, ctx: HookContext, problems: string[]): void {
-  try {
-    refreshResumes(workDir(input, ctx), ctx.store, ctx.env, problems);
-  } catch (error) {
-    problems.push(`pending handoffs not recorded: ${reasonOf(error)}`);
-  }
-}
-
-/** This adapter's stale handoff lists, removed when a session starts (see resumes.ts). */
-function sweepResumes(input: Common, ctx: HookContext, problems: string[]): void {
-  try {
-    sweepStaleResumes(workDir(input, ctx), ctx.store, problems);
-  } catch (error) {
-    problems.push(`stale handoff lists not looked for: ${reasonOf(error)}`);
-  }
-}
-
-/** A Write call whose file lies in the handoff folders. */
-function writesHandoff(toolInput: unknown, env: NodeJS.ProcessEnv): boolean {
-  const file = typeof toolInput === "object" && toolInput !== null ? (toolInput as Fields).file_path : undefined;
-  return typeof file === "string" && inHandoffs(file, env);
-}
-
 /** The folder the session was started in. */
 const workDir = (input: Common, ctx: HookContext) => ctx.env.CLAUDE_PROJECT_DIR || input.cwd;
 
@@ -366,7 +336,6 @@ function register(input: Common, ctx: HookContext): void {
       id: input.sessionId,
       provider: PROVIDER,
       project: locateProject(dir),
-      resumesId: resumesIdOf(dir),
       title: title || undefined,
       process: proc,
       takesMessagesWhileWorking: true, // deliverWhileWorking, after each tool call

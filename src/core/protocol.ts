@@ -71,11 +71,6 @@ export type Session = {
    * its adapter sees each arrive as a prompt: already in its conversation as sent from the desk.
    */
   deskTyped?: { text: string; at: string }[];
-  /**
-   * The id of the `ProjectResumes` record its adapter files the notes it can resume from under, which
-   * may not be its project's (a session in a subfolder shares its repository's): its project's filter shows them.
-   */
-  resumesId?: string;
   /** What the session is doing now, sampled from its tool calls (e.g. "Edit: src/app.ts"). */
   activity?: string;
   /**
@@ -613,24 +608,6 @@ export type SessionBranches = { sessionId: string; projectId: string; baseBranch
 /** The mechanical half of a session's handoff, recorded by its adapter before its context is compacted. */
 export type Handoff = { sessionId: string; at: string; trigger: CompactionTrigger; text: string };
 
-/**
- * Work left for a new conversation of the project, as its adapter last read it: what it is about
- * (`title`, one line, absent when it says nothing), when it was written, until when it can be loaded
- * (the page hides it after), and the command that loads it in a new conversation.
- */
-export type ResumeNote = { title?: string; writtenAt: string; expiresAt: string; command: string };
-
-/**
- * A project's resume notes, newest first, as its adapter read them at `at`; `id` as `ProjectScan`'s.
- * `source` names the adapter's source that wrote it (an id it chooses): a record belongs to the
- * adapter that wrote it, and only that adapter replaces or removes it. Absent on records written
- * before the field; every write names it (`WrittenResumes`).
- */
-export type ProjectResumes = { id: string; name: string; dir: string; source?: string; at: string; notes: ResumeNote[] };
-
-/** A `ProjectResumes` as an adapter writes it: naming its source. */
-export type WrittenResumes = ProjectResumes & { source: string };
-
 /** A filesystem holding active projects that is running out of space. */
 export type DiskWarning = { dir: string; projects: string[]; freeBytes: number; totalBytes: number };
 
@@ -881,8 +858,6 @@ export type DeskState = {
   reviews: Review[];
   /** Only a round published at or after this time calls the developer while unopened (reviewNeedsYou). */
   reviewAlertsSince: string;
-  /** Projects with work left for a new conversation; a note past its `expiresAt` is not shown. */
-  resumes: ProjectResumes[];
   /** Each running session's branches, from its project's last scan. */
   branches: SessionBranches[];
   /** Every board under the boards root and the board of each project the sessions work in (`project.name`), by name; none for a name no board can have, nor for a closed project. */

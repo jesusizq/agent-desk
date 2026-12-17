@@ -58,7 +58,7 @@ export const secret = document.querySelector('meta[name="agent-desk-secret"]')?.
 /** The window's two parts, one at a time where they do not fit side by side (layout.js TABBED). @typedef {"conversation" | "card"} PanelTab */
 
 /** @type {DeskState} */
-export let data = { sessions: [], questions: [], agents: [], results: [], services: [], metrics: [], seen: undefined, problems: [], now: new Date().toISOString(), gone: [], listening: [], checking: [], awaited: [], undelivered: [], disk: [], machine: [], planForecasts: [], projects: [], resumes: [], reviews: [], reviewAlertsSince: "", branches: [], boards: [], closedProjects: [], noCard: [], build: "" };
+export let data = { sessions: [], questions: [], agents: [], results: [], services: [], metrics: [], seen: undefined, problems: [], now: new Date().toISOString(), gone: [], listening: [], checking: [], awaited: [], undelivered: [], disk: [], machine: [], planForecasts: [], projects: [], reviews: [], reviewAlertsSince: "", branches: [], boards: [], closedProjects: [], noCard: [], build: "" };
 /** @type {Map<string, string>} */
 let projectColors = new Map();
 /** @type {(a: Agent) => string} */

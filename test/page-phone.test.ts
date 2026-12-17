@@ -10,11 +10,6 @@ import { type Page } from "./browser.ts";
 
 /** The warnings' rows in the bell's menu, each row's text. */
 const ROWS = "[...document.querySelectorAll('#warnings .alert-row')].map((r) => r.textContent)";
-/** A handoff pending in web-shop, written ten hours ago: the bell must not list it. */
-function handoffs() {
-  const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
-  return { id: "web-shop-0badc0de", name: "web-shop", dir: "/home/demo/Projects/web-shop", source: "test-notes", at: iso(0), notes: [{ title: "Pick up the pay page", writtenAt: iso(-10 * 3600_000), expiresAt: iso(38 * 3600_000), command: "/load" }] };
-}
 /** The bell's menu open, done moving in. */
 const MENU_OPEN = `!document.getElementById('alerts-menu').hidden && ${STILL}`;
 
@@ -32,7 +27,7 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
         await page.click("#alerts");
         await page.waitFor(MENU_OPEN);
         const rows = "[...document.querySelectorAll('#warnings button.alert-row')]";
-        assert.equal(await page.eval<number>(`${rows}.length`), 1, "the worktrees open what they name, a pending handoff is not a row");
+        assert.equal(await page.eval<number>(`${rows}.length`), 1, "the worktrees open what they name");
         for (let i = 0; i < 1; i++) {
           const row = `${rows}[${i}]`;
           const name = await page.eval<string>(`${row}.textContent`);
@@ -44,14 +39,12 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
       },
       (own) => {
         worktrees(own);
-        own.putResumes(handoffs());
       },
     );
   });
 
   it("on a phone, lists every warning a row in the bell's menu, counts on the bell those that warn, opens what a row names, and follows them as they go", async () => {
     const machine = sickMachine();
-    const resumes = handoffs();
     // The desk's clock stops at its first look: the 5 h window's forecast, computed from it, reads the same on the phone and on the desktop.
     let stopped: Date | undefined;
     await ownDesk(
@@ -104,7 +97,6 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
       (own) => {
         worktrees(own);
         planWindows(own);
-        own.putResumes(resumes);
         fs.writeFileSync(path.join(own.paths.metricsDir, "broken.json"), "{ not json");
       },
       { machine, phone: true, clock: () => (stopped ??= new Date()) },

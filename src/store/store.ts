@@ -23,9 +23,6 @@ import {
   type ConversationEntry,
   type Handoff,
   type ClosedProject,
-  type ProjectResumes,
-  type ResumeNote,
-  type WrittenResumes,
   type ProjectScan,
   type Question,
   type QuestionGroup,
@@ -47,7 +44,6 @@ import {
   type PlanWindow,
   readConversationEntry,
   readHandoff,
-  readProjectResumes,
   readProjectScan,
   readQuestion,
   readResult,
@@ -85,7 +81,6 @@ export type Clock = () => Date;
 /** Everything the page shows, plus the files that could not be read (never silently skipped). */
 export type Snapshot = {
   projects: ProjectScan[];
-  resumes: ProjectResumes[];
   sessions: Session[];
   questions: Question[];
   agents: Agent[];
@@ -3477,73 +3472,6 @@ export class Store {
     return this.readAll(this.paths.projectsDir, readProjectScan, problems);
   }
 
-  // ── Resume notes ──────────────────────────────────────────────────────
-
-  /** A project's notes as its adapter read them; a project left with none has no file. */
-  putResumes(resumes: WrittenResumes): ProjectResumes {
-    const next = readProjectResumes(resumes);
-    const file = this.paths.resumes(next.id);
-    if (next.notes.length) writeJson(file, next);
-    else fs.rmSync(file, { force: true });
-    return next;
-  }
-
-  getResumes(projectId: string): ProjectResumes | undefined {
-    const file = this.paths.resumes(projectId);
-    const raw = readJson(file);
-    return raw === undefined ? undefined : readProjectResumes(raw, file);
-  }
-
-  listResumes(problems?: string[]): ProjectResumes[] {
-    return this.readAll(this.paths.resumesDir, readProjectResumes, problems);
-  }
-
-  /**
-   * Replaces a project's notes with what `read` finds now, read and written under the record's lock,
-   * so that of two adapters reading their source at different moments the later read is kept. Writes
-   * only when the notes changed; a stored record that cannot be read is reported and replaced, or
-   * removed when no notes are read now. `read` gets the stored record; notes left empty remove it. A
-   * record another source wrote (same id) belongs to its adapter: it is reported and left, unread.
-   */
-  refreshResumes(project: Omit<WrittenResumes, "at" | "notes">, read: (stored: ProjectResumes | undefined) => ResumeNote[], problems: string[], now = new Date()): void {
-    const file = this.paths.resumes(project.id);
-    withLock(file, () => {
-      let before: ProjectResumes | undefined;
-      let unreadable: string | undefined;
-      try {
-        before = this.getResumes(project.id);
-      } catch (error) {
-        unreadable = (error as Error).message;
-      }
-      if (before?.source !== undefined && before.source !== project.source) {
-        problems.push(`${file}: written by ${before.source}, not ${project.source}; left as it is, so ${project.source}'s notes for ${project.dir} are not recorded`);
-        return;
-      }
-      const notes = read(before);
-      if (unreadable !== undefined) problems.push(`${unreadable}; ${notes.length ? "replaced by the notes read now" : "removed, since no notes are read now"}`);
-      else if (JSON.stringify(before?.notes ?? []) === JSON.stringify(notes)) return;
-      this.putResumes({ ...project, at: now.toISOString(), notes });
-    });
-  }
-
-  /**
-   * Removes a project's notes when `stale` holds for the record as read under its lock, so a refresh
-   * that rewrote it meanwhile is judged, not the listing; a record that cannot be read is reported and left.
-   */
-  removeResumesIf(projectId: string, stale: (stored: ProjectResumes) => boolean, problems: string[]): void {
-    const file = this.paths.resumes(projectId);
-    withLock(file, () => {
-      let current: ProjectResumes | undefined;
-      try {
-        current = this.getResumes(projectId);
-      } catch (error) {
-        problems.push(`${(error as Error).message}; not removed`);
-        return;
-      }
-      if (current !== undefined && stale(current)) fs.rmSync(file, { force: true });
-    });
-  }
-
   // ── Handoffs ──────────────────────────────────────────────────────────
 
   putHandoff(handoff: Handoff): Handoff {
@@ -3610,23 +3538,6 @@ export class Store {
       counts.sessions++;
     }
     counts.images = this.archiveUnshownImages(cutoff, problems);
-    // Resume notes all ended before the cutoff: their project may never run a hook again to drop them.
-    const ended = (r: ProjectResumes | undefined): r is ProjectResumes => r !== undefined && r.notes.every((n) => n.expiresAt < before);
-    for (const r of this.listResumes(problems)) {
-      if (!ended(r)) continue;
-      const file = this.paths.resumes(r.id);
-      withLock(file, () => {
-        let current: ProjectResumes | undefined;
-        try {
-          current = this.getResumes(r.id);
-        } catch (error) {
-          problems.push(`${(error as Error).message}; not archived`);
-          return;
-        }
-        // Not refreshed meanwhile; a project's ids repeat, so each archived record keeps its own name.
-        if (ended(current)) this.moveToArchive([file], problems, current.at);
-      });
-    }
     return counts;
   }
 
@@ -4150,7 +4061,6 @@ export class Store {
       services: this.listServices(problems),
       metrics: this.listMetrics(problems),
       projects: this.listProjectScans(problems),
-      resumes: this.listResumes(problems),
       reviews: this.listReviews(problems),
       seen,
       problems,
@@ -4173,7 +4083,6 @@ export class Store {
       p.servicesDir,
       p.metricsDir,
       p.projectsDir,
-      p.resumesDir,
       p.agentsDir,
       ...this.subdirs(p.agentsDir),
       p.inboxDir,

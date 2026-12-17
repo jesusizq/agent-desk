@@ -429,7 +429,7 @@ only Markdown or `docs/` skip them.
 
 The server moves what is older than 60 days (closed questions, results with their images, sessions
 that ended or whose process is gone, counted from when the desk found it gone, and once the last of
-the sessions their conversation went on as did, a project's handoffs to resume whose notes all ended) to `archive/` in the store, at start and every 6 hours. At the same
+the sessions their conversation went on as did) to `archive/` in the store, at start and every 6 hours. At the same
 runs it deletes for good the images the developer attached to answers and messages, once the session
 they were sent to ended more than 24 hours before, and what was archived over 30 days before; then,
 once it has archived, while `archive/` holds more than 500 MB, it deletes what was archived first until

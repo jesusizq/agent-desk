@@ -5,7 +5,6 @@ import { syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
 import { addCard, archiveSeen, cardSha, restoreSeen } from "../../src/board/board.ts";
 import { boardsRoot, changeBoard } from "../../src/board/file.ts";
-import type { ResumeNote } from "../../src/core/model.ts";
 import { readJson, withLock, writeJson } from "../../src/store/fsx.ts";
 import { AlreadySent, StaleReview, Store } from "../../src/store/store.ts";
 
@@ -145,16 +144,6 @@ if (task === "board-add") {
   for (let i = 0; i < Number(count); i++) store.changeClosedProjects((kept, at) => [...kept, { name: `p-${process.pid}-${i}`, closedAt: at }]);
 } else if (task === "forget") {
   for (let i = 0; i < Number(count); i++) store.forgetSession("s1");
-} else if (task === "slow-resumes" || task === "corrupt-resumes") {
-  // Holds a project's resumes lock for `count` ms, saying so in <home>/reading: a refresh whose read of
-  // its source is slow, writing the notes of <home>/resumes.json, or a writer leaving a record that fails validation.
-  const { project, notes } = JSON.parse(fs.readFileSync(path.join(home, "resumes.json"), "utf8")) as { project: { id: string; name: string; dir: string; source: string }; notes: ResumeNote[] };
-  const hold = () => {
-    fs.writeFileSync(path.join(home, "reading"), "");
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(count));
-  };
-  if (task === "slow-resumes") store.refreshResumes(project, () => (hold(), notes), []);
-  else withLock(store.paths.resumes(project.id), () => (hold(), writeJson(store.paths.resumes(project.id), { ...project, at: "later", notes })));
 } else if (task === "newer-end") {
   // A newer end of the turn records its end under the session's lock, held <count> ms, then marks what it replaces.
   const file = store.paths.session("s1");
