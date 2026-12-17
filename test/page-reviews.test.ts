@@ -26,6 +26,15 @@ const HOLD_RETRIES = `const later = window.setTimeout, drop = window.clearTimeou
   window.retryNow = () => { const run = [...held.values()]; held.clear(); run.forEach((f) => f()); return run.length; };`;
 /** Gives the page its own timers back and runs the tries HOLD_RETRIES held; evaluates to how many it ran. */
 const RUN_HELD = "(window.setTimeout = window.realSetTimeout, window.clearTimeout = window.realClearTimeout, window.retryNow())";
+/**
+ * Updates to round 2 once the bar shows the late answers to round 1: that notice, drawn when the desk's data brings them,
+ * takes the bar's room and moves Update left, so a click aimed before it lands beside the button.
+ */
+async function updateToRound2(page: Page): Promise<void> {
+  await page.waitFor("document.querySelector('.rv-bar .rv-late')");
+  await page.click(".rv-sync button", "Update");
+  await page.waitFor("!document.querySelector('.rv-sync') && document.querySelector('.rv-count').textContent.endsWith('of 4')");
+}
 
 describe("page: reviews", SKIP, () => {
   setupPage();
@@ -336,8 +345,7 @@ paint();
       const [round1] = store.earlierRoundAnswers(r.id);
       assert.deepEqual([round1?.round, round1?.answers.data, round1?.late?.summary], [1, { answers: '{"0":"yes"}' }, "kept: 0"], "round 1's mark kept with round 1, and what it handed over after round 2 was out as its late answers");
       assert.equal(await page.eval<unknown>(`${keptEntry(r.id)}?.stale?.length ?? 0`), 0, "dropped from this device once the desk kept them");
-      await page.click(".rv-sync button", "Update");
-      await page.waitFor("!document.querySelector('.rv-sync') && document.querySelector('.rv-count').textContent.endsWith('of 4')");
+      await updateToRound2(page);
       await page.click(".rv-send");
       await page.waitFor(`${arrived("review-send")} && document.querySelector('#review-send .rv-line-text')?.textContent.includes('(round 2,')`);
       const line = await page.eval<string>("document.querySelector('#review-send .rv-line-text').textContent");
@@ -927,8 +935,7 @@ if (!localStorage.getItem("left")) { localStorage.setItem("left", "1"); setTimeo
       assert.deepEqual(store.reviewState(r.id).data, {}, "still nothing of round 1's in round 2");
       for (let i = page.errors.findIndex((e) => /409 \(Conflict\) .*\/state$/.test(e)); i >= 0; i = page.errors.findIndex((e) => /409 \(Conflict\) .*\/state$/.test(e))) page.errors.splice(i, 1);
       // Updated to round 2, a mark is round 2's.
-      await page.click(".rv-sync button", "Update");
-      await page.waitFor("!document.querySelector('.rv-sync') && document.querySelector('.rv-count').textContent.endsWith('of 4')");
+      await updateToRound2(page);
       await keepInFrame(page, 3);
       for (const end = Date.now() + 5000; store.reviewState(r.id).data.answers === undefined && Date.now() < end; ) await new Promise((done) => setTimeout(done, 50));
       assert.deepEqual(store.reviewState(r.id).data, { answers: '{"3":"yes"}' }, "round 2's own mark alone");
