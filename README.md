@@ -431,6 +431,19 @@ Chrome update can shift anti-aliasing; the failure then names both versions.
 runs `npm run check`, `pre-push` runs `npm run check` and `npm test`. Commits and pushes that touch
 only Markdown or `docs/` skip them.
 
+`npm run check` and a whole `npm test` that pass in a checkout with nothing uncommitted or untracked
+are recorded for its tree, in `agent-desk-passed/` of the git directory all worktrees share, and for a
+day `pre-push` skips what is recorded for the commit pushed. The record holds only for the same Node,
+installed packages, Chrome, tmux and vim. A commit that is neither recorded nor exactly what is checked
+out is refused: the tests would run on other files.
+
+```sh
+scripts/push.sh <branch>   # checks first, then pushes to origin, again while the connection is cut
+```
+
+GitHub drops a connection held for about 6 minutes, and git holds it while `pre-push` tests, so on a busy
+machine push with `scripts/push.sh`. Its last line says whether the branch is on origin, and at which commit.
+
 The server moves what is older than 60 days (closed questions, results with their images, sessions
 that ended or whose process is gone, counted from when the desk found it gone, and once the last of
 the sessions their conversation went on as did) to `archive/` in the store, at start and every 6 hours. At the same

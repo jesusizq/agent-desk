@@ -1,38 +1,53 @@
 #!/usr/bin/env bash
-# Strict types and the whole test suite before code leaves this machine.
-set -e
+# Code leaves this machine only when the strict types and the whole test suite passed on exactly the tree pushed:
+# as recorded by an earlier run (scripts/passed-lib.sh), else by running them now. scripts/push.sh runs this first
+# with no connection open: the remote drops one held past ~6 min, as git holds it while this hook runs.
+set -euo pipefail
+# The library beside this hook: core.hooksPath may name another checkout's hooks, and the branch here be older.
+lib="$(cd "$(dirname "$0")/../scripts" && pwd)/passed-lib.sh"
 cd "$(git rev-parse --show-toplevel)"
-# git exports GIT_DIR and friends to hooks; the tests that create their own repositories must not inherit them.
-unset $(git rev-parse --local-env-vars)
+# shellcheck source=scripts/passed-lib.sh
+source "$lib"
+# Whatever the caller had set, what runs here is the normal run.
+unset "${PASSED_WEAKENING[@]}"
 
-ZERO=0000000000000000000000000000000000000000
+refuse() {
+    echo >&2
+    echo "pre-push: $1 Push aborted." >&2
+    exit 1
+}
 
-# git feeds one line per ref: "<local ref> <local sha> <remote ref> <remote sha>".
-changed=""
-check_all=false
+# git feeds one line per ref: "<local ref> <local sha> <remote ref> <remote sha>", a sha all zeros where there is none.
+commits=()
 while read -r _local_ref local_sha _remote_ref remote_sha; do
-    [ "$local_sha" = "$ZERO" ] && continue # branch deletion: nothing to test
-    if [ "$remote_sha" = "$ZERO" ] || ! range=$(git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null); then
-        check_all=true # new branch, or a remote sha unknown here: no range to diff against
-    else
-        changed="$changed$range"$'\n'
+    [[ "$local_sha" =~ ^0+$ ]] && continue # branch deletion: nothing to test
+    # A new branch, or a remote sha unknown here, has no range to diff. A rename counts as both its names: code moved to docs/ is code.
+    if [[ ! "$remote_sha" =~ ^0+$ ]] && changed="$(git diff --no-renames --name-only "$remote_sha" "$local_sha" 2> /dev/null)" &&
+        ! grep -qvE '(\.md$|^$|^docs/)' <<< "$changed"; then
+        continue
     fi
+    commits+=("$local_sha")
 done
 
-if [ "$check_all" = false ] && ! printf '%s' "$changed" | grep -qvE '(\.md$|^$|^docs/)'; then
+if [ "${#commits[@]}" -eq 0 ]; then
     echo "pre-push: no code in this push — skipping checks."
     exit 0
 fi
 
-step() {
-    if ! npm run --silent "$1"; then
-        echo >&2
-        echo "pre-push: 'npm run $1' failed — push aborted. Fix it and push again." >&2
-        exit 1
-    fi
-}
-
-step check
 # The remote drops a push held open past ~6 min: the suite waits for a busy machine one minute at most here.
 export TEST_GATE_WAIT="${TEST_GATE_WAIT:-60}"
-step test
+for commit in "${commits[@]}"; do
+    tree="$(git rev-parse --verify "$commit^{tree}")"
+    ran=""
+    for step in check test; do
+        if passed_has "$step" "$tree"; then continue; fi
+        if ! here="$(passed_tree)" || [ "$here" != "$tree" ]; then
+            refuse "commit ${commit:0:12} has no recorded pass of 'npm run $step', and the files here are not exactly that commit, so a run here would not prove it. Check it out with nothing uncommitted or untracked, then push again (scripts/push.sh <branch>)."
+        fi
+        # Recorded from here too: the branch checked out may be older than the record, its own scripts writing none.
+        passed_run "$step" npm run --silent "$step" || refuse "'npm run $step' failed. Fix it and push again."
+        passed_has "$step" "$tree" || refuse "'npm run $step' passed, but not provably on commit ${commit:0:12} (see above). Push again with the checkout left alone."
+        ran=1
+    done
+    [ -n "$ran" ] || echo "pre-push: check and tests already passed on the tree of ${commit:0:12} — skipping them."
+done
