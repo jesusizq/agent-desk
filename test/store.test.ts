@@ -1059,6 +1059,20 @@ describe("a reply that did not answer", () => {
     assert.deepEqual(store.listQuestions().map((x) => x.status), ["open"]);
   });
 
+  it("drops the open copy a process that died closing a question left, at the next close", () => {
+    const store = testStore();
+    addSession(store);
+    const q = store.ask({ sessionId: "s1", kind: "question", text: "Which?" });
+    const open = store.paths.question(q.id, "open");
+    const left = fs.readFileSync(open);
+    store.closeOpen("s1", { answer: "this one" });
+    fs.writeFileSync(open, left);
+    assert.deepEqual(store.openQuestions("s1").map((o) => o.id), [q.id], "it still counts as open");
+    store.closeOpen("s1", { answer: "typed later" });
+    assert.deepEqual(store.openQuestions("s1"), []);
+    assert.equal(store.getQuestion(q.id)?.answer?.text, "this one", "with the answer it was closed with");
+  });
+
   it("finds the question another process opens again between its reads of the open and the closed folder", () => {
     const store = testStore();
     addSession(store);

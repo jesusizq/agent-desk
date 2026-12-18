@@ -636,7 +636,8 @@ export class Store {
       const where = (q: Question) => (q.status === "open" ? "open" : "closed");
       const next = readQuestion(change(current), this.paths.question(questionId, where(current)));
       writeJson(this.paths.question(questionId, where(next)), next);
-      if (where(next) !== where(current)) fs.rmSync(this.paths.question(questionId, where(current)), { force: true });
+      // Whatever folder it was read in: a process that died between these two steps left its copy in both.
+      fs.rmSync(this.paths.question(questionId, where(next) === "open" ? "closed" : "open"), { force: true });
       return next;
     });
   }
