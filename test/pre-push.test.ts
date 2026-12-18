@@ -73,7 +73,7 @@ function desk() {
   write(at("bin", "node"), NODE, 0o755);
 
   // Nothing of the run these tests are in: npm's and node's own variables, CI's, git's.
-  const clean = Object.entries(process.env).filter(([name]) => !/^(npm_|NODE_|GIT_|GATE_|TEST_GATE|AGENT_DESK_|CI$|UPDATE_VISUAL$)/.test(name));
+  const clean = Object.entries(process.env).filter(([name]) => !/^(npm_|NODE_|GIT_|GATE_|TEST_|AGENT_DESK_|CI$|UPDATE_VISUAL$)/.test(name));
   const env: NodeJS.ProcessEnv = {
     ...Object.fromEntries(clean),
     ...{ PATH: `${at("bin")}:${process.env.PATH}`, TMPDIR: temp, LOG: log, PLAN: plan, SLEEPS: sleeps, GATE_OFF: "1", npm_config_cache: at("npm") },
@@ -184,6 +184,17 @@ describe("the record of what passed", { concurrency: 4 }, () => {
     assert.deepEqual(d.recorded(), []);
     for (let tries = 0; fs.existsSync(`/proc/${suite}`) && tries < 100; tries++) await new Promise((done) => setTimeout(done, 50));
     assert.equal(fs.existsSync(`/proc/${suite}`), false, "the test file's process is gone");
+  });
+
+  it("is not written by a run past its time, which ends with all its tests started", async () => {
+    for (const args of [[], ["test/a.test.ts"]]) {
+      const d = desk();
+      const { status, out } = await d.run("bash", ["scripts/test.sh", ...args], { TEST_TIME_LIMIT: "2", DURING: `/bin/sleep 60 & echo $! > ${d.at("left")}; wait` });
+      assert.equal(status, 124, out);
+      assert.match(out, /^test: stopped after 2 s without ending/m);
+      assert.deepEqual(d.recorded(), []);
+      assert.throws(() => process.kill(Number(fs.readFileSync(d.at("left"), "utf8")), 0), /ESRCH/, "what a test started is gone");
+    }
   });
 });
 

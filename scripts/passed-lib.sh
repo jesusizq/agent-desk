@@ -4,6 +4,7 @@
 #
 #   passed_tree               prints the tree of the checkout; fails, saying why, unless its files are exactly it
 #   passed_run <step> <cmd>…  runs the command, recording its pass when nothing makes it worth less than a normal one
+#   run_stoppable <cmd>…      runs the command, which a signal to this shell ends too
 #   passed_has <step> <tree>  true when that step is recorded for that tree, in an environment like this one
 #
 # One file per tree and step, agent-desk-passed/<tree>.<step> in the git directory every worktree shares. It holds
@@ -71,11 +72,9 @@ passed_record() {
     printf '%s\n' "$environment" > "$new" && mv "$new" "$dir/$tree.$step"
 }
 
-passed_run() {
-    local step="$1" before after child stopped="" status=0
-    shift
-    before="$(passed_proves)" || { before=""; echo "$step: a pass of this run will not be recorded (why: the line above)." >&2; }
-    # In the background, so that a signal to this shell still ends the command, as when it was exec'd.
+run_stoppable() {
+    local child stopped="" status=0
+    # In the background: a shell waiting for a command in front hears a signal only once it ends.
     "$@" &
     child=$!
     trap 'stopped=1; kill -TERM "$child"' TERM INT HUP
@@ -85,6 +84,14 @@ passed_run() {
         wait "$child" || true # its status says nothing more: the run was stopped
         return 143
     fi
+    return "$status"
+}
+
+passed_run() {
+    local step="$1" before after status=0
+    shift
+    before="$(passed_proves)" || { before=""; echo "$step: a pass of this run will not be recorded (why: the line above)." >&2; }
+    run_stoppable "$@" || status=$?
     [ "$status" = 0 ] && [ -n "$before" ] || return "$status"
     if ! after="$(passed_proves)" || [ "$after" != "$before" ]; then
         echo "$step: passed, but not recorded: the checkout or what is installed changed during the run." >&2
