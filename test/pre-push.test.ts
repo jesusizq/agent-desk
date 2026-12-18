@@ -1,7 +1,7 @@
 // What lets code leave the machine: the record of what passed, the pre-push hook and scripts/push.sh, the real ones,
 // in throwaway repositories whose suite is one test and whose remote is a bare repository behind a stand-in for ssh.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -195,6 +195,33 @@ describe("the record of what passed", { concurrency: 4 }, () => {
       assert.deepEqual(d.recorded(), []);
       assert.throws(() => process.kill(Number(fs.readFileSync(d.at("left"), "utf8")), 0), /ESRCH/, "what a test started is gone");
     }
+  });
+});
+
+describe("the temporary folder of a run", { concurrency: 4 }, () => {
+  const left = (d: ReturnType<typeof desk>) => fs.readdirSync(d.temp).filter((name) => name.startsWith("ad."));
+  const LEAVE = 'echo kept > "$TMPDIR/kept"; basename "$TMPDIR" > "$LOG.temp"';
+
+  it("goes with the run, passed, failed or past its time", async () => {
+    for (const [during, status] of [[LEAVE, 0], [`${LEAVE}; exit 1`, 1], [`${LEAVE}; /bin/sleep 60`, 124]] as const) {
+      const d = desk();
+      const ran = await d.run("bash", ["scripts/test.sh"], { DURING: during, TEST_TIME_LIMIT: "3" });
+      assert.equal(ran.status, status, ran.out);
+      assert.match(fs.readFileSync(`${d.env.LOG}.temp`, "utf8"), /^ad\.\d+\.\w{3}\n$/, "the tests ran in it");
+      assert.deepEqual(left(d), []);
+    }
+  });
+
+  it("is removed by the next run when its own was killed, and only then", async () => {
+    const d = desk();
+    const gone = spawnSync("true").pid;
+    for (const name of [`ad.${gone}.abc`, `ad.${process.pid}.abc`, "ad.mine.abc"]) d.write(path.join(d.temp, name, "kept"), "");
+    const elsewhere = d.at("elsewhere");
+    d.write(path.join(elsewhere, "kept"), "");
+    fs.symlinkSync(elsewhere, path.join(d.temp, `ad.${gone}.lnk`));
+    assert.equal((await d.run("bash", ["scripts/test.sh"])).status, 0);
+    assert.deepEqual(left(d).sort(), [`ad.${gone}.lnk`, `ad.${process.pid}.abc`, "ad.mine.abc"].sort());
+    assert.ok(fs.existsSync(path.join(elsewhere, "kept")));
   });
 });
 

@@ -3,6 +3,7 @@
 # with as many files at once as it has free cores, so parallel agents and sessions never pile suites on a
 # saturated machine. TEST_GATE_WAIT caps the wait in seconds (600); past it the run starts anyway, saying so.
 # TEST_TIME_LIMIT caps the run itself in seconds (2400): one whose caller is gone would go on for ever.
+# The tests' temporary files go in a folder of the run's own, removed with it, or by a later run when it was killed.
 # A pass of the whole suite is recorded for the tree it ran on (scripts/passed-lib.sh), so a push need not repeat it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,6 +25,17 @@ export AGENT_DESK_GATED=1
 limit="${TEST_TIME_LIMIT:-2400}"
 # timeout ends the whole process group, the tests' browsers with it, which each test's own limit leaves behind.
 suite=(timeout --kill-after=30 "$limit" node --test --test-concurrency="$files" --test-timeout=120000)
+temp="${TMPDIR:-/tmp}"
+for left in "$temp"/ad.*.*; do
+  owner="${left#"$temp"/ad.}"; owner="${owner%%.*}"
+  if [[ "$owner" =~ ^[0-9]+$ ]] && [ -O "$left" ] && [ ! -L "$left" ] && [ ! -e "/proc/$owner" ]; then
+    rm -rf "$left" || echo "test: $left, left by a run that was killed, could not be removed." >&2
+  fi
+done
+# A short name: Chrome and tmux make sockets there, and a socket's path takes 107 bytes.
+TMPDIR="$(mktemp -d "$temp/ad.$$.XXX")"
+export TMPDIR
+trap 'rm -rf "$TMPDIR"' EXIT
 status=0
 # Any argument may leave tests out: only the run without them is the whole suite.
 if [ "$#" -eq 0 ]; then passed_run test "${suite[@]}" 'test/*.test.ts' || status=$?
