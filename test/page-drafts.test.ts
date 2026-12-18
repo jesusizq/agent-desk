@@ -739,7 +739,9 @@ describe("page: what is being written", SKIP, () => {
       await page.eval("document.querySelector('#unsent .arm').click()");
       await page.waitFor(`!document.querySelector('#unsent .unsent-text') && ${NO_DRAFT_KEPT}`);
       const day = 24 * 60 * 60_000;
-      const ago = (days: number) => Date.now() - days * day;
+      // The clock read once: a ms later in its key than in `saw`, a write its own entry had not seen comes back when dropped.
+      const now = Date.now();
+      const ago = (days: number) => now - days * day;
       const draft = (text: string, at: number, told?: number) => ({ saw: { before: ago(at) }, texts: { [`before.${ago(at)}`]: { text, images: [], about: "", at: ago(at), ...(told === undefined ? {} : { told: ago(told) }) } } });
       const drafts = {
         [`answer-${asked(own)}`]: draft("told long ago", 32, 31),
