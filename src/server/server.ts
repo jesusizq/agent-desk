@@ -36,6 +36,7 @@ import { SEEN_IDS_MAX, SHELL_LINE_MAX } from "../web/input-rules.js";
 import { LOCKED_HEADER, UNLOCK_ENDS_HEADER } from "../web/headers.js";
 import { pushedKeys, REVIEW_ROUND_HEADER, reviewDocument, reviewHeaders } from "../web/review-rules.js";
 import { AlreadyDelivered, AlreadySent, type ArchiveLimits, type Clock, type DeskSend, HeldElsewhere, heldOf, MissingError, readReviewChange, ReviewClosed, StaleReplies, StaleReview, type Store, Undeliverable } from "../store/store.ts";
+import { colorGiver, keptColors } from "./project-colors.ts";
 import { type FeedOptions, StateFeed } from "./feed.ts";
 import { adaptersIn, NO_START, type SessionStarter, sessionStarter } from "./start.ts";
 import { PAGE_ERRORS_BODY_LIMIT, PageErrors, readPageErrors } from "./page-errors.ts";
@@ -91,6 +92,7 @@ const STATIC: Record<string, string> = {
   "/card-edits.js": "text/javascript; charset=utf-8",
   "/card-part.js": "text/javascript; charset=utf-8",
   "/notes.js": "text/javascript; charset=utf-8",
+  "/color-rules.js": "text/javascript; charset=utf-8",
   "/note-rules.js": "text/javascript; charset=utf-8",
   "/edits.js": "text/javascript; charset=utf-8",
   "/adds.js": "text/javascript; charset=utf-8",
@@ -190,6 +192,7 @@ export function deskState(store: Store, now = new Date(), machine: MachineSource
     branches: branches.map((b) => b.shown),
     boards,
     closedProjects,
+    projectColors: keptColors(everyBoard, snap.problems),
     noCard: withoutCard(snap.sessions, boards),
     reviewAlertsSince: store.reviewAlertsSince(snap.problems),
     build: BUILD,
@@ -1013,15 +1016,14 @@ export function startServer(store: Store, port: number): Promise<Server> {
   const push = new Push(store.paths.push);
   const checkPush = pushWhatNeedsYou(store, push);
   const failed = (what: string) => (error: unknown) => store.errors.report("server", `${what} failed`, error);
-  // What the desk records every 5 s. A step fails the same way until its cause is fixed (an unreadable history,
-  // a file that cannot be written): said once, and counted on the page.
+  // What the desk records as it starts, then every 5 s. A step fails the same way until its cause is fixed (an
+  // unreadable history, a file that cannot be written): said once, and counted on the page.
   const records = [
     { what: "recording plan usage", run: () => recordPlanUsage(store), failure: new RecurringFailure() },
     { what: "recording the projects that came back", run: () => recordReopened(store), failure: new RecurringFailure() },
+    { what: "giving a project's board its colour", run: colorGiver(store), failure: new RecurringFailure() },
   ];
-  setInterval(() => {
-    checkPush().catch(failed("push"));
-    pushEndedUnlocks(store, push).catch(failed("push of the ended PIN"));
+  const record = () => {
     for (const { what, run, failure } of records) {
       try {
         run();
@@ -1030,6 +1032,12 @@ export function startServer(store: Store, port: number): Promise<Server> {
         failure.failed(describeError(error), () => failed(what)(error));
       }
     }
+  };
+  record();
+  setInterval(() => {
+    checkPush().catch(failed("push"));
+    pushEndedUnlocks(store, push).catch(failed("push of the ended PIN"));
+    record();
   }, PUSH_EVERY_MS).unref();
   tidyStore(store);
   setInterval(() => tidyStore(store), TIDY_EVERY_MS).unref();

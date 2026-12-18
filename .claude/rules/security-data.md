@@ -21,6 +21,7 @@ Part of `security.md` (always loaded); it loads when you open a file it governs.
   - the board's archive (`archive.md`: the cards archived, in the board's format);
   - the board's identity (`board.json`: the board's own id and every card id it has given);
   - the board's last write (`board.last`);
+  - the project's colour (`color.json`: one `#rrggbb`, drawn once and never changed by the desk);
   - each card's folder (`cards/<id>/`: its `note.json` and `facts.json`, what code records of the
     card);
   - the project's note (`note.json`);
@@ -40,6 +41,8 @@ Part of `security.md` (always loaded); it loads when you open a file it governs.
   - putting back a card a hand edit took away;
   - removing an item of the project's note;
   - undoing the last of those.
+- The one file of a board the server writes by itself is `color.json`, beside a board that exists and
+  has none, under its lock; a project's colour is checked as `#rrggbb` before it reaches the page.
 - The desk server never makes a root, a project's folder or a board.
 - A card's brief, printed to the session taking the card or to the one holding it as its context
   is compacted or resumed, may quote what was recorded of it, each

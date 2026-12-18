@@ -315,6 +315,26 @@ the page follows the store, as the boards root is not watched. An entry stays th
 was read is the same (the same reason it is unreadable, or the same text and mtime), so an unchanged
 board leaves the state's version as it was.
 
+### Project colours
+
+Each project has a colour of its own, a small square beside its name. A project with a board keeps one,
+`color.json` beside the board (docs/board.md), and the state's `projectColors` gives those kept, by
+project, as `#rrggbb` checked when read, a closed project's too. The desk's server gives a board without
+one its colour as it starts, before it answers, and every 5 s after (`giveColors`, `src/board/color.ts`);
+a read of the state writes nothing. It is written once, under the board's lock and only where there is
+none, so nothing changes it after: not a project arriving, closed or reopened, a session archived, a
+restart, nor two servers giving it at once (the first written stays).
+
+- **Drawn** (`pickColor`, `src/web/color-rules.js`): of 256 random colours within the limits, the one
+  most different (OKLab distance) from those the other boards keep. The limits: a contrast of 3:1 with the
+  light theme's `--bg` and the dark one's `--raise`, the hardest grounds it stands on; 20° from every
+  state's hue; and enough chroma not to read as grey.
+- **The boards of a desk that kept none yet**: each stays as it was shown (five colours handed out by the
+  age of each project's first session) unless an older project has that colour; those are drawn.
+- **No colour kept** (no board, one made less than 5 s ago, or a file that does not read): the page works it out
+  from the project's name (`nameColor`), away from those kept and from the other names'. It may move when
+  a colour near it is kept; no board is made for it.
+
 ### The developer edits a board
 
 The desk writes a board only at the developer's own action on the page: moving a card, adding one,

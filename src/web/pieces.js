@@ -1,12 +1,13 @@
 // @ts-check
 // Small pieces shared by every part of the page: marks, links to sessions, what the page says of what it did, switches and menus.
+import { color } from "./color-rules.js";
 import { byId, followHost, h, icon, inSight, topDialog } from "./dom.js";
 import { logError } from "./errors.js";
 import { LOCAL_ORIGIN } from "./input-rules.js";
 import { markCuts } from "./layout.js";
 import { grow, reducedMotion } from "./motion.js";
 import { TEXT } from "./text.js";
-import { ago, clockAt, color, providerMark } from "./format.js";
+import { ago, clockAt, providerMark } from "./format.js";
 import { CONTEXT_WARN, ID, label, ON_THIS_MACHINE, page, projectColor, sessionName, ui } from "./state.js";
 
 /** @typedef {import("../core/protocol.ts").Session} Session */

@@ -1,34 +1,11 @@
 // @ts-check
-// Formatting: times, durations, sizes, colours and the lines read out of session text.
+// Formatting: times, durations, sizes and the lines read out of session text.
 import { unbold } from "./mark-rules.js";
 import { TEXT } from "./text.js";
-
-/** Projects' and providers' colours: none near a state's (indigo, blue, orange, red, green, grey), so a square never reads as one. */
-const PALETTE = /** @type {const} */ (["#14b8a6", "#c98a1a", "#ec4899", "#84cc16", "#a855f7"]);
 
 /** The first line of a message, without Markdown markers. @param {string} text */
 export const firstLine = (text) => unbold((text.split("\n").map((l) => l.trim()).find(Boolean) ?? "").replace(/^(?:#+|[-*>]|\d+[.)])\s+/, "")).replaceAll("`", "");
 
-/** Where a text's colour falls in the palette, the same on every device. @param {string} text */
-const slotOf = (text) => [...text].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % PALETTE.length;
-/** @param {string} text */
-export const color = (text) => PALETTE[slotOf(text)] ?? PALETTE[0];
-/**
- * Distinct colours for names seen in this order: each keeps its own slot, or takes the next one free, so
- * two projects share a colour only once the palette runs out. @param {string[]} names oldest first
- */
-export function distinctColors(names) {
-  /** @type {Map<string, string>} */
-  const colors = new Map();
-  const taken = new Set();
-  for (const name of names) {
-    let slot = slotOf(name);
-    for (let tries = 0; taken.has(slot) && tries < PALETTE.length; tries++) slot = (slot + 1) % PALETTE.length;
-    taken.add(slot);
-    colors.set(name, PALETTE[slot] ?? PALETTE[0]);
-  }
-  return colors;
-}
 /** @param {string} iso */
 export const hm = (iso) => new Date(iso).toTimeString().slice(0, 5);
 /** @param {string} iso @param {number} [to] */

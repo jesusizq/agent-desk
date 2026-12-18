@@ -63,7 +63,7 @@ export function deskBoards(sessions: readonly Session[], problems: string[], los
  * nothing, and its sessions' boards say why. Files beside the folders (their locks) are no boards; a link
  * is listed, for its read to refuse it visibly.
  */
-function listedProjects(root: string, problems: string[]): string[] {
+export function listedProjects(root: string, problems: string[]): string[] {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(root, { withFileTypes: true });

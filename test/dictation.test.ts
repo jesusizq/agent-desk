@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
@@ -11,7 +9,7 @@ import { DictationError, ON_DEMAND, readWav, WAV_BYTES_MAX } from "../src/server
 import { ON_CPU, onTheCpu, transcript, whisperEngine, whisperHome } from "../src/server/whisper.ts";
 import { Store } from "../src/store/store.ts";
 import { alive, fakeWhisper, ON_CPU_START, ON_GPU_START, wav } from "./fake-whisper.ts";
-import { addSession, serve, tempHome, testStore } from "./helpers.ts";
+import { addSession, deskProcess, serve, tempHome, testStore } from "./helpers.ts";
 
 const QUICK = { ...ON_DEMAND, idleMs: 60_000, pollMs: 20, readyMs: 10_000 };
 const engines: { stop(): void }[] = [];
@@ -364,39 +362,13 @@ describe("the speech engine", () => {
   });
 });
 
-/** A desk of its own (`agent-desk serve`) on store `home`, with the engine in `whisper`: one a test can kill. */
+/** A desk of its own (`deskProcess`) on store `home`, with the engine in `whisper`: one a test can kill. */
 async function realDesk(home: string, whisper: string) {
-  const port = await freePort();
-  const child = spawn(process.execPath, [path.join(import.meta.dirname, "../src/cli/main.ts"), "serve", "--port", String(port)], {
-    env: { ...process.env, AGENT_DESK_HOME: home, AGENT_DESK_WHISPER_HOME: whisper },
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const exited = once(child, "exit") as Promise<[number | null, string | null]>;
-  // A desk that ends before it listens (its port taken meanwhile) fails the test at once, not at its timeout.
-  await Promise.race([
-    new Promise<void>((resolve) => child.stdout.on("data", (d: Buffer) => d.toString().includes("http://127.0.0.1") && resolve())),
-    exited.then(([code, signal]) => Promise.reject(new Error(`the desk on port ${port} ended before it listened (${signal ?? code})`))),
-  ]);
-  const base = `http://127.0.0.1:${port}`;
-  return {
-    pid: child.pid ?? 0,
-    exited,
-    kill: (signal: NodeJS.Signals) => child.kill(signal),
-    warm: () => fetch(`${base}/api/dictation/warm`, { method: "POST", headers: { Origin: base, "X-Agent-Desk-Secret": new Store(home).secret() } }),
-  };
+  const desk = await deskProcess(home, { AGENT_DESK_WHISPER_HOME: whisper });
+  return { ...desk, warm: () => fetch(`${desk.base}/api/dictation/warm`, { method: "POST", headers: { Origin: desk.base, "X-Agent-Desk-Secret": new Store(home).secret() } }) };
 }
 
 const pidFile = (run: string) => JSON.parse(fs.readFileSync(path.join(run, "whisper.sock.pid"), "utf8")) as { pid: number; start: string; desk: { pid: number; start: string } };
-
-async function freePort(): Promise<number> {
-  const net = await import("node:net");
-  const s = net.createServer().listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const address = s.address();
-  const port = typeof address === "object" && address ? address.port : 0;
-  await new Promise((r) => s.close(r));
-  return port;
-}
 
 describe("a recording", () => {
   it("is 16 kHz mono 16-bit PCM WAV with audio in it", () => {

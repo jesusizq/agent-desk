@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { renderOptionsPage } from "../src/cli/review-options.ts";
+import { GROUNDS, STATE_COLORS } from "../src/web/color-rules.js";
 import { filesUnder } from "./sources.ts";
 
 // CLAUDE.md › Code quality: no coloured side stripes on cards. Rather than parse CSS, every line of the
@@ -261,7 +262,9 @@ const COPIES: { name: string; css: string }[] = [
 
 /** Colours written outside a stylesheet, each with its reason: the rest come from the tokens. */
 const COLOURS_ALLOWED: readonly Allowed[] = [
-  { file: "format.js", line: 'const PALETTE = /** @type {const} */ (["#14b8a6", "#c98a1a", "#ec4899", "#84cc16", "#a855f7"]);', reason: "projects' colours: data, a square beside a name, none a state's hue" },
+  { file: "color-rules.js", line: 'const PALETTE = /** @type {const} */ (["#14b8a6", "#c98a1a", "#ec4899", "#84cc16", "#a855f7"]);', reason: "providers' and projects' colours: data, a mark beside a name, none a state's hue" },
+  { file: "color-rules.js", line: 'export const STATE_COLORS = /** @type {const} */ (["#4f46e5", "#8a90fb", "#0e8fcf", "#40b1ec", "#ee6a1a", "#fb8740", "#1f9d4f", "#42c977", "#cc2b2b", "#ff5c55"]);', reason: "the states' tokens, for a project's colour drawn to keep away from; the server reads them too" },
+  { file: "color-rules.js", line: 'export const GROUNDS = /** @type {const} */ (["#f3f4f7", "#252a33"]);', reason: "the tokens a project's square stands on, for its colour drawn to be seen on them" },
   { file: "images.js", line: 'context.fillStyle = "#fff";', reason: "a JPEG's background for what was transparent: in the picture, not on the page" },
   { file: "theme.js", line: 'const BAR_COLORS = { light: "#ffffff", dark: "#13161c" };', reason: "the browser's bar, given --surface before style.css loads" },
   { file: "index.html", line: '<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">', reason: "the browser's bar, as theme.js" },
@@ -377,6 +380,13 @@ describe("the identity's scale", () => {
       if (of("--raise") === of("--surface-2")) low.push(`${theme}: --raise is --surface-2, the hover of a menu's rows`);
     }
     assert.deepEqual(low, []);
+  });
+
+  it("keeps a project's drawn colour from the states' tokens as they are, and seen on the hardest surface of each theme", () => {
+    const dark = new Map(declarations(STYLE).filter((d) => d.selector === '[data-theme="dark"]').map((d) => [d.property, d.value]));
+    assert.deepEqual([...STATE_COLORS], ["--accent", "--todo", "--doing", "--done", "--danger"].flatMap((name) => [ROOT.get(name), dark.get(name)]), "color-rules.js STATE_COLORS");
+    const hardest = (tokens: Map<string, string>, on: string) => ["--bg", "--surface", "--surface-2", "--raise"].map((name) => tokens.get(name) ?? "").sort((a, b) => contrast(a, on) - contrast(b, on))[0];
+    assert.deepEqual([...GROUNDS], [hardest(ROOT, "#000"), hardest(dark, "#fff")], "color-rules.js GROUNDS");
   });
 
   it("style.css :root declares the four sizes", () => {

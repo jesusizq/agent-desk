@@ -51,7 +51,8 @@ export type CardFacts = { holders: Holder[]; reads: Record<string, number>; sinc
 
 const NO_FACTS: CardFacts = { holders: [], reads: {} };
 
-function readJsonFile<T>(file: string, read: (value: unknown, where: string) => T): T | undefined {
+/** A JSON file kept beside a board, read (`read` checks its value) unless it is no plain file or too large; undefined when there is none. */
+export function readJsonFile<T>(file: string, read: (value: unknown, where: string) => T): T | undefined {
   const raw = readPlainText(file, FILE_MAX, (size) => new InputError(`${file}: ${size} bytes, more than the ${FILE_MAX} a card's file holds`));
   if (raw === undefined) return undefined;
   let value: unknown;

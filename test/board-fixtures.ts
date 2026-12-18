@@ -2,6 +2,7 @@
 // desk, invoices-api with one, docs-site with none, and infra's board that cannot be read.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { COLOR_FILE } from "../src/board/color.ts";
 import { BOARD_IDENTITY, BOARDS_ROOT_MARK } from "../src/board/file.ts";
 
 /** The web shop's board: this session's card, another running session's, one of a session the desk does not know (so ended, as the lock rules count it), and the rest. */
@@ -107,4 +108,9 @@ export function giveIds(root: string, project: string, ids: Record<string, strin
   const text = fs.readFileSync(file, "utf8").replace(/^- (.+?)( \[lock\] \S+)?$/gm, (line, title: string, lock = "") => (ids[title] === undefined ? line : `- ${title} #${ids[title]}${lock}`));
   fs.writeFileSync(file, text, { mode: 0o600 });
   fs.writeFileSync(path.join(dir, BOARD_IDENTITY), `${JSON.stringify({ id: "0123456789abcdef", given: Object.values(ids) })}\n`, { mode: 0o600 });
+}
+
+/** Keeps a colour beside boards under `root`, by project, as the desk keeps one it drew: the same on every run. */
+export function keepColors(root: string, colors: Record<string, string>): void {
+  for (const [project, color] of Object.entries(colors)) fs.writeFileSync(path.join(root, project, COLOR_FILE), `${JSON.stringify({ color })}\n`, { mode: 0o600 });
 }

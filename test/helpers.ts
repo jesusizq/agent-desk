@@ -55,6 +55,12 @@ export function tempHome(): string {
   return tempDir("agent-desk-test-");
 }
 
+/** Numbers as Math.random gives, the same ones for the same seed. */
+export function rolls(seed: number): () => number {
+  let s = seed;
+  return () => (s = (s * 48271) % 2147483647) / 2147483647;
+}
+
 /** A store with a clock that advances one second per call, so ordering is deterministic. */
 export function testStore(home = tempHome()): Store {
   let t = Date.parse("2026-10-28T08:00:00.000Z");
@@ -157,6 +163,32 @@ export async function serve(store: Store, remote?: Parameters<typeof createDeskS
   const real = createDeskServer(store, port, remote, feed, machine, speech, start, clock);
   await new Promise<void>((r) => real.listen(port, "127.0.0.1", r));
   return { base: `http://127.0.0.1:${port}`, port, close: () => new Promise((r) => (real.close(() => r()), real.closeAllConnections())) };
+}
+
+/** A desk in a process of its own (`agent-desk serve`) on store `home`, listening once this returns: all it does on starting, and one a test can kill. */
+export async function deskProcess(home: string, env: NodeJS.ProcessEnv) {
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, "../src/cli/main.ts"), "serve", "--port", String(port)], {
+    env: { ...process.env, AGENT_DESK_HOME: home, ...env },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const exited = once(child, "exit") as Promise<[number | null, string | null]>;
+  // A desk that ends before it listens (its port taken meanwhile) fails the test at once, not at its timeout.
+  await Promise.race([
+    new Promise<void>((resolve) => child.stdout.on("data", (d: Buffer) => d.toString().includes("http://127.0.0.1") && resolve())),
+    exited.then(([code, signal]) => Promise.reject(new Error(`the desk on port ${port} ended before it listened (${signal ?? code})`))),
+  ]);
+  return { base: `http://127.0.0.1:${port}`, pid: child.pid ?? 0, exited, kill: (signal: NodeJS.Signals) => child.kill(signal) };
+}
+
+async function freePort(): Promise<number> {
+  const net = await import("node:net");
+  const s = net.createServer().listen(0, "127.0.0.1");
+  await once(s, "listening");
+  const address = s.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  await new Promise((r) => s.close(r));
+  return port;
 }
 
 /**

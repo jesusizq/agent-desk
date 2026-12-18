@@ -876,6 +876,8 @@ export type DeskState = {
   boards: DeskBoard[];
   /** The projects closed now (`closedNow`), latest first: the page shows them only in its Closed list, its history and its search. */
   closedProjects: ClosedProject[];
+  /** The colour each project's board keeps (`color.json`, "#rrggbb"), by project, the closed ones too; a project not here shows its name's (src/web/color-rules.js). */
+  projectColors: Record<string, string>;
   /** Running sessions that worked without a card (`workedWithoutCardAt`) and whose board, read now, still shows none locked by them. */
   noCard: string[];
   /** Changes when the server restarts; the page reloads itself to pick up new code. */

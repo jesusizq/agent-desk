@@ -140,7 +140,7 @@ export function loadArchive(file: string): ParsedBoard {
 }
 
 /** Refuses, before a file beside the board `file` is read, a boards root (`boardsRootOwn`) or a folder (`boardFolder`) that is not the desk's. */
-function deskFolder(file: string): void {
+export function deskFolder(file: string): void {
   boardsRootOwn(path.dirname(path.dirname(file)), { adopt: false });
   boardFolder(path.dirname(file));
 }

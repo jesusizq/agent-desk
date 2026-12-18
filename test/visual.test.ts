@@ -12,7 +12,7 @@ import { Store } from "../src/store/store.ts";
 import { Browser, findChrome, type Page } from "./browser.ts";
 import { LONG_ASK, serve, tempHome } from "./helpers.ts";
 import { allAgents, arrived, chooseOnPhone, DRAWN, FILTER, openFilter, openWindowMenu, sickMachine, STILL, toCard, toConversation } from "./page-harness.ts";
-import { DOCS_BOARD, giveIds, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
+import { DOCS_BOARD, giveIds, INFRA_BOARD, INVOICES_BOARD, keepColors, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 import { sessionStarter } from "../src/server/start.ts";
 import { fakeStart } from "./fake-start.ts";
 
@@ -236,13 +236,14 @@ describe("what the page looks like", { skip: skipped() }, () => {
   });
 
   /**
-   * The Projects mock's boards in a folder of their own, changed three minutes before the frozen now; `ids`, the web
+   * The Projects mock's boards in a folder of their own, each with a fixed colour, changed three minutes before the frozen now; `ids`, the web
    * shop's cards a window shows as they are written given ids of their own, the same on every run (the first write
    * draws the others').
    */
   function mockBoards(ids = false): string {
     const root = path.join(tempHome(), "boards");
     writeBoards(root, { "web-shop": SHOP_BOARD, "invoices-api": INVOICES_BOARD, "docs-site": DOCS_BOARD, infra: INFRA_BOARD });
+    keepColors(root, { "web-shop": "#a855f7", "invoices-api": "#14b8a6", "docs-site": "#84cc16", infra: "#f01678" });
     if (ids) giveIds(root, "web-shop", { "Order summary beside the cart": "a3f9c1", "Coupon field": "b7e2d4" });
     const changed = new Date(Date.parse(NOW) - 3 * 60_000);
     for (const project of ["web-shop", "invoices-api", "docs-site", "infra"]) fs.utimesSync(path.join(root, project, "board.md"), changed, changed);

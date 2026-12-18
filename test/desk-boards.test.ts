@@ -484,6 +484,10 @@ describe("who may change a board", () => {
   // «Edit file»'s read and review (src/server/board-file.ts): pure functions of the texts, the ids board.json lists and those its archive's cards carry; its save is a kind of the desk's edits.
   for (const name of ["boardSha", "parseBoard", "BOARD_MAX_BYTES", "BoardLineError", "givenIds", "idsOf", "boardTextIn", "fileChoices", "parseEdited", "reviewFile"]) READS.add(name);
 
+  // A project's colour (src/board/color.ts): read for the state, and given by the server to a board that keeps none, in a
+  // file of its own, under the board's lock and never over one kept.
+  for (const name of ["loadColor", "colorsStanding", "giveColors"]) READS.add(name);
+
   function sources(dir: string): string[] {
     return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
       const file = path.join(dir, e.name);

@@ -2,8 +2,8 @@
 // What the page knows: the desk's state as last fetched, the page's own state, and the lookups on them.
 import { shownUnder } from "./agent-rules.js";
 import { stoppedAt } from "./board-status.js";
+import { nameColor, projectColors } from "./color-rules.js";
 import { deviceStorage, keepsDevice, onKeepsAgain, PROJECTS_KEY } from "./device.js";
-import { color, distinctColors } from "./format.js";
 import { TEXT } from "./text.js";
 import { awaitsDeveloper, inToReview, latestRoundAt, projectsOf, pushedKeys, reviewNeedsYou } from "./review-rules.js";
 
@@ -58,9 +58,9 @@ export const secret = document.querySelector('meta[name="agent-desk-secret"]')?.
 /** The window's two parts, one at a time where they do not fit side by side (layout.js TABBED). @typedef {"conversation" | "card"} PanelTab */
 
 /** @type {DeskState} */
-export let data = { sessions: [], questions: [], agents: [], results: [], services: [], metrics: [], seen: undefined, problems: [], now: new Date().toISOString(), gone: [], listening: [], checking: [], awaited: [], undelivered: [], disk: [], machine: [], planForecasts: [], projects: [], reviews: [], reviewAlertsSince: "", branches: [], boards: [], closedProjects: [], noCard: [], build: "" };
+export let data = { sessions: [], questions: [], agents: [], results: [], services: [], metrics: [], seen: undefined, problems: [], now: new Date().toISOString(), gone: [], listening: [], checking: [], awaited: [], undelivered: [], disk: [], machine: [], planForecasts: [], projects: [], reviews: [], reviewAlertsSince: "", branches: [], boards: [], closedProjects: [], noCard: [], projectColors: {}, build: "" };
 /** @type {Map<string, string>} */
-let projectColors = new Map();
+let colors = new Map();
 /** @type {(a: Agent) => string} */
 let shownOf = (a) => a.sessionId;
 /** The session agent `a` shows under, as the server's state does (shownUnder): its card counts and lists it. @param {Agent} a */
@@ -108,10 +108,8 @@ export function setData(next) {
   for (const r of next.results) add(r.sessionId).results.push(r);
   for (const r of next.reviews) add(r.sessionId).reviews.push(r);
   heldNow = new Map();
-  // Projects keep their colour as new ones arrive: the oldest session of each decides its turn.
-  const firstSeen = new Map();
-  for (const s of [...next.sessions].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) if (!firstSeen.has(s.project.name)) firstSeen.set(s.project.name, s.startedAt);
-  projectColors = distinctColors([...firstSeen.keys()]);
+  // A desk saved on this device, or served, by older code has no colours kept.
+  colors = projectColors(next.projectColors ?? {}, [...projectsOf(next.sessions, next.boards, next.reviews), ...next.closedProjects.map((p) => p.name)]);
 }
 /** How many boards the page drew as a write answered them (a move, an undo): a read of the state begun before is older. */
 export let boardWrites = 0;
@@ -135,8 +133,8 @@ export function readBoard(project) {
   const b = data.boards.find((x) => x.project === project);
   return b !== undefined && "columns" in b && b.exists ? b : undefined;
 }
-/** A project's colour on the desk, different from every other project's while the palette lasts. @param {string} name */
-export const projectColor = (name) => projectColors.get(name) ?? color(name);
+/** A project's colour on the desk (projectColors); one the desk has nothing of, away from those it shows. @param {string} name */
+export const projectColor = (name) => colors.get(name) ?? nameColor(name, [...colors.values()]);
 
 export const ui = {
   /** @type {Set<string>} the projects the board shows, chosen in the filter (chooseProjects); empty, all of them */ projects: new Set(),
