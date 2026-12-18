@@ -10,7 +10,7 @@ import { pushedKeys } from "../src/web/review-rules.js";
 import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 import type { Page } from "./browser.ts";
 import { tempHome } from "./helpers.ts";
-import { DRAWN, OFF_SCALE, ownDesk, ownPhone, pages, QUIET_OUT_OF_REACH, setupPage, SKIP, STILL } from "./page-harness.ts";
+import { chooseOnPhone, DRAWN, FILTER, FILTER_LIST, OFF_SCALE, openFilter, ownDesk, ownPhone, pages, QUIET_OUT_OF_REACH, setupPage, SKIP, STILL } from "./page-harness.ts";
 
 const KEY = "agent-desk:projects";
 /** The texts of what a selector finds, as an expression for page.eval. */
@@ -444,16 +444,16 @@ describe("page: closing a project", SKIP, () => {
     }
   });
 
-  it("keeps Closed on the header's first row on a phone with one project open, which has no filter", async () => {
+  it("keeps Closed on the header's row on a phone with one project open, which has no filter", async () => {
     // Boards of its own, every one readable: a warning widens the alerts' button past what the first row holds.
     const shared = process.env.AGENT_DESK_BOARDS;
     process.env.AGENT_DESK_BOARDS = path.join(tempHome(), "boards");
     writeBoards(process.env.AGENT_DESK_BOARDS, { "web-shop": SHOP_BOARD, "docs-site": DOCS_BOARD });
     try {
       await ownPhone(async (page) => {
-        const rows = `(() => { const top = (id) => Math.round(document.getElementById(id).getBoundingClientRect().top); const c = document.getElementById('closed-button').getBoundingClientRect(); return { projects: document.getElementById('projects').hidden, up: document.querySelector('header.top').classList.contains('projects-up'), sameRow: Math.abs(top('closed-button') - top('theme')) < 4, whole: c.left >= document.querySelector('header.top .brand').getBoundingClientRect().right && c.right <= document.getElementById('alerts').getBoundingClientRect().left, finger: c.height >= 44 }; })()`;
+        const rows = `(() => { const top = (id) => Math.round(document.getElementById(id).getBoundingClientRect().top); const c = document.getElementById('closed-button').getBoundingClientRect(); return { projects: document.getElementById('projects').hidden, sameRow: Math.abs(top('closed-button') - top('theme')) < 4, whole: c.left >= document.querySelector('header.top .brand').getBoundingClientRect().right && c.right <= document.getElementById('alerts').getBoundingClientRect().left, finger: c.height >= 44 }; })()`;
         assert.deepEqual(await page.eval<[string | null, string[]]>(`[${CLOSED_ENTRY}, ${texts(".pv-ph .pname")}]`), ["Closed · 2", ["docs-site"]]);
-        assert.deepEqual(await page.eval<Record<string, boolean>>(rows), { projects: true, up: true, sameRow: true, whole: true, finger: true }, "between the mark and the menus, not on a row of its own");
+        assert.deepEqual(await page.eval<Record<string, boolean>>(rows), { projects: true, sameRow: true, whole: true, finger: true }, "between the mark and the menus, not on a row of its own");
         assert.deepEqual(await page.eval<string[]>(OFF_SCALE), [], "in the identity's sizes and weights");
         await page.tap("#closed-button");
         await page.waitFor(`${LIST_OPEN} && ${STILL}`);
@@ -467,9 +467,13 @@ describe("page: closing a project", SKIP, () => {
     }
   });
 
-  it("closes and reopens a project on a phone: the menu under a finger, Closed on the projects' row, its list as wide as the header", () =>
+  it("closes and reopens a project on a phone: the menu under a finger, the projects closed in the filter's list, under the open ones, as wide as the header", () =>
     ownPhone(async (page, own) => {
-      await page.tap('#projects button[data-key="docs-site"]');
+      await openFilter(page);
+      assert.deepEqual(await page.eval<string[]>(`[...${FILTER_LIST}.children].map((e) => e.dataset.key ?? e.textContent)`), ["", "docs-site", "infra", "invoices-api", "web-shop"], "no word of closed projects while there are none");
+      await page.tap(FILTER);
+      await page.waitFor(`!${FILTER_LIST}`);
+      await chooseOnPhone(page, "docs-site");
       await page.waitFor(`document.querySelector('.pv-ph[data-key="ph-docs-site"]') && ${STILL}`);
       assert.deepEqual(await page.eval<[boolean, boolean]>("(() => { const r = document.querySelector('.pv-ph .more').getBoundingClientRect(); return [r.width >= 44, r.height >= 44]; })()"), [true, true], "a button a finger takes");
       await page.tap(".pv-ph .more");
@@ -481,17 +485,20 @@ describe("page: closing a project", SKIP, () => {
       assert.deepEqual(await page.eval<string[]>(OFF_SCALE), [], "in the identity's sizes and weights");
       assert.deepEqual(own.closedProjects([]), [], "one tap only asks");
       await page.tap(".pv-ph .menu-item[data-key=close]");
-      await page.waitFor(`${CLOSED_ENTRY} === 'Closed · 1' && ${STILL}`);
+      await page.waitFor(`!document.querySelector('.pv-ph') && ${STILL}`);
       assert.deepEqual(own.closedProjects([]).map((p) => p.name), ["docs-site"]);
-      assert.equal(await page.eval<boolean>(`(() => { const p = document.getElementById('projects').getBoundingClientRect(), c = document.getElementById('closed-button').getBoundingClientRect(); return c.left >= p.right && c.right <= innerWidth && Math.abs(c.top - p.top) < 4 && c.height >= 44; })()`), true, "after the projects, on their row, whole on the screen");
-      await page.tap("#closed-button");
-      await page.waitFor(`${LIST_OPEN} && ${STILL}`);
-      assert.deepEqual(await page.eval<[number, number, boolean]>(`(() => { const m = document.getElementById('closed-menu').getBoundingClientRect(), h = document.querySelector('header.top').getBoundingClientRect(); return [Math.round(m.left), Math.round(innerWidth - m.right), m.top >= h.bottom]; })()`), [8, 8, true], "it drops from the header, as wide as it");
+      assert.equal(await page.eval<boolean>(`document.activeElement === document.querySelector('${FILTER}')`), true, "its header gone, the focus goes to the filter");
+      assert.equal(await page.eval<string | null>(CLOSED_ENTRY), null, "no entry of its own beside the filter");
+      await openFilter(page);
+      assert.deepEqual(await page.eval<string[]>(`[...${FILTER_LIST}.children].map((e) => e.innerText.trim().replace(/\\s+/g, ' '))`), ["All projects", "infra", "invoices-api", "web-shop", "Closed projects · 1", "docs-site closed just now Reopen"], "under the open ones");
+      assert.deepEqual(await page.eval<[number, number, boolean]>(`(() => { const m = ${FILTER_LIST}.getBoundingClientRect(), h = document.querySelector('header.top').getBoundingClientRect(); return [Math.round(m.left), Math.round(innerWidth - m.right), m.top >= h.bottom]; })()`), [8, 8, true], "it drops from the header, as wide as it");
       assert.deepEqual(await page.eval<string[]>(OFF_SCALE), [], "in the identity's sizes and weights");
       assert.deepEqual(await page.eval<string[]>(QUIET_OUT_OF_REACH), [], "a finger lands on Reopen");
-      await page.tap("#closed-menu .closed-row button");
-      await page.waitFor(`${CLOSED_ENTRY} === null`);
+      await page.eval("document.querySelector('#projects .closed-row button').focus()");
+      await page.tap("#projects .closed-row button");
+      await page.waitFor("!document.querySelector('#projects .closed-row')");
       assert.deepEqual(own.closedProjects([]), []);
-      assert.equal(await page.eval<boolean>(`${OFFERED}.includes('docs-site')`), true);
+      assert.equal(await page.eval<boolean>(`${OFFERED}.includes('docs-site') && !!${FILTER_LIST}`), true, "back among the open ones, the list still open");
+      assert.equal(await page.eval<string>("document.activeElement.dataset.key + document.activeElement.className"), "menu-item pick", "the focus on the choice, every project");
     }));
 });

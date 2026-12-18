@@ -1,12 +1,13 @@
 // @ts-check
-// Closing a project and reopening it: the last item of a chosen project's menu, and the filter's last entry
-// with the list of the projects closed.
+// Closing a project and reopening it: the last item of a chosen project's menu, and the list of the projects
+// closed, under the filter's last entry, or on a phone in the filter's own list (header.js).
 import { archivedButton } from "./archive.js";
 import { projectNoteButton } from "./notes.js";
 import { openBoardFile } from "./board-file.js";
 import { armedButton } from "./control.js";
 import { byId, h, patch } from "./dom.js";
 import { ago, stamp } from "./format.js";
+import { ONE_COLUMN } from "./layout.js";
 import { drawnMenu, headerMenu, projectMark } from "./pieces.js";
 import { post, run } from "./server.js";
 import { data, isLive, page, readBoard } from "./state.js";
@@ -22,8 +23,8 @@ function focusOn(...places) {
   const place = places.find((p) => p instanceof HTMLElement && p.getClientRects().length > 0);
   if (place instanceof HTMLElement) place.focus({ preventScroll: true });
 }
-/** The filter's choice, where a project that left the board or came back to it shows. */
-const filterChoice = () => byId("projects").querySelector('button[aria-pressed="true"]');
+/** The filter's choice, where a project that left the board or came back to it shows; on a phone, with its list closed, its button. */
+const filterChoice = () => byId("projects").querySelector('button[aria-pressed="true"]') ?? byId("projects").querySelector("button");
 
 /**
  * The menu of a chosen project's header: «Archived · N», opening its archive's list while it holds a card
@@ -53,27 +54,35 @@ const closeList = headerMenu("closed-button", "closed-menu", renderClosed);
 const LIST_PX = 328;
 
 /**
- * The filter's last entry, there while a project is closed: how many, and under it their list, the latest
- * closed first, each with when it was closed and Reopen, which brings it back to the desk.
+ * The filter's last entry, there while a project is closed: how many, and under it their list. On a phone the
+ * filter's own list holds it (header.js), but for a desk of one project, which has no filter.
  */
 export function renderClosed() {
   const closed = data.closedProjects;
   const t = TEXT.closed;
   const entry = byId("closed");
-  entry.hidden = closed.length === 0;
+  entry.hidden = closed.length === 0 || (ONE_COLUMN.matches && !byId("projects").hidden);
   if (entry.hidden) closeList();
   const button = byId("closed-button");
   button.textContent = TEXT.work.counted(t.entry, closed.length);
   button.title = t.title;
   // Its list opens to the right of its button, or to its left where the window ends first (style.css).
   if (!entry.hidden) entry.classList.toggle("to-left", button.getBoundingClientRect().left + LIST_PX > innerWidth);
+  patch(byId("closed-menu"), closedList());
+}
+
+/** The projects closed, counted in a heading, the latest closed first, each with when it was closed and Reopen, which brings it back to the desk; nothing without one. */
+export function closedList() {
+  const closed = data.closedProjects;
+  const t = TEXT.closed;
+  if (!closed.length) return null;
   /** @param {string} name */
   const reopen = (name) => (/** @type {Event} */ e) => {
     const row = e.currentTarget instanceof Element ? e.currentTarget.closest(".closed-row") : null;
-    run(send(name, "reopen").then(() => focusOn(byId("closed-menu").querySelector("button"), button, filterChoice())), undefined, row);
+    const list = row?.closest(".menu");
+    run(send(name, "reopen").then(() => focusOn(list?.querySelector(".closed-row button") ?? null, byId("closed-button"), filterChoice())), undefined, row);
   };
-  patch(
-    byId("closed-menu"),
+  return [
     h("h3", { class: "menu-h" }, TEXT.work.counted(t.title, closed.length)),
     closed.map((p) =>
       h(
@@ -84,5 +93,5 @@ export function renderClosed() {
         h("button", { class: "linkish", "aria-label": t.reopenName(p.name), onclick: reopen(p.name) }, t.reopen),
       ),
     ),
-  );
+  ];
 }

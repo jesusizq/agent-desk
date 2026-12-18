@@ -206,7 +206,7 @@ function moreMenu({ project, s, at }) {
   const end = s ? endButton(s, draw) : null;
   if (!at && !end) return null;
   // What End does is written under it, not only in a tooltip: a finger has none.
-  return drawnMenu(WINDOW_MENU, TEXT.window.more, (close) => [at ? cardActs(project, at, () => (close(), d.close())) : null, end ? h("span", { class: "menu-why" }, end, h("small", {}, TEXT.control.endHint)) : null], draw);
+  return drawnMenu(WINDOW_MENU, TEXT.window.more, (close) => [at ? cardActs(project, at, () => (close(), d.close())) : null, end ? h("span", { class: "menu-why" }, end, h("small", {}, TEXT.control.endHint)) : null], { draw });
 }
 
 const TABS = /** @type {const} */ (["conversation", "card"]);

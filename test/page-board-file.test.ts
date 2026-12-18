@@ -9,7 +9,7 @@ import { addCard, moveCard, parseBoard } from "../src/board/board.ts";
 import { changeBoard } from "../src/board/file.ts";
 import { tempHome } from "./helpers.ts";
 import { DOCS_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { base, browser, DRAWN, pages, RECORD, setupPage, SKIP, STILL } from "./page-harness.ts";
+import { base, browser, chooseOnPhone, DRAWN, pages, RECORD, setupPage, SKIP, STILL } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const SHOTS = process.env.BOARD_FILE_SHOTS;
@@ -66,7 +66,8 @@ describe("page: «Edit file» and a hand change's notice", SKIP, () => {
   };
   /** «Edit file» from web-shop's menu: the project chosen in the filter, its header's ⋯, the item; the text read. */
   async function openEditor(page: Page, phone = false): Promise<void> {
-    await page.eval(`document.querySelector('#projects button[data-key="web-shop"]').click()`);
+    if (phone) await chooseOnPhone(page, "web-shop");
+    else await page.eval(`document.querySelector('#projects button[data-key="web-shop"]').click()`);
     await page.waitFor(`document.querySelector('.pv-ph[data-key="ph-web-shop"]') && ${STILL}`);
     if (phone) await page.tap(".pv-ph .more");
     else await page.click(".pv-ph .more");

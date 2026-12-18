@@ -11,7 +11,7 @@ import { readOptionsReview, renderOptionsPage } from "../src/cli/review-options.
 import { Store } from "../src/store/store.ts";
 import { Browser, findChrome, type Page } from "./browser.ts";
 import { LONG_ASK, serve, tempHome } from "./helpers.ts";
-import { allAgents, arrived, DRAWN, openWindowMenu, sickMachine, STILL, toCard, toConversation } from "./page-harness.ts";
+import { allAgents, arrived, chooseOnPhone, DRAWN, FILTER, openFilter, openWindowMenu, sickMachine, STILL, toCard, toConversation } from "./page-harness.ts";
 import { DOCS_BOARD, giveIds, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
 import { sessionStarter } from "../src/server/start.ts";
 import { fakeStart } from "./fake-start.ts";
@@ -819,8 +819,9 @@ describe("what the page looks like", { skip: skipped() }, () => {
   /** The board at rest, with `chosen` projects chosen in the filter (none: all of them). */
   async function showProjects(page: Page, chosen: string[]): Promise<void> {
     await page.waitFor("document.querySelectorAll('.pv-col').length === 4");
-    for (const name of chosen) await page.eval(`document.querySelector('#projects button[data-key="${name}"]').click()`);
-    await page.waitFor(`document.querySelectorAll('#projects button[aria-pressed="true"]').length === ${Math.max(chosen.length, 1)} && document.querySelectorAll('.pv-ph').length === ${chosen.length} && ${STILL}`);
+    if (chosen.length && (await page.eval<boolean>(`!!document.querySelector('${FILTER}')`))) await chooseOnPhone(page, ...chosen);
+    else for (const name of chosen) await page.eval(`document.querySelector('#projects button[data-key="${name}"]').click()`);
+    await page.waitFor(`document.querySelectorAll('.pv-ph').length === ${chosen.length} && ${STILL}`);
   }
 
   /** The docs site, which no session works on, chosen in the filter, and Close project of its header's menu asking for its confirming click. */
@@ -849,10 +850,11 @@ describe("what the page looks like", { skip: skipped() }, () => {
     for (const selector of [".pv-ph .more", '.pv-ph .menu [data-key="edit-file"]']) await (phone ? page.tap(selector) : page.click(selector));
     await page.waitFor(`document.getElementById('board-file').querySelector('.bf-side[aria-busy="false"] .bf-q') && ${STILL}`);
   }
-  /** The list of the projects closed, opened from the filter's last entry. */
+  /** The list of the projects closed, opened from the filter's last entry, or on a phone at the end of the filter's list. */
   async function openClosedList(page: Page, phone: boolean): Promise<void> {
     await showProjects(page, []);
-    await (phone ? page.tap("#closed-button") : page.click("#closed-button"));
+    if (phone) return openFilter(page);
+    await page.click("#closed-button");
     await page.waitFor(`!document.getElementById('closed-menu').hidden && ${STILL}`);
   }
 

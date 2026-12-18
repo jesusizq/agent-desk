@@ -9,7 +9,7 @@ import { procInfo } from "../src/core/proc.ts";
 import type { Review } from "../src/core/protocol.ts";
 import { shownOf, tempHome } from "./helpers.ts";
 import { DOCS_BOARD, INFRA_BOARD, INVOICES_BOARD, SHOP_BOARD, writeBoards } from "./board-fixtures.ts";
-import { arrived, base, browser, DRAWN, open, openCard, openPhone, ownDesk, pages, setFolded, setupPage, sickMachine, SKIP, store } from "./page-harness.ts";
+import { arrived, base, browser, DRAWN, fetchNow, FILTER, FILTER_LIST, open, openCard, openFilter, openPhone, ownDesk, pages, setFolded, setupPage, sickMachine, SKIP, store } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 const KEY = "agent-desk:projects";
@@ -206,6 +206,84 @@ describe("page: the board", SKIP, () => {
     await page.click("#projects button", "All");
     await page.waitFor(`${chosen}.join() === ''`);
     assert.equal(await page.eval<string | null>(`localStorage.getItem('${KEY}')`), null, "All clears the choice");
+  });
+
+  it("on a phone, keeps the filter behind one button that says what the board shows, its list open while projects are chosen and through a redraw", async () => {
+    const page = await openPhone();
+    const colours = (of: string) => `[...document.querySelectorAll('#projects ${of}')].filter((b) => b.dataset.key).map((b) => [b.textContent, getComputedStyle(b.querySelector('.tag')).backgroundColor])`;
+    await page.resize(1024, 768);
+    await page.waitFor("document.querySelector('#projects.seg > button')");
+    const tabs = await page.eval<string[][]>(colours("> button"));
+    await page.resize(390, 844);
+    await page.waitFor(`document.querySelector('${FILTER}')`);
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
+    const button = `document.querySelector('${FILTER}')`;
+    const says = () => page.eval<[string, string | null, string | null]>(`[${button}.textContent, ${button}.getAttribute('aria-label'), ${button}.getAttribute('aria-expanded')]`);
+    assert.deepEqual(await says(), ["All projects", "All projects shown", "false"]);
+    await openFilter(page);
+    assert.equal((await says())[2], "true");
+    const ROWS = `[...${FILTER_LIST}.querySelectorAll('.pick')]`;
+    const rows = () => page.eval<[string, boolean, boolean, boolean][]>(`${ROWS}.map((r) => [r.textContent, !!r.querySelector('.tag'), r.getAttribute('aria-pressed') === 'true', r.querySelector('svg').checkVisibility({ visibilityProperty: true })])`);
+    const listed = ["docs-site", "infra", "invoices-api", "web-shop"];
+    /** Each row: its words, its colour, pressed, ticked. */
+    const expected = (picked: string[]) => [["All projects", false, !picked.length, !picked.length], ...["data-pipeline", ...listed].map((n) => [n, true, picked.includes(n), picked.includes(n)])];
+    assert.deepEqual(await rows(), expected([]), "every project with its colour, all of them shown");
+    assert.deepEqual(await page.eval<string[][]>(colours(".pick")), tabs, "the colour the computer's tabs give it");
+    assert.ok(await page.eval<boolean>(`${ROWS}.every((r) => r.getBoundingClientRect().height >= 44)`), "a finger's height each");
+    await page.tap(`#projects .menu button[data-key="web-shop"]`);
+    await page.waitFor(`${chosen}.join() === 'web-shop' && document.querySelectorAll('.pv-ph').length === 1`);
+    assert.deepEqual(await says(), ["web-shop", "web-shop shown", "true"], "one chosen: its name, the list still open");
+    assert.equal(await page.eval<boolean>(`!!${button}.querySelector('.tag')`), true, "with its colour");
+    await page.tap(`#projects .menu button[data-key="docs-site"]`);
+    await page.waitFor(`document.querySelectorAll('.pv-ph').length === 2`);
+    assert.deepEqual(await says(), ["2 projects", "2 projects shown: docs-site, web-shop", "true"], "several: how many, named to a screen reader");
+    assert.deepEqual(await rows(), expected(["docs-site", "web-shop"]));
+    assert.deepEqual(JSON.parse(await page.eval<string>(`localStorage.getItem('${KEY}')`)), ["web-shop", "docs-site"], "kept as the tabs keep it");
+    // A redraw, and new data, leave the list open with the focus where it was.
+    await page.eval(`(window.list = ${FILTER_LIST}, list.querySelector('[data-key="infra"]').focus())`);
+    await fetchNow(page);
+    assert.equal(await page.eval<boolean>(`${FILTER_LIST} === window.list && document.activeElement.dataset.key === 'infra'`), true);
+    // Escape closes it and gives the focus back, its own button and a tap elsewhere close it too, and the choice stays.
+    await page.press("Escape");
+    await page.waitFor(`!${FILTER_LIST}`);
+    assert.equal(await page.eval<boolean>(`document.activeElement === ${button}`), true, "the focus back on its button");
+    await openFilter(page);
+    await page.tap(FILTER);
+    await page.waitFor(`!${FILTER_LIST}`);
+    await openFilter(page);
+    await page.tapAt(195, 800);
+    await page.waitFor(`!${FILTER_LIST}`);
+    assert.deepEqual(await page.eval<string[]>("[...document.querySelectorAll('dialog[open]')].map((d) => d.id)"), [], "the tap elsewhere opened nothing");
+    assert.deepEqual(await says(), ["2 projects", "2 projects shown: docs-site, web-shop", "false"]);
+    await openFilter(page);
+    await page.tap(`#projects .menu button[data-key=""]`);
+    await page.waitFor(`${button}.textContent === 'All projects' && !document.querySelector('.pv-ph')`);
+    assert.equal(await page.eval<string | null>(`localStorage.getItem('${KEY}')`), null, "All projects clears the choice");
+  });
+
+  it("on a phone, cuts the name of the project chosen, never the count of several, and leaves no list behind when the window grows to a computer's", async () => {
+    const name = "reclamacion-trenes-y-vuelos-con-retraso-2026-12";
+    store.upsertSession({ id: "demo-long", provider: "Test", project: { name, dir: `/home/demo/Projects/${name}` }, title: "claims", state: "working" });
+    try {
+      const page = await openPhone();
+      await page.resize(360, 740);
+      await openFilter(page);
+      await page.tap(`#projects .menu button[data-key="${name}"]`);
+      const word = `document.querySelector('${FILTER} .pname')`;
+      await page.waitFor(`${word}.textContent === ${JSON.stringify(name)}`);
+      const inside = `document.querySelector('header.top').scrollWidth <= innerWidth && document.querySelector('${FILTER}').getBoundingClientRect().right <= document.getElementById('new-session').getBoundingClientRect().left`;
+      assert.deepEqual(await page.eval<boolean[]>(`[${word}.scrollWidth > ${word}.clientWidth, getComputedStyle(${word}).textOverflow === 'ellipsis', ${inside}]`), [true, true, true], "cut, the buttons in their place");
+      await page.tap(`#projects .menu button[data-key="web-shop"]`);
+      await page.waitFor(`${word}.textContent === '2 projects'`);
+      assert.deepEqual(await page.eval<boolean[]>(`[${word}.scrollWidth <= ${word}.clientWidth, ${inside}]`), [true, true], "whole");
+      await page.resize(1024, 768);
+      await page.waitFor(`!${FILTER_LIST} && document.querySelectorAll('#projects > button[aria-pressed="true"]').length === 2`);
+      await page.resize(390, 844);
+      await page.waitFor(`document.querySelector('${FILTER}')?.textContent === '2 projects'`);
+      assert.equal(await page.eval<boolean>(`!${FILTER_LIST}`), true, "closed, not open again by itself");
+    } finally {
+      store.updateSession("demo-long", (s) => ({ ...s, state: "ended" }));
+    }
   });
 
   it("with projects chosen, heads each with its main checkout, folder and sessions, and shows every detail of its cards", async () => {

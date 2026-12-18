@@ -104,12 +104,12 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
     );
   });
 
-  it("on a 320 to 390 px phone with warnings and live sessions, and a 320, 340 and 390 px one at the larger text, keeps the product's mark, New session, the sessions' button, the bell and Display on the header's first row, the bell down to its count", () =>
+  it("on a 320 to 390 px phone with warnings and live sessions, and a 320, 340 and 390 px one at the larger text, has the logo, the projects' filter, New session, the sessions' button, the bell with its count and Display in the header's one row, the count of projects chosen whole, a finger's size each", () =>
     ownPhone(
       async (page) => {
-        // The bell keeps its words while they fit beside New session and the sessions' button, measured in the header's own
-        // text: at 480 px they do at the normal size, not at 430.
-        for (const [width, size, said] of [[320, "normal", "2"], [360, "normal", "2"], [390, "normal", "2"], [430, "normal", "2"], [480, "normal", "2 warnings"], [320, "larger", "2"], [340, "larger", "2"], [390, "larger", "2"]] as const) {
+        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
+        const filter = "document.querySelector('#projects > .pop > button')";
+        for (const [width, size] of [[320, "normal"], [360, "normal"], [390, "normal"], [430, "normal"], [480, "normal"], [320, "larger"], [340, "larger"], [390, "larger"]] as const) {
           if (size === "larger") {
             await page.tap("#theme");
             await page.tap("#display-menu .sizes button:last-child");
@@ -118,17 +118,22 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
             await page.waitFor("document.getElementById('display-menu').hidden");
           }
           await page.resize(width, width === 320 ? 640 : 844);
-          await page.waitFor(`document.getElementById('alerts').dataset.count === '2' && getComputedStyle(document.getElementById('alerts'), '::after').content === '"${said}"' && !document.getElementById('sessions').hidden`);
+          await page.waitFor(`document.getElementById('alerts').dataset.count === '2' && getComputedStyle(document.getElementById('alerts'), '::after').content === '"2"' && !document.getElementById('sessions').hidden && ${STILL}`); // a button tapped springs back to its size
           const at = `${width} px, ${size} text`;
-          const row = await page.eval<{ centres: number[]; name: string; over: number; mark: boolean[] }>(`(() => ({
-            centres: ['.brand', '#new-session', '#sessions', '#alerts', '#theme'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return Math.round(r.top + r.height / 2); }),
+          const row = await page.eval<{ centres: number[]; boxes: { left: number; right: number; height: number; width: number }[]; name: string; over: number; high: number; logo: boolean }>(`(() => ({
+            boxes: ['.brand', '#projects > .pop > button', '#new-session', '#sessions', '#alerts', '#theme'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON()),
+            high: document.querySelector('header.top').getBoundingClientRect().height,
+            centres: ['.brand', '#projects', '#new-session', '#sessions', '#alerts', '#theme'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return Math.round(r.top + r.height / 2); }),
             name: document.getElementById('warnings-said').textContent,
             over: (({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector('header.top')),
-            mark: ['.brand .logo', '.brand-name'].map((s) => document.querySelector(s).getBoundingClientRect().width > 1),
+            logo: document.querySelector('.brand .logo').getBoundingClientRect().width > 1,
           }))()`);
           assert.ok(Math.max(...row.centres) - Math.min(...row.centres) <= 2, `one row at ${at}: ${row.centres.join(", ")}`);
           assert.equal(row.over, 0, `the header does not overflow at ${at}`);
-          assert.ok(row.mark.includes(true), `the product's mark shows its logo or its name at ${at}`);
+          assert.ok(row.logo && row.high <= 60, `the logo shows, and the header is one row high at ${at}: ${row.high} px`);
+          assert.ok(row.boxes.every((b, i, all) => b.left >= (all[i - 1]?.right ?? 0) && b.right <= width), `in their order, none over another at ${at}: ${JSON.stringify(row.boxes)}`);
+          assert.ok(row.boxes.slice(1).every((b) => b.width >= 44 && b.height >= 44), `a finger's size each at ${at}: ${JSON.stringify(row.boxes)}`);
+          if (width >= 360 && size === "normal") assert.ok(await page.eval<boolean>(`(() => { const t = ${filter}.querySelector('.pname'); return t.textContent === 'All projects' && t.scrollWidth <= t.clientWidth; })()`), `its words whole at ${at}`);
           assert.equal(row.name, "2 warnings", `the bell's words stay its description at ${at}`);
           for (const [button, menu] of [["alerts", "alerts-menu"], ["theme", "display-menu"]] as const) {
             await page.tap(`#${button}`);
@@ -522,14 +527,15 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
     assert.deepEqual(band, [900, 900, 1]);
   });
 
-  it("on a portrait phone, puts the projects on the first header row when they fit there whole", async () => {
-    // Wide enough for the product's name, the menus and every project on one row.
-    const page = await open(690, 900);
-    const up = "(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const p = document.getElementById('projects'); return r('#projects').top < r('#theme').bottom && p.scrollWidth <= p.clientWidth; })()";
-    await page.waitFor(up);
-    await page.resize(390, 844);
-    await page.waitFor(`!${up}`);
-    assert.ok(await page.eval<boolean>("document.getElementById('projects').getBoundingClientRect().top >= document.getElementById('theme').getBoundingClientRect().bottom"), "too wide: a row of their own");
+  it("has the projects as tabs on a computer and as one button on a phone, upright or on its side, the header one row in each", async () => {
+    const page = await open(1024, 768);
+    const tabs = "(() => { const p = document.getElementById('projects'); return [p.querySelectorAll(':scope > button').length, p.querySelectorAll(':scope > .pop > button').length]; })()";
+    const oneRow = "document.querySelector('header.top').getBoundingClientRect().height <= 60 && Math.abs(document.getElementById('projects').getBoundingClientRect().top - document.getElementById('theme').getBoundingClientRect().top) < 8";
+    for (const [width, height, drawn] of [[701, 900, [3, 0]], [700, 900, [0, 1]], [390, 844, [0, 1]], [844, 390, [0, 1]], [1024, 768, [3, 0]]] as const) {
+      await page.resize(width, height);
+      await page.waitFor(`${tabs}.join() === '${drawn.join()}'`);
+      assert.equal(await page.eval<boolean>(oneRow), true, `one row at ${width} × ${height}`);
+    }
   });
 
   it("on a phone, keeps a table's words whole", async () => {

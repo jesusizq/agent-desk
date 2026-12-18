@@ -79,18 +79,19 @@ header.top { display: flex; align-items: center; gap: 10px; padding: 8px 14px; b
 /* The choice is marked by a grey fill, not weight: a bolder label is wider and would push its neighbours. */
 .seg button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
 /* The projects are tabs on the header's white, no box: each one chosen (the filter takes several) underlined in the accent. */
-#projects { border: 0; border-radius: 0; background: none; }
-#projects button + button { border-left: 0; }
-#projects button[aria-pressed="true"] { background: none; box-shadow: inset 0 -2px 0 var(--accent); }
+#projects.seg { border: 0; border-radius: 0; background: none; }
+#projects.seg button + button { border-left: 0; }
+#projects.seg button[aria-pressed="true"] { background: none; box-shadow: inset 0 -2px 0 var(--accent); }
 /* Quiet controls (the header's, «+ Add» in To do's head, a session window's Interrupt and icons): words and icons boxed
    only under the pointer, open or armed; Go to session keeps its box. */
 :is(header.top .secondary, .pv-ch > .secondary.pv-add-open, .secondary.quiet, #session .dhead :is(.find-open, .more, .dclose, .win-sw)):not(:hover, [aria-expanded="true"], [aria-pressed="true"], .armed, .fired) {
   border-color: transparent; background: none; color: var(--muted); }
 /* Header: everything keeps its size except the projects, which scroll sideways behind a fade when they do not fit. */
 :where(header.top > :not(#projects, .spacer)) { flex: none; }
-#projects { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
-#projects button { flex: none; white-space: nowrap; max-width: 16em; }
-#projects .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#projects { flex: 0 1 auto; min-width: 0; }
+#projects.seg { overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+#projects.seg button { flex: none; white-space: nowrap; max-width: 16em; }
+#projects .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 kbd { font: var(--fs-1) var(--mono); border: 1px solid var(--border-strong); border-radius: var(--r-s); padding: 0 4px; color: var(--muted); }
 
 /* Three buttons: primary, filled, for the one action a place asks for; secondary, in a border; quiet (.linkish), a word
@@ -1346,13 +1347,16 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
 .zstage { touch-action: none; } /* zoom.js pans and pinches the image itself */
 
 @media (max-width: 700px), (max-height: 500px) {
-  header.top { padding: max(6px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left)); gap: 8px; }
-  .brand { white-space: nowrap; }
-  .brand { margin-right: 0; }
-  .logo { flex: none; }
+  /* One row: the logo (the product's name left to screen readers), the projects' filter, which takes what the buttons
+     leave, and the buttons, side by side with no gap: none has a box at rest, and each keeps a finger's width. */
+  header.top { padding: max(6px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left)); gap: 0; }
+  .brand { margin-right: 4px; }
+  .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #theme .lbl, #new-session .lbl { display: none; }
-  #projects { overflow-x: auto; scrollbar-width: none; min-width: 0; max-width: 100%; }
-  #projects button { white-space: nowrap; flex: none; }
+  header.top .secondary { gap: 4px; padding-inline: 6px; }
+  /* The filter (header.js projectsMenu): the board's scope, so its words are not grey; a long name is cut, its mark and chevron never. */
+  #projects > .pop { display: flex; }
+  header.top #projects > .pop > .secondary { min-width: 44px; color: var(--text); }
   .status-bar { padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left)); }
   .chip { max-width: 100%; min-width: 0; }
   .next { padding: 12px; scroll-margin-top: 10px; }
@@ -1461,24 +1465,8 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
   .next > .meta > .where { order: 1; flex-basis: 100%; }
 }
 
-/* Portrait: brand and menus; then search, or the projects scrolling sideways in their own row, unless they fit whole on the first one. */
+/* Portrait. */
 @media (max-width: 700px) and (min-height: 501px) {
-  header.top { flex-wrap: wrap; row-gap: 4px; } /* each zero-height break line adds one more gap: 8px between rows */
-  header.top::before, header.top::after { content: ""; flex-basis: 100%; }
-  header.top .brand { order: 0; flex: 1 1 auto; min-width: 0; }
-  header.top :is(.pop, .sw-open) { order: 2; }
-  header.top::before { order: 3; }
-  header.top::after { display: none; }
-  header.top #projects { order: 7; flex: 1 1 0; max-width: fit-content; }
-  header.top .spacer { display: none; }
-  /* The projects tried on the first row, beside the product's name and the menus (header.js keeps this only when nothing wraps). */
-  header.top.projects-up .brand { flex: none; }
-  header.top.projects-up #projects { order: 1; flex: none; margin-right: auto; }
-  header.top.projects-up::before { display: none; }
-  /* The first row too narrow for the whole mark and the menus (header.js): the logo gives way, else the name, left to
-     screen readers, while the logo comes back. */
-  header.top.no-logo .brand .logo { display: none; }
-  header.top.no-name .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .dhead .meta .where { min-width: 0; overflow: hidden; }
   .dhead .meta > :not(.where) { flex: none; }
   /* Head of a dialog: what it is and the close button, then its actions on a line of their own. */
@@ -1495,10 +1483,8 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
   #session .win-acts .menu { max-width: 100%; }
 }
 
-/* Landscape: one header line (the product's name, projects scrolling, the menus) and a one-line dialog head. */
+/* Landscape: a one-line dialog head. */
 @media (max-height: 500px) {
-  header.top { flex-wrap: nowrap; }
-  #projects { flex: 0 1 auto; }
   .dhead { flex-wrap: nowrap; padding-block: max(6px, env(safe-area-inset-top)) 6px; }
   .dhead h3 { font-size: var(--fs-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   dialog.sess .dhead h3 { display: block; }
@@ -1617,25 +1603,13 @@ button:is(.secondary, .menu-item).danger.arm.armed { background: var(--danger); 
 .unsent-acts { display: flex; justify-content: flex-end; gap: 12px; }
 /* The bell says how many warnings wait, in words beside it; its name, for a screen reader, stays the menu's. */
 #alerts[data-warnings]::after { content: attr(data-warnings); }
-/* When the product's name, New session's «+», the bell's words and Display do not fit one row even without the logo
-   (380 px at the normal text size: 163 px of icons, paddings and gaps, and 13.6em of words; header.js drops the logo
-   when only that makes them fit), the bell keeps its count, and the menus, too wide to hang from a button off the
-   screen's edge, drop from the header's. Measured on the header, whose em follows the text size. */
-header.top { container: top / inline-size; position: relative; }
-@container top (max-width: calc(163px + 13.6em)) {
-  #alerts[data-count]::after { content: attr(data-count); }
+/* On a phone their count alone, as the sessions' button beside it. */
+@media (max-width: 700px), (max-height: 500px) { #alerts[data-count]::after { content: attr(data-count); } }
+/* On a narrow phone the bell's menu, hung from its button, would pass the screen's left edge: the menus drop from the header's. */
+header.top { position: relative; }
+@media (max-width: 360px) {
   header.top .pop { position: static; }
   header.top .menu { left: 8px; right: 8px; width: auto; }
-}
-/* The switcher's button beside the bell (a phone's: its mark and two digits, 42 px and 1.4em, and a gap) takes the
-   bell's words sooner; where even the counts do not fit without the logo (213px + 9.5em: a 390 px phone at the normal
-   text, a 430 px one at the larger), both buttons draw their sides in, from 10 px to 3. Narrower, header.js lets the
-   product's name give way to its logo. */
-@container top (max-width: calc(213px + 15em)) {
-  header.top:has(> .sw-open:not([hidden])) #alerts[data-count]::after { content: attr(data-count); }
-}
-@container top (max-width: calc(213px + 9.5em)) {
-  header.top:has(> .sw-open:not([hidden])) :is(#sessions, #alerts) { padding-inline: 3px; gap: 3px; }
 }
 .menu label { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 1px 10px; padding: 7px 8px; border-radius: var(--r-btn); cursor: pointer; }
 .menu label:hover { background: var(--surface-2); }
@@ -1666,19 +1640,21 @@ header.top { container: top / inline-size; position: relative; }
 #closed-button { color: var(--muted); font-weight: 400; }
 .closed .menu { left: 0; right: auto; width: 320px; max-height: calc(100dvh - 96px); overflow-y: auto; transform-origin: top left; }
 .closed.to-left .menu { left: auto; right: 0; transform-origin: top right; }
-.menu > .menu-h { margin: 4px 8px 2px; padding-top: 0; border-top: 0; }
+.menu > .menu-h:first-child { margin: 4px 8px 2px; padding-top: 0; border-top: 0; }
 .closed-row { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 36px; padding: 4px 8px; }
 .closed-row + .closed-row { border-top: 1px solid var(--border); }
 .closed-p { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; font-size: var(--fs-2); font-weight: 600; }
 .closed-p .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .closed-row small { flex: none; }
-/* On a portrait phone Closed follows the projects on their row, and its list drops from the header, as wide as it. */
-@media (max-width: 700px) and (min-height: 501px) {
-  header.top .pop.closed { order: 7; position: static; }
-  header.top .pop.closed .menu { left: 8px; right: 8px; width: auto; }
-  header.top.projects-up .pop.closed { order: 1; margin-right: auto; }
-  header.top.projects-up #projects:has(+ .pop.closed:not([hidden])) { margin-right: 0; }
+/* On a phone the filter's list, and Closed's on a desk of one project, drop from the header, as wide as it. */
+@media (max-width: 700px), (max-height: 500px) {
+  header.top :is(#projects > .pop, .pop.closed) { position: static; }
+  header.top :is(#projects, .closed) .menu { left: max(8px, env(safe-area-inset-left)); right: 8px; width: auto; max-width: 480px; max-height: calc(100dvh - 72px); overflow-y: auto; transform-origin: top left; }
 }
+/* A project of the filter's list: its mark, its name, and a tick while it is chosen. */
+.menu-item.pick { display: flex; align-items: center; gap: 8px; }
+.pick > svg.i { margin-left: auto; color: var(--accent); }
+.pick:not([aria-pressed="true"]) > svg.i { visibility: hidden; }
 .sizes .a0 { font-size: var(--fs-1); } .sizes .a1 { font-size: var(--fs-2); } .sizes .a2 { font-size: var(--fs-3); } .sizes .a3 { font-size: var(--fs-4); }
 
 /* ---------- Reviews: a page a session made, to review at the developer's pace ---------- */

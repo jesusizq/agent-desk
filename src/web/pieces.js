@@ -458,15 +458,16 @@ function setMenu(key, draw = drawsMenu) {
  * is open (`ui.menu`, so a redraw keeps it), its rows under it; a click anywhere else or Escape closes it. `draw` draws
  * what holds it, the page unless that draws itself (a window, which puts off the page's redraws while it is touched).
  * @param {string} key one per menu @param {string} name what its button says to a screen reader
- * @param {(close: () => void) => Child} rows its rows, an action of which closes it with `close` @param {() => void} [draw]
+ * @param {(close: () => void) => Child} rows its rows, an action of which closes it with `close`
+ * @param {{ draw?: () => void, face?: Child }} [how] `face`, what its button shows in place of the ⋯
  */
-export function drawnMenu(key, name, rows, draw = () => page.render()) {
+export function drawnMenu(key, name, rows, { draw = () => page.render(), face } = {}) {
   const open = ui.menu === key;
   return h(
     "span",
     // Keyed: drawn at another place of its row (one column or more), its button keeps the focus.
     { class: "pop", "data-key": `menu-${key}` },
-    h("button", { class: "secondary more", title: name, "aria-label": name, "aria-expanded": String(open), onclick: () => setMenu(open ? null : key, draw) }),
+    h("button", { class: face ? "secondary" : "secondary more", title: name, "aria-label": name, "aria-expanded": String(open), onclick: () => setMenu(open ? null : key, draw) }, face),
     open ? h("div", { class: "menu", "data-drawn": "" }, rows(() => setMenu(null, draw))) : null,
   );
 }

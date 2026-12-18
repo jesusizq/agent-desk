@@ -45,6 +45,14 @@ export const TEXT = {
   locale: "en-GB",
   projectsLabel: "Project",
   allProjects: "All",
+  /** The filter on a phone: one button, and the list it opens. */
+  projectsMenu: {
+    all: "All projects",
+    /** What its button shows with several chosen: how many, their names being in the list and over the board. @param {number} n */
+    several: (n) => `${n} projects`,
+    /** Its button as a screen reader says it. @param {string} shown what it shows @param {string[]} names the projects chosen, when several */
+    title: (shown, names) => `${shown} shown${names.length > 1 ? `: ${names.join(", ")}` : ""}`,
+  },
   /** @param {number} n what waits for the developer in projects the filter does not show */
   waitingElsewhere: (n) => `+${n} in other projects`,
   theme: { auto: "Auto", light: "Light", dark: "Dark" },

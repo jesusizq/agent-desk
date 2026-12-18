@@ -42,8 +42,8 @@ const ALLOWED: readonly Allowed[] = [
     reason: "the tick drawn by two borders",
   },
   { file: "style.css", line: ".win-conv:not([hidden]) + .win-card { border-left: 1px solid var(--seam); background: var(--shade); }", reason: "the hairline between the window's conversation and its card" },
-  { file: "style.css", line: "#projects button + button { border-left: 0; }", reason: "takes the segments' hairline off: the header's projects read as tabs" },
-  { file: "style.css", line: '#projects button[aria-pressed="true"] { background: none; box-shadow: inset 0 -2px 0 var(--accent); }', reason: "a chosen project's tab underlined, as a tab bar marks the one shown" },
+  { file: "style.css", line: "#projects.seg button + button { border-left: 0; }", reason: "takes the segments' hairline off: the header's projects read as tabs" },
+  { file: "style.css", line: '#projects.seg button[aria-pressed="true"] { background: none; box-shadow: inset 0 -2px 0 var(--accent); }', reason: "a chosen project's tab underlined, as a tab bar marks the one shown" },
   { file: "style.css", line: ".msg:is(.from-peer, .from-agent) { padding-left: 12px; border-left: 2px solid var(--border); }", reason: "grey quote bar" },
   { file: "style.css", line: ".msg.out.failed { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 55%, transparent); }", reason: "a full ring, not a side" },
   {

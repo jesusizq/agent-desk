@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { TypedPartly } from "../src/core/typing.ts";
 import { Store } from "../src/store/store.ts";
 import { LONG_ASK, markedParagraphs } from "./helpers.ts";
-import { arrived, LOW_DISK, loggedErrors, open, ownDesk, pickQuestion, setupPage, SKIP, smooth, STILL, store, takeErrors, toConversation, withBoards } from "./page-harness.ts";
+import { arrived, chooseOnPhone, FILTER, LOW_DISK, loggedErrors, open, ownDesk, pickQuestion, setupPage, SKIP, smooth, STILL, store, takeErrors, toConversation, withBoards } from "./page-harness.ts";
 import { type Page } from "./browser.ts";
 
 describe("page: answering what a session asks", SKIP, () => {
@@ -954,7 +954,7 @@ describe("page: answering what a session asks", SKIP, () => {
         async (page) => {
           await page.resize(390, 1000);
           // A project of its own, shown alone: the demo's cards would fill the window, and the page would not slide.
-          await showAlone(page, "instant-shop");
+          await chooseOnPhone(page, "instant-shop");
           await page.waitFor(`document.querySelector('.next:not([data-leaving])')?.textContent.includes('Dismissed, then all projects?') && ${STILL}`);
           // Dismissed 120 px past its top, the page slides down as it goes; 4 frames on, All projects redraws the view at once.
           const seen = await page.eval<{ top: number; moving: [string, number][]; left: [string, number, string][] } | null>(`new Promise((done) => {
@@ -971,7 +971,8 @@ describe("page: answering what a session asks", SKIP, () => {
               if (performance.now() > end) return done(null);
               if (!card.hasAttribute('data-leaving') || ++frames < 4) return requestAnimationFrame(tick);
               const moving = parts.map((el) => [named(el), motion(el)]);
-              document.querySelector('#projects button[data-key=""]').click();
+              document.querySelector('${FILTER}').click();
+              document.querySelector('#projects .menu button[data-key=""]').click();
               done({ top, moving, left: parts.map((el) => [named(el), motion(el), getComputedStyle(el).transform]) });
             };
             requestAnimationFrame(tick);

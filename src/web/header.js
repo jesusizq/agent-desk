@@ -2,13 +2,15 @@
 // The header: the project filter, the alerts menu's warnings and the display menu; and the status line under it.
 import { byId, h, icon, patch } from "./dom.js";
 import { TEXT } from "./text.js";
-import { renderClosed } from "./closed.js";
+import { closedList, renderClosed } from "./closed.js";
 import { clockAt, gb } from "./format.js";
-import { markCut } from "./layout.js";
-import { projectMark } from "./pieces.js";
+import { markCut, ONE_COLUMN } from "./layout.js";
+import { drawnMenu, projectMark } from "./pieces.js";
 import { mergedOf, openProject, projectsInView, sum, worthWarning } from "./projects.js";
 import { statusLine } from "./server.js";
 import { chooseProjects, data, page, projectNames, pushedCount, ui, waitingOnYou } from "./state.js";
+
+/** @typedef {import("./dom.js").Child} Child */
 
 export function renderHeader() {
   const n = waitingOnYou().count;
@@ -21,71 +23,41 @@ export function renderHeader() {
   const projects = byId("projects");
   projects.setAttribute("aria-label", TEXT.projectsLabel);
   projects.hidden = names.length < 2;
-  /** Each project toggles on its own; All clears the choice. @param {string | null} name */
-  const choose = (name) => {
+  const inMenu = ONE_COLUMN.matches;
+  projects.classList.toggle("seg", !inMenu);
+  patch(projects, projects.hidden ? null : inMenu ? projectsMenu(names) : [null, ...names].map((name) => projectButton(name, name ? projectMark(name) : TEXT.allProjects)));
+  renderClosed();
+  document.title = n ? `(${n}) ${TEXT.appName}` : TEXT.appName;
+  appBadge(pushedCount());
+  renderWarnings();
+  markCut(projects);
+}
+
+/** One project of the filter, which toggles on its own; `name` null is every one, which clears the choice. @param {string | null} name @param {Child} content @param {string} [cls] */
+function projectButton(name, content, cls) {
+  const choose = () => {
     const chosen = new Set(ui.projects);
     if (name === null) chosen.clear();
     else if (!chosen.delete(name)) chosen.add(name);
     chooseProjects(chosen);
     page.render({ instant: true });
   };
-  patch(
-    projects,
-    ...[null, ...names].map((name) =>
-      h("button", { "data-key": name ?? "", "aria-pressed": String(name === null ? ui.projects.size === 0 : ui.projects.has(name)), title: name, onclick: () => choose(name) }, name ? projectMark(name) : TEXT.allProjects),
-    ),
-  );
-  renderClosed();
-  document.title = n ? `(${n}) ${TEXT.appName}` : TEXT.appName;
-  appBadge(pushedCount());
-  renderWarnings();
-  fitProjects();
-  markCut(projects);
+  return h("button", { class: cls, "data-key": name ?? "", "aria-pressed": String(name === null ? ui.projects.size === 0 : ui.projects.has(name)), title: name, onclick: choose }, content);
 }
 
-// Same query as style.css: a portrait phone, whose header takes two rows.
-const PORTRAIT = matchMedia("(max-width: 700px) and (min-height: 501px)");
-let projectsTried = "";
-/** How the product's mark gives way on a narrow first row (style.css): whole, without its logo, else without its name. */
-const MARK = /** @type {const} */ (["", "no-logo", "no-name"]);
 /**
- * On a portrait phone, the product's mark and its menus (New session, Sessions, the bell, Display) share the first row,
- * the mark drawn the first of its ways in which they fit: the name stays while it can, the logo while the name cannot.
- * The projects (and Closed, their last entry) go up beside them when they fit there whole, without the logo if that is
- * what makes them fit (never without the name for them); else they keep a row of their own.
+ * The filter on a phone: a button that says what the board shows (every project, the one chosen, or how many), and
+ * the list it opens, which stays open as projects are chosen; under them, the projects closed (closed.js).
+ * @param {string[]} names
  */
-function fitProjects() {
-  const header = /** @type {HTMLElement} */ (document.querySelector("header.top"));
-  const projects = byId("projects");
-  const closed = byId("closed");
-  const sessions = byId("sessions");
-  const tried = [PORTRAIT.matches, projects.hidden, innerWidth, document.documentElement.style.fontSize, projects.textContent, [...ui.projects].join(","), closed.hidden ? "" : closed.textContent, sessions.hidden ? "" : sessions.textContent, byId("alerts").dataset.warnings ?? ""].join("|");
-  if (tried === projectsTried) return;
-  projectsTried = tried;
-  /** @param {number} at */
-  const drawMark = (at) => MARK.forEach((way, i) => way && header.classList.toggle(way, i === at));
-  header.classList.remove("projects-up");
-  drawMark(0);
-  if (!PORTRAIT.matches) return;
-  const firstRowEnd = () => header.querySelector(".brand")?.getBoundingClientRect().bottom ?? 0;
-  /** The first of the mark's ways from `from` to `to` with `els` on its row, drawn; -1 when none, `to` drawn. @param {HTMLElement[]} els @param {number} from @param {number} to */
-  const firstFit = (els, from, to) => {
-    for (let at = from; at <= to; at++) {
-      drawMark(at);
-      if (els.every((el) => el.hidden || el.getBoundingClientRect().top < firstRowEnd())) return at;
-    }
-    return -1;
-  };
-  const menus = [byId("new-session"), sessions, byId("alerts"), byId("theme")];
-  const menusFit = firstFit(menus, 0, MARK.length - 1);
-  if (projects.hidden && closed.hidden) return;
-  const mark = menusFit < 0 ? MARK.length - 1 : menusFit;
-  header.classList.add("projects-up");
-  if (firstFit([projects, closed, ...menus], mark, Math.max(mark, MARK.indexOf("no-logo"))) >= 0) return;
-  header.classList.remove("projects-up");
-  drawMark(mark);
+function projectsMenu(names) {
+  const t = TEXT.projectsMenu;
+  const chosen = names.filter((n) => ui.projects.has(n));
+  const one = chosen.length === 1 ? chosen[0] : undefined;
+  const shown = one ?? (chosen.length ? t.several(chosen.length) : t.all);
+  const rows = () => [[null, ...names].map((name) => projectButton(name, [name ? projectMark(name) : h("span", { class: "pname" }, t.all), icon("check")], "menu-item pick")), closedList()];
+  return drawnMenu("projects", t.title(shown, chosen), rows, { face: [one ? projectMark(one) : h("span", { class: "pname" }, shown), icon("chevDown")] });
 }
-addEventListener("resize", fitProjects);
 
 let badgeShown = -1;
 /** The count on the icon of the desk installed as an app: what a push sets it to, so it never jumps between the two. @param {number} n */
@@ -186,5 +158,4 @@ export function renderDisplay() {
   /** @type {Record<string, string>} */
   const chosen = { [THEME_KEY]: theme, [TEXT_KEY]: size };
   for (const b of menu.querySelectorAll("button[data-pref]")) if (b instanceof HTMLElement) b.setAttribute("aria-pressed", String(chosen[b.dataset.pref ?? ""] === b.dataset.value));
-  fitProjects(); // a text size changes the projects' width
 }

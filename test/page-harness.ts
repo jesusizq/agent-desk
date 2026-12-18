@@ -192,6 +192,21 @@ export async function ownDesk(test: (page: Page, own: Store) => Promise<void>, p
   }
   assert.deepEqual(page.errors, [], "the page reports no errors");
 }
+/** The filter's button on a phone, and the list it opens (header.js projectsMenu). */
+export const FILTER = "#projects > .pop > button";
+export const FILTER_LIST = "document.querySelector('#projects .menu')";
+/** The filter's list opened on a phone, as a finger does. */
+export async function openFilter(page: Page): Promise<void> {
+  await page.tap(FILTER);
+  await page.waitFor(`${FILTER_LIST} && ${STILL}`);
+}
+/** Projects chosen (or left) in the filter's list on a phone, then the list closed by a tap on the logo: one on its button leaves that hovered. */
+export async function chooseOnPhone(page: Page, ...names: string[]): Promise<void> {
+  await openFilter(page);
+  for (const name of names) await page.tap(`#projects .menu button[data-key="${name}"]`);
+  await page.tap(".top .logo");
+  await page.waitFor(`!${FILTER_LIST} && ${STILL}`);
+}
 export const ownPhone = (test: (page: Page, own: Store) => Promise<void>, prepare?: (own: Store) => void, machine?: Parameters<typeof serve>[3]) => ownDesk(test, prepare, { machine, phone: true });
 /** Whether a finger lands on the element at its centre, or at the height `y` gives from its box `r`: in the viewport, and nothing else on top. */
 export const underFinger = (el: string, y = "r.y + r.height / 2") =>

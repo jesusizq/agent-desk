@@ -26,8 +26,8 @@ Work noticed and parked, with what is known so far. An item leaves this file whe
 ## Fractional window sizes fall between the layouts
 
 - The desktop blocks use `(min-width: 701px) and (min-height: 501px)` and the phone blocks
-  `(max-width: 700px), (max-height: 500px)` (style.css, `ONE_COLUMN` in layout.js, `PORTRAIT` in
-  header.js); a window 700–701 px wide or 500–501 px tall (zoom makes these easy) matches neither.
+  `(max-width: 700px), (max-height: 500px)` (style.css, `ONE_COLUMN` in
+  layout.js); a window 700–701 px wide or 500–501 px tall (zoom makes these easy) matches neither.
   Range syntax, `(width > 700px)` against `(width <= 700px)`, makes them exact complements.
 
 ## A lock's release can remove the next holder's lock (src/store/fsx.ts)

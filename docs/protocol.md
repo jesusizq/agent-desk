@@ -615,7 +615,10 @@ project rows of the bell menu: a set of
 project names, empty for all of them, kept on the device in `localStorage` (`agent-desk:projects`,
 dropped with the drafts when a device's unlock ends). It lists every project
 with a board, read or not, and every one with a session on the desk, a result not seen yet or an open
-review; it hides below two, and a project no longer listed leaves the choice. The filter never hides
+review; it hides below two, and a project no longer listed leaves the choice. On a computer it is a row
+of tabs; on a phone (`ONE_COLUMN`, `src/web/layout.js`) one button that says what the board shows ("All
+projects", the one chosen, cut if it does not fit, or "2 projects"), whose list stays open while projects
+are chosen. The filter never hides
 that something waits on the developer: the window's title counts what Waiting on you lists in
 every project (`waitingOnYou`, `src/web/state.js`: questions, review rounds not opened, failures not
 looked at), the app's badge what the phone's push counts (`pushedKeys`, `src/web/review-rules.js`:
@@ -672,7 +675,8 @@ controls that take something away do, and only that click closes it (`src/web/cl
 `src/web/control.js`). While a session of the project runs,
 the item is disabled and says how many do; the server refuses it too. With a project closed, the filter
 is followed by a last, faint entry, "Closed · N", which opens the list of them, each with when it was
-closed and Reopen.
+closed and Reopen; on a phone the filter's own list ends with it, and the entry shows only on a desk of
+one project, which has no filter.
 
 - `POST /api/projects/<name>/close` (`<name>` percent-encoded, checked as a session's project name): 200
   `{ closed }`, also for one closed already, which keeps its time; 409 `{ error }` while a session of it
