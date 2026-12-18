@@ -123,20 +123,25 @@ export function openResult(r, { markSeen = true } = {}) {
   if (!d.open) d.showModal();
 }
 
-/** @param {{ src: string, cap: string }} a @param {{ src: string, cap: string }} b @param {Picture[]} gallery */
+/**
+ * Two pictures in one, `a` left of the divider and `b` right of it, each side named over its picture (by its caption,
+ * cut to its side: whole in the zoom and side by side). @param {{ src: string, cap: string }} a @param {{ src: string, cap: string }} b @param {Picture[]} gallery
+ */
 function compareView(a, b, gallery) {
-  const bottom = h("img", { src: a.src, alt: a.cap, draggable: "false" });
-  const top = h("img", { src: b.src, alt: b.cap, class: "top", draggable: "false" });
-  const handle = h("div", { class: "handle", role: "slider", tabindex: 0, "aria-label": `${a.cap} / ${b.cap}`, "aria-valuemin": 0, "aria-valuemax": 100 }, icon("chev", "i back"), icon("chev"));
+  const [left, right] = [a.cap || TEXT.before, b.cap || TEXT.after];
+  const bottom = h("img", { src: a.src, alt: left, draggable: "false" });
+  const top = h("img", { src: b.src, alt: right, class: "top", draggable: "false" });
+  const handle = h("div", { class: "handle", role: "slider", tabindex: 0, "aria-label": `${left} / ${right}`, "aria-valuemin": 0, "aria-valuemax": 100 }, icon("chev", "i back"), icon("chev"));
   const line = h("div", { class: "line" }, handle);
-  const box = h("div", { class: "compare" }, bottom, top, line);
+  // The pictures' alternative texts already say them to a screen reader.
+  const side = (/** @type {string} */ cls, /** @type {string} */ name) => h("div", { class: `cmp-side ${cls}`, "aria-hidden": "true" }, h("span", { class: "chip" }, name));
+  const box = h("div", { class: "compare" }, bottom, top, side("before", left), side("after", right), line);
   shownDecoded(box, bottom, top);
   let at = 50;
   /** @param {number} v */
   const set = (v) => {
     at = Math.min(100, Math.max(0, v));
-    top.style.clipPath = `inset(0 0 0 ${at}%)`;
-    line.style.left = `${at}%`;
+    box.style.setProperty("--at", `${at}%`);
     handle.setAttribute("aria-valuenow", String(Math.round(at)));
   };
   /** @param {number} clientX */
@@ -180,8 +185,8 @@ function compareView(a, b, gallery) {
   box.addEventListener("pointercancel", release);
   box.addEventListener("click", (e) => {
     if (dragged || (e.target instanceof Node && line.contains(e.target))) return;
-    const side = percent(e.clientX) < at ? a : b;
-    zoom(gallery, Math.max(0, gallery.findIndex((g) => g.src === side.src)));
+    const picture = percent(e.clientX) < at ? a : b;
+    zoom(gallery, Math.max(0, gallery.findIndex((g) => g.src === picture.src)));
   });
   handle.addEventListener("keydown", (e) => {
     const step = /** @type {Record<string, number>} */ ({ ArrowLeft: -2, ArrowDown: -2, ArrowRight: 2, ArrowUp: 2, PageDown: -10, PageUp: 10, Home: -100, End: 100 })[e.key];
@@ -190,5 +195,5 @@ function compareView(a, b, gallery) {
     set(at + (e.shiftKey ? step * 5 : step));
   });
   set(50);
-  return h("div", { class: "cmp" }, box, a.cap || b.cap ? h("div", { class: "cmp-caps" }, h("span", {}, a.cap), h("span", {}, b.cap)) : null);
+  return h("div", { class: "cmp" }, box);
 }

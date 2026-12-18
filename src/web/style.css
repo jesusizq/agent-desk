@@ -407,8 +407,14 @@ dialog.sess:has(> .mv-host .mv-bar) .win-card { padding-bottom: 96px; }
 /* Before and after: a drag sideways moves the divider, its round handle too; a click zooms the side clicked. */
 .compare { position: relative; user-select: none; -webkit-user-select: none; touch-action: pan-y; cursor: zoom-in; }
 .compare img { display: block; max-height: 520px; max-width: 100%; border-radius: var(--r-s); border: 1px solid var(--border); -webkit-user-drag: none; }
-.compare .top { position: absolute; inset: 0; }
-.compare .line { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; }
+.compare .top { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--at)); }
+/* What each side is, over its picture's outer top corner: a label on its own fill, so it reads on any picture; a press
+   on it drags or zooms as one on the picture does. Cut to its side or to a length that leaves the picture seen, and gone once the divider leaves no room for a plain word. */
+.cmp-side { position: absolute; top: 8px; left: 0; width: var(--at); padding: 0 14px 0 8px; container-type: inline-size; font-size: var(--fs-1); }
+.cmp-side.after { left: var(--at); width: calc(100% - var(--at)); padding: 0 8px 0 14px; text-align: right; }
+.cmp-side > .chip { display: inline-block; max-width: min(100%, 24em); border-color: var(--border-strong); color: var(--text); }
+@container (max-width: 5em) { .cmp-side > .chip { display: none; } }
+.compare .line { position: absolute; left: var(--at); top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; }
 .compare .line::before { content: ""; position: absolute; inset: 0 -9px; pointer-events: auto; cursor: ew-resize; }
 .compare .handle { position: absolute; top: 50%; left: 50%; width: 38px; height: 38px; translate: -50% -50%; border-radius: 50%; pointer-events: auto; cursor: ew-resize;
   display: flex; align-items: center; justify-content: center; color: var(--accent); background: var(--surface); border: 2px solid var(--accent); box-shadow: var(--shadow-lg);
@@ -419,7 +425,6 @@ dialog.sess:has(> .mv-host .mv-bar) .win-card { padding-bottom: 96px; }
 .compare.dragging, .compare.dragging * { cursor: ew-resize; }
 .compare.dragging .handle { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
 @media (prefers-reduced-motion: no-preference) { .compare.dragging .handle { scale: 1.08; } }
-.cmp-caps { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; font-size: var(--fs-1); color: var(--muted); }
 .rsec { margin-top: 16px; }
 .rsec h4 { margin-bottom: 6px; display: flex; gap: 8px; align-items: center; }
 .rsec p { margin: 0 0 6px; }

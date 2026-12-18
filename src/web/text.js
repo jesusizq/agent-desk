@@ -1135,6 +1135,9 @@ export const TEXT = {
   onComputer: (where) => `Live at ${where} (on the computer)`,
   close: "Close",
   slider: "Slider",
+  /** Each side of the slider whose picture has no caption. */
+  before: "Before",
+  after: "After",
   sideBySide: "Side by side",
   zoomHint: "Click an image to zoom",
   zoomHintTouch: "Tap an image to zoom",

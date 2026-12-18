@@ -153,8 +153,8 @@ export async function elsewhere(): Promise<{ url: string; close: () => Promise<v
 }
 
 /** A result opened by its link, which leaves it unseen for the other tests. */
-export async function openResultOf(page: Page, title: string): Promise<void> {
-  const r = store.listResults().find((x) => x.title === title);
+export async function openResultOf(page: Page, title: string, from = store): Promise<void> {
+  const r = from.listResults().find((x) => x.title === title);
   assert.ok(r, `the demo has a result "${title}"`);
   await page.eval(`location.hash = "#r=${r.id}"`);
   // A before and after shows once both its pictures are decoded.

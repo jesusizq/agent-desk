@@ -326,6 +326,78 @@ describe("page: phones, the header's menus, pictures and desktop windows", SKIP,
     await page.waitFor("!document.getElementById('result').open");
   });
 
+  it("names each side of a before and after over its own picture, by its caption or a plain word, cut or gone as the divider leaves it room, the drag and the zoom passing through", async () => {
+    const LONG = "Checkout as it is today, <b>with</b> the order summary under the form and the pay button below the fold of a 1280 px window, as of 4 November";
+    const image = (name: string) => path.join(import.meta.dirname, "../scripts/demo-images", name);
+    await ownDesk(
+      async (page, own) => {
+        const CHIPS = "[...document.querySelectorAll('#result .cmp-side > .chip')]";
+        const label = "document.querySelector('#result .compare .handle').getAttribute('aria-label')";
+        type Side = { text: string; shown: boolean; cut: boolean; left: number; right: number; top: number; height: number; fill: string };
+        const sides = () =>
+          page.eval<{ a: Side; b: Side; line: number; box: { left: number; right: number; top: number; bottom: number } }>(`(() => {
+            const [a, b] = ${CHIPS}.map((c) => { const r = c.getBoundingClientRect(); return { text: c.textContent, shown: c.checkVisibility(), cut: c.scrollWidth > c.clientWidth, left: r.left, right: r.right, top: r.top, height: r.height, fill: getComputedStyle(c).backgroundColor }; });
+            const line = document.querySelector('#result .compare .line').getBoundingClientRect();
+            return { a, b, line: line.left + line.width / 2, box: document.querySelector('#result .compare').getBoundingClientRect().toJSON() };
+          })()`);
+        const at = "Number(document.querySelector('#result .compare .handle').getAttribute('aria-valuenow'))";
+        const mouse = (type: string, x: number, y: number, buttons = 0) => page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
+
+        await openResultOf(page, "Plain pair", own);
+        const plain = await sides();
+        assert.deepEqual([plain.a.text, plain.b.text, await page.eval<string>(label)], ["Before", "After", "Before / After"], "a word each where nobody wrote one");
+        for (const side of [plain.a, plain.b]) {
+          assert.ok(side.shown && !side.cut && side.top >= plain.box.top && side.height <= 24, `whole, one line, over the picture: ${JSON.stringify(plain)}`);
+          assert.match(side.fill, /^rgb\(/, "on a fill of its own, nothing of the picture through it");
+        }
+        assert.ok(plain.a.left >= plain.box.left && plain.a.right < plain.line && plain.b.left > plain.line && plain.b.right <= plain.box.right, `each on its side of the divider: ${JSON.stringify(plain)}`);
+        // A click on a word zooms its picture, and a drag that starts on it moves the divider.
+        for (const [side, name] of [[plain.b, "2 / 2"], [plain.a, "1 / 2"]] as const) {
+          const [x, y] = [(side.left + side.right) / 2, side.top + side.height / 2];
+          await mouse("mousePressed", x, y);
+          await mouse("mouseReleased", x, y);
+          await page.waitFor(`document.getElementById('zoom').open && document.querySelector('#zoom .zcount').textContent === '${name}'`);
+          await page.press("Escape");
+          await page.waitFor("!document.getElementById('zoom').open");
+        }
+        const from = [(plain.a.left + plain.a.right) / 2, plain.a.top + plain.a.height / 2] as const;
+        await mouse("mousePressed", ...from);
+        for (const dx of [10, 60, 120]) await mouse("mouseMoved", from[0] + dx, from[1], 1);
+        await mouse("mouseReleased", from[0] + 120, from[1]);
+        const dragged = ((from[0] + 120 - plain.box.left) / (plain.box.right - plain.box.left)) * 100;
+        assert.ok(Math.abs((await page.eval<number>(at)) - dragged) <= 2, "dragged from the word");
+        // No room on a side: its word goes, the other stays; back, both are there.
+        const press = (key: string) => page.eval(`document.querySelector('#result .compare .handle').dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true, cancelable: true }))`);
+        for (const [key, shown] of [["Home", [false, true]], ["End", [true, false]]] as const) {
+          await press(key);
+          const s = await sides();
+          assert.deepEqual([s.a.shown, s.b.shown], shown, `${key}: ${JSON.stringify(s)}`);
+        }
+        await page.press("Escape");
+        await page.waitFor("!document.getElementById('result').open");
+
+        await page.resize(390, 844);
+        await openResultOf(page, "Long pair", own);
+        const long = await sides();
+        assert.deepEqual([long.a.text, long.b.text, await page.eval<string>(label)], [LONG, "After", `${LONG} / After`], "a caption is text, never markup, and only the side without one takes the word");
+        assert.ok(long.a.cut && long.a.height <= 24 && long.a.right < long.line, `cut to its side, on one line: ${JSON.stringify(long)}`);
+        // On a short side a long one is cut more, never over the divider.
+        await press("PageDown");
+        const short = await sides();
+        assert.ok(short.a.shown && short.a.cut && short.a.right < short.line && short.a.right < long.a.right, JSON.stringify(short));
+        await page.click("#result .vtools button", "Side by side");
+        await page.waitFor("document.querySelector('#result .vimgs figcaption')");
+        assert.equal(await page.eval<string>("document.querySelector('#result .vimgs figcaption').textContent"), LONG, "whole, side by side");
+      },
+      (own) => {
+        const pair = (title: string, caption?: string) =>
+          own.addResult({ sessionId: "demo-checkout", title, summary: "Two pictures.", images: [{ path: image("checkout-before.png"), ...(caption ? { caption } : {}) }, { path: image("checkout-after.png") }], compare: { before: 0, after: 1 } });
+        pair("Plain pair");
+        pair("Long pair", LONG);
+      },
+    );
+  });
+
   it("opens a small picture at its own size, zooms in on a double click and slides to the next one", async () => {
     const page = await open();
     await openResultOf(page, "Three pay button variants");
