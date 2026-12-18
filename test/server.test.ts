@@ -1001,14 +1001,16 @@ describe("PIN in front of remote access", () => {
         ["server GET /app.js refused to a locked device (no unlock cookie; Service-Worker: none; Sec-Fetch-Dest: none)", "server GET /review.js refused to a locked device (an unlock cookie the desk does not accept; Service-Worker: none; Sec-Fetch-Dest: script)"],
         "a device asking for the desk's code believes it is unlocked: logged with what tells why",
       );
-      // Safari fetches what the service worker imports without the unlock cookie (sw.js itself with it): all of it is served locked.
-      const worker = (await call("GET", "/sw.js")).status === 401 ? (await fetch(`${base}/sw.js`)).text() : Promise.reject(new Error("sw.js is served locked"));
-      const imports = [...(await worker).matchAll(/^import\s[^;]*?["'](\.\/[^"']+)["'];?$/gm)].map((m) => new URL(m[1] ?? "", "http://desk/sw.js").pathname);
+      // Chrome fetches the worker's script, and both browsers what it imports, without the unlock cookie: all of it is served locked.
+      const script = await call("GET", "/sw.js", { "Sec-Fetch-Dest": "serviceworker" });
+      assert.equal(script.status, 200, "Chrome's worker fails to register without it");
+      const imports = [...script.body.matchAll(/^import\s[^;]*?["'](\.\/[^"']+)["'];?$/gm)].map((m) => new URL(m[1] ?? "", "http://desk/sw.js").pathname);
       const locked = async (route: string) => {
         const res = await call("GET", route, { "Sec-Fetch-Dest": "serviceworker" });
         return { status: res.status, type: String(res.headers["content-type"] ?? ""), text: res.body };
       };
       assert.ok((await walkModules(imports, locked, "Safari's worker fails to register without it")).has("/saved.js"));
+      assert.equal((await call("GET", "/app.js", { "Sec-Fetch-Dest": "serviceworker" })).status, 401, "the page's other code stays refused");
       assert.equal((await call("GET", "/api/state")).status, 401);
       assert.match((await unlock("123456")).body, /no PIN is set/);
 

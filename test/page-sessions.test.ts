@@ -806,6 +806,28 @@ describe("page: sessions, the unlock, the connection and the event stream", SKIP
     }
   });
 
+  it("registers the service worker on a device that entered the PIN, though Chrome fetches its script without the unlock cookie, and keeps the desk it saved", async () => {
+    const { setPin } = await import("../src/server/remote-unlock.ts");
+    setPin(store.paths.pin, "424242");
+    try {
+      await behindPin(async (openPin) => {
+        const page = await openPin();
+        await page.eval(`(() => { const pin = ${PIN_FORM}; pin.value = "424242"; pin.form.requestSubmit(); })()`);
+        await page.waitFor(DRAWN);
+        await page.eval("window.sameDocument = true");
+        assert.match(await page.eval<string>("navigator.serviceWorker.ready.then((r) => r.active.scriptURL)"), /\/sw\.js$/);
+        // The worker's own script and imports came marked locked (no cookie): that must not delete the copies it keeps, nor send the page back to the PIN.
+        await page.waitFor("navigator.serviceWorker.controller");
+        await page.eval(`fetch("/api/state").then((r) => r.status)`);
+        const kept = `caches.open("agent-desk-2").then((c) => c.keys()).then((k) => k.some((r) => r.url.endsWith("/api/state")))`;
+        await page.waitFor(`(window.kept ??= false) || (${kept}.then((k) => (window.kept = k)), false)`);
+        assert.ok(await page.eval<boolean>("window.sameDocument === true && !document.querySelector('#unlock')"), "the page was not reloaded to the PIN");
+      });
+    } finally {
+      fs.rmSync(store.paths.pin);
+    }
+  });
+
   it("asks for the PIN, and says why, on a device with no room to tell its other tabs its unlock ended", () =>
     behindPin(async (openPin) => {
       const page = await openPin({ source: "Storage.prototype.setItem = () => { throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); }" });
