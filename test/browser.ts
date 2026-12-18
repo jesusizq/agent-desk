@@ -2,8 +2,8 @@
 // tested in a real browser without a test dependency. Chrome comes from AGENT_DESK_CHROME or PATH.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "./temp.ts";
 
 const CANDIDATES = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"];
 const WAIT_MS = 5000;
@@ -43,12 +43,10 @@ export class Browser {
 
   private readonly proc: ChildProcess;
   private readonly ws: WebSocket;
-  private readonly profile: string;
 
-  private constructor(proc: ChildProcess, ws: WebSocket, profile: string) {
+  private constructor(proc: ChildProcess, ws: WebSocket) {
     this.proc = proc;
     this.ws = ws;
-    this.profile = profile;
     ws.addEventListener("message", (e) => {
       const m = JSON.parse(String(e.data)) as Message;
       if (m.id !== undefined) {
@@ -71,7 +69,7 @@ export class Browser {
    */
   static async launch(chrome: string, { mouse = false } = {}): Promise<Browser> {
     waitForRoom();
-    const profile = fs.mkdtempSync(path.join(os.tmpdir(), "agent-desk-chrome-"));
+    const profile = tempDir("agent-desk-chrome-");
     // A fake audio output: each running AudioContext would hold a connection to the machine's sound server, which
     // takes 64 in all, shared with every other Chrome and the desktop. CI runners forbid the user namespaces
     // Chrome's sandbox needs; the page under test is our own.
@@ -79,7 +77,8 @@ export class Browser {
     if (process.env.CI) args.push("--no-sandbox");
     // Blink's own numbers: hover 2 is "hovers", pointer 4 is "fine".
     if (mouse) args.push("--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4");
-    const proc = spawn(chrome, [...args, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+    // Chrome leaves files of its own in the temp dir: here, they go too. A short name, as it aborts when its socket's path is too long.
+    const proc = spawn(chrome, [...args, "about:blank"], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, TMPDIR: tempDir("c-") } });
     let err = "";
     proc.stderr?.on("data", (chunk: Buffer) => (err += chunk.toString()));
     try {
@@ -98,7 +97,7 @@ export class Browser {
         ws.addEventListener("open", resolve, { once: true });
         ws.addEventListener("error", () => reject(new Error(`cannot connect to ${url}`)), { once: true });
       });
-      return new Browser(proc, ws, profile);
+      return new Browser(proc, ws);
     } catch (error) {
       // A Chrome left running would keep the test process alive.
       proc.kill("SIGKILL");
@@ -162,7 +161,6 @@ export class Browser {
     await exited;
     clearTimeout(killer);
     this.ws.close();
-    fs.rmSync(this.profile, { recursive: true, force: true });
   }
 }
 

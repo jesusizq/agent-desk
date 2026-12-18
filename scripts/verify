@@ -4,12 +4,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 npm run --silent check
 log="$(mktemp -t agent-desk-verify.XXXXXX.log)"
+# Kept only for the reader a failure names it to: a run that passed, or was interrupted, leaves none.
+keep=""
+trap '[ -n "$keep" ] || rm -f "$log"' EXIT
 # The Stop hook gives this run 540 s: wait for a busy machine one minute at most (scripts/test.sh).
 if TEST_GATE_WAIT="${TEST_GATE_WAIT:-60}" npm test --silent >"$log" 2>&1; then
-  grep -E '^ℹ (tests|pass|fail)' "$log"
-  rm -f "$log"
+  grep -E '^ℹ (tests|pass|fail)' "$log" || { keep=1; echo "npm test passed without saying how many tests ran: $log"; exit 1; }
 else
   status=$?
+  keep=1
   grep -E '^ℹ (tests|pass|fail)' "$log" || true
   # The failing tests first: a long run's tail cuts their names off.
   # One process, no pipe: under pipefail a head closing early would end verify with sed's SIGPIPE.

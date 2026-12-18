@@ -12,6 +12,7 @@ import type { SpeechEngine } from "../src/server/dictation.ts";
 import { createDeskServer } from "../src/server/server.ts";
 import type { SessionStarter } from "../src/server/start.ts";
 import { type Clock, type ShownReview, Store } from "../src/store/store.ts";
+import { tempDir } from "./temp.ts";
 
 // The desk's state reads its sessions' project boards: no test reads the developer's own (~/boards). Never created.
 process.env.AGENT_DESK_BOARDS = path.join(os.tmpdir(), `agent-desk-test-no-boards-${process.pid}`);
@@ -51,7 +52,7 @@ export function tree(dir: string): string[] {
 }
 
 export function tempHome(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "agent-desk-test-"));
+  return tempDir("agent-desk-test-");
 }
 
 /** A store with a clock that advances one second per call, so ordering is deterministic. */

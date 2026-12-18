@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { InputError } from "../src/core/check.ts";
 import { isAlive, procInfo } from "../src/core/proc.ts";
 import { readStartOffer, startArgv, startMessage } from "../src/core/start.ts";
@@ -9,6 +9,7 @@ import { DESK_TMUX_SESSION, formatLiteral, openTmuxWindow, TMUX_COMMAND_MAX, tmu
 import { placesIn, startFolder } from "../src/project/places.ts";
 import { START_MESSAGE_MAX_BYTES } from "../src/web/input-rules.js";
 import { FAKE_OFFER, type FakeStart, fakeStart, proveFake, until } from "./fake-start.ts";
+import { tempDir } from "./temp.ts";
 
 /** Messages that a shell, tmux's parser or tmux's formats would change: each must reach the tool byte for byte. */
 const TRICKY = [
@@ -103,7 +104,7 @@ describe("tmux: opening a session's window", () => {
 
   /** Runs `open` with a fake tmux first on PATH, answering its calls in turn with `answers` (ok, else that on stderr); the tmux commands it was given. */
   function withFakeTmux(answers: readonly string[], open: () => void): string[] {
-    const bin = fs.mkdtempSync(path.join(f.dir, "fake-tmux-"));
+    const bin = tempDir("agent-desk-fake-tmux-");
     fs.writeFileSync(path.join(bin, "answers"), `${answers.join("\n")}\n`);
     fs.writeFileSync(
       path.join(bin, "tmux"),
@@ -203,12 +204,11 @@ describe("start: what an adapter offers and answers", () => {
 describe("start: the folders a session may start in", () => {
   let root: string;
   before(() => {
-    root = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR ?? "/tmp"), "agent-desk-places-"));
+    root = fs.realpathSync(tempDir("agent-desk-places-"));
     for (const d of ["web-shop/.git", "web-shop/src", "personal/miniaturz", "personal/recipes/deep", ".hidden/x", "personal/.secret", "scratch"]) fs.mkdirSync(path.join(root, d), { recursive: true });
     fs.symlinkSync("/etc", path.join(root, "linked"));
     fs.symlinkSync("/etc", path.join(root, "personal", "linked"));
   });
-  after(() => fs.rmSync(root, { recursive: true, force: true }));
 
   it("lists folders two levels deep by name: not a checkout's own folders, no link, nothing hidden", () => {
     const problems: string[] = [];

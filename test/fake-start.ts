@@ -5,11 +5,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { isAlive, procInfo } from "../src/core/proc.ts";
 import { adaptersIn, type StartSetup } from "../src/server/start.ts";
 import { isCode } from "../src/store/fsx.ts";
+import { tempDir } from "./temp.ts";
 
 export type Run = { argv: string[]; cwd: string };
 export type FakeStart = { dir: string; tool: string; socket: string; projects: string; setup: StartSetup; runs: () => Run[]; tmux: (...args: string[]) => string; close: () => Promise<void> };
@@ -29,7 +29,7 @@ export const FAKE_OFFER = {
 
 /** `tool`: the name the fake adapter gives its tool (the provider the sessions it may resume were recorded from). */
 export function fakeStart(tool_ = FAKE_OFFER.tool): FakeStart {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-desk-start-"));
+  const dir = tempDir("agent-desk-start-");
   const bin = path.join(dir, "bin");
   const projects = path.join(dir, "Projects");
   fs.mkdirSync(bin);
@@ -94,7 +94,6 @@ else if (command === "start-command") {
         // no server left on this private socket: nothing to stop
       }
       await until(() => [...tools, ...server].every(({ pid, start }) => !isAlive(pid, start)));
-      fs.rmSync(dir, { recursive: true, force: true });
     },
   };
 }
